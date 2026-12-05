@@ -1,8 +1,10 @@
+import asyncio
 import logging
 import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from aiogram import Bot
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -14,9 +16,10 @@ from db import (
     get_user_active_reminders,
     get_users_for_briefing,
     mark_reminder_sent,
+    update_briefing_settings,
 )
 
-scheduler = AsyncIOScheduler()
+scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 2, "misfire_grace_time": 120})
 
 
 def get_tz() -> ZoneInfo:
@@ -36,19 +39,41 @@ def _reminder_keyboard(reminder_id: int, is_recurring: bool = False) -> InlineKe
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+async def _safe_send_message(
+    bot: Bot, chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None, user_id: int | None = None
+) -> bool:
+    """Send a Telegram message safely, handling 429 RetryAfter and user blocks."""
+    for attempt in range(2):
+        try:
+            await bot.send_message(chat_id=chat_id, text=text, reply_markup=reply_markup)
+            return True
+        except TelegramRetryAfter as e:
+            if attempt == 0:
+                await asyncio.sleep(min(e.retry_after + 0.5, 30.0))
+                continue
+            return False
+        except TelegramForbiddenError:
+            # User blocked the bot; disable proactive briefings automatically
+            if user_id:
+                await update_briefing_settings(user_id, enabled=False, hour=9)
+            return False
+        except Exception:
+            logging.exception("Failed sending message to chat %s", chat_id)
+            return False
+    return False
+
+
 async def _send_reminder(
     bot: Bot, reminder_id: int, chat_id: int, text: str, is_recurring: bool = False
 ) -> None:
     """Send a scheduled reminder message with interactive action buttons."""
     prefix = "🔁 تذكير يومي:" if is_recurring else "⏰ تذكير:"
-    try:
-        await bot.send_message(
-            chat_id=chat_id,
-            text=f"{prefix}\n{text}",
-            reply_markup=_reminder_keyboard(reminder_id, is_recurring=is_recurring),
-        )
-    except Exception:
-        logging.exception("Failed to send reminder %s", reminder_id)
+    await _safe_send_message(
+        bot,
+        chat_id=chat_id,
+        text=f"{prefix}\n{text}",
+        reply_markup=_reminder_keyboard(reminder_id, is_recurring=is_recurring),
+    )
     if not is_recurring:
         await mark_reminder_sent(reminder_id)
 
@@ -85,14 +110,20 @@ def unschedule_reminder(reminder_id: int) -> None:
         scheduler.remove_job(job_id)
 
 
-async def build_briefing_text(user_id: int, first_name: str = "") -> str:
-    """Build a proactive summary of pending tasks, active reminders, and recent expenses."""
+async def build_briefing_text(
+    user_id: int, first_name: str = "", skip_if_empty: bool = False
+) -> str | None:
+    """Build a zero-AI-token proactive summary (100% free DB query, costs $0 for 100k users)."""
+    tasks = await get_tasks(user_id, include_done=False)
+    reminders = await get_user_active_reminders(user_id)
+    if skip_if_empty and not tasks and not reminders:
+        return None
+
     tz = get_tz()
     today_str = datetime.now(tz).strftime("%Y-%m-%d (%A)")
     greeting = f"صباح الخير يا {first_name}! ☀️" if first_name else "صباح الخير! ☀️"
-    lines = [f"{greeting}", f"📅 ملخص يومك — {today_str}\n"]
+    lines = [greeting, f"📅 ملخص يومك — {today_str}\n"]
 
-    tasks = await get_tasks(user_id, include_done=False)
     if tasks:
         lines.append(f"📋 مهامك المفتوحة ({len(tasks)}):")
         for t in tasks[:8]:
@@ -101,7 +132,6 @@ async def build_briefing_text(user_id: int, first_name: str = "") -> str:
     else:
         lines.append("📋 مفيش مهام متأخرة عليك النهاردة!")
 
-    reminders = await get_user_active_reminders(user_id)
     if reminders:
         lines.append(f"\n⏰ التذكيرات النشطة ({len(reminders)}):")
         for r in reminders[:6]:
@@ -121,19 +151,22 @@ async def build_briefing_text(user_id: int, first_name: str = "") -> str:
 
 
 async def _run_hourly_briefings(bot: Bot) -> None:
-    """Check if any users should receive their proactive daily briefing this hour."""
+    """Rate-limited broadcast (max 25 msgs/sec) to stay safely under Telegram's 30 msg/sec cap."""
     current_hour = datetime.now(get_tz()).hour
     users = await get_users_for_briefing(current_hour)
     for u in users:
-        try:
-            text = await build_briefing_text(u["user_id"], u.get("first_name", ""))
-            await bot.send_message(chat_id=u["chat_id"], text=text)
-        except Exception:
-            logging.exception("Failed sending briefing to user %s", u["user_id"])
+        text = await build_briefing_text(
+            u["user_id"], u.get("first_name", ""), skip_if_empty=True
+        )
+        if not text:
+            continue
+        await _safe_send_message(bot, chat_id=u["chat_id"], text=text, user_id=u["user_id"])
+        # Respect Telegram global broadcast limit (~25 messages/sec)
+        await asyncio.sleep(0.04)
 
 
 async def load_pending_reminders(bot: Bot) -> None:
-    """Restore unsent one-shot and recurring reminders from SQLite, and start hourly briefing job."""
+    """Restore unsent reminders on startup (throttled if overdue) and schedule hourly briefings."""
     pending = await get_pending_reminders()
     now = datetime.now(get_tz())
     for r in pending:
@@ -147,6 +180,7 @@ async def load_pending_reminders(bot: Bot) -> None:
                 run_at = run_at.replace(tzinfo=get_tz())
             if run_at <= now:
                 await _send_reminder(bot, r["id"], r["chat_id"], r["text"], is_recurring=False)
+                await asyncio.sleep(0.04)
             else:
                 schedule_reminder(bot, r["id"], r["chat_id"], r["text"], run_at)
 
