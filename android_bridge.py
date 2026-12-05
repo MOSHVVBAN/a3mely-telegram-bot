@@ -26,6 +26,8 @@ class CommandResultRequest(BaseModel):
     ok: bool = True
     message: str = ""
     battery_pct: int = -1
+    lat: float = 0.0
+    lon: float = 0.0
 
 
 async def init_device_tables() -> None:
@@ -256,6 +258,13 @@ def register_device_routes(bot_state: dict) -> APIRouter:
                     (req.battery_pct, uid),
                 )
                 await db.commit()
+            if (req.lat != 0.0 or req.lon != 0.0) and bot_state.get("bot"):
+                try:
+                    await bot_state["bot"].send_location(
+                        chat_id=uid, latitude=req.lat, longitude=req.lon
+                    )
+                except Exception:
+                    pass
             fut = _pending_results.get(req.cmd_id)
             if fut and not fut.done():
                 fut.set_result(req)

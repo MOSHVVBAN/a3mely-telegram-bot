@@ -12,6 +12,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.hardware.camera2.CameraManager;
+import android.location.Location;
+import android.location.LocationManager;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.BatteryManager;
@@ -33,18 +35,27 @@ public class DeviceExecutor {
     public static class ExecResult {
         public final boolean ok;
         public final String message;
+        public final double lat;
+        public final double lon;
         public ExecResult(boolean ok, String message) {
+            this(ok, message, 0.0, 0.0);
+        }
+        public ExecResult(boolean ok, String message, double lat, double lon) {
             this.ok = ok;
             this.message = message;
+            this.lat = lat;
+            this.lon = lon;
         }
     }
 
     private final Context ctx;
+    private final ShakeDetectorHelper shakeHelper;
     private TextToSpeech tts;
     private volatile boolean ttsReady = false;
 
     public DeviceExecutor(Context context) {
         this.ctx = context;
+        this.shakeHelper = new ShakeDetectorHelper(context, this);
         new Handler(Looper.getMainLooper()).post(() -> {
             tts = new TextToSpeech(ctx, status -> {
                 if (status == TextToSpeech.SUCCESS) {
@@ -132,6 +143,15 @@ public class DeviceExecutor {
                     return speakOutLoud(params.optString("text", ""));
                 case "clipboard":
                     return copyToClipboard(params.optString("text", ""));
+                case "shake_config":
+                    String msg = shakeHelper.updateConfig(
+                            params.optString("mode", "flashlight"),
+                            params.optString("package", ""),
+                            params.optString("label", "")
+                    );
+                    return new ExecResult(true, msg);
+                case "locate_phone":
+                    return locateLostPhone();
                 default:
                     return new ExecResult(false, "أمر غير معروف: " + action);
             }
@@ -383,7 +403,38 @@ public class DeviceExecutor {
         return new ExecResult(true, "تم نسخ النص في حافظة الموبايل — جاهز على اللصق (Paste) فوراً ✅");
     }
 
+    private ExecResult locateLostPhone() {
+        if (ctx.checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") != PackageManager.PERMISSION_GRANTED
+                && ctx.checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION") != PackageManager.PERMISSION_GRANTED) {
+            return new ExecResult(false, "يرجى فتح تطبيق اعملي والضغط على زر «تفعيل العثور على هاتفي على الخريطة» مرة واحدة للسماح بتحديد الموقع.");
+        }
+        LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+        if (lm == null) return new ExecResult(false, "خدمة الموقع غير متاحة");
+
+        Location best = null;
+        for (String prov : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER}) {
+            try {
+                if (lm.isProviderEnabled(prov)) {
+                    Location l = lm.getLastKnownLocation(prov);
+                    if (l != null && (best == null || l.getTime() > best.getTime())) {
+                        best = l;
+                    }
+                }
+            } catch (SecurityException ignored) {
+            }
+        }
+        if (best == null) {
+            return new ExecResult(false, "تأكد من تفعيل الـ GPS في الهاتف وحاول بعد ثوانٍ");
+        }
+        BatteryManager bm = (BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
+        int bat = bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1;
+        String mapsUrl = String.format(Locale.US, "https://maps.google.com/?q=%.6f,%.6f", best.getLatitude(), best.getLongitude());
+        String txt = "تم تحديد موقع موبايلك على الخريطة بدقة (البطارية: " + bat + "%)\n" + mapsUrl;
+        return new ExecResult(true, txt, best.getLatitude(), best.getLongitude());
+    }
+
     public void shutdown() {
+        shakeHelper.stop();
         if (tts != null) tts.shutdown();
     }
 }

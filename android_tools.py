@@ -137,11 +137,42 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
         _, msg = await send_command_to_phone(user_id, "ringer", {"mode": "normal", "max_volume": True})
         return msg
 
-    # 3. Find My Phone & Battery Status
+    # 3. Find My Phone (Ring OR Live GPS Map Pin!)
+    if any(k in norm for k in ("مكان موبايلي", "موقع موبايلي", "لوكيشن موبايلي", "موبايلي فين ع الخريطه", "موبايلي فين علي الخريطه", "فين موبايلي ع الخريطه")):
+        await record_local_brain_hit(today_str)
+        _, msg = await send_command_to_phone(user_id, "locate_phone", {})
+        return f"📍 {msg}"
+
     if norm in ("موبايلي فين", "رن علي موبايلي", "دور علي موبايلي", "الاقي موبايلي ازاي", "find my phone"):
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "find_phone", {})
         return msg
+
+    # 3b. Programmable Shake Hardware Gesture ($0 API!)
+    if norm in ("اقفل هزه الموبايل", "الغي هزه الموبايل", "وقف هزه الموبايل", "اطفي هزه الموبايل"):
+        await record_local_brain_hit(today_str)
+        _, msg = await send_command_to_phone(user_id, "shake_config", {"mode": "off"})
+        return f"📳 {msg}"
+
+    m_shake = re.match(
+        r"^(?:خلي|برمج|اعمل)\s+هزه الموبايل\s+(?:تشغل|تفتح|تعمل|تنور|علي)?\s*(.+)$",
+        norm,
+    )
+    if m_shake:
+        target_act = m_shake.group(1).strip()
+        await record_local_brain_hit(today_str)
+        if any(w in target_act for w in ("كشاف", "فلاش")):
+            _, msg = await send_command_to_phone(user_id, "shake_config", {"mode": "flashlight"})
+            return f"📳 {msg}"
+        if "صامت" in target_act:
+            _, msg = await send_command_to_phone(user_id, "shake_config", {"mode": "silent_toggle"})
+            return f"📳 {msg}"
+        app_clean = re.sub(r"^(?:تطبيق|برنامج|لعبه)\s+", "", target_act).strip()
+        pkg = await resolve_app_package(app_clean)
+        _, msg = await send_command_to_phone(
+            user_id, "shake_config", {"mode": "app", "package": pkg or "", "label": app_clean}
+        )
+        return f"📳 {msg}"
 
     if norm in ("بطاريه موبايلي كام", "شحن الموبايل كام", "البطاريه كام", "حاله الموبايل", "حاله موبايلي", "phone battery"):
         await record_local_brain_hit(today_str)
@@ -304,6 +335,23 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
         _, msg = await send_command_to_phone(user_id, "clipboard", {"text": text_to_copy})
         return msg
 
+    async def configure_phone_shake_or_find_gps(
+        feature: str, shake_mode: str = "", app_name: str = ""
+    ) -> str:
+        """Use advanced phone sensors:
+        - `feature='locate_gps'`: sends the lost phone's live GPS pin directly into Telegram chat!
+        - `feature='shake'`: programs what happens physically when the user double-shakes their phone!
+          `shake_mode` can be 'flashlight', 'silent_toggle', 'app' (pass `app_name`), or 'off'."""
+        _mark("configure_phone_shake_or_find_gps")
+        if feature == "locate_gps":
+            _, msg = await send_command_to_phone(user_id, "locate_phone", {})
+            return msg
+        pkg = (await resolve_app_package(app_name) or "") if app_name else ""
+        _, msg = await send_command_to_phone(
+            user_id, "shake_config", {"mode": shake_mode or "flashlight", "package": pkg, "label": app_name}
+        )
+        return msg
+
     return [
         set_phone_native_alarm,
         set_phone_native_timer,
@@ -311,4 +359,5 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
         control_phone_screen_or_hardware,
         launch_phone_app_or_action,
         copy_to_phone_clipboard,
+        configure_phone_shake_or_find_gps,
     ]

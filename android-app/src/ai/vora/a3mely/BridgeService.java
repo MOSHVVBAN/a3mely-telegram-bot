@@ -80,7 +80,7 @@ public class BridgeService extends Service {
                             if (params == null) params = new JSONObject();
 
                             DeviceExecutor.ExecResult res = executor.execute(action, params);
-                            sendResult(token, cmdId, res.ok, res.message, getBatteryPercent());
+                            sendResult(token, cmdId, res, getBatteryPercent());
                         }
                     }
                 } else if (status == 401) {
@@ -94,7 +94,7 @@ public class BridgeService extends Service {
         }
     }
 
-    private void sendResult(String token, String cmdId, boolean ok, String msg, int bat) {
+    private void sendResult(String token, String cmdId, DeviceExecutor.ExecResult res, int bat) {
         try {
             URL url = new URL(MainActivity.SERVER_URL + "/api/device/result");
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -107,9 +107,11 @@ public class BridgeService extends Service {
 
             JSONObject body = new JSONObject();
             body.put("cmd_id", cmdId);
-            body.put("ok", ok);
-            body.put("message", msg);
+            body.put("ok", res.ok);
+            body.put("message", res.message);
             body.put("battery_pct", bat);
+            body.put("lat", res.lat);
+            body.put("lon", res.lon);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }

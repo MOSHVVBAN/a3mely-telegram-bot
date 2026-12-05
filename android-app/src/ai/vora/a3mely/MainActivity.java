@@ -5,6 +5,7 @@ import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -38,6 +39,7 @@ public class MainActivity extends Activity {
     private Button overlayBtn;
     private Button dndBtn;
     private Button batBtn;
+    private Button locBtn;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -146,6 +148,19 @@ public class MainActivity extends Activity {
         });
         permCard.addView(batBtn);
 
+        locBtn = makeOutlineBtn("");
+        locBtn.setOnClickListener(v -> {
+            if (checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{
+                        "android.permission.ACCESS_FINE_LOCATION",
+                        "android.permission.ACCESS_COARSE_LOCATION"
+                }, 102);
+            } else {
+                Toast.makeText(this, "ميزة العثور على الهاتف على الخريطة مفعلة بالفعل", Toast.LENGTH_SHORT).show();
+            }
+        });
+        permCard.addView(locBtn);
+
         root.addView(permCard);
         scroll.addView(root);
         setContentView(scroll);
@@ -182,6 +197,11 @@ public class MainActivity extends Activity {
         boolean bat = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
         batBtn.setText(bat ? "العمل المستمر بالخلفية (مفعل ✓)" : "السماح بالعمل المستمر في الخلفية");
         batBtn.setTextColor(Color.parseColor(bat ? "#15803D" : "#374151"));
+
+        boolean loc = checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION") == PackageManager.PERMISSION_GRANTED;
+        locBtn.setText(loc ? "ميزة العثور على الهاتف بالخريطة (مفعل ✓)" : "تفعيل العثور على هاتفي على الخريطة");
+        locBtn.setTextColor(Color.parseColor(loc ? "#15803D" : "#374151"));
     }
 
     private void pairWithServer() {
