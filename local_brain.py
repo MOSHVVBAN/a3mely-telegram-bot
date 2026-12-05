@@ -35,6 +35,7 @@ from knowledge import (
 )
 from scheduler import schedule_daily_reminder, schedule_reminder
 from pc_bridge import try_local_pc_command
+from price_hunter import try_local_price_hunt
 from price_watchdog import try_local_watchdog_command
 from smart_routines import try_local_routine
 from ui_views import kb_feedback_keyboard
@@ -157,6 +158,19 @@ async def try_local_brain(
     pc_reply = await try_local_pc_command(user_id, norm, clean_raw, today_str)
     if pc_reply is not None:
         return pc_reply, None
+
+    # 0b. Smart Egypt Price Hunter & Instant Expense Excel/PDF Export ($0 API!)
+    hunt_reply = await try_local_price_hunt(norm, clean_raw, today_str)
+    if hunt_reply is not None:
+        return hunt_reply, None
+
+    if any(k in norm for k in ("شيت اكسيل", "ملف اكسيل", "excel", "xlsx")) and any(w in norm for w in ("مصاريف", "كشف حساب", "تقرير")):
+        await record_local_brain_hit(today_str)
+        return "__EXPORT_EXPENSES_XLSX__", None
+
+    if "pdf" in norm and any(w in norm for w in ("مصاريف", "كشف حساب")):
+        await record_local_brain_hit(today_str)
+        return "__EXPORT_EXPENSES_PDF__", None
 
     if "http://" in clean_raw or "https://" in clean_raw:
         return None

@@ -209,6 +209,16 @@ async def handle_pc_cmd(message: Message) -> None:
     )
 
 
+@dp.message(Command("export"))
+async def handle_export_cmd(message: Message) -> None:
+    from doc_exporter import export_user_expenses_excel
+    doc = await export_user_expenses_excel(message.from_user.id, 30)
+    if not doc:
+        await message.answer("💸 سجل مصاريفك الأول (أو فعل محاسب InstaPay) وبعدها ابعت /export هطلعلك شيت Excel كامل!")
+        return
+    await message.answer_document(doc, caption="📊 كشف مصاريفك آخر 30 يوم في شيت Excel بمعادلة الجمع!")
+
+
 @dp.message(Command("clear"))
 async def handle_clear_cmd(message: Message) -> None:
     await clear_messages(message.from_user.id)
@@ -570,6 +580,19 @@ async def handle_text(message: Message, bot: Bot) -> None:
             text = await build_briefing_text(user_id, message.from_user.first_name or "")
             await message.answer(text or "مفيش مهام حالياً!", reply_markup=main_menu_keyboard())
             return
+        if local_reply in ("__EXPORT_EXPENSES_XLSX__", "__EXPORT_EXPENSES_PDF__"):
+            from doc_exporter import export_user_expenses_excel, export_user_expenses_pdf
+            doc = (
+                await export_user_expenses_excel(user_id, 30)
+                if local_reply == "__EXPORT_EXPENSES_XLSX__"
+                else await export_user_expenses_pdf(user_id, 30)
+            )
+            if not doc:
+                await message.answer("💸 مفيش مصاريف متسجلة آخر 30 يوم عشان أصدرها في ملف.")
+            else:
+                await message.answer_document(doc, caption="📊 اتفضل كشف مصاريفك جاهز ومنسق!")
+            return
+
         if local_reply in ("__VIEW_PHONE__", "__NEED_PHONE_APP__"):
             base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
             text, kb = await render_phone_hub_view(user_id, base_url=base)
@@ -621,6 +644,7 @@ async def _register_commands(bot: Bot) -> None:
         BotCommand(command="tasks", description="عرض وإدارة مهامك"),
         BotCommand(command="reminders", description="عرض وإلغاء التذكيرات"),
         BotCommand(command="expenses", description="تقرير مصاريفك"),
+        BotCommand(command="export", description="تصدير مصاريفك في شيت Excel رسمي"),
         BotCommand(command="google", description="ربط وخدمات جوجل (Meet / Gmail / Calendar)"),
         BotCommand(command="memories", description="الحاجات اللي اعملي فاكرها عنك"),
         BotCommand(command="stats", description="إحصائيات العقل المحلي وتوفير الـ API"),

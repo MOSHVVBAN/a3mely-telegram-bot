@@ -8,3 +8,7 @@ beautifulsoup4>=4.12.0
 requests>=2.31.0
 fastapi
 uvicorn
+openpyxl>=3.1.2
+fpdf2>=2.7.9
+arabic-reshaper>=3.0.0
+python-bidi>=0.6.0

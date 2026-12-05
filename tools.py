@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 import requests
 from aiogram import Bot
+from aiogram.types import BufferedInputFile
 from bs4 import BeautifulSoup
 from ddgs import DDGS
 
@@ -347,6 +348,79 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         _, msg = await send_command_to_pc(user_id, action, {"query": filename_query})
         return msg
 
+    async def compare_product_prices_egypt(product_name: str) -> str:
+        """Compare live prices for any product across top Egyptian stores (Amazon.eg, Noon, B.TECH, Jumia, 2B, Dream2000) sorted cheapest first!"""
+        _mark("compare_product_prices_egypt")
+        from price_hunter import hunt_best_egypt_price
+        return await hunt_best_egypt_price(product_name)
+
+    async def create_interactive_telegram_quiz(quiz_json: str) -> str:
+        """Send real clickable Telegram Quiz Polls (with green/red instant grading & explanations) based on any PDF, lecture, link, or topic!
+        Pass `quiz_json` as a JSON array string of objects:
+        `[{"question": "...", "options": ["A", "B", "C", "D"], "correct_index": 0, "explanation": "..."}]`."""
+        _mark("create_interactive_telegram_quiz")
+        from quiz_maker import send_interactive_quiz_polls
+        try:
+            parsed = json.loads(quiz_json)
+            if isinstance(parsed, dict) and "questions" in parsed:
+                parsed = parsed["questions"]
+            if not isinstance(parsed, list):
+                return "Error: quiz_json must be a JSON array of question objects."
+        except Exception as exc:
+            return f"Error parsing quiz_json: {exc}"
+        return await send_interactive_quiz_polls(bot, chat_id, parsed)
+
+    async def generate_excel_or_pdf_file(
+        file_format: str,
+        title: str,
+        content_or_table_json: str = "",
+        export_user_expenses: bool = False,
+    ) -> str:
+        """Create and send a REAL `.xlsx` Excel spreadsheet (with =SUM formulas) or `.pdf` document right into Telegram!
+        - Set `export_user_expenses=True` to export the user's logged expenses report (`file_format='xlsx'` or `'pdf'`).
+        - Otherwise:
+          - For `file_format='pdf'`: pass full report/summary text in `content_or_table_json`.
+          - For `file_format='xlsx'`: pass JSON string `{"headers": ["Col1", "Col2"], "rows": [["A", 100]], "sum_col": 2}` in `content_or_table_json`."""
+        _mark("generate_excel_or_pdf_file")
+        from doc_exporter import (
+            build_arabic_pdf_bytes,
+            build_excel_workbook_bytes,
+            export_user_expenses_excel,
+            export_user_expenses_pdf,
+        )
+        fmt = file_format.strip().lower()
+        if export_user_expenses:
+            doc = (
+                await export_user_expenses_excel(user_id, 30)
+                if fmt in ("xlsx", "excel")
+                else await export_user_expenses_pdf(user_id, 30)
+            )
+            if not doc:
+                return "User has no recorded expenses in the last 30 days."
+            if bot is not None:
+                await bot.send_document(chat_id=chat_id, document=doc, caption=f"📊 {title or 'تقرير المصاريف'}")
+            return "Expense report file sent to user!"
+
+        if fmt in ("xlsx", "excel"):
+            try:
+                spec = json.loads(content_or_table_json)
+                headers = spec.get("headers", ["البند", "القيمة"])
+                rows = spec.get("rows", [])
+                sum_col = spec.get("sum_col")
+            except Exception as exc:
+                return f"Invalid JSON for Excel table: {exc}"
+            raw = await asyncio.to_thread(build_excel_workbook_bytes, title or "جدول بيانات", headers, rows, sum_col)
+            if bot is not None:
+                doc = BufferedInputFile(raw, filename="a3mely_sheet.xlsx")
+                await bot.send_document(chat_id=chat_id, document=doc, caption=f"📊 {title}")
+            return "Excel (.xlsx) file generated and sent!"
+
+        raw_pdf = await asyncio.to_thread(build_arabic_pdf_bytes, title or "مستند اعملي", [content_or_table_json])
+        if bot is not None:
+            doc = BufferedInputFile(raw_pdf, filename="a3mely_document.pdf")
+            await bot.send_document(chat_id=chat_id, document=doc, caption=f"📄 {title}")
+        return "PDF (.pdf) file generated and sent!"
+
     return [
         save_personal_memory,
         remove_personal_memory,
@@ -367,6 +441,9 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         check_unread_gmail,
         monitor_webpage_or_price,
         access_pc_workspace,
+        compare_product_prices_egypt,
+        create_interactive_telegram_quiz,
+        generate_excel_or_pdf_file,
         web_search,
         read_webpage,
         *build_android_agent_tools(user_id, _mark),
