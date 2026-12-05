@@ -11,6 +11,9 @@ _MSA_MARKERS = {
     "اريد", "الرجاء", "يرجي", "كيف", "ماذا", "متي", "اين", "لماذا", "سوف", "التي", "الذي", "هل",
 }
 _FORMAL_MARKERS = {"حضرتك", "لو سمحت", "من فضلك", "الرجاء", "يرجي", "please", "kindly"}
+_PAMPERED_MARKERS = {
+    "حبيبي", "قلبي", "روحي", "قمر", "عسل", "دلعني", "بدلع", "عسول", "بحبك", "حياتي", "دلوع", "غالي",
+}
 _DETAILED_MARKERS = {"بالتفصيل", "اشرحلي", "خطوه بخطوه", "تفصيل", "detailed", "explain in detail"}
 _ASCII_LETTERS_RE = re.compile(r"[a-zA-Z]")
 _ARABIC_LETTERS_RE = re.compile(r"[\u0600-\u06FF]")
@@ -42,7 +45,9 @@ async def observe_user_style(user_id: int, raw_text: str) -> dict:
 
     if any(m in norm for m in _FORMAL_MARKERS):
         tone = "formal"
-    elif words & {"باشا", "يسطا", "يا", "صاحبي", "حبيبي", "عاش"}:
+    elif (words & _PAMPERED_MARKERS) or "يا قلبي" in norm or "يا قمر" in norm or "يا عسل" in norm:
+        tone = "pampered"
+    elif words & {"باشا", "يسطا", "صاحبي", "عاش", "زعامه"} and tone != "pampered":
         tone = "casual"
 
     if any(m in norm for m in _DETAILED_MARKERS):
@@ -88,6 +93,12 @@ def build_style_prompt_hint(style: dict) -> str:
         "ar_eg": "natural Egyptian Arabic",
     }
     lang_desc = lang_map.get(style.get("dialect", "ar_eg"), "natural Egyptian Arabic")
-    tone_desc = "polite & formal" if style.get("tone") == "formal" else "warm & friendly"
+    tone_val = style.get("tone", "casual")
+    if tone_val == "formal":
+        tone_desc = "polite & formal"
+    elif tone_val == "pampered":
+        tone_desc = "affectionate, playful, warm & pampering (دلع خفيف لطيف)"
+    else:
+        tone_desc = "warm & friendly"
     len_desc = "structured & detailed" if style.get("verbosity") == "detailed" else "short & punchy"
     return f"User Style Preference: Reply in {lang_desc}, {tone_desc}, {len_desc}."

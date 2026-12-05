@@ -10,6 +10,12 @@ from aiogram import Bot
 from bs4 import BeautifulSoup
 from ddgs import DDGS
 
+from calendar_ics import (
+    build_alarm_created_keyboard,
+    build_gmail_keyboard,
+    build_ics_file,
+    build_meet_keyboard,
+)
 from db import (
     add_expense,
     add_memory,
@@ -24,6 +30,11 @@ from db import (
     get_user_active_reminders,
     save_user_shortcut,
     update_briefing_settings,
+)
+from google_workspace import (
+    create_google_calendar_or_meet_event,
+    fetch_unread_gmail_summary,
+    send_gmail_direct,
 )
 from knowledge.text_utils import normalize_text
 from moderation import contains_profanity
@@ -231,8 +242,19 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
             return f"Error: {run_at.strftime('%Y-%m-%d %H:%M')} is in the past (now: {now.strftime('%Y-%m-%d %H:%M')})."
 
         reminder_id = await add_reminder(user_id, chat_id, text, run_at.isoformat(), cron_expr=None)
-        schedule_reminder(bot, reminder_id, chat_id, text, run_at)
-        return f"Reminder #{reminder_id} scheduled for {run_at.strftime('%Y-%m-%d %H:%M %Z')}: {text}"
+        schedule_reminder(bot, reminder_id, chat_id, text, run_at, user_id=user_id)
+        await create_google_calendar_or_meet_event(user_id, text, run_at, with_meet=False)
+        if bot is not None:
+            try:
+                await bot.send_document(
+                    chat_id=chat_id,
+                    document=build_ics_file(reminder_id, text, run_at),
+                    caption="📅 اضغط ضغطة واحدة لتسجيل الموعد برنة منبه موبايلك الرسمية!",
+                    reply_markup=build_alarm_created_keyboard(reminder_id, text, run_at),
+                )
+            except Exception:
+                pass
+        return f"Reminder #{reminder_id} scheduled for {run_at.strftime('%Y-%m-%d %H:%M %Z')}: {text} (.ics calendar file sent)"
 
     async def create_daily_reminder(text: str, hour: int, minute: int = 0) -> str:
         """Schedule a recurring DAILY reminder every day at `hour`:`minute` (24h format)."""
@@ -241,7 +263,7 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
             return "Error: hour must be 0-23 and minute 0-59."
         cron_str = f"{hour:02d}:{minute:02d}"
         reminder_id = await add_reminder(user_id, chat_id, text, cron_str, cron_expr=cron_str)
-        schedule_daily_reminder(bot, reminder_id, chat_id, text, hour, minute)
+        schedule_daily_reminder(bot, reminder_id, chat_id, text, hour, minute, user_id=user_id)
         return f"Daily reminder #{reminder_id} set for {cron_str}: {text}"
 
     async def list_active_reminders() -> str:
@@ -274,6 +296,50 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         await update_briefing_settings(user_id, enabled=enabled, hour=hour, pinned=True)
         return f"Daily briefing {'enabled at ' + f'{hour:02d}:00' if enabled else 'disabled'}."
 
+    async def schedule_google_meet(title: str = "اجتماع Google Meet", datetime_str: str = "") -> str:
+        """Create or schedule a Google Meet video meeting (and add to Google Calendar)."""
+        _mark("schedule_google_meet")
+        now = datetime.now(tz)
+        start_dt = now + timedelta(minutes=10)
+        if datetime_str.strip():
+            try:
+                start_dt = datetime.strptime(datetime_str.strip()[:16], "%Y-%m-%d %H:%M").replace(tzinfo=tz)
+            except ValueError:
+                pass
+        ev = await create_google_calendar_or_meet_event(user_id, title, start_dt, duration_minutes=45, with_meet=True)
+        if ev and ev.get("hangoutLink"):
+            return f"Created live Google Meet: {ev['hangoutLink']} (Calendar: {ev.get('htmlLink', '')})"
+        if bot is not None:
+            await bot.send_message(
+                chat_id=chat_id,
+                text=f"📹 غرفة واجتماع «{title}» جاهزة بضغطة واحدة:",
+                reply_markup=build_meet_keyboard(title, start_dt),
+            )
+        return "Sent instant Google Meet creation & Google Calendar buttons to user."
+
+    async def send_or_draft_gmail(to_email: str = "", subject: str = "", body: str = "") -> str:
+        """Send an email via Gmail (if OAuth connected) or send a 1-tap pre-filled Gmail compose button."""
+        _mark("send_or_draft_gmail")
+        if to_email and subject and await send_gmail_direct(user_id, to_email, subject, body):
+            return f"Email sent directly via Gmail to {to_email}!"
+        if bot is not None:
+            await bot.send_message(
+                chat_id=chat_id,
+                text="📧 مسودة الإيميل جاهزة للإرسال عبر Gmail بضغطة واحدة:",
+                reply_markup=build_gmail_keyboard(to=to_email, subject=subject, body=body),
+            )
+        return "Sent pre-filled 1-tap Gmail compose button to user."
+
+    async def check_unread_gmail() -> str:
+        """Check recent unread emails in the user's connected Gmail inbox."""
+        _mark("check_unread_gmail")
+        msgs = await fetch_unread_gmail_summary(user_id, max_results=5)
+        if msgs is None:
+            return "User has not linked direct Google OAuth yet. Tell them they can use /google."
+        if not msgs:
+            return "No unread emails in Gmail."
+        return "\n".join(f"- From {m['from']} | {m['subject']}: {m['snippet']}" for m in msgs)
+
     return [
         save_personal_memory,
         remove_personal_memory,
@@ -289,6 +355,9 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         list_active_reminders,
         cancel_user_reminder,
         configure_daily_briefing,
+        schedule_google_meet,
+        send_or_draft_gmail,
+        check_unread_gmail,
         web_search,
         read_webpage,
     ]

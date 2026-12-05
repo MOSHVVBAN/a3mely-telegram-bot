@@ -5,7 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from aiogram import Bot
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardMarkup
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
@@ -18,25 +18,13 @@ from db import (
     mark_reminder_sent,
     update_briefing_settings,
 )
+from nag_alarm import acknowledge_nag, start_nagging_sequence
 
-scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 2, "misfire_grace_time": 120})
+scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 4, "misfire_grace_time": 120})
 
 
 def get_tz() -> ZoneInfo:
     return ZoneInfo(os.getenv("DEFAULT_TIMEZONE", "Africa/Cairo"))
-
-
-def _reminder_keyboard(reminder_id: int, is_recurring: bool = False) -> InlineKeyboardMarkup:
-    buttons = [
-        InlineKeyboardButton(text="⏰ غفوة 10 د", callback_data=f"rem_snooze:{reminder_id}:10"),
-        InlineKeyboardButton(text="✅ تمام", callback_data=f"rem_ack:{reminder_id}"),
-    ]
-    rows = [buttons]
-    if is_recurring:
-        rows.append(
-            [InlineKeyboardButton(text="🔕 إيقاف التكرار اليومي", callback_data=f"rem_cancel:{reminder_id}")]
-        )
-    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def _safe_send_message(
@@ -53,7 +41,6 @@ async def _safe_send_message(
                 continue
             return False
         except TelegramForbiddenError:
-            # User blocked the bot; disable proactive briefings automatically
             if user_id:
                 await update_briefing_settings(user_id, enabled=False, hour=9)
             return False
@@ -64,47 +51,58 @@ async def _safe_send_message(
 
 
 async def _send_reminder(
-    bot: Bot, reminder_id: int, chat_id: int, text: str, is_recurring: bool = False
+    bot: Bot,
+    reminder_id: int,
+    chat_id: int,
+    text: str,
+    is_recurring: bool = False,
+    user_id: int | None = None,
 ) -> None:
-    """Send a scheduled reminder message with interactive action buttons."""
-    prefix = "🔁 تذكير يومي:" if is_recurring else "⏰ تذكير:"
-    await _safe_send_message(
-        bot,
-        chat_id=chat_id,
-        text=f"{prefix}\n{text}",
-        reply_markup=_reminder_keyboard(reminder_id, is_recurring=is_recurring),
-    )
+    """Trigger persona-aware multi-wave nagging alarm until user acknowledges."""
+    uid = user_id or chat_id
     if not is_recurring:
         await mark_reminder_sent(reminder_id)
+    await start_nagging_sequence(
+        _safe_send_message,
+        bot,
+        reminder_id=reminder_id,
+        user_id=uid,
+        chat_id=chat_id,
+        text=text,
+        is_recurring=is_recurring,
+    )
 
 
-def schedule_reminder(bot: Bot, reminder_id: int, chat_id: int, text: str, run_at: datetime) -> None:
-    """Schedule a one-shot reminder job."""
+def schedule_reminder(
+    bot: Bot, reminder_id: int, chat_id: int, text: str, run_at: datetime, user_id: int | None = None
+) -> None:
+    """Schedule a one-shot nagging alarm job."""
     scheduler.add_job(
         _send_reminder,
         trigger="date",
         run_date=run_at,
-        args=[bot, reminder_id, chat_id, text, False],
+        args=[bot, reminder_id, chat_id, text, False, user_id or chat_id],
         id=f"reminder_{reminder_id}",
         replace_existing=True,
     )
 
 
 def schedule_daily_reminder(
-    bot: Bot, reminder_id: int, chat_id: int, text: str, hour: int, minute: int
+    bot: Bot, reminder_id: int, chat_id: int, text: str, hour: int, minute: int, user_id: int | None = None
 ) -> None:
-    """Schedule a recurring daily reminder at hour:minute in user timezone."""
+    """Schedule a recurring daily nagging alarm at hour:minute in user timezone."""
     scheduler.add_job(
         _send_reminder,
         trigger=CronTrigger(hour=hour, minute=minute, timezone=get_tz()),
-        args=[bot, reminder_id, chat_id, text, True],
+        args=[bot, reminder_id, chat_id, text, True, user_id or chat_id],
         id=f"reminder_{reminder_id}",
         replace_existing=True,
     )
 
 
 def unschedule_reminder(reminder_id: int) -> None:
-    """Remove a scheduled reminder job if it exists."""
+    """Remove a scheduled reminder job and silence any active nagging loop."""
+    acknowledge_nag(reminder_id)
     job_id = f"reminder_{reminder_id}"
     if scheduler.get_job(job_id):
         scheduler.remove_job(job_id)
@@ -113,7 +111,7 @@ def unschedule_reminder(reminder_id: int) -> None:
 async def build_briefing_text(
     user_id: int, first_name: str = "", skip_if_empty: bool = False
 ) -> str | None:
-    """Build a zero-AI-token proactive summary (100% free DB query, costs $0 for 100k users)."""
+    """Build a zero-AI-token proactive morning summary ($0 API cost)."""
     tasks = await get_tasks(user_id, include_done=False)
     reminders = await get_user_active_reminders(user_id)
     if skip_if_empty and not tasks and not reminders:
@@ -151,38 +149,34 @@ async def build_briefing_text(
 
 
 async def _run_hourly_briefings(bot: Bot) -> None:
-    """Rate-limited broadcast (max 25 msgs/sec) to stay safely under Telegram's 30 msg/sec cap."""
     current_hour = datetime.now(get_tz()).hour
     users = await get_users_for_briefing(current_hour)
     for u in users:
-        text = await build_briefing_text(
-            u["user_id"], u.get("first_name", ""), skip_if_empty=True
-        )
+        text = await build_briefing_text(u["user_id"], u.get("first_name", ""), skip_if_empty=True)
         if not text:
             continue
         await _safe_send_message(bot, chat_id=u["chat_id"], text=text, user_id=u["user_id"])
-        # Respect Telegram global broadcast limit (~25 messages/sec)
         await asyncio.sleep(0.04)
 
 
 async def load_pending_reminders(bot: Bot) -> None:
-    """Restore unsent reminders on startup (throttled if overdue) and schedule hourly briefings."""
+    """Restore unsent reminders on startup and schedule hourly briefings."""
     pending = await get_pending_reminders()
     now = datetime.now(get_tz())
     for r in pending:
+        uid = r["user_id"]
         if r.get("cron_expr"):
             parts = r["cron_expr"].split(":")
-            hour, minute = int(parts[0]), int(parts[1])
-            schedule_daily_reminder(bot, r["id"], r["chat_id"], r["text"], hour, minute)
+            schedule_daily_reminder(bot, r["id"], r["chat_id"], r["text"], int(parts[0]), int(parts[1]), user_id=uid)
         else:
             run_at = datetime.fromisoformat(r["run_at"])
             if run_at.tzinfo is None:
                 run_at = run_at.replace(tzinfo=get_tz())
             if run_at <= now:
-                await _send_reminder(bot, r["id"], r["chat_id"], r["text"], is_recurring=False)
+                await _send_reminder(bot, r["id"], r["chat_id"], r["text"], is_recurring=False, user_id=uid)
                 await asyncio.sleep(0.04)
             else:
-                schedule_reminder(bot, r["id"], r["chat_id"], r["text"], run_at)
+                schedule_reminder(bot, r["id"], r["chat_id"], r["text"], run_at, user_id=uid)
 
     scheduler.add_job(
         _run_hourly_briefings,

@@ -10,6 +10,12 @@ from alarm_parser import (
     parse_relative_minutes,
     parse_scheduled_alarm,
 )
+from calendar_ics import (
+    build_alarm_created_keyboard,
+    build_gmail_keyboard,
+    build_ics_file,
+    build_meet_keyboard,
+)
 from db import (
     add_expense,
     add_reminder,
@@ -18,6 +24,7 @@ from db import (
     record_local_brain_hit,
     save_user_shortcut,
 )
+from google_workspace import create_google_calendar_or_meet_event
 from knowledge import (
     match_learned_pattern,
     normalize_text,
@@ -86,14 +93,36 @@ def _parse_currency(norm_fragment: str) -> str:
     return "EGP"
 
 
+async def _attach_calendar_sync(
+    bot: Bot | None, user_id: int, chat_id: int, rem_id: int, rem_text: str, run_at: datetime
+) -> str:
+    """Sync to Google Calendar if OAuth linked, and send official .ics native alarm file."""
+    gcal_note = ""
+    g_ev = await create_google_calendar_or_meet_event(user_id, rem_text, run_at, with_meet=False)
+    if g_ev and g_ev.get("htmlLink"):
+        gcal_note = "\n✅ اتسجل تلقائياً في تقويم جوجل بتاعك!"
+
+    if bot is not None:
+        try:
+            ics_doc = build_ics_file(rem_id, rem_text, run_at)
+            await bot.send_document(
+                chat_id=chat_id,
+                document=ics_doc,
+                caption="📅 اضغط ضغطة واحدة على الملف ده عشان يرن برنة المنبه الرسمية بتاعة موبايلك!",
+            )
+        except Exception:
+            pass
+    return gcal_note
+
+
 async def try_local_brain(
-    bot: Bot,
+    bot: Bot | None,
     user_id: int,
     chat_id: int,
     raw_text: str,
     tz: ZoneInfo,
 ) -> tuple[str, InlineKeyboardMarkup | None] | None:
-    """Execute user request 100% locally ($0 API cost) via NLU, alarms, learned patterns, or FTS5 KB."""
+    """Execute user request 100% locally ($0 API cost) via NLU, alarms, Google shortcuts, or FTS5 KB."""
     clean_raw = raw_text.strip()
     if not clean_raw or "http://" in clean_raw or "https://" in clean_raw:
         return None
@@ -113,7 +142,29 @@ async def try_local_brain(
         await record_local_brain_hit(today_str)
         return _DEV_INFO_REPLY, None
 
-    # 2. Personal learned shortcut execution
+    # 2. Local Zero-API Google Meet & Gmail Quick Actions
+    if any(kw in norm for kw in ("جوجل ميت", "لينك ميت", "اجتماع ميت", "غرفه ميت", "google meet")):
+        await record_local_brain_hit(today_str)
+        g_meet = await create_google_calendar_or_meet_event(
+            user_id, "اجتماع Google Meet", now + timedelta(minutes=5), duration_minutes=45, with_meet=True
+        )
+        if g_meet and g_meet.get("hangoutLink"):
+            return f"📹 جهزتلك غرفة Google Meet رسمية فوراً:\n{g_meet['hangoutLink']}", None
+        return (
+            "📹 جاهز! اضغط تحت لفتح غرفة Google Meet جديدة فوراً أو جدولتها في تقويم جوجل:",
+            build_meet_keyboard("اجتماع Google Meet", now + timedelta(minutes=15)),
+        )
+
+    m_gmail_verb = re.match(r"^(?:ابعت|ارسل|اكتب)\s+(?:ايميل|بريد|جيميل)\b", norm)
+    if m_gmail_verb or norm in ("جيميل", "افتح جيميل", "عايز ابعت ايميل", "gmail"):
+        await record_local_brain_hit(today_str)
+        m_email_raw = re.search(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", clean_raw)
+        to_addr = m_email_raw.group(0) if m_email_raw else ""
+        m_subj = re.search(r"بعنوان\s+(.+)$", clean_raw)
+        subj = m_subj.group(1).strip() if m_subj else ""
+        return "📧 جهزتلك مسودة الإيميل على Gmail بضغطة واحدة:", build_gmail_keyboard(to=to_addr, subject=subj)
+
+    # 3. Personal learned shortcut execution & teaching
     shortcut = await get_user_shortcut(user_id, norm)
     if shortcut:
         payload = json.loads(shortcut["action_payload"])
@@ -128,7 +179,6 @@ async def try_local_brain(
             await record_local_brain_hit(today_str)
             return f"⚡ نفذت اختصارك الذكي: ضفت مهمة [{task_id}] {payload['title']} ✅", None
 
-    # 3. Teach a new personal shortcut
     m_teach_exp = re.match(
         r"^لما اقول(?:ك)?\s+(.+?)\s+سجل(?:\s+مصروف)?\s+(\d+(?:\.\d+)?)\s*(?:جنيه|ج|دولار|ريال)?\s+(.+)$",
         norm,
@@ -164,32 +214,44 @@ async def try_local_brain(
         await record_local_brain_hit(today_str)
         return "__VIEW_BRIEFING__", None
 
-    # 5. Relative, Daily & Scheduled Alarms/Reminders ($0 API)
+    # 5. Relative, Daily & Scheduled Alarms/Reminders ($0 API + .ics + Google Calendar + Nagging)
     rel_rem = parse_relative_minutes(norm)
     if rel_rem and 1 <= rel_rem[0] <= 525_600 and rel_rem[1]:
         run_at = now + timedelta(minutes=rel_rem[0])
         rem_id = await add_reminder(user_id, chat_id, rel_rem[1], run_at.isoformat(), cron_expr=None)
-        schedule_reminder(bot, rem_id, chat_id, rel_rem[1], run_at)
+        schedule_reminder(bot, rem_id, chat_id, rel_rem[1], run_at, user_id=user_id)
         await record_local_brain_hit(today_str)
-        return f"⏰ تمام! ضبطت المنبه (#{rem_id}) على الساعة {run_at.strftime('%H:%M')}:\n«{rel_rem[1]}»", None
+        gcal_note = await _attach_calendar_sync(bot, user_id, chat_id, rem_id, rel_rem[1], run_at)
+        kb = build_alarm_created_keyboard(rem_id, rel_rem[1], run_at)
+        return (
+            f"⏰ تمام! ضبطت المنبه (#{rem_id}) على الساعة {run_at.strftime('%H:%M')}:\n«{rel_rem[1]}»"
+            f"\n🔔 هفضل أنبهك كذا مرة لحد ما ترد عليا!{gcal_note}",
+            kb,
+        )
 
     daily_rem = parse_daily_reminder(norm)
     if daily_rem:
         hour, minute, rem_text = daily_rem
         cron_str = f"{hour:02d}:{minute:02d}"
         rem_id = await add_reminder(user_id, chat_id, rem_text, cron_str, cron_expr=cron_str)
-        schedule_daily_reminder(bot, rem_id, chat_id, rem_text, hour, minute)
+        schedule_daily_reminder(bot, rem_id, chat_id, rem_text, hour, minute, user_id=user_id)
         await record_local_brain_hit(today_str)
-        return f"🔁 تمام! هفكرك كل يوم الساعة {cron_str} بـ:\n«{rem_text}»", None
+        return f"🔁 تمام! هفكرك كل يوم الساعة {cron_str} بـ:\n«{rem_text}»\n🔔 بتنبيه متكرر لحد ما تدوس تمام!", None
 
     sched_alarm = parse_scheduled_alarm(norm, now)
     if sched_alarm:
         run_at, rem_text = sched_alarm
         if run_at > now:
             rem_id = await add_reminder(user_id, chat_id, rem_text, run_at.isoformat(), cron_expr=None)
-            schedule_reminder(bot, rem_id, chat_id, rem_text, run_at)
+            schedule_reminder(bot, rem_id, chat_id, rem_text, run_at, user_id=user_id)
             await record_local_brain_hit(today_str)
-            return f"⏰ تمام! ضبطتلك المنبه (#{rem_id}) ليوم {run_at.strftime('%Y-%m-%d')} الساعة {run_at.strftime('%H:%M')}:\n«{rem_text}»", None
+            gcal_note = await _attach_calendar_sync(bot, user_id, chat_id, rem_id, rem_text, run_at)
+            kb = build_alarm_created_keyboard(rem_id, rem_text, run_at)
+            return (
+                f"⏰ تمام! ضبطتلك المنبه (#{rem_id}) ليوم {run_at.strftime('%Y-%m-%d')} الساعة {run_at.strftime('%H:%M')}:\n«{rem_text}»"
+                f"\n🔔 هفضل أرن عليك برسائل متتالية وقتها لحد ما ترد!{gcal_note}",
+                kb,
+            )
 
     # 6. Core Expense & Task NLU
     m_exp1 = re.match(

@@ -11,6 +11,7 @@ from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_applicati
 from dotenv import load_dotenv
 
 from agent import run_agent
+from calendar_ics import build_ics_file
 from db import (
     add_reminder,
     cancel_reminder,
@@ -23,10 +24,12 @@ from db import (
     save_message,
     upsert_user,
 )
+from google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
 from knowledge import init_knowledge_tables, seed_starter_knowledge, vote_knowledge_entry
 from limiter import authorize_ai_request, mark_inflight
 from local_brain import try_local_brain
 from moderation import check_content_safety
+from nag_alarm import acknowledge_all_chat_nags, acknowledge_nag
 from security import check_user_flood
 from scheduler import (
     build_briefing_text,
@@ -40,6 +43,7 @@ from ui_views import (
     kb_feedback_keyboard,
     main_menu_keyboard,
     render_expenses_view,
+    render_google_hub_view,
     render_reminders_view,
     render_stats_view,
     render_tasks_view,
@@ -76,6 +80,7 @@ async def _touch_user(message: Message) -> None:
 @dp.message(CommandStart())
 async def handle_start(message: Message) -> None:
     await _touch_user(message)
+    acknowledge_all_chat_nags(chat_id)
     user = message.from_user
     await message.answer(
         f"أهلاً يا {user.first_name or 'صديقي'}! 👋\n"
@@ -93,6 +98,7 @@ async def handle_start(message: Message) -> None:
 @dp.message(Command("briefing"))
 async def handle_briefing_cmd(message: Message) -> None:
     await _touch_user(message)
+    acknowledge_all_chat_nags(chat_id)
     text = await build_briefing_text(message.from_user.id, message.from_user.first_name or "")
     await message.answer(text or "مفيش مهام حالياً!", reply_markup=main_menu_keyboard())
 
@@ -132,6 +138,12 @@ async def handle_stats_cmd(message: Message) -> None:
     await message.answer(await render_stats_view(today_str))
 
 
+@dp.message(Command("google"))
+async def handle_google_cmd(message: Message) -> None:
+    text, kb = await render_google_hub_view(message.from_user.id)
+    await message.answer(text, reply_markup=kb)
+
+
 @dp.message(Command("clear"))
 async def handle_clear_cmd(message: Message) -> None:
     await clear_messages(message.from_user.id)
@@ -155,7 +167,30 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
     elif action == "briefing":
         text = await build_briefing_text(uid, callback.from_user.first_name or "")
         await callback.message.answer(text or "مفيش مهام حالياً!")
+    elif action == "google":
+        text, kb = await render_google_hub_view(uid)
+        await callback.message.answer(text, reply_markup=kb)
     await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("ics_dl:"))
+async def handle_ics_download_callback(callback: CallbackQuery) -> None:
+    id_str = callback.data.split(":", 1)[1]
+    if not id_str.isdigit():
+        await callback.answer("طلب غير صالح")
+        return
+    rem = await get_reminder_by_id(callback.from_user.id, int(id_str))
+    if not rem or rem.get("cron_expr"):
+        await callback.answer("الموعد غير متاح")
+        return
+    run_at = datetime.fromisoformat(rem["run_at"])
+    if run_at.tzinfo is None:
+        run_at = run_at.replace(tzinfo=get_tz())
+    await callback.message.answer_document(
+        document=build_ics_file(rem["id"], rem["text"], run_at),
+        caption="📅 اضغط على الملف لتسجيله في تقويم موبايلك برنة المنبه الرسمية!",
+    )
+    await callback.answer("تم إرسال ملف التقويم 📅")
 
 
 @dp.callback_query(F.data.startswith("kb_vote:"))
@@ -205,8 +240,11 @@ async def handle_rem_cancel_callback(callback: CallbackQuery) -> None:
 
 @dp.callback_query(F.data.startswith("rem_ack:"))
 async def handle_rem_ack_callback(callback: CallbackQuery) -> None:
-    await callback.answer("تمام! 👍")
-    await callback.message.edit_text(f"{callback.message.text}\n\n✅ تم الاستلام", reply_markup=None)
+    id_str = callback.data.split(":", 1)[1]
+    if id_str.isdigit():
+        acknowledge_nag(int(id_str))
+    await callback.answer("صحيت يا بطل! وقفت رن المنبه 👍")
+    await callback.message.edit_text(f"{callback.message.text}\n\n✅ تم الاستلام وإيقاف التكرار", reply_markup=None)
 
 
 @dp.callback_query(F.data.startswith("rem_snooze:"))
@@ -216,6 +254,7 @@ async def handle_rem_snooze_callback(callback: CallbackQuery, bot: Bot) -> None:
         await callback.answer("طلب غير صالح")
         return
     rem_id, mins = int(parts[1]), min(max(int(parts[2]), 1), 1440)
+    acknowledge_nag(rem_id)
     orig = await get_reminder_by_id(callback.from_user.id, rem_id)
     rem_text = orig["text"] if orig else callback.message.text.split("\n", 1)[-1]
 
@@ -223,7 +262,7 @@ async def handle_rem_snooze_callback(callback: CallbackQuery, bot: Bot) -> None:
     new_id = await add_reminder(
         callback.from_user.id, callback.message.chat.id, rem_text, run_at.isoformat(), cron_expr=None
     )
-    schedule_reminder(bot, new_id, callback.message.chat.id, rem_text, run_at)
+    schedule_reminder(bot, new_id, callback.message.chat.id, rem_text, run_at, user_id=callback.from_user.id)
     await callback.answer(f"هفكرك تاني كمان {mins} دقايق ⏰")
     await callback.message.edit_text(
         f"{callback.message.text}\n\n💤 اتأجل {mins} دقايق (للساعة {run_at.strftime('%H:%M')})",
@@ -241,6 +280,7 @@ async def handle_voice_or_audio(message: Message, bot: Bot) -> None:
         await message.answer(safety_msg)
         return
     await _touch_user(message)
+    acknowledge_all_chat_nags(chat_id)
 
     media_obj = message.voice or message.audio
     if media_obj.file_size and media_obj.file_size > MAX_VOICE_BYTES:
@@ -286,6 +326,7 @@ async def handle_photo(message: Message, bot: Bot) -> None:
         await message.answer(safety_msg)
         return
     await _touch_user(message)
+    acknowledge_all_chat_nags(chat_id)
 
     selected_photo = message.photo[-2] if len(message.photo) >= 2 else message.photo[-1]
     if selected_photo.file_size and selected_photo.file_size > MAX_DOC_BYTES:
@@ -329,6 +370,7 @@ async def handle_document(message: Message, bot: Bot) -> None:
         await message.answer(safety_msg)
         return
     await _touch_user(message)
+    acknowledge_all_chat_nags(chat_id)
 
     doc = message.document
     if doc.file_size and doc.file_size > MAX_DOC_BYTES:
@@ -385,6 +427,7 @@ async def handle_text(message: Message, bot: Bot) -> None:
         return
 
     await _touch_user(message)
+    acknowledge_all_chat_nags(chat_id)
 
     # 1. Try Hybrid Local Brain FIRST ($0 API cost, < 2ms: NLU, learned slang patterns, & FTS5 KB!)
     local_result = await try_local_brain(bot, user_id, chat_id, user_text, get_tz())
@@ -445,6 +488,7 @@ async def _register_commands(bot: Bot) -> None:
         BotCommand(command="tasks", description="عرض وإدارة مهامك"),
         BotCommand(command="reminders", description="عرض وإلغاء التذكيرات"),
         BotCommand(command="expenses", description="تقرير مصاريفك"),
+        BotCommand(command="google", description="ربط وخدمات جوجل (Meet / Gmail / Calendar)"),
         BotCommand(command="memories", description="الحاجات اللي اعملي فاكرها عنك"),
         BotCommand(command="stats", description="إحصائيات العقل المحلي وتوفير الـ API"),
         BotCommand(command="clear", description="مسح سجل المحادثة المؤقت"),
@@ -456,10 +500,30 @@ async def _health_handler(_request: web.Request) -> web.Response:
     return web.json_response({"status": "ok", "service": "A3MELY"})
 
 
+async def _google_oauth_callback(request: web.Request) -> web.Response:
+    code = request.query.get("code", "")
+    state = request.query.get("state", "")
+    uid = verify_oauth_state(state)
+    if not code or not uid:
+        return web.Response(text="Invalid or expired OAuth state.", status=400)
+    try:
+        email = await exchange_google_code(uid, code)
+        bot_inst: Bot = request.app["bot"]
+        await bot_inst.send_message(
+            chat_id=uid,
+            text=f"✅ تم ربط حساب جوجل ({email}) بنجاح! دلوقتي مواعيدك و Google Meet و Gmail مربوطين تلقائياً 🚀",
+        )
+        return web.Response(text="Google Account Connected! You can return to Telegram.", status=200)
+    except Exception:
+        logging.exception("Google OAuth callback failed")
+        return web.Response(text="Failed to exchange Google OAuth code.", status=500)
+
+
 async def main() -> None:
     bot = Bot(token=os.environ["TELEGRAM_BOT_TOKEN"])
     await init_db()
     await init_knowledge_tables()
+    await init_google_tables()
     await seed_starter_knowledge()
     scheduler.start()
     await load_pending_reminders(bot)
@@ -478,7 +542,9 @@ async def main() -> None:
                 drop_pending_updates=False,
             )
             app = web.Application()
+            app["bot"] = bot
             app.router.add_get("/health", _health_handler)
+            app.router.add_get("/oauth/google/callback", _google_oauth_callback)
             SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=webhook_secret).register(
                 app, path=webhook_path
             )

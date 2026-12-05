@@ -1,5 +1,7 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from calendar_ics import build_gmail_compose_url
 from db import get_expenses_summary, get_tasks, get_user_active_reminders
+from google_workspace import build_google_oauth_url, get_connected_google_email
 from knowledge import get_knowledge_stats
 
 
@@ -13,6 +15,9 @@ def main_menu_keyboard() -> InlineKeyboardMarkup:
             [
                 InlineKeyboardButton(text="💸 مصاريفي", callback_data="menu:expenses"),
                 InlineKeyboardButton(text="☀️ ملخص اليوم", callback_data="menu:briefing"),
+            ],
+            [
+                InlineKeyboardButton(text="🌐 جوجل (Meet / Gmail / Calendar)", callback_data="menu:google"),
             ],
         ]
     )
@@ -28,6 +33,38 @@ def kb_feedback_keyboard(cache_id: int) -> InlineKeyboardMarkup:
             ]
         ]
     )
+
+
+async def render_google_hub_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    connected_email = await get_connected_google_email(user_id)
+    oauth_url = build_google_oauth_url(user_id)
+
+    status_line = (
+        f"✅ حساب جوجل مربوط تلقائياً: {connected_email}"
+        if connected_email
+        else "⚡ الوضع الفوري شغال (ملفات تقويم `.ics` + روابط جوجل السريعة بضغطة واحدة)"
+    )
+
+    text = (
+        "🌐 مركز خدمات Google الذكي:\n\n"
+        f"{status_line}\n\n"
+        "• أي منبه أو ميعاد بتظبطه ببعتلك معاه ملف تقويم رسمي (`.ics`) يرن برنة موبايلك الأصلية + زرار تقويم جوجل 📅\n"
+        "• تقدر تقولي: «اعملي ميتنج جوجل ميت» أو «ابعت ايميل لـ كذا بعنوان كذا» وهجهزهولك فوراً!"
+    )
+
+    rows = [
+        [
+            InlineKeyboardButton(text="📹 غرفة Google Meet فورية", url="https://meet.google.com/new"),
+            InlineKeyboardButton(text="📧 إرسال Gmail سريع", url=build_gmail_compose_url()),
+        ],
+        [
+            InlineKeyboardButton(text="📅 فتح Google Calendar", url="https://calendar.google.com"),
+        ],
+    ]
+    if oauth_url and not connected_email:
+        rows.insert(0, [InlineKeyboardButton(text="🔗 ربط حساب Google رسمياً (مزامنة تلقائية)", url=oauth_url)])
+
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def render_tasks_view(user_id: int) -> tuple[str, InlineKeyboardMarkup | None]:
