@@ -34,6 +34,7 @@ from db import (
 )
 from limiter import authorize_ai_request, mark_inflight
 from local_brain import try_local_brain
+from moderation import check_content_safety
 from scheduler import (
     build_briefing_text,
     get_tz,
@@ -277,6 +278,10 @@ async def handle_rem_snooze_callback(callback: CallbackQuery, bot: Bot) -> None:
 async def handle_voice_or_audio(message: Message, bot: Bot) -> None:
     user_id = message.from_user.id
     chat_id = message.chat.id
+    is_safe, safety_msg = check_content_safety(user_id, message.caption or "")
+    if not is_safe:
+        await message.answer(safety_msg)
+        return
     await _touch_user(message)
 
     media_obj = message.voice or message.audio
@@ -313,6 +318,10 @@ async def handle_voice_or_audio(message: Message, bot: Bot) -> None:
 async def handle_photo(message: Message, bot: Bot) -> None:
     user_id = message.from_user.id
     chat_id = message.chat.id
+    is_safe, safety_msg = check_content_safety(user_id, message.caption or "")
+    if not is_safe:
+        await message.answer(safety_msg)
+        return
     await _touch_user(message)
 
     selected_photo = message.photo[-2] if len(message.photo) >= 2 else message.photo[-1]
@@ -347,6 +356,10 @@ async def handle_photo(message: Message, bot: Bot) -> None:
 async def handle_document(message: Message, bot: Bot) -> None:
     user_id = message.from_user.id
     chat_id = message.chat.id
+    is_safe, safety_msg = check_content_safety(user_id, message.caption or "")
+    if not is_safe:
+        await message.answer(safety_msg)
+        return
     await _touch_user(message)
 
     doc = message.document
@@ -387,6 +400,13 @@ async def handle_text(message: Message, bot: Bot) -> None:
     user_id = message.from_user.id
     chat_id = message.chat.id
     user_text = message.text or ""
+
+    # 0. Local Content Safety & Profanity Shield (blocks before DB or Google API!)
+    is_safe, safety_msg = check_content_safety(user_id, user_text)
+    if not is_safe:
+        await message.answer(safety_msg)
+        return
+
     await _touch_user(message)
 
     # 1. Try Hybrid Local Brain FIRST ($0 API cost, < 2ms latency: NLU actions, shortcuts, & self-learned Q&A cache!)

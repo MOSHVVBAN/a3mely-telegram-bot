@@ -26,6 +26,7 @@ from db import (
     update_briefing_settings,
 )
 from local_brain import normalize_text
+from moderation import contains_profanity
 from scheduler import schedule_daily_reminder, schedule_reminder, unschedule_reminder
 
 _WEB_SEMAPHORE = asyncio.Semaphore(20)
@@ -97,6 +98,8 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
     async def web_search(query: str) -> str:
         """Search the live internet for news, prices, facts, or current events."""
         _mark()
+        if contains_profanity(query):
+            return "Blocked: unsafe search query."
         async with _WEB_SEMAPHORE:
             try:
                 return await asyncio.to_thread(_sync_web_search, query[:200])
@@ -106,6 +109,8 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
     async def read_webpage(url: str) -> str:
         """Fetch and read the text content of any public HTTP/HTTPS webpage or article URL."""
         _mark()
+        if contains_profanity(url):
+            return "Blocked: unsafe URL."
         async with _WEB_SEMAPHORE:
             try:
                 return await asyncio.to_thread(_sync_read_webpage, url[:500])
