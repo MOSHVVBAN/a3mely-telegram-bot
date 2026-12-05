@@ -28,18 +28,12 @@ from db import (
     get_reminder_by_id,
     get_tasks,
     get_user_active_reminders,
-    get_user_quota_status,
     init_db,
     save_message,
-    set_user_plan,
     upsert_user,
 )
-from limiter import (
-    authorize_ai_request,
-    check_zero_token_reply,
-    get_admin_ids,
-    mark_inflight,
-)
+from limiter import authorize_ai_request, mark_inflight
+from local_brain import try_local_brain
 from scheduler import (
     build_briefing_text,
     get_tz,
@@ -54,9 +48,8 @@ logging.basicConfig(level=logging.INFO)
 
 dp = Dispatcher()
 
-# Strict media size caps to protect RAM, bandwidth, and Gemini multimodal token bills
-MAX_VOICE_BYTES = 2 * 1024 * 1024   # 2 MB (~2 minutes of voice)
-MAX_DOC_BYTES = 5 * 1024 * 1024     # 5 MB max for images/PDFs
+MAX_VOICE_BYTES = 2 * 1024 * 1024   # 2 MB
+MAX_DOC_BYTES = 5 * 1024 * 1024     # 5 MB
 
 
 def _main_menu_keyboard() -> InlineKeyboardMarkup:
@@ -69,9 +62,6 @@ def _main_menu_keyboard() -> InlineKeyboardMarkup:
             [
                 InlineKeyboardButton(text="💸 مصاريفي", callback_data="menu:expenses"),
                 InlineKeyboardButton(text="☀️ ملخص اليوم", callback_data="menu:briefing"),
-            ],
-            [
-                InlineKeyboardButton(text="📊 استهلاكي اليومي", callback_data="menu:usage"),
             ],
         ]
     )
@@ -97,7 +87,7 @@ async def _render_tasks_view(user_id: int) -> tuple[str, InlineKeyboardMarkup | 
 async def _render_reminders_view(user_id: int) -> tuple[str, InlineKeyboardMarkup | None]:
     reminders = await get_user_active_reminders(user_id)
     if not reminders:
-        return "⏰ مفيش تذكيرات نشطة حالياً. قولي مثلاً: «فكرني بكرة الساعة 5 أكلم دكتور الأسنان».", None
+        return "⏰ مفيش تذكيرات نشطة حالياً. قولي مثلاً: «فكرني بعد نص ساعة أشرب مية».", None
 
     lines = [f"⏰ تذكيراتك النشطة ({len(reminders)}):\n"]
     buttons = []
@@ -133,27 +123,6 @@ async def _render_expenses_view(user_id: int) -> str:
     return "\n".join(lines)
 
 
-async def _render_usage_view(user_id: int) -> str:
-    today_str = datetime.now(get_tz()).strftime("%Y-%m-%d")
-    status = await get_user_quota_status(user_id, today_str)
-    is_admin = user_id in get_admin_ids()
-    if is_admin:
-        return f"👑 حسابك Admin (بدون حدود استهلاك)\nطلباتك النهاردة: {status['ai_used']}"
-
-    plan = status["plan"]
-    ai_limit = int(os.getenv("PRO_DAILY_AI_LIMIT", "300") if plan == "pro" else os.getenv("FREE_DAILY_AI_LIMIT", "25"))
-    media_limit = int(
-        os.getenv("PRO_DAILY_MEDIA_LIMIT", "50") if plan == "pro" else os.getenv("FREE_DAILY_MEDIA_LIMIT", "5")
-    )
-    plan_label = "Pro ⭐" if plan == "pro" else "المجانية (Free)"
-    return (
-        f"📊 باقتك الحالية: {plan_label}\n\n"
-        f"• الطلبات الذكية اليوم: {status['ai_used']} / {ai_limit}\n"
-        f"• الصوت والصور اليوم: {status['media_used']} / {media_limit}\n"
-        "• القوائم والأزرار (/tasks, /reminders, /expenses): مجانية بلا حدود ✅"
-    )
-
-
 async def _download_telegram_file(bot: Bot, file_id: str) -> bytes:
     file_info = await bot.get_file(file_id)
     buf = io.BytesIO()
@@ -161,29 +130,38 @@ async def _download_telegram_file(bot: Bot, file_id: str) -> bytes:
     return buf.getvalue()
 
 
-# --- Zero-Token Command Handlers (Cost $0 even at 1,000,000 calls!) ---
+async def _touch_user(message: Message) -> None:
+    now_hour = datetime.now(get_tz()).hour
+    await upsert_user(
+        message.from_user.id,
+        message.chat.id,
+        message.from_user.first_name or "",
+        current_hour=now_hour,
+    )
+
+
+# --- Command Handlers ---
 
 @dp.message(CommandStart())
 async def handle_start(message: Message) -> None:
+    await _touch_user(message)
     user = message.from_user
-    await upsert_user(user.id, message.chat.id, user.first_name or "")
     await message.answer(
         f"أهلاً يا {user.first_name or 'صديقي'}! 👋\n"
-        "أنا A3MELY | اعملي — مساعدك الشخصي التنفيذي على تليجرام.\n\n"
+        "أنا A3MELY | اعملي — مساعدك الشخصي الذكي على تليجرام (مجاني بالكامل ✨).\n\n"
         "بقدر أعملك إيه؟\n"
-        "🎙️ ابعتلي ريكورد صوتي بأي طلب أو ميعاد أو مصروف وهنفذه فوراً\n"
-        "📸 ابعتلي صورة فاتورة أو جدول مواعيد وهستخرج البيانات وأسجلها\n"
-        "🧠 بفتكر معلوماتك وتفضيلاتك دايماً في ذاكرتي الدائمة\n"
-        "📋 بنظم مهامك، مصاريفي، وتذكيراتك (لمرة واحدة أو يومية)\n"
-        "🔗 ابعتلي أي لينك أدخل أقرأه وألخصهولك أو أجاوبك منه\n"
-        "☀️ ببعتلك ملخص يومي الصبح بمهامك ومواعيدك لوحدي!",
+        "🎙️ ابعت ريكورد صوتي أو كتابة بأي ميعاد أو مهمة أو مصروف وهنفذه فوراً\n"
+        "📸 ابعت صورة فاتورة أو جدول مواعيد وهستخرج البيانات وأسجلها\n"
+        "🧠 بتعلم عاداتك وبفتكر معلوماتك، وتقدر تعلمني اختصاراتك الخاصة (مثلاً: «لما أقولك قهوة سجل 90 جنيه قهوة»)\n"
+        "🔗 ابعت أي لينك أدخل أقرأه وألخصهولك\n"
+        "☀️ ببعتلك ملخص يومي الصبح على حسب وقت صحيانك!",
         reply_markup=_main_menu_keyboard(),
     )
 
 
 @dp.message(Command("briefing"))
 async def handle_briefing_cmd(message: Message) -> None:
-    await upsert_user(message.from_user.id, message.chat.id, message.from_user.first_name or "")
+    await _touch_user(message)
     text = await build_briefing_text(message.from_user.id, message.from_user.first_name or "")
     await message.answer(text or "مفيش مهام حالياً!", reply_markup=_main_menu_keyboard())
 
@@ -206,27 +184,6 @@ async def handle_expenses_cmd(message: Message) -> None:
     await message.answer(text)
 
 
-@dp.message(Command("usage"))
-async def handle_usage_cmd(message: Message) -> None:
-    await upsert_user(message.from_user.id, message.chat.id, message.from_user.first_name or "")
-    text = await _render_usage_view(message.from_user.id)
-    await message.answer(text)
-
-
-@dp.message(Command("grant_pro"))
-async def handle_grant_pro_cmd(message: Message) -> None:
-    """Admin-only command: /grant_pro <telegram_user_id>"""
-    if message.from_user.id not in get_admin_ids():
-        return
-    parts = (message.text or "").split()
-    if len(parts) < 2 or not parts[1].isdigit():
-        await message.answer("الاستخدام: /grant_pro <user_id>")
-        return
-    target_id = int(parts[1])
-    ok = await set_user_plan(target_id, "pro")
-    await message.answer(f"✅ تم ترقية المستخدم {target_id} لباقة Pro!" if ok else "المستخدم لسه مسجلش /start.")
-
-
 @dp.message(Command("memories"))
 async def handle_memories_cmd(message: Message) -> None:
     memories = await get_memories(message.from_user.id)
@@ -245,7 +202,7 @@ async def handle_clear_cmd(message: Message) -> None:
     await message.answer("🧹 مسحت سجل الشات المؤقت، بس لسه فاكر ذاكرتك الدائمة ومهامك وتذكيراتك ومصاريفك!")
 
 
-# --- Callback Query Handlers (100% Zero-Token DB Operations) ---
+# --- Callback Query Handlers ---
 
 @dp.callback_query(F.data.startswith("menu:"))
 async def handle_menu_callback(callback: CallbackQuery) -> None:
@@ -263,9 +220,6 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
     elif action == "briefing":
         text = await build_briefing_text(uid, callback.from_user.first_name or "")
         await callback.message.answer(text or "مفيش مهام حالياً!")
-    elif action == "usage":
-        text = await _render_usage_view(uid)
-        await callback.message.answer(text)
     await callback.answer()
 
 
@@ -317,20 +271,20 @@ async def handle_rem_snooze_callback(callback: CallbackQuery, bot: Bot) -> None:
     )
 
 
-# --- Rate-Limited & Quota-Protected AI Handlers ---
+# --- Multimodal & Hybrid Local-First Text Handlers ---
 
 @dp.message(F.voice | F.audio)
 async def handle_voice_or_audio(message: Message, bot: Bot) -> None:
     user_id = message.from_user.id
     chat_id = message.chat.id
-    await upsert_user(user_id, chat_id, message.from_user.first_name or "")
+    await _touch_user(message)
 
     media_obj = message.voice or message.audio
     if media_obj.file_size and media_obj.file_size > MAX_VOICE_BYTES:
         await message.answer("الرسالة الصوتية طويلة جداً (الحد الأقصى 2 ميجا / حوالي دقيقتين) 🙏")
         return
 
-    allowed, block_msg = await authorize_ai_request(user_id, is_media=True)
+    allowed, block_msg = await authorize_ai_request(user_id)
     if not allowed:
         await message.answer(block_msg)
         return
@@ -348,9 +302,9 @@ async def handle_voice_or_audio(message: Message, bot: Bot) -> None:
         await save_message(user_id, "user", f"[رسالة صوتية] {caption}".strip())
         await save_message(user_id, "model", reply)
         await message.answer(reply)
-    except Exception as e:
+    except Exception:
         logging.exception("Error handling voice/audio")
-        await message.answer(f"حصل خطأ مؤقت أثناء سماع الرسالة الصوتية، جرب تاني بعد ثواني.")
+        await message.answer("حصل خطأ مؤقت أثناء سماع الرسالة الصوتية، جرب تاني بعد ثواني.")
     finally:
         mark_inflight(user_id, False)
 
@@ -359,15 +313,14 @@ async def handle_voice_or_audio(message: Message, bot: Bot) -> None:
 async def handle_photo(message: Message, bot: Bot) -> None:
     user_id = message.from_user.id
     chat_id = message.chat.id
-    await upsert_user(user_id, chat_id, message.from_user.first_name or "")
+    await _touch_user(message)
 
-    # Pick medium-high photo (~800px) if available instead of raw 4K to cut vision tokens & RAM!
     selected_photo = message.photo[-2] if len(message.photo) >= 2 else message.photo[-1]
     if selected_photo.file_size and selected_photo.file_size > MAX_DOC_BYTES:
         await message.answer("حجم الصورة كبير جداً (الحد الأقصى 5 ميجا) 🙏")
         return
 
-    allowed, block_msg = await authorize_ai_request(user_id, is_media=True)
+    allowed, block_msg = await authorize_ai_request(user_id)
     if not allowed:
         await message.answer(block_msg)
         return
@@ -394,7 +347,7 @@ async def handle_photo(message: Message, bot: Bot) -> None:
 async def handle_document(message: Message, bot: Bot) -> None:
     user_id = message.from_user.id
     chat_id = message.chat.id
-    await upsert_user(user_id, chat_id, message.from_user.first_name or "")
+    await _touch_user(message)
 
     doc = message.document
     if doc.file_size and doc.file_size > MAX_DOC_BYTES:
@@ -406,7 +359,7 @@ async def handle_document(message: Message, bot: Bot) -> None:
         await message.answer(f"نوع الملف ({mime}) غير مدعوم حالياً. ابعت PDF أو صورة أو ملف نصي.")
         return
 
-    allowed, block_msg = await authorize_ai_request(user_id, is_media=True)
+    allowed, block_msg = await authorize_ai_request(user_id)
     if not allowed:
         await message.answer(block_msg)
         return
@@ -434,16 +387,35 @@ async def handle_text(message: Message, bot: Bot) -> None:
     user_id = message.from_user.id
     chat_id = message.chat.id
     user_text = message.text or ""
-    await upsert_user(user_id, chat_id, message.from_user.first_name or "")
+    await _touch_user(message)
 
-    # 1. Instant Zero-API-Token reply for trivial acknowledgments ("شكرا", "تمام", etc.)
-    instant_reply = check_zero_token_reply(user_text)
-    if instant_reply:
-        await message.answer(instant_reply)
+    # 1. Try Hybrid Local Brain FIRST ($0 API cost, < 2ms latency: NLU actions, shortcuts, & self-learned Q&A cache!)
+    local_result = await try_local_brain(bot, user_id, chat_id, user_text, get_tz())
+    if local_result is not None:
+        local_reply, local_kb = local_result
+        if local_reply == "__VIEW_TASKS__":
+            text, kb = await _render_tasks_view(user_id)
+            await message.answer(text, reply_markup=kb)
+            return
+        if local_reply == "__VIEW_REMINDERS__":
+            text, kb = await _render_reminders_view(user_id)
+            await message.answer(text, reply_markup=kb)
+            return
+        if local_reply == "__VIEW_EXPENSES__":
+            await message.answer(await _render_expenses_view(user_id))
+            return
+        if local_reply == "__VIEW_BRIEFING__":
+            text = await build_briefing_text(user_id, message.from_user.first_name or "")
+            await message.answer(text or "مفيش مهام حالياً!", reply_markup=_main_menu_keyboard())
+            return
+
+        await save_message(user_id, "user", user_text)
+        await save_message(user_id, "model", local_reply)
+        await message.answer(local_reply, reply_markup=local_kb)
         return
 
-    # 2. Check rate limits, in-flight lock, daily user quota, and global budget circuit breaker
-    allowed, block_msg = await authorize_ai_request(user_id, is_media=False)
+    # 2. Fallback to Gemini AI (and automatically self-learn reusable answers for next time!)
+    allowed, block_msg = await authorize_ai_request(user_id)
     if not allowed:
         await message.answer(block_msg)
         return
@@ -469,7 +441,6 @@ async def _register_commands(bot: Bot) -> None:
         BotCommand(command="tasks", description="عرض وإدارة مهامك"),
         BotCommand(command="reminders", description="عرض وإلغاء التذكيرات"),
         BotCommand(command="expenses", description="تقرير مصاريفك"),
-        BotCommand(command="usage", description="استهلاكك اليومي وباقتك"),
         BotCommand(command="memories", description="الحاجات اللي اعملي فاكرها عنك"),
         BotCommand(command="clear", description="مسح سجل المحادثة المؤقت"),
     ]
@@ -490,7 +461,6 @@ async def main() -> None:
     webhook_url = os.getenv("WEBHOOK_URL", "").strip().rstrip("/")
     try:
         if webhook_url:
-            # High-scale Production Webhook Mode
             webhook_path = os.getenv("WEBHOOK_PATH", "/webhook")
             webhook_secret = os.getenv("WEBHOOK_SECRET", "change_me_in_production")
             port = int(os.getenv("PORT", "8080"))
@@ -513,7 +483,6 @@ async def main() -> None:
             await site.start()
             await asyncio.Event().wait()
         else:
-            # Local / Single-Node Polling Mode
             await bot.delete_webhook(drop_pending_updates=False)
             logging.info("A3MELY | اعملي running in POLLING mode...")
             await dp.start_polling(bot)

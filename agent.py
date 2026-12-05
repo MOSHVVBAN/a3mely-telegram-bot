@@ -7,16 +7,15 @@ from google import genai
 from google.genai import types
 
 from db import get_memories, get_recent_messages, get_tasks
+from local_brain import maybe_learn_qa
 from tools import build_user_tools
 
-# Compact system prompt engineered to minimize input token cost across 100k+ requests
-BASE_SYSTEM_PROMPT = """You are A3MELY (اعملي), an autonomous personal AI agent in Telegram.
+BASE_SYSTEM_PROMPT = """You are A3MELY (اعملي), an autonomous self-learning AI agent in Telegram.
 Speak naturally and concisely in Egyptian Arabic (or match the user's language).
 Rules:
-1. Action-first: proactively call tools (`save_personal_memory` for personal facts, `add_user_task`, `log_expense`, `create_reminder`, `read_webpage` for URLs, `web_search` for live info).
+1. Action-first: proactively call tools (`save_personal_memory` for personal facts, `learn_personal_shortcut` when user defines a habit/shortcut, `add_user_task`, `log_expense`, `create_reminder`, `read_webpage` for URLs, `web_search` for live info).
 2. Keep replies brief and direct. Never use **asterisks** or ### markdown; use plain text, • bullets, and light emojis."""
 
-# Singleton Gemini client & concurrency semaphore (prevents socket exhaustion & OOM spikes)
 _genai_client: genai.Client | None = None
 _ai_semaphore: asyncio.Semaphore | None = None
 
@@ -66,7 +65,7 @@ async def run_agent(
     media_bytes: bytes | None = None,
     media_mime_type: str | None = None,
 ) -> str:
-    """Run the cost-optimized, concurrency-bounded Gemini agent."""
+    """Run Gemini agent as fallback when local_brain delegates, and self-learn general Q&As."""
     client = get_genai_client()
     tz = ZoneInfo(os.getenv("DEFAULT_TIMEZONE", "Africa/Cairo"))
     max_input_chars = int(os.getenv("MAX_INPUT_CHARS", "1500"))
@@ -74,9 +73,9 @@ async def run_agent(
 
     trimmed_msg = user_message.strip()[:max_input_chars]
     system_instruction = await _build_dynamic_system_prompt(user_id, tz)
-    tools = build_user_tools(bot, user_id, chat_id, tz)
+    tool_tracker = {"called": False}
+    tools = build_user_tools(bot, user_id, chat_id, tz, tool_tracker)
 
-    # Keep history window tight (8 turns) to cut input token costs by ~50%
     history = await get_recent_messages(user_id, limit=8)
     chat_history = [
         types.Content(
@@ -86,11 +85,11 @@ async def run_agent(
         for m in history
     ]
 
-    # Route to ultra-low-cost gemini-3.5-flash-lite by default
-    if media_bytes:
-        model_name = os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
-    else:
-        model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    model_name = (
+        os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
+        if media_bytes
+        else os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    )
 
     message_parts: list = []
     if media_bytes and media_mime_type:
@@ -106,6 +105,7 @@ async def run_agent(
         message_parts.append(types.Part.from_text(text=prompt_hint))
 
     sem = get_ai_semaphore()
+    clean_reply = "تم التنفيذ ✅"
     async with sem:
         chat = client.aio.chats.create(
             model=model_name,
@@ -117,14 +117,20 @@ async def run_agent(
                 max_output_tokens=max_output_tokens,
             ),
         )
-        # Automatic retry once on transient 429/503 upstream burst
         for attempt in range(2):
             try:
                 response = await chat.send_message(message_parts)
-                return _clean_telegram_text(response.text or "تم التنفيذ ✅")
+                clean_reply = _clean_telegram_text(response.text or "تم التنفيذ ✅")
+                break
             except Exception as exc:
                 err_str = str(exc)
                 if attempt == 0 and ("429" in err_str or "503" in err_str):
                     await asyncio.sleep(1.5)
                     continue
                 raise
+
+    # Self-Learn: if pure general text question (no media, no personal/web tool called), cache for all users!
+    if not media_bytes and not tool_tracker["called"] and trimmed_msg:
+        await maybe_learn_qa(trimmed_msg, clean_reply)
+
+    return clean_reply

@@ -30,7 +30,7 @@ async def close_db() -> None:
 
 
 async def init_db() -> None:
-    """Initialize schema, migrations, and high-concurrency indexes."""
+    """Initialize schema, self-learning tables, and high-concurrency indexes."""
     db = await get_db()
     await db.execute(
         """
@@ -38,12 +38,9 @@ async def init_db() -> None:
             user_id INTEGER PRIMARY KEY,
             chat_id INTEGER NOT NULL,
             first_name TEXT DEFAULT '',
-            plan TEXT DEFAULT 'free',
-            daily_date TEXT DEFAULT '',
-            daily_ai_count INTEGER DEFAULT 0,
-            daily_media_count INTEGER DEFAULT 0,
             briefing_enabled INTEGER DEFAULT 1,
             briefing_hour INTEGER DEFAULT 9,
+            briefing_pinned INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """
@@ -52,7 +49,32 @@ async def init_db() -> None:
         """
         CREATE TABLE IF NOT EXISTS global_usage (
             day TEXT PRIMARY KEY,
-            ai_calls INTEGER DEFAULT 0
+            ai_calls INTEGER DEFAULT 0,
+            local_hits INTEGER DEFAULT 0
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS learned_cache (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            norm_query TEXT UNIQUE NOT NULL,
+            tokens_str TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            hits INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_shortcuts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            trigger_phrase TEXT NOT NULL,
+            action_type TEXT NOT NULL,
+            action_payload TEXT NOT NULL,
+            UNIQUE(user_id, trigger_phrase)
         )
         """
     )
@@ -118,13 +140,10 @@ async def init_db() -> None:
         """
     )
 
-    # Safe migrations for pre-existing databases
     migrations = [
         "ALTER TABLE reminders ADD COLUMN cron_expr TEXT DEFAULT NULL",
-        "ALTER TABLE users ADD COLUMN plan TEXT DEFAULT 'free'",
-        "ALTER TABLE users ADD COLUMN daily_date TEXT DEFAULT ''",
-        "ALTER TABLE users ADD COLUMN daily_ai_count INTEGER DEFAULT 0",
-        "ALTER TABLE users ADD COLUMN daily_media_count INTEGER DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN briefing_pinned INTEGER DEFAULT 0",
+        "ALTER TABLE global_usage ADD COLUMN local_hits INTEGER DEFAULT 0",
     ]
     for sql in migrations:
         try:
@@ -132,7 +151,6 @@ async def init_db() -> None:
         except aiosqlite.OperationalError:
             pass
 
-    # Critical indexes for 100k+ user lookups (O(log N) instead of full-table scans)
     indexes = [
         "CREATE INDEX IF NOT EXISTS idx_messages_user_id ON messages(user_id, id DESC)",
         "CREATE INDEX IF NOT EXISTS idx_memories_user_id ON memories(user_id)",
@@ -141,6 +159,8 @@ async def init_db() -> None:
         "CREATE INDEX IF NOT EXISTS idx_reminders_user_sent ON reminders(user_id, sent)",
         "CREATE INDEX IF NOT EXISTS idx_reminders_pending ON reminders(sent)",
         "CREATE INDEX IF NOT EXISTS idx_users_briefing ON users(briefing_enabled, briefing_hour)",
+        "CREATE INDEX IF NOT EXISTS idx_learned_norm ON learned_cache(norm_query)",
+        "CREATE INDEX IF NOT EXISTS idx_shortcuts_user ON user_shortcuts(user_id, trigger_phrase)",
     ]
     for idx_sql in indexes:
         await db.execute(idx_sql)
@@ -148,10 +168,10 @@ async def init_db() -> None:
     await db.commit()
 
 
-# --- Users, Plans & Quota Circuit Breaker ---
+# --- Users & Adaptive Habit Learning ---
 
-async def upsert_user(user_id: int, chat_id: int, first_name: str = "") -> None:
-    """Register or update a user's chat_id and name."""
+async def upsert_user(user_id: int, chat_id: int, first_name: str = "", current_hour: int | None = None) -> None:
+    """Register/update user, and adaptively learn their morning wake-up hour (6..11 AM) unless pinned."""
     db = await get_db()
     await db.execute(
         """
@@ -163,76 +183,30 @@ async def upsert_user(user_id: int, chat_id: int, first_name: str = "") -> None:
         """,
         (user_id, chat_id, first_name or ""),
     )
+    if current_hour is not None and 6 <= current_hour <= 11:
+        await db.execute(
+            "UPDATE users SET briefing_hour = ? WHERE user_id = ? AND briefing_pinned = 0",
+            (current_hour, user_id),
+        )
     await db.commit()
 
 
-async def check_and_consume_quota(
-    user_id: int,
-    today_str: str,
-    is_media: bool,
-    free_ai_limit: int,
-    free_media_limit: int,
-    pro_ai_limit: int,
-    pro_media_limit: int,
-    global_daily_cap: int,
-    is_admin: bool = False,
-) -> tuple[bool, str]:
-    """Atomically verify global circuit breaker & per-user daily quota before calling Gemini."""
+async def check_and_record_ai_call(today_str: str, global_daily_cap: int) -> tuple[bool, str]:
+    """Verify emergency global safety cap (no paywall for users) and record an AI call."""
     db = await get_db()
+    cursor = await db.execute("SELECT ai_calls FROM global_usage WHERE day = ?", (today_str,))
+    row = await cursor.fetchone()
+    current_global = row["ai_calls"] if row else 0
 
-    # 1. Global wallet circuit breaker
-    cursor_g = await db.execute("SELECT ai_calls FROM global_usage WHERE day = ?", (today_str,))
-    row_g = await cursor_g.fetchone()
-    current_global = row_g["ai_calls"] if row_g else 0
-
-    if not is_admin and current_global >= global_daily_cap:
+    if current_global >= global_daily_cap:
         return (
             False,
-            "⚠️ السيرفر عليه ضغط قياسي حالياً ووصلنا للحد الأقصى اليومي للطلبات الذكية.\n"
-            "تقدر تستخدم أوامر /tasks و /reminders و /expenses مجاناً بدون حدود، وهنرجع بكامل الطاقة قريباً!",
+            "⚠️ السيرفر عليه ضغط قياسي حالياً! تقدر تكمل استخدام المهام والتذكيرات والمصاريف فوراً (شغالة محلياً بذكاء ذاتي)، وجرب سؤالك تاني بعد شوية.",
         )
 
-    # 2. Per-user daily quota
-    cursor_u = await db.execute(
-        "SELECT plan, daily_date, daily_ai_count, daily_media_count FROM users WHERE user_id = ?",
-        (user_id,),
-    )
-    row_u = await cursor_u.fetchone()
-    plan = (row_u["plan"] if row_u else "free") or "free"
-    ai_count = row_u["daily_ai_count"] if (row_u and row_u["daily_date"] == today_str) else 0
-    media_count = row_u["daily_media_count"] if (row_u and row_u["daily_date"] == today_str) else 0
-
-    if not is_admin:
-        ai_limit = pro_ai_limit if plan == "pro" else free_ai_limit
-        media_limit = pro_media_limit if plan == "pro" else free_media_limit
-
-        if ai_count >= ai_limit:
-            return (
-                False,
-                f"🛑 خلصت باقتك اليومية المجانية ({ai_limit} طلب ذكي في اليوم).\n"
-                "تقدر تكمل استخدام /tasks و /reminders و /expenses براحتك، وهتتجدد باقتك بكرة تلقائياً! ✨",
-            )
-        if is_media and media_count >= media_limit:
-            return (
-                False,
-                f"🎙️ خلصت الحد اليومي للرسائل الصوتية والصور ({media_limit} يومياً في الباقة المجانية).\n"
-                "تقدر تبعت رسائل نصية عادي لحد ما الباقة تتجدد بكرة!",
-            )
-
-    # 3. Increment counters
-    new_ai = ai_count + 1
-    new_media = media_count + (1 if is_media else 0)
     await db.execute(
         """
-        UPDATE users
-        SET daily_date = ?, daily_ai_count = ?, daily_media_count = ?
-        WHERE user_id = ?
-        """,
-        (today_str, new_ai, new_media, user_id),
-    )
-    await db.execute(
-        """
-        INSERT INTO global_usage (day, ai_calls) VALUES (?, 1)
+        INSERT INTO global_usage (day, ai_calls, local_hits) VALUES (?, 1, 0)
         ON CONFLICT(day) DO UPDATE SET ai_calls = ai_calls + 1
         """,
         (today_str,),
@@ -241,38 +215,118 @@ async def check_and_consume_quota(
     return True, ""
 
 
-async def get_user_quota_status(user_id: int, today_str: str) -> dict:
-    """Return user's plan and today's consumed quota."""
+async def record_local_brain_hit(today_str: str) -> None:
+    """Increment counter of requests answered locally for $0 API cost."""
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO global_usage (day, ai_calls, local_hits) VALUES (?, 0, 1)
+        ON CONFLICT(day) DO UPDATE SET local_hits = local_hits + 1
+        """,
+        (today_str,),
+    )
+    await db.commit()
+
+
+# --- Self-Learning Collective Cache ---
+
+async def get_exact_learned_answer(norm_query: str) -> str | None:
+    """Check exact normalized query in self-learned cache (valid for 14 days)."""
+    cutoff = (datetime.utcnow() - timedelta(days=14)).strftime("%Y-%m-%d %H:%M:%S")
     db = await get_db()
     cursor = await db.execute(
-        "SELECT plan, daily_date, daily_ai_count, daily_media_count FROM users WHERE user_id = ?",
-        (user_id,),
+        "SELECT id, answer FROM learned_cache WHERE norm_query = ? AND created_at >= ?",
+        (norm_query, cutoff),
     )
     row = await cursor.fetchone()
-    if not row:
-        return {"plan": "free", "ai_used": 0, "media_used": 0}
-    same_day = row["daily_date"] == today_str
-    return {
-        "plan": row["plan"] or "free",
-        "ai_used": row["daily_ai_count"] if same_day else 0,
-        "media_used": row["daily_media_count"] if same_day else 0,
-    }
+    if row:
+        await db.execute("UPDATE learned_cache SET hits = hits + 1 WHERE id = ?", (row["id"],))
+        await db.commit()
+        return row["answer"]
+    return None
 
 
-async def set_user_plan(user_id: int, plan: str) -> bool:
-    """Upgrade/downgrade a user's plan ('free' or 'pro')."""
+async def get_recent_learned_candidates(limit: int = 300) -> list[dict]:
+    """Fetch recent learned Q&A entries for fast fuzzy token matching."""
+    cutoff = (datetime.utcnow() - timedelta(days=14)).strftime("%Y-%m-%d %H:%M:%S")
     db = await get_db()
-    cursor = await db.execute("UPDATE users SET plan = ? WHERE user_id = ?", (plan, user_id))
+    cursor = await db.execute(
+        """
+        SELECT id, tokens_str, answer FROM learned_cache
+        WHERE created_at >= ?
+        ORDER BY hits DESC, id DESC
+        LIMIT ?
+        """,
+        (cutoff, limit),
+    )
+    rows = await cursor.fetchall()
+    return [dict(r) for r in rows]
+
+
+async def increment_learned_hit(cache_id: int) -> None:
+    db = await get_db()
+    await db.execute("UPDATE learned_cache SET hits = hits + 1 WHERE id = ?", (cache_id,))
     await db.commit()
-    return cursor.rowcount > 0
 
 
-async def update_briefing_settings(user_id: int, enabled: bool, hour: int = 9) -> None:
+async def save_learned_answer(norm_query: str, tokens_str: str, answer: str) -> None:
+    """Store a newly learned general Q&A pair (bounded to 5,000 top entries)."""
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO learned_cache (norm_query, tokens_str, answer, hits)
+        VALUES (?, ?, ?, 1)
+        ON CONFLICT(norm_query) DO UPDATE SET
+            answer = excluded.answer,
+            created_at = CURRENT_TIMESTAMP
+        """,
+        (norm_query, tokens_str, answer),
+    )
+    await db.execute(
+        """
+        DELETE FROM learned_cache
+        WHERE id NOT IN (
+            SELECT id FROM learned_cache ORDER BY hits DESC, id DESC LIMIT 5000
+        )
+        """
+    )
+    await db.commit()
+
+
+# --- Personal Learned Shortcuts ---
+
+async def save_user_shortcut(user_id: int, trigger_phrase: str, action_type: str, action_payload: str) -> None:
+    """Save a custom personal rule/shortcut for a user."""
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO user_shortcuts (user_id, trigger_phrase, action_type, action_payload)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(user_id, trigger_phrase) DO UPDATE SET
+            action_type = excluded.action_type,
+            action_payload = excluded.action_payload
+        """,
+        (user_id, trigger_phrase, action_type, action_payload),
+    )
+    await db.commit()
+
+
+async def get_user_shortcut(user_id: int, trigger_phrase: str) -> dict | None:
+    db = await get_db()
+    cursor = await db.execute(
+        "SELECT action_type, action_payload FROM user_shortcuts WHERE user_id = ? AND trigger_phrase = ?",
+        (user_id, trigger_phrase),
+    )
+    row = await cursor.fetchone()
+    return dict(row) if row else None
+
+
+async def update_briefing_settings(user_id: int, enabled: bool, hour: int = 9, pinned: bool = True) -> None:
     """Update proactive daily briefing preferences for a user."""
     db = await get_db()
     await db.execute(
-        "UPDATE users SET briefing_enabled = ?, briefing_hour = ? WHERE user_id = ?",
-        (1 if enabled else 0, hour, user_id),
+        "UPDATE users SET briefing_enabled = ?, briefing_hour = ?, briefing_pinned = ? WHERE user_id = ?",
+        (1 if enabled else 0, hour, 1 if pinned else 0, user_id),
     )
     await db.commit()
 
@@ -288,10 +342,9 @@ async def get_users_for_briefing(hour: int) -> list[dict]:
     return [dict(row) for row in rows]
 
 
-# --- Conversation History (Auto-Pruned for Scale & Low Token Cost) ---
+# --- Conversation History ---
 
 async def save_message(user_id: int, role: str, content: str, keep_last: int = 10) -> None:
-    """Save a chat message and automatically prune older rows per user to keep DB & token context lean."""
     db = await get_db()
     trimmed = content[:1500]
     await db.execute(
@@ -311,7 +364,6 @@ async def save_message(user_id: int, role: str, content: str, keep_last: int = 1
 
 
 async def get_recent_messages(user_id: int, limit: int = 8) -> list[dict]:
-    """Fetch recent messages (capped at 8 by default to save input tokens)."""
     db = await get_db()
     cursor = await db.execute(
         """
@@ -327,16 +379,14 @@ async def get_recent_messages(user_id: int, limit: int = 8) -> list[dict]:
 
 
 async def clear_messages(user_id: int) -> None:
-    """Clear short-term conversation history for a user."""
     db = await get_db()
     await db.execute("DELETE FROM messages WHERE user_id = ?", (user_id,))
     await db.commit()
 
 
-# --- Long-Term Memories (Capped per user to prevent prompt bloat) ---
+# --- Long-Term Memories ---
 
 async def add_memory(user_id: int, fact: str, category: str = "general") -> int:
-    """Save a permanent personal fact (auto-prunes beyond 25 facts per user)."""
     db = await get_db()
     cursor = await db.execute(
         "INSERT INTO memories (user_id, fact, category) VALUES (?, ?, ?)",
@@ -357,7 +407,6 @@ async def add_memory(user_id: int, fact: str, category: str = "general") -> int:
 
 
 async def get_memories(user_id: int) -> list[dict]:
-    """Retrieve stored long-term memories for a user."""
     db = await get_db()
     cursor = await db.execute(
         "SELECT id, fact, category FROM memories WHERE user_id = ? ORDER BY id ASC LIMIT 25",
@@ -368,7 +417,6 @@ async def get_memories(user_id: int) -> list[dict]:
 
 
 async def delete_memory(user_id: int, memory_id: int) -> bool:
-    """Delete a specific memory by ID."""
     db = await get_db()
     cursor = await db.execute(
         "DELETE FROM memories WHERE id = ? AND user_id = ?",
@@ -378,10 +426,9 @@ async def delete_memory(user_id: int, memory_id: int) -> bool:
     return cursor.rowcount > 0
 
 
-# --- Tasks (To-Do) ---
+# --- Tasks ---
 
 async def add_task(user_id: int, title: str, due_date: str = "") -> int:
-    """Create a new to-do task."""
     db = await get_db()
     cursor = await db.execute(
         "INSERT INTO tasks (user_id, title, due_date) VALUES (?, ?, ?)",
@@ -392,7 +439,6 @@ async def add_task(user_id: int, title: str, due_date: str = "") -> int:
 
 
 async def get_tasks(user_id: int, include_done: bool = False) -> list[dict]:
-    """List tasks for a user."""
     db = await get_db()
     if include_done:
         cursor = await db.execute(
@@ -409,7 +455,6 @@ async def get_tasks(user_id: int, include_done: bool = False) -> list[dict]:
 
 
 async def complete_task(user_id: int, task_id: int) -> bool:
-    """Mark a task as completed."""
     db = await get_db()
     cursor = await db.execute(
         "UPDATE tasks SET done = 1 WHERE id = ? AND user_id = ?",
@@ -420,7 +465,6 @@ async def complete_task(user_id: int, task_id: int) -> bool:
 
 
 async def delete_task(user_id: int, task_id: int) -> bool:
-    """Delete a task permanently."""
     db = await get_db()
     cursor = await db.execute(
         "DELETE FROM tasks WHERE id = ? AND user_id = ?",
@@ -435,7 +479,6 @@ async def delete_task(user_id: int, task_id: int) -> bool:
 async def add_expense(
     user_id: int, amount: float, category: str, note: str, currency: str, spent_at: str
 ) -> int:
-    """Log an expense entry."""
     db = await get_db()
     cursor = await db.execute(
         """
@@ -449,7 +492,6 @@ async def add_expense(
 
 
 async def get_expenses_summary(user_id: int, days: int = 30) -> dict:
-    """Summarize expenses over the given number of days."""
     cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
     db = await get_db()
     cursor = await db.execute(
@@ -482,7 +524,6 @@ async def get_expenses_summary(user_id: int, days: int = 30) -> dict:
 async def add_reminder(
     user_id: int, chat_id: int, text: str, run_at_iso: str, cron_expr: str | None = None
 ) -> int:
-    """Insert a one-time or recurring reminder and return its ID."""
     db = await get_db()
     cursor = await db.execute(
         "INSERT INTO reminders (user_id, chat_id, text, run_at, cron_expr) VALUES (?, ?, ?, ?, ?)",
@@ -493,7 +534,6 @@ async def add_reminder(
 
 
 async def get_pending_reminders() -> list[dict]:
-    """Return all active one-shot and recurring reminders."""
     db = await get_db()
     cursor = await db.execute(
         "SELECT id, user_id, chat_id, text, run_at, cron_expr FROM reminders WHERE sent = 0"
@@ -503,7 +543,6 @@ async def get_pending_reminders() -> list[dict]:
 
 
 async def get_user_active_reminders(user_id: int) -> list[dict]:
-    """Return active reminders for a specific user."""
     db = await get_db()
     cursor = await db.execute(
         "SELECT id, text, run_at, cron_expr FROM reminders WHERE user_id = ? AND sent = 0 ORDER BY id ASC LIMIT 30",
@@ -514,7 +553,6 @@ async def get_user_active_reminders(user_id: int) -> list[dict]:
 
 
 async def get_reminder_by_id(user_id: int, reminder_id: int) -> dict | None:
-    """Fetch a single reminder belonging to user_id."""
     db = await get_db()
     cursor = await db.execute(
         "SELECT id, user_id, chat_id, text, run_at, cron_expr FROM reminders WHERE id = ? AND user_id = ?",
@@ -525,7 +563,6 @@ async def get_reminder_by_id(user_id: int, reminder_id: int) -> dict | None:
 
 
 async def cancel_reminder(user_id: int, reminder_id: int) -> bool:
-    """Cancel/mark sent a reminder belonging to user_id."""
     db = await get_db()
     cursor = await db.execute(
         "UPDATE reminders SET sent = 1 WHERE id = ? AND user_id = ? AND sent = 0",
@@ -536,7 +573,6 @@ async def cancel_reminder(user_id: int, reminder_id: int) -> bool:
 
 
 async def mark_reminder_sent(reminder_id: int) -> None:
-    """Mark a one-shot reminder as sent."""
     db = await get_db()
     await db.execute("UPDATE reminders SET sent = 1 WHERE id = ?", (reminder_id,))
     await db.commit()
