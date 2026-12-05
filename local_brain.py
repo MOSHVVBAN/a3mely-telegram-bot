@@ -251,44 +251,46 @@ async def try_local_brain(
         await record_local_brain_hit(today_str)
         return "__VIEW_BRIEFING__", None
 
-    # 5. Relative, Daily & Scheduled Alarms/Reminders ($0 API + .ics + Google Calendar + Nagging)
+    # 5. Direct Phone-Only Alarms (NO chat alarm, NO .ics — straight to phone Clock!)
     rel_rem = parse_relative_minutes(norm)
     if rel_rem and 1 <= rel_rem[0] <= 525_600 and rel_rem[1]:
-        run_at = now + timedelta(minutes=rel_rem[0])
-        rem_id = await add_reminder(user_id, chat_id, rel_rem[1], run_at.isoformat(), cron_expr=None)
-        schedule_reminder(bot, rem_id, chat_id, rel_rem[1], run_at, user_id=user_id)
         await record_local_brain_hit(today_str)
-        gcal_note = await _attach_calendar_sync(bot, user_id, chat_id, rem_id, rel_rem[1], run_at)
-        kb = build_alarm_created_keyboard(rem_id, rel_rem[1], run_at)
-        return (
-            f"⏰ تمام! ضبطت المنبه (#{rem_id}) على الساعة {run_at.strftime('%H:%M')}:\n«{rel_rem[1]}»"
-            f"\n🔔 هفضل أنبهك كذا مرة لحد ما ترد عليا!{gcal_note}",
-            kb,
+        if not await get_paired_device(user_id):
+            return "__NEED_PHONE_APP__", None
+        run_at = now + timedelta(minutes=rel_rem[0])
+        _, ph_msg = await send_command_to_phone(
+            user_id,
+            "set_alarm",
+            {"hour": run_at.hour, "minute": run_at.minute, "message": rel_rem[1]},
         )
+        return ph_msg, None
 
     daily_rem = parse_daily_reminder(norm)
     if daily_rem:
-        hour, minute, rem_text = daily_rem
-        cron_str = f"{hour:02d}:{minute:02d}"
-        rem_id = await add_reminder(user_id, chat_id, rem_text, cron_str, cron_expr=cron_str)
-        schedule_daily_reminder(bot, rem_id, chat_id, rem_text, hour, minute, user_id=user_id)
         await record_local_brain_hit(today_str)
-        return f"🔁 تمام! هفكرك كل يوم الساعة {cron_str} بـ:\n«{rem_text}»\n🔔 بتنبيه متكرر لحد ما تدوس تمام!", None
+        if not await get_paired_device(user_id):
+            return "__NEED_PHONE_APP__", None
+        hour, minute, rem_text = daily_rem
+        _, ph_msg = await send_command_to_phone(
+            user_id,
+            "set_alarm",
+            {"hour": hour, "minute": minute, "message": rem_text, "daily": True},
+        )
+        return ph_msg, None
 
     sched_alarm = parse_scheduled_alarm(norm, now)
     if sched_alarm:
         run_at, rem_text = sched_alarm
         if run_at > now:
-            rem_id = await add_reminder(user_id, chat_id, rem_text, run_at.isoformat(), cron_expr=None)
-            schedule_reminder(bot, rem_id, chat_id, rem_text, run_at, user_id=user_id)
             await record_local_brain_hit(today_str)
-            gcal_note = await _attach_calendar_sync(bot, user_id, chat_id, rem_id, rem_text, run_at)
-            kb = build_alarm_created_keyboard(rem_id, rem_text, run_at)
-            return (
-                f"⏰ تمام! ضبطتلك المنبه (#{rem_id}) ليوم {run_at.strftime('%Y-%m-%d')} الساعة {run_at.strftime('%H:%M')}:\n«{rem_text}»"
-                f"\n🔔 هفضل أرن عليك برسائل متتالية وقتها لحد ما ترد!{gcal_note}",
-                kb,
+            if not await get_paired_device(user_id):
+                return "__NEED_PHONE_APP__", None
+            _, ph_msg = await send_command_to_phone(
+                user_id,
+                "set_alarm",
+                {"hour": run_at.hour, "minute": run_at.minute, "message": rem_text},
             )
+            return ph_msg, None
 
     # 6. Core Expense & Task NLU
     m_exp1 = re.match(

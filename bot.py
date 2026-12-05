@@ -475,9 +475,11 @@ async def handle_text(message: Message, bot: Bot) -> None:
             text = await build_briefing_text(user_id, message.from_user.first_name or "")
             await message.answer(text or "مفيش مهام حالياً!", reply_markup=main_menu_keyboard())
             return
-        if local_reply == "__VIEW_PHONE__":
+        if local_reply in ("__VIEW_PHONE__", "__NEED_PHONE_APP__"):
             base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
             text, kb = await render_phone_hub_view(user_id, base_url=base)
+            if local_reply == "__NEED_PHONE_APP__":
+                text = "📲 عشان أظبط المنبه على ساعة موبايلك مباشرة، حمّل تطبيق اعملي الخفيف الأول واربطه في ثواني:\n\n" + text
             await message.answer(text, reply_markup=kb)
             return
 

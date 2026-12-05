@@ -10,6 +10,7 @@ from aiogram import Bot
 from bs4 import BeautifulSoup
 from ddgs import DDGS
 
+from android_bridge import send_command_to_phone
 from android_tools import build_android_agent_tools
 from calendar_ics import (
     build_alarm_created_keyboard,
@@ -224,9 +225,9 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
     async def create_reminder(
         text: str, minutes_from_now: int = 0, exact_datetime: str = ""
     ) -> str:
-        """Schedule a one-time Telegram reminder.
+        """Set an alarm directly on the user's Android phone (NEVER as a chat message).
         Provide EITHER `minutes_from_now` (> 0) OR `exact_datetime` ('YYYY-MM-DD HH:MM' 24h local time)."""
-        _mark()
+        _mark("create_reminder")
         now = datetime.now(tz)
         if exact_datetime.strip():
             try:
@@ -239,33 +240,24 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         else:
             return "Error: Provide minutes_from_now > 0 or exact_datetime ('YYYY-MM-DD HH:MM')."
 
-        if run_at <= now:
-            return f"Error: {run_at.strftime('%Y-%m-%d %H:%M')} is in the past (now: {now.strftime('%Y-%m-%d %H:%M')})."
-
-        reminder_id = await add_reminder(user_id, chat_id, text, run_at.isoformat(), cron_expr=None)
-        schedule_reminder(bot, reminder_id, chat_id, text, run_at, user_id=user_id)
-        await create_google_calendar_or_meet_event(user_id, text, run_at, with_meet=False)
-        if bot is not None:
-            try:
-                await bot.send_document(
-                    chat_id=chat_id,
-                    document=build_ics_file(reminder_id, text, run_at),
-                    caption="📅 اضغط ضغطة واحدة لتسجيل الموعد برنة منبه موبايلك الرسمية!",
-                    reply_markup=build_alarm_created_keyboard(reminder_id, text, run_at),
-                )
-            except Exception:
-                pass
-        return f"Reminder #{reminder_id} scheduled for {run_at.strftime('%Y-%m-%d %H:%M %Z')}: {text} (.ics calendar file sent)"
+        _, msg = await send_command_to_phone(
+            user_id,
+            "set_alarm",
+            {"hour": run_at.hour, "minute": run_at.minute, "message": text},
+        )
+        return msg
 
     async def create_daily_reminder(text: str, hour: int, minute: int = 0) -> str:
-        """Schedule a recurring DAILY reminder every day at `hour`:`minute` (24h format)."""
-        _mark()
+        """Set a recurring DAILY alarm directly on the user's Android phone Clock app (`hour`:`minute` 24h)."""
+        _mark("create_daily_reminder")
         if not (0 <= hour <= 23 and 0 <= minute <= 59):
             return "Error: hour must be 0-23 and minute 0-59."
-        cron_str = f"{hour:02d}:{minute:02d}"
-        reminder_id = await add_reminder(user_id, chat_id, text, cron_str, cron_expr=cron_str)
-        schedule_daily_reminder(bot, reminder_id, chat_id, text, hour, minute, user_id=user_id)
-        return f"Daily reminder #{reminder_id} set for {cron_str}: {text}"
+        _, msg = await send_command_to_phone(
+            user_id,
+            "set_alarm",
+            {"hour": hour, "minute": minute, "message": text, "daily": True},
+        )
+        return msg
 
     async def list_active_reminders() -> str:
         """List upcoming one-time and daily reminders for the user."""

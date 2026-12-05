@@ -1,24 +1,27 @@
 package ai.vora.a3mely;
 
+import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.hardware.camera2.CameraManager;
 import android.media.AudioManager;
-import android.media.Ringtone;
-import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.provider.AlarmClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 
 import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Locale;
 
 public class DeviceExecutor {
@@ -48,6 +51,47 @@ public class DeviceExecutor {
                 }
             });
         });
+    }
+
+    public static void scheduleExactSystemAlarm(Context context, long triggerAtMillis, String label) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        int reqCode = (int) ((triggerAtMillis / 1000L) % 100000);
+        Intent recv = new Intent(context, AlarmReceiver.class).putExtra("alarm_label", label);
+        PendingIntent opPi = PendingIntent.getBroadcast(
+                context, reqCode, recv, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Intent showUi = new Intent(context, MainActivity.class);
+        PendingIntent showPi = PendingIntent.getActivity(
+                context, reqCode, showUi, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(triggerAtMillis, showPi);
+        am.setAlarmClock(info, opPi);
+    }
+
+    private void promptOverlayPermissionNotification() {
+        Intent permIntent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + ctx.getPackageName()))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi = PendingIntent.getActivity(
+                ctx, 505, permIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            String chId = "a3mely_perm_prompt";
+            NotificationChannel ch = new NotificationChannel(
+                    chId, "تنبيهات الصلاحيات", NotificationManager.IMPORTANCE_HIGH);
+            nm.createNotificationChannel(ch);
+
+            Notification n = new Notification.Builder(ctx, chId)
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle("مطلوب تفعيل الظهور فوق التطبيقات")
+                    .setContentText("اضغط هنا لتفعيل المفتاح أمام تطبيق اعملي لتسجيل المنبهات")
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build();
+            nm.notify(5050, n);
+        }
     }
 
     public ExecResult execute(String action, JSONObject params) {
@@ -81,43 +125,71 @@ public class DeviceExecutor {
                     return new ExecResult(false, "أمر غير معروف: " + action);
             }
         } catch (Exception e) {
-            return new ExecResult(false, "تعذر التنفيذ على الموبايل (تأكد من تفعيل الصلاحيات في التطبيق): " + e.getMessage());
+            return new ExecResult(false, "تعذر التنفيذ على الهاتف: " + e.getMessage());
         }
     }
 
     private ExecResult setNativeAlarm(JSONObject p) {
+        if (!Settings.canDrawOverlays(ctx)) {
+            promptOverlayPermissionNotification();
+            return new ExecResult(false,
+                    "⚠️ صلاحية «الظهور فوق التطبيقات» غير مفعلة على موبايلك!\n"
+                    + "بعتلك إشعار على الموبايل دلوقتي — اضغط عليه وفعل المفتاح قدام (اعملي)، وبعدها اطلب المنبه هيتسجل جوه ساعة الموبايل فوراً.");
+        }
+
         int hour = p.optInt("hour", 8);
         int minute = p.optInt("minute", 0);
-        String msg = p.optString("message", "منبه A3MELY");
+        String msg = p.optString("message", "منبه");
+        boolean daily = p.optBoolean("daily", false);
+
         Intent i = new Intent(AlarmClock.ACTION_SET_ALARM)
                 .putExtra(AlarmClock.EXTRA_HOUR, hour)
                 .putExtra(AlarmClock.EXTRA_MINUTES, minute)
                 .putExtra(AlarmClock.EXTRA_MESSAGE, msg)
                 .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        ctx.startActivity(i);
-        return new ExecResult(true, String.format(Locale.US, "اتظبط منبه الساعة الأصلي على %02d:%02d (%s) ⏰", hour, minute, msg));
+
+        if (daily) {
+            ArrayList<Integer> days = new ArrayList<>();
+            days.add(Calendar.SATURDAY);
+            days.add(Calendar.SUNDAY);
+            days.add(Calendar.MONDAY);
+            days.add(Calendar.TUESDAY);
+            days.add(Calendar.WEDNESDAY);
+            days.add(Calendar.THURSDAY);
+            days.add(Calendar.FRIDAY);
+            i.putExtra(AlarmClock.EXTRA_DAYS, days);
+        }
+
+        new Handler(Looper.getMainLooper()).post(() -> ctx.startActivity(i));
+        return new ExecResult(true, String.format(Locale.US,
+                "تم ضبط المنبه مباشرة في ساعة الموبايل على %02d:%02d (%s) ✅", hour, minute, msg));
     }
 
     private ExecResult setNativeTimer(JSONObject p) {
-        int secs = p.optInt("seconds", 60);
-        String msg = p.optString("message", "مؤقت A3MELY");
+        if (!Settings.canDrawOverlays(ctx)) {
+            promptOverlayPermissionNotification();
+            return new ExecResult(false,
+                    "⚠️ اضغط على الإشعار الذي ظهر على موبايلك لتفعيل «الظهور فوق التطبيقات» أولاً.");
+        }
+        int secs = Math.max(5, p.optInt("seconds", 60));
+        String msg = p.optString("message", "مؤقت");
         Intent i = new Intent(AlarmClock.ACTION_SET_TIMER)
                 .putExtra(AlarmClock.EXTRA_LENGTH, secs)
                 .putExtra(AlarmClock.EXTRA_MESSAGE, msg)
                 .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        ctx.startActivity(i);
-        return new ExecResult(true, "شغلت مؤقت الساعة الأصلي لمدة " + secs + " ثانية ⏳");
+        new Handler(Looper.getMainLooper()).post(() -> ctx.startActivity(i));
+        return new ExecResult(true, "تم تشغيل المؤقت في ساعة الموبايل لمدة " + secs + " ثانية ✅");
     }
 
     private ExecResult setFlashlight(boolean on) throws Exception {
         CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
         if (cm == null || cm.getCameraIdList().length == 0) {
-            return new ExecResult(false, "الموبايل مفيهوش فلاش متاح");
+            return new ExecResult(false, "الفلاش غير متاح");
         }
         cm.setTorchMode(cm.getCameraIdList()[0], on);
-        return new ExecResult(true, on ? "فتحت كشاف الموبايل فوراً ✅" : "قفلت كشاف الموبايل ✅");
+        return new ExecResult(true, on ? "تم تشغيل الكشاف ✅" : "تم إيقاف الكشاف ✅");
     }
 
     private ExecResult setRinger(String mode, boolean maxVol) {
@@ -125,38 +197,24 @@ public class DeviceExecutor {
         if (am == null) return new ExecResult(false, "تعذر الوصول للصوت");
         if ("silent".equals(mode)) {
             am.setRingerMode(AudioManager.RINGER_MODE_SILENT);
-            return new ExecResult(true, "حولت الموبايل للوضع الصامت 🔇");
+            return new ExecResult(true, "تم تحويل الهاتف للوضع الصامت");
         } else if ("vibrate".equals(mode)) {
             am.setRingerMode(AudioManager.RINGER_MODE_VIBRATE);
-            return new ExecResult(true, "حولت الموبايل لوضع الاهتزاز 📳");
+            return new ExecResult(true, "تم تحويل الهاتف لوضع الاهتزاز");
         } else {
             am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
             if (maxVol) {
                 am.setStreamVolume(AudioManager.STREAM_RING, am.getStreamMaxVolume(AudioManager.STREAM_RING), 0);
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0);
             }
-            return new ExecResult(true, "فتحت صوت الموبايل وعليته ع الآخر 🔊");
+            return new ExecResult(true, "تم تفعيل الصوت العام بأعلى درجة");
         }
     }
 
     private ExecResult ringFindPhone() {
-        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-        if (am != null) {
-            am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0);
-            am.setStreamVolume(AudioManager.STREAM_RING, am.getStreamMaxVolume(AudioManager.STREAM_RING), 0);
-        }
-        Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-        if (alarmUri == null) alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-        final Ringtone r = RingtoneManager.getRingtone(ctx, alarmUri);
-        if (r != null) {
-            r.play();
-            new Handler(Looper.getMainLooper()).postDelayed(r::stop, 12000);
-        }
-        Vibrator vib = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
-        if (vib != null) {
-            vib.vibrate(VibrationEffect.createWaveform(new long[]{0, 600, 300, 600, 300, 800}, -1));
-        }
-        return new ExecResult(true, "موبايلك بيرن بأعلى صوت وبيهتز دلوقتي لمدة 12 ثانية! 🔔");
+        AlarmRingActivity.startAlarmHardware(ctx);
+        new Handler(Looper.getMainLooper()).postDelayed(() -> AlarmRingActivity.stopAlarmHardware(ctx), 15000);
+        return new ExecResult(true, "الهاتف يرن الآن بأعلى صوت لمدة 15 ثانية");
     }
 
     private ExecResult getPhoneStatus() {
@@ -164,15 +222,28 @@ public class DeviceExecutor {
         int bat = bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1;
         boolean charging = bm != null && bm.isCharging();
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-        String ringer = "عام 🔊";
+        String ringer = "عام";
         if (am != null) {
-            if (am.getRingerMode() == AudioManager.RINGER_MODE_SILENT) ringer = "صامت 🔇";
-            else if (am.getRingerMode() == AudioManager.RINGER_MODE_VIBRATE) ringer = "هزاز 📳";
+            if (am.getRingerMode() == AudioManager.RINGER_MODE_SILENT) ringer = "صامت";
+            else if (am.getRingerMode() == AudioManager.RINGER_MODE_VIBRATE) ringer = "اهتزاز";
         }
-        String info = "الجهاز: " + Build.MANUFACTURER + " " + Build.MODEL
-                + "\nالبطارية: " + bat + "%" + (charging ? " (بيشحن ⚡)" : "")
-                + "\nوضع الصوت: " + ringer;
+        String overlay = Settings.canDrawOverlays(ctx) ? "مفعلة ✓" : "غير مفعلة";
+        String info = "الهاتف: " + Build.MANUFACTURER + " " + Build.MODEL
+                + "\nالبطارية: " + bat + "%" + (charging ? " (يشحن)" : "")
+                + "\nوضع الصوت: " + ringer
+                + "\nصلاحية الظهور بالخلفية: " + overlay;
         return new ExecResult(true, info);
+    }
+
+    private ExecResult launchActivityFromBg(Intent i, String successMsg) {
+        if (!Settings.canDrawOverlays(ctx)) {
+            promptOverlayPermissionNotification();
+            return new ExecResult(false,
+                    "⚠️ اضغط على الإشعار الذي ظهر على موبايلك لتفعيل صلاحية «الظهور فوق التطبيقات» لفتح التطبيقات تلقائياً.");
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        new Handler(Looper.getMainLooper()).post(() -> ctx.startActivity(i));
+        return new ExecResult(true, successMsg);
     }
 
     private ExecResult openApp(String pkg, String label) {
@@ -185,18 +256,14 @@ public class DeviceExecutor {
             i = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
         }
         if (i == null) {
-            return new ExecResult(false, "التطبيق (" + (label.isEmpty() ? pkg : label) + ") مش متثبت على الموبايل");
+            return new ExecResult(false, "التطبيق (" + (label.isEmpty() ? pkg : label) + ") غير مثبت على الهاتف");
         }
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        ctx.startActivity(i);
-        return new ExecResult(true, "فتحت «" + (label.isEmpty() ? pkg : label) + "» على موبايلك فوراً 🚀");
+        return launchActivityFromBg(i, "تم فتح «" + (label.isEmpty() ? pkg : label) + "» على الهاتف ✅");
     }
 
     private ExecResult dialNumber(String phone) {
-        Intent i = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(phone)))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        ctx.startActivity(i);
-        return new ExecResult(true, "فتحت شاشة الاتصال بالرقم " + phone + " على الموبايل 📞");
+        Intent i = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(phone)));
+        return launchActivityFromBg(i, "تم فتح شاشة الاتصال بالرقم " + phone);
     }
 
     private ExecResult runIntentAction(String type, String target, String extraText) {
@@ -221,14 +288,12 @@ public class DeviceExecutor {
             String url = target.startsWith("http") ? target : ("https://" + target);
             i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
         }
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        ctx.startActivity(i);
-        return new ExecResult(true, "نفذت الأمر وفتحت «" + target + "» على الموبايل ✅");
+        return launchActivityFromBg(i, "تم فتح «" + target + "» على الهاتف ✅");
     }
 
     private ExecResult speakOutLoud(String text) {
         if (!ttsReady || tts == null || text.isEmpty()) {
-            return new ExecResult(false, "محرك النطق لسه بيجهز على الموبايل، جرب بعد ثواني");
+            return new ExecResult(false, "محرك النطق قيد التجهيز، جرب بعد لحظات");
         }
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         if (am != null) {
@@ -238,7 +303,7 @@ public class DeviceExecutor {
             }
         }
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "a3mely_tts");
-        return new ExecResult(true, "الموبايل نطق الجملة بصوت عالي! 🔊");
+        return new ExecResult(true, "تم النطق عبر سماعة الهاتف");
     }
 
     public void shutdown() {

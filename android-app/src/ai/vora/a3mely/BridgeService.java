@@ -30,9 +30,9 @@ public class BridgeService extends Service {
         Intent openUi = new Intent(this, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 0, openUi, PendingIntent.FLAG_IMMUTABLE);
         Notification notif = new Notification.Builder(this, CH_ID)
-                .setContentTitle("A3MELY | اعملي متصل ⚡")
-                .setContentText("جاهز لتنفيذ أوامر تليجرام على موبايلك فوراً")
-                .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setContentTitle("اعملي — متصل")
+                .setContentText("جاهز لتنفيذ الأوامر على الهاتف")
+                .setSmallIcon(android.R.drawable.ic_menu_manage)
                 .setContentIntent(pi)
                 .setOngoing(true)
                 .build();
