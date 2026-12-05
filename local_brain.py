@@ -34,6 +34,8 @@ from knowledge import (
     search_knowledge_base,
 )
 from scheduler import schedule_daily_reminder, schedule_reminder
+from pc_bridge import try_local_pc_command
+from price_watchdog import try_local_watchdog_command
 from smart_routines import try_local_routine
 from ui_views import kb_feedback_keyboard
 
@@ -138,7 +140,7 @@ async def try_local_brain(
 ) -> tuple[str, InlineKeyboardMarkup | None] | None:
     """Execute user request 100% locally ($0 API cost) via NLU, alarms, Google shortcuts, or FTS5 KB."""
     clean_raw = raw_text.strip()
-    if not clean_raw or "http://" in clean_raw or "https://" in clean_raw:
+    if not clean_raw:
         return None
 
     await observe_user_style(user_id, clean_raw)
@@ -146,6 +148,18 @@ async def try_local_brain(
     norm = normalize_text(clean_raw)
     now = datetime.now(tz)
     today_str = now.strftime("%Y-%m-%d")
+
+    # 0. Web/Price Watchdog & PC Workspace Bridge ($0 API — runs even when URLs are present!)
+    watch_reply = await try_local_watchdog_command(user_id, chat_id, norm, clean_raw, today_str)
+    if watch_reply is not None:
+        return watch_reply, None
+
+    pc_reply = await try_local_pc_command(user_id, norm, clean_raw, today_str)
+    if pc_reply is not None:
+        return pc_reply, None
+
+    if "http://" in clean_raw or "https://" in clean_raw:
+        return None
 
     # 1. Social, identity & developer fast-path
     if norm in _CONVERSATIONAL_FAST_REPLIES:

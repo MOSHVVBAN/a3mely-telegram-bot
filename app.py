@@ -17,6 +17,8 @@ from brain_backup import backup_db_snapshot, periodic_backup_loop, restore_db_on
 from db import init_db
 from google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
 from knowledge import init_knowledge_tables, seed_starter_knowledge
+from pc_bridge import init_pc_tables, register_pc_routes
+from price_watchdog import init_watchdog_table, register_watchdog_job
 from scheduler import load_pending_reminders, scheduler
 from smart_routines import init_routines_table
 
@@ -42,11 +44,14 @@ async def _run_bot() -> None:
     await init_knowledge_tables()
     await init_google_tables()
     await init_device_tables()
+    await init_pc_tables()
+    await init_watchdog_table()
     await init_learned_apps_table()
     await init_routines_table()
     await seed_starter_knowledge()
     asyncio.create_task(periodic_backup_loop(240))
     scheduler.start()
+    register_watchdog_job(scheduler, tg_bot)
     await load_pending_reminders(tg_bot)
     await bot_module._register_commands(tg_bot)
     await tg_bot.delete_webhook(drop_pending_updates=False)
@@ -76,6 +81,7 @@ async def _finish_oauth(uid: int, code: str) -> str:
 
 api = FastAPI()
 api.include_router(register_device_routes(STATE))
+api.include_router(register_pc_routes(STATE))
 
 
 @api.get("/health")

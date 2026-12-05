@@ -40,6 +40,7 @@ from google_workspace import (
 )
 from knowledge.text_utils import normalize_text
 from moderation import contains_profanity
+from pc_bridge import send_command_to_pc
 from scheduler import schedule_daily_reminder, schedule_reminder, unschedule_reminder
 
 _WEB_SEMAPHORE = asyncio.Semaphore(20)
@@ -333,6 +334,19 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
             return "No unread emails in Gmail."
         return "\n".join(f"- From {m['from']} | {m['subject']}: {m['snippet']}" for m in msgs)
 
+    async def monitor_webpage_or_price(url: str, label: str = "", target_keyword: str = "") -> str:
+        """Monitor a product URL or webpage every 15 minutes in the background and alert the user when price or content changes!"""
+        _mark("monitor_webpage_or_price")
+        from price_watchdog import add_watch_item
+        _, msg = await add_watch_item(user_id, chat_id, url, label=label, target_keyword=target_keyword)
+        return msg
+
+    async def access_pc_workspace(action: str, filename_query: str = "") -> str:
+        """List files or fetch a file from the user's paired Laptop shared workspace folder (`action`: 'list_files' or 'fetch_file')."""
+        _mark("access_pc_workspace")
+        _, msg = await send_command_to_pc(user_id, action, {"query": filename_query})
+        return msg
+
     return [
         save_personal_memory,
         remove_personal_memory,
@@ -351,6 +365,8 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         schedule_google_meet,
         send_or_draft_gmail,
         check_unread_gmail,
+        monitor_webpage_or_price,
+        access_pc_workspace,
         web_search,
         read_webpage,
         *build_android_agent_tools(user_id, _mark),

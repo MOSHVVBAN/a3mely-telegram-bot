@@ -33,6 +33,8 @@ from limiter import authorize_ai_request, mark_inflight
 from local_brain import try_local_brain
 from moderation import check_content_safety
 from nag_alarm import acknowledge_all_chat_nags, acknowledge_nag
+from pc_bridge import get_paired_pc, init_pc_tables
+from price_watchdog import init_watchdog_table, list_watch_items, register_watchdog_job
 from security import check_user_flood
 from smart_routines import init_routines_table, try_local_routine
 from scheduler import (
@@ -181,6 +183,30 @@ async def handle_routines_cmd(message: Message) -> None:
     today_str = datetime.now(get_tz()).strftime("%Y-%m-%d")
     reply = await try_local_routine(message.from_user.id, "اوضاعي", "اوضاعي", today_str)
     await message.answer(reply or "")
+
+
+@dp.message(Command("watches"))
+async def handle_watches_cmd(message: Message) -> None:
+    await message.answer(await list_watch_items(message.from_user.id))
+
+
+@dp.message(Command("pc"))
+async def handle_pc_cmd(message: Message) -> None:
+    from android_bridge import create_pairing_code
+    uid = message.from_user.id
+    code = await create_pairing_code(uid)
+    pc = await get_paired_pc(uid)
+    status = f"🟢 مربوط: {pc['pc_name']} ({pc['shared_folder']})" if pc else "⚪ اللابتوب غير مربوط حالياً"
+    pc_script = Path(__file__).parent / "static" / "a3mely_pc.py"
+    await message.answer_document(
+        document=FSInputFile(pc_script, filename="a3mely_pc.py"),
+        caption=(
+            f"💻 جسر ملفات الشغل للابتوب/الكمبيوتر:\n{status}\n\n"
+            f"🔑 كود الربط السريع: `{code}`\n"
+            "1️⃣ شغل الملف ده على اللابتوب بـ `python a3mely_pc.py` وحدد مجلد شغلك.\n"
+            "2️⃣ بعدها اطلب أي ملف من تليجرام: «وريني ملفات اللابتوب» أو «هاتلي ملف cv.pdf من اللابتوب»!"
+        ),
+    )
 
 
 @dp.message(Command("clear"))
@@ -588,6 +614,8 @@ async def _register_commands(bot: Bot) -> None:
     commands = [
         BotCommand(command="start", description="القائمة الرئيسية والترحيب"),
         BotCommand(command="phone", description="ربط والتحكم المباشر في موبايلك الأندرويد"),
+        BotCommand(command="pc", description="ربط مجلد شغلك على اللابتوب وسحب الملفات"),
+        BotCommand(command="watches", description="مراقبة الأسعار والروابط التلقائية"),
         BotCommand(command="routines", description="الأوضاع المركبة الذكية للموبايل"),
         BotCommand(command="briefing", description="ملخص يومك (مهام + مواعيد + مصاريف)"),
         BotCommand(command="tasks", description="عرض وإدارة مهامك"),
@@ -630,10 +658,13 @@ async def main() -> None:
     await init_knowledge_tables()
     await init_google_tables()
     await init_device_tables()
+    await init_pc_tables()
+    await init_watchdog_table()
     await init_learned_apps_table()
     await init_routines_table()
     await seed_starter_knowledge()
     scheduler.start()
+    register_watchdog_job(scheduler, bot)
     await load_pending_reminders(bot)
     await _register_commands(bot)
 
