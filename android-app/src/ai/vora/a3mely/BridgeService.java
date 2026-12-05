@@ -58,7 +58,8 @@ public class BridgeService extends Service {
             }
             try {
                 int bat = getBatteryPercent();
-                URL url = new URL(MainActivity.SERVER_URL + "/api/device/poll?battery=" + bat);
+                int chg = isDeviceCharging() ? 1 : 0;
+                URL url = new URL(MainActivity.SERVER_URL + "/api/device/poll?battery=" + bat + "&charging=" + chg);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("GET");
                 conn.setRequestProperty("Authorization", "Bearer " + token);
@@ -120,6 +121,11 @@ public class BridgeService extends Service {
     private int getBatteryPercent() {
         BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
         return bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1;
+    }
+
+    private boolean isDeviceCharging() {
+        BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+        return bm != null && bm.isCharging();
     }
 
     private void createChannel() {

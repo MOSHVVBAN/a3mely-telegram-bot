@@ -18,6 +18,7 @@ from db import init_db
 from google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
 from knowledge import init_knowledge_tables, seed_starter_knowledge
 from scheduler import load_pending_reminders, scheduler
+from smart_routines import init_routines_table
 
 logging.basicConfig(level=logging.INFO)
 STATE: dict = {"loop": None, "bot": None, "status": "starting..."}
@@ -42,6 +43,7 @@ async def _run_bot() -> None:
     await init_google_tables()
     await init_device_tables()
     await init_learned_apps_table()
+    await init_routines_table()
     await seed_starter_knowledge()
     asyncio.create_task(periodic_backup_loop(240))
     scheduler.start()

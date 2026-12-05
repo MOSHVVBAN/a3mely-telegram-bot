@@ -186,7 +186,20 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
                 )
                 return msg
 
-    # 6. List all installed apps on phone
+    # 6. Instant Clipboard Sync ("انسخ في الموبايل: كذا" / "انسخ ده في الموبايل كذا")
+    m_clip = re.match(
+        r"^(?:انسخ|نسخ|حط في الحافظه)(?:\s+ده)?(?:\s+في الموبايل|\s+علي الموبايل|\s+للموبايل)?\s*[:\-]?\s*(.+)$",
+        clean_raw,
+        flags=re.DOTALL,
+    )
+    if m_clip and any(k in norm for k in ("انسخ", "نسخ", "الحافظه")):
+        clip_txt = m_clip.group(1).strip()
+        if clip_txt and normalize_text(clip_txt) not in ("في الموبايل", "علي الموبايل", "ده", "ده في الموبايل"):
+            await record_local_brain_hit(today_str)
+            _, msg = await send_command_to_phone(user_id, "clipboard", {"text": clip_txt})
+            return f"📋 {msg}"
+
+    # 6b. List all installed apps on phone
     if norm in ("ايه التطبيقات اللي علي موبايلي", "تطبيقات الموبايل", "وريني تطبيقات موبايلي"):
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "list_apps", {})
@@ -285,10 +298,17 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
         )
         return msg
 
+    async def copy_to_phone_clipboard(text_to_copy: str) -> str:
+        """Copy any text, link, code, or phone number directly into the user's Android phone Clipboard for instant Paste!"""
+        _mark("copy_to_phone_clipboard")
+        _, msg = await send_command_to_phone(user_id, "clipboard", {"text": text_to_copy})
+        return msg
+
     return [
         set_phone_native_alarm,
         set_phone_native_timer,
         update_or_install_phone_app,
         control_phone_screen_or_hardware,
         launch_phone_app_or_action,
+        copy_to_phone_clipboard,
     ]

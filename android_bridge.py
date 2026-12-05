@@ -13,6 +13,7 @@ device_router = APIRouter(prefix="/api/device")
 _cmd_queues: dict[int, deque[dict]] = {}
 _wake_events: dict[int, asyncio.Event] = {}
 _pending_results: dict[str, asyncio.Future] = {}
+_battery_alert_state: dict[int, str] = {}
 
 
 class PairRequest(BaseModel):
@@ -187,7 +188,7 @@ def register_device_routes(bot_state: dict) -> APIRouter:
         return {"ok": True, "device_token": tok}
 
     @device_router.get("/poll")
-    def poll_commands(authorization: str = Header(default=""), battery: int = -1):
+    def poll_commands(authorization: str = Header(default=""), battery: int = -1, charging: int = 0):
         loop = bot_state.get("loop")
         if loop is None:
             raise HTTPException(status_code=503, detail="Bot starting")
@@ -198,6 +199,31 @@ def register_device_routes(bot_state: dict) -> APIRouter:
                 db = await get_db()
                 await db.execute("UPDATE paired_devices SET battery_pct = ? WHERE user_id = ?", (battery, uid))
                 await db.commit()
+
+                # Proactive Battery Guardian: auto-alert at <=15% (discharging) and 100% (charging)
+                prev_alert = _battery_alert_state.get(uid, "")
+                bot_inst = bot_state.get("bot")
+                if bot_inst:
+                    if 1 <= battery <= 15 and charging == 0 and prev_alert != "low":
+                        _battery_alert_state[uid] = "low"
+                        try:
+                            await bot_inst.send_message(
+                                chat_id=uid,
+                                text=f"🪫 تنبيه تلقائي من موبايلك: الشحن نزل لـ {battery}%! إلحق حطه في الشاحن قبل ما يفصل 🔌",
+                            )
+                        except Exception:
+                            pass
+                    elif battery == 100 and charging == 1 and prev_alert != "full":
+                        _battery_alert_state[uid] = "full"
+                        try:
+                            await bot_inst.send_message(
+                                chat_id=uid,
+                                text="🔋 موبايلك شحن 100% بالكامل! تقدر تفصل الشاحن دلوقتي للحفاظ على البطارية ✨",
+                            )
+                        except Exception:
+                            pass
+                    elif (battery >= 20 and prev_alert == "low") or (battery <= 95 and prev_alert == "full"):
+                        _battery_alert_state[uid] = ""
 
             q = _cmd_queues.setdefault(uid, deque())
             if not q:

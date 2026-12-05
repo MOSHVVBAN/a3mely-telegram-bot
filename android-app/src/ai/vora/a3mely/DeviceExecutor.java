@@ -5,6 +5,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -20,6 +22,7 @@ import android.provider.AlarmClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
+import android.widget.Toast;
 
 import org.json.JSONObject;
 import java.util.ArrayList;
@@ -127,6 +130,8 @@ public class DeviceExecutor {
                     );
                 case "tts":
                     return speakOutLoud(params.optString("text", ""));
+                case "clipboard":
+                    return copyToClipboard(params.optString("text", ""));
                 default:
                     return new ExecResult(false, "أمر غير معروف: " + action);
             }
@@ -362,6 +367,20 @@ public class DeviceExecutor {
         }
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "a3mely_tts");
         return new ExecResult(true, "تم النطق عبر سماعة الهاتف");
+    }
+
+    private ExecResult copyToClipboard(final String text) {
+        if (text == null || text.isEmpty()) {
+            return new ExecResult(false, "النص فارغ");
+        }
+        new Handler(Looper.getMainLooper()).post(() -> {
+            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("اعملي", text));
+                Toast.makeText(ctx, "تم النسخ للحافظة ✓", Toast.LENGTH_SHORT).show();
+            }
+        });
+        return new ExecResult(true, "تم نسخ النص في حافظة الموبايل — جاهز على اللصق (Paste) فوراً ✅");
     }
 
     public void shutdown() {

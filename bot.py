@@ -12,7 +12,7 @@ from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_applicati
 from dotenv import load_dotenv
 
 from agent import run_agent
-from android_bridge import init_device_tables
+from android_bridge import init_device_tables, send_command_to_phone
 from android_tools import init_learned_apps_table
 from calendar_ics import build_ics_file
 from db import (
@@ -34,6 +34,7 @@ from local_brain import try_local_brain
 from moderation import check_content_safety
 from nag_alarm import acknowledge_all_chat_nags, acknowledge_nag
 from security import check_user_flood
+from smart_routines import init_routines_table, try_local_routine
 from scheduler import (
     build_briefing_text,
     get_tz,
@@ -85,6 +86,16 @@ async def _touch_user(message: Message) -> None:
 async def handle_start(message: Message) -> None:
     await _touch_user(message)
     acknowledge_all_chat_nags(chat_id)
+
+    # Reply-to-Clipboard shortcut: reply "انسخ" / "انسخ في الموبايل" to any chat message!
+    if message.reply_to_message and message.text:
+        norm_short = message.text.strip()
+        if norm_short in ("انسخ", "انسخ ده", "انسخ في الموبايل", "انسخ للموبايل", "copy"):
+            target_txt = message.reply_to_message.text or message.reply_to_message.caption or ""
+            if target_txt:
+                _, msg = await send_command_to_phone(user_id, "clipboard", {"text": target_txt})
+                await message.answer(f"📋 {msg}")
+                return
     user = message.from_user
     await message.answer(
         f"أهلاً يا {user.first_name or 'صديقي'}! 👋\n"
@@ -103,6 +114,16 @@ async def handle_start(message: Message) -> None:
 async def handle_briefing_cmd(message: Message) -> None:
     await _touch_user(message)
     acknowledge_all_chat_nags(chat_id)
+
+    # Reply-to-Clipboard shortcut: reply "انسخ" / "انسخ في الموبايل" to any chat message!
+    if message.reply_to_message and message.text:
+        norm_short = message.text.strip()
+        if norm_short in ("انسخ", "انسخ ده", "انسخ في الموبايل", "انسخ للموبايل", "copy"):
+            target_txt = message.reply_to_message.text or message.reply_to_message.caption or ""
+            if target_txt:
+                _, msg = await send_command_to_phone(user_id, "clipboard", {"text": target_txt})
+                await message.answer(f"📋 {msg}")
+                return
     text = await build_briefing_text(message.from_user.id, message.from_user.first_name or "")
     await message.answer(text or "مفيش مهام حالياً!", reply_markup=main_menu_keyboard())
 
@@ -153,6 +174,13 @@ async def handle_phone_cmd(message: Message) -> None:
     base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
     text, kb = await render_phone_hub_view(message.from_user.id, base_url=base)
     await message.answer(text, reply_markup=kb)
+
+
+@dp.message(Command("routines"))
+async def handle_routines_cmd(message: Message) -> None:
+    today_str = datetime.now(get_tz()).strftime("%Y-%m-%d")
+    reply = await try_local_routine(message.from_user.id, "اوضاعي", "اوضاعي", today_str)
+    await message.answer(reply or "")
 
 
 @dp.message(Command("clear"))
@@ -310,6 +338,16 @@ async def handle_voice_or_audio(message: Message, bot: Bot) -> None:
     await _touch_user(message)
     acknowledge_all_chat_nags(chat_id)
 
+    # Reply-to-Clipboard shortcut: reply "انسخ" / "انسخ في الموبايل" to any chat message!
+    if message.reply_to_message and message.text:
+        norm_short = message.text.strip()
+        if norm_short in ("انسخ", "انسخ ده", "انسخ في الموبايل", "انسخ للموبايل", "copy"):
+            target_txt = message.reply_to_message.text or message.reply_to_message.caption or ""
+            if target_txt:
+                _, msg = await send_command_to_phone(user_id, "clipboard", {"text": target_txt})
+                await message.answer(f"📋 {msg}")
+                return
+
     media_obj = message.voice or message.audio
     if media_obj.file_size and media_obj.file_size > MAX_VOICE_BYTES:
         await message.answer("الرسالة الصوتية طويلة جداً (الحد الأقصى 2 ميجا / حوالي دقيقتين) 🙏")
@@ -356,6 +394,16 @@ async def handle_photo(message: Message, bot: Bot) -> None:
     await _touch_user(message)
     acknowledge_all_chat_nags(chat_id)
 
+    # Reply-to-Clipboard shortcut: reply "انسخ" / "انسخ في الموبايل" to any chat message!
+    if message.reply_to_message and message.text:
+        norm_short = message.text.strip()
+        if norm_short in ("انسخ", "انسخ ده", "انسخ في الموبايل", "انسخ للموبايل", "copy"):
+            target_txt = message.reply_to_message.text or message.reply_to_message.caption or ""
+            if target_txt:
+                _, msg = await send_command_to_phone(user_id, "clipboard", {"text": target_txt})
+                await message.answer(f"📋 {msg}")
+                return
+
     selected_photo = message.photo[-2] if len(message.photo) >= 2 else message.photo[-1]
     if selected_photo.file_size and selected_photo.file_size > MAX_DOC_BYTES:
         await message.answer("حجم الصورة كبير جداً (الحد الأقصى 5 ميجا) 🙏")
@@ -399,6 +447,16 @@ async def handle_document(message: Message, bot: Bot) -> None:
         return
     await _touch_user(message)
     acknowledge_all_chat_nags(chat_id)
+
+    # Reply-to-Clipboard shortcut: reply "انسخ" / "انسخ في الموبايل" to any chat message!
+    if message.reply_to_message and message.text:
+        norm_short = message.text.strip()
+        if norm_short in ("انسخ", "انسخ ده", "انسخ في الموبايل", "انسخ للموبايل", "copy"):
+            target_txt = message.reply_to_message.text or message.reply_to_message.caption or ""
+            if target_txt:
+                _, msg = await send_command_to_phone(user_id, "clipboard", {"text": target_txt})
+                await message.answer(f"📋 {msg}")
+                return
 
     doc = message.document
     if doc.file_size and doc.file_size > MAX_DOC_BYTES:
@@ -456,6 +514,16 @@ async def handle_text(message: Message, bot: Bot) -> None:
 
     await _touch_user(message)
     acknowledge_all_chat_nags(chat_id)
+
+    # Reply-to-Clipboard shortcut: reply "انسخ" / "انسخ في الموبايل" to any chat message!
+    if message.reply_to_message and message.text:
+        norm_short = message.text.strip()
+        if norm_short in ("انسخ", "انسخ ده", "انسخ في الموبايل", "انسخ للموبايل", "copy"):
+            target_txt = message.reply_to_message.text or message.reply_to_message.caption or ""
+            if target_txt:
+                _, msg = await send_command_to_phone(user_id, "clipboard", {"text": target_txt})
+                await message.answer(f"📋 {msg}")
+                return
 
     # 1. Try Hybrid Local Brain FIRST ($0 API cost, < 2ms: NLU, learned slang patterns, & FTS5 KB!)
     local_result = await try_local_brain(bot, user_id, chat_id, user_text, get_tz())
@@ -520,6 +588,7 @@ async def _register_commands(bot: Bot) -> None:
     commands = [
         BotCommand(command="start", description="القائمة الرئيسية والترحيب"),
         BotCommand(command="phone", description="ربط والتحكم المباشر في موبايلك الأندرويد"),
+        BotCommand(command="routines", description="الأوضاع المركبة الذكية للموبايل"),
         BotCommand(command="briefing", description="ملخص يومك (مهام + مواعيد + مصاريف)"),
         BotCommand(command="tasks", description="عرض وإدارة مهامك"),
         BotCommand(command="reminders", description="عرض وإلغاء التذكيرات"),
@@ -562,6 +631,7 @@ async def main() -> None:
     await init_google_tables()
     await init_device_tables()
     await init_learned_apps_table()
+    await init_routines_table()
     await seed_starter_knowledge()
     scheduler.start()
     await load_pending_reminders(bot)

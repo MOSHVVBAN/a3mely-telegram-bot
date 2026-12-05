@@ -34,6 +34,7 @@ from knowledge import (
     search_knowledge_base,
 )
 from scheduler import schedule_daily_reminder, schedule_reminder
+from smart_routines import try_local_routine
 from ui_views import kb_feedback_keyboard
 
 _DEV_INFO_REPLY = (
@@ -155,7 +156,11 @@ async def try_local_brain(
         await record_local_brain_hit(today_str)
         return _DEV_INFO_REPLY, None
 
-    # 1b. Direct Android Hardware & App Control ($0 API)
+    # 1b. Smart Multi-Step Phone Routines + Direct Android Control ($0 API)
+    routine_reply = await try_local_routine(user_id, norm, clean_raw, today_str)
+    if routine_reply is not None:
+        return routine_reply, None
+
     if norm in ("اربط موبايلي", "ربط الموبايل", "تحكم في الموبايل", "تطبيق الموبايل"):
         await record_local_brain_hit(today_str)
         return "__VIEW_PHONE__", None
