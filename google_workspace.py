@@ -37,11 +37,16 @@ async def init_google_tables() -> None:
     await db.commit()
 
 
+def _public_base_url() -> str:
+    """Public URL used for the OAuth redirect (OAUTH_BASE_URL on HF Spaces, else WEBHOOK_URL)."""
+    return (os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")).strip().rstrip("/")
+
+
 def is_google_oauth_configured() -> bool:
     return bool(
         os.getenv("GOOGLE_CLIENT_ID", "").strip()
         and os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
-        and os.getenv("WEBHOOK_URL", "").strip()
+        and _public_base_url()
     )
 
 
@@ -66,7 +71,7 @@ def verify_oauth_state(state: str) -> int | None:
 def build_google_oauth_url(user_id: int) -> str | None:
     if not is_google_oauth_configured():
         return None
-    redirect_uri = f"{os.getenv('WEBHOOK_URL', '').rstrip('/')}/oauth/google/callback"
+    redirect_uri = f"{_public_base_url()}/oauth/google/callback"
     params = {
         "client_id": os.environ["GOOGLE_CLIENT_ID"].strip(),
         "redirect_uri": redirect_uri,
@@ -81,7 +86,7 @@ def build_google_oauth_url(user_id: int) -> str | None:
 
 async def exchange_google_code(user_id: int, code: str) -> str | None:
     """Exchange OAuth2 authorization code for tokens and store securely per user."""
-    redirect_uri = f"{os.getenv('WEBHOOK_URL', '').rstrip('/')}/oauth/google/callback"
+    redirect_uri = f"{_public_base_url()}/oauth/google/callback"
 
     def _sync_exchange():
         r = requests.post(

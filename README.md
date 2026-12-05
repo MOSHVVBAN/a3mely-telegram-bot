@@ -1,3 +1,15 @@
+---
+title: A3mely Bot
+emoji: 🤖
+colorFrom: purple
+colorTo: red
+sdk: gradio
+sdk_version: 6.33.0
+python_version: '3.12'
+app_file: app.py
+pinned: false
+---
+
 # A3MELY | اعملي — Self-Learning Hybrid AI Agent on Telegram
 
 Inspired by **Instinct AI**, **A3MELY (اعملي)** is a 100% Free, Zero-UI autonomous personal AI agent operating directly inside Telegram, powered by a **Hybrid Local-First Self-Learning Brain** + **Gemini 3.5 Flash-Lite**.

@@ -24,7 +24,7 @@ from db import (
     record_local_brain_hit,
     save_user_shortcut,
 )
-from google_workspace import create_google_calendar_or_meet_event
+from google_workspace import build_google_oauth_url, create_google_calendar_or_meet_event
 from knowledge import (
     match_learned_pattern,
     normalize_text,
@@ -142,7 +142,22 @@ async def try_local_brain(
         await record_local_brain_hit(today_str)
         return _DEV_INFO_REPLY, None
 
-    # 2. Local Zero-API Google Meet & Gmail Quick Actions
+    # 2. Local Zero-API Google Meet, Gmail & OAuth Link Requests
+    if any(kw in norm for kw in ("اربطك ب جيميل", "اربطك بجيميل", "ربط جيميل", "ربط جوجل", "اربط جوجل", "طلب الربط", "لينك الربط")):
+        await record_local_brain_hit(today_str)
+        oauth_url = build_google_oauth_url(user_id)
+        if oauth_url:
+            from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+            return (
+                "🔗 اضغط على الزرار تحت لربط حساب Google (Gmail + Calendar + Meet) بأمان:",
+                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔗 ربط حساب Google الآن", url=oauth_url)]]),
+            )
+        return (
+            "⚙️ الربط التلقائي الكامل بحساب جوجل (OAuth2) لسه مش متفعل على السيرفر الحالي (محتاج `GOOGLE_CLIENT_ID` و`WEBHOOK_URL` في `.env`).\n\n"
+            "✅ لكن تقدر تستخدم **الوضع الفوري مجاناً** دلوقتي بضغطة واحدة (فتح Gmail / Google Meet / Calendar + ملفات `.ics` للمنبهات):",
+            build_gmail_keyboard(),
+        )
+
     if any(kw in norm for kw in ("جوجل ميت", "لينك ميت", "اجتماع ميت", "غرفه ميت", "google meet")):
         await record_local_brain_hit(today_str)
         g_meet = await create_google_calendar_or_meet_event(
