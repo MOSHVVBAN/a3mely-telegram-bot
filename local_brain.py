@@ -10,6 +10,8 @@ from alarm_parser import (
     parse_relative_minutes,
     parse_scheduled_alarm,
 )
+from android_bridge import get_paired_device, send_command_to_phone
+from android_tools import try_local_android_command
 from calendar_ics import (
     build_alarm_created_keyboard,
     build_gmail_keyboard,
@@ -96,13 +98,24 @@ def _parse_currency(norm_fragment: str) -> str:
 async def _attach_calendar_sync(
     bot: Bot | None, user_id: int, chat_id: int, rem_id: int, rem_text: str, run_at: datetime
 ) -> str:
-    """Sync to Google Calendar if OAuth linked, and send official .ics native alarm file."""
-    gcal_note = ""
+    """Push directly to Android Native Clock if phone is paired, sync Google Calendar, or send .ics fallback."""
+    notes: list[str] = []
+    paired = await get_paired_device(user_id)
+    if paired:
+        ok_ph, ph_msg = await send_command_to_phone(
+            user_id,
+            "set_alarm",
+            {"hour": run_at.hour, "minute": run_at.minute, "message": rem_text},
+            timeout_sec=8.0,
+        )
+        if ok_ph:
+            notes.append(f"📱 {ph_msg}")
+
     g_ev = await create_google_calendar_or_meet_event(user_id, rem_text, run_at, with_meet=False)
     if g_ev and g_ev.get("htmlLink"):
-        gcal_note = "\n✅ اتسجل تلقائياً في تقويم جوجل بتاعك!"
+        notes.append("✅ اتسجل تلقائياً في تقويم جوجل بتاعك!")
 
-    if bot is not None:
+    if bot is not None and not paired:
         try:
             ics_doc = build_ics_file(rem_id, rem_text, run_at)
             await bot.send_document(
@@ -112,7 +125,7 @@ async def _attach_calendar_sync(
             )
         except Exception:
             pass
-    return gcal_note
+    return ("\n" + "\n".join(notes)) if notes else ""
 
 
 async def try_local_brain(
@@ -141,6 +154,15 @@ async def try_local_brain(
     if any(kw in norm for kw in ("المطور بتاعك", "مطور البوت", "صاحب البوت", "اتواصل مع المطور", "رقم المطور")):
         await record_local_brain_hit(today_str)
         return _DEV_INFO_REPLY, None
+
+    # 1b. Direct Android Hardware & App Control ($0 API)
+    if norm in ("اربط موبايلي", "ربط الموبايل", "تحكم في الموبايل", "تطبيق الموبايل"):
+        await record_local_brain_hit(today_str)
+        return "__VIEW_PHONE__", None
+
+    android_reply = await try_local_android_command(user_id, norm, clean_raw, today_str)
+    if android_reply is not None:
+        return android_reply, None
 
     # 2. Local Zero-API Google Meet, Gmail & OAuth Link Requests
     if any(kw in norm for kw in ("اربطك ب جيميل", "اربطك بجيميل", "ربط جيميل", "ربط جوجل", "اربط جوجل", "طلب الربط", "لينك الربط")):

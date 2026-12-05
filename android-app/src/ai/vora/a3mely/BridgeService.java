@@ -1,0 +1,152 @@
+package ai.vora.a3mely;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Intent;
+import android.os.BatteryManager;
+import android.os.IBinder;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Scanner;
+
+public class BridgeService extends Service {
+    private static final String CH_ID = "a3mely_bridge_channel";
+    private volatile boolean running = false;
+    private DeviceExecutor executor;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        executor = new DeviceExecutor(this);
+        createChannel();
+        Intent openUi = new Intent(this, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, openUi, PendingIntent.FLAG_IMMUTABLE);
+        Notification notif = new Notification.Builder(this, CH_ID)
+                .setContentTitle("A3MELY | اعملي متصل ⚡")
+                .setContentText("جاهز لتنفيذ أوامر تليجرام على موبايلك فوراً")
+                .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .build();
+        startForeground(1001, notif);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!running) {
+            running = true;
+            new Thread(this::pollLoop, "A3melyPollThread").start();
+        }
+        return START_STICKY;
+    }
+
+    private void pollLoop() {
+        while (running) {
+            String token = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                    .getString("device_token", "");
+            if (token.isEmpty()) {
+                sleepMs(4000);
+                continue;
+            }
+            try {
+                int bat = getBatteryPercent();
+                URL url = new URL(MainActivity.SERVER_URL + "/api/device/poll?battery=" + bat);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("Authorization", "Bearer " + token);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(32000);
+
+                int status = conn.getResponseCode();
+                if (status == 200) {
+                    Scanner sc = new Scanner(conn.getInputStream(), "UTF-8").useDelimiter("\\A");
+                    JSONObject data = new JSONObject(sc.hasNext() ? sc.next() : "{}");
+                    JSONArray cmds = data.optJSONArray("commands");
+                    if (cmds != null) {
+                        for (int i = 0; i < cmds.length(); i++) {
+                            JSONObject cmd = cmds.getJSONObject(i);
+                            String cmdId = cmd.getString("cmd_id");
+                            String action = cmd.getString("action");
+                            JSONObject params = cmd.optJSONObject("params");
+                            if (params == null) params = new JSONObject();
+
+                            DeviceExecutor.ExecResult res = executor.execute(action, params);
+                            sendResult(token, cmdId, res.ok, res.message, getBatteryPercent());
+                        }
+                    }
+                } else if (status == 401) {
+                    sleepMs(10000);
+                } else {
+                    sleepMs(3000);
+                }
+            } catch (Exception e) {
+                sleepMs(4000);
+            }
+        }
+    }
+
+    private void sendResult(String token, String cmdId, boolean ok, String msg, int bat) {
+        try {
+            URL url = new URL(MainActivity.SERVER_URL + "/api/device/result");
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+
+            JSONObject body = new JSONObject();
+            body.put("cmd_id", cmdId);
+            body.put("ok", ok);
+            body.put("message", msg);
+            body.put("battery_pct", bat);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            conn.getResponseCode();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private int getBatteryPercent() {
+        BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+        return bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1;
+    }
+
+    private void createChannel() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) {
+            NotificationChannel ch = new NotificationChannel(
+                    CH_ID, "A3MELY Device Controller", NotificationManager.IMPORTANCE_LOW);
+            nm.createNotificationChannel(ch);
+        }
+    }
+
+    private void sleepMs(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        if (executor != null) executor.shutdown();
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}

@@ -6,11 +6,13 @@ from datetime import datetime, timedelta
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
-from aiogram.types import BotCommand, CallbackQuery, Message
+from pathlib import Path
+from aiogram.types import BotCommand, CallbackQuery, FSInputFile, Message
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from dotenv import load_dotenv
 
 from agent import run_agent
+from android_bridge import init_device_tables
 from calendar_ics import build_ics_file
 from db import (
     add_reminder,
@@ -44,6 +46,7 @@ from ui_views import (
     main_menu_keyboard,
     render_expenses_view,
     render_google_hub_view,
+    render_phone_hub_view,
     render_reminders_view,
     render_stats_view,
     render_tasks_view,
@@ -144,6 +147,13 @@ async def handle_google_cmd(message: Message) -> None:
     await message.answer(text, reply_markup=kb)
 
 
+@dp.message(Command("phone"))
+async def handle_phone_cmd(message: Message) -> None:
+    base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
+    text, kb = await render_phone_hub_view(message.from_user.id, base_url=base)
+    await message.answer(text, reply_markup=kb)
+
+
 @dp.message(Command("clear"))
 async def handle_clear_cmd(message: Message) -> None:
     await clear_messages(message.from_user.id)
@@ -170,7 +180,24 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
     elif action == "google":
         text, kb = await render_google_hub_view(uid)
         await callback.message.answer(text, reply_markup=kb)
+    elif action == "phone":
+        base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
+        text, kb = await render_phone_hub_view(uid, base_url=base)
+        await callback.message.answer(text, reply_markup=kb)
     await callback.answer()
+
+
+@dp.callback_query(F.data == "send_apk")
+async def handle_send_apk_callback(callback: CallbackQuery) -> None:
+    apk_file = Path(__file__).parent / "static" / "a3mely-companion.apk"
+    if not apk_file.exists():
+        await callback.answer("جاري تجهيز ملف التطبيق...", show_alert=True)
+        return
+    await callback.answer("جاري إرسال التطبيق 📲")
+    await callback.message.answer_document(
+        document=FSInputFile(apk_file, filename="A3MELY-Companion.apk"),
+        caption="📲 ثبت تطبيق A3MELY على موبايلك الأندرويد، افتحه واكتب كود الربط المكون من 6 أرقام!",
+    )
 
 
 @dp.callback_query(F.data.startswith("ics_dl:"))
@@ -448,6 +475,11 @@ async def handle_text(message: Message, bot: Bot) -> None:
             text = await build_briefing_text(user_id, message.from_user.first_name or "")
             await message.answer(text or "مفيش مهام حالياً!", reply_markup=main_menu_keyboard())
             return
+        if local_reply == "__VIEW_PHONE__":
+            base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
+            text, kb = await render_phone_hub_view(user_id, base_url=base)
+            await message.answer(text, reply_markup=kb)
+            return
 
         await save_message(user_id, "user", user_text)
         await save_message(user_id, "model", local_reply)
@@ -484,6 +516,7 @@ async def handle_text(message: Message, bot: Bot) -> None:
 async def _register_commands(bot: Bot) -> None:
     commands = [
         BotCommand(command="start", description="القائمة الرئيسية والترحيب"),
+        BotCommand(command="phone", description="ربط والتحكم المباشر في موبايلك الأندرويد"),
         BotCommand(command="briefing", description="ملخص يومك (مهام + مواعيد + مصاريف)"),
         BotCommand(command="tasks", description="عرض وإدارة مهامك"),
         BotCommand(command="reminders", description="عرض وإلغاء التذكيرات"),
@@ -524,6 +557,7 @@ async def main() -> None:
     await init_db()
     await init_knowledge_tables()
     await init_google_tables()
+    await init_device_tables()
     await seed_starter_knowledge()
     scheduler.start()
     await load_pending_reminders(bot)

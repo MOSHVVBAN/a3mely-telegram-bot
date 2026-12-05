@@ -1,15 +1,16 @@
-"""Hugging Face Spaces entrypoint: runs the Telegram bot (polling) in a background
-thread + a small Gradio status page + the Google OAuth callback route."""
+"""Hugging Face Spaces entrypoint: runs Telegram bot + Gradio status + Google OAuth + Android Device Bridge."""
 import asyncio
 import logging
 import os
+from pathlib import Path
 import threading
 
 import gradio as gr
 from aiogram import Bot
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
+from android_bridge import init_device_tables, register_device_routes
 import bot as bot_module
 from db import init_db
 from google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
@@ -18,8 +19,8 @@ from scheduler import load_pending_reminders, scheduler
 
 logging.basicConfig(level=logging.INFO)
 STATE: dict = {"loop": None, "bot": None, "status": "starting..."}
+APK_PATH = Path(__file__).parent / "static" / "a3mely-companion.apk"
 
-# ZeroGPU Spaces refuse to start without at least one @spaces.GPU function.
 try:
     import spaces
 
@@ -36,6 +37,7 @@ async def _run_bot() -> None:
     await init_db()
     await init_knowledge_tables()
     await init_google_tables()
+    await init_device_tables()
     await seed_starter_knowledge()
     scheduler.start()
     await load_pending_reminders(tg_bot)
@@ -66,11 +68,23 @@ async def _finish_oauth(uid: int, code: str) -> str:
 
 
 api = FastAPI()
+api.include_router(register_device_routes(STATE))
 
 
 @api.get("/health")
 def health() -> JSONResponse:
     return JSONResponse({"status": STATE["status"], "service": "A3MELY"})
+
+
+@api.get("/download/a3mely-companion.apk")
+def download_apk():
+    if APK_PATH.exists():
+        return FileResponse(
+            APK_PATH,
+            media_type="application/vnd.android.package-archive",
+            filename="A3MELY-Companion.apk",
+        )
+    return HTMLResponse("APK is currently building — try again in a moment.", status_code=404)
 
 
 @api.get("/oauth/google/callback")
@@ -88,14 +102,16 @@ def google_callback(code: str = "", state: str = "") -> HTMLResponse:
 
 
 with gr.Blocks(title="A3MELY | اعملي") as demo:
-    gr.Markdown("# 🤖 A3MELY | اعملي\nTelegram bot: [@A3mely_bot](https://t.me/A3mely_bot) — developed by VORA")
+    gr.Markdown(
+        "# 🤖 A3MELY | اعملي — OS & Android Controller\n"
+        "Telegram: [@A3mely_bot](https://t.me/A3mely_bot) • [📥 Download Android Companion APK](/download/a3mely-companion.apk) • Developed by **VORA**"
+    )
     status_box = gr.Textbox(label="Bot status", interactive=False)
     gr.Button("Refresh").click(lambda: STATE["status"], outputs=status_box)
     demo.load(lambda: STATE["status"], outputs=status_box)
 
 threading.Thread(target=_bot_thread, daemon=True).start()
 
-# Let Gradio own port 7860 (required on HF/ZeroGPU), then inject our routes first.
 demo.launch(prevent_thread_lock=True, ssr_mode=False)
 for route in reversed(api.router.routes):
     demo.app.router.routes.insert(0, route)

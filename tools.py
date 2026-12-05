@@ -10,6 +10,7 @@ from aiogram import Bot
 from bs4 import BeautifulSoup
 from ddgs import DDGS
 
+from android_tools import build_android_agent_tools
 from calendar_ics import (
     build_alarm_created_keyboard,
     build_gmail_keyboard,
@@ -360,4 +361,5 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         check_unread_gmail,
         web_search,
         read_webpage,
+        *build_android_agent_tools(user_id, _mark),
     ]

@@ -1,4 +1,5 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from android_bridge import create_pairing_code, get_paired_device
 from calendar_ics import build_gmail_compose_url
 from db import get_expenses_summary, get_tasks, get_user_active_reminders
 from google_workspace import build_google_oauth_url, get_connected_google_email
@@ -17,7 +18,8 @@ def main_menu_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="☀️ ملخص اليوم", callback_data="menu:briefing"),
             ],
             [
-                InlineKeyboardButton(text="🌐 جوجل (Meet / Gmail / Calendar)", callback_data="menu:google"),
+                InlineKeyboardButton(text="📱 التحكم في الموبايل", callback_data="menu:phone"),
+                InlineKeyboardButton(text="🌐 خدمات جوجل", callback_data="menu:google"),
             ],
         ]
     )
@@ -33,6 +35,41 @@ def kb_feedback_keyboard(cache_id: int) -> InlineKeyboardMarkup:
             ]
         ]
     )
+
+
+async def render_phone_hub_view(user_id: int, base_url: str = "") -> tuple[str, InlineKeyboardMarkup]:
+    dev = await get_paired_device(user_id)
+    code = await create_pairing_code(user_id)
+    apk_url = f"{base_url.rstrip('/')}/download/a3mely-companion.apk" if base_url else "https://moshvvban-a3mely-bot.hf.space/download/a3mely-companion.apk"
+
+    if dev:
+        state_icon = "🟢 متصل الآن" if dev["online"] else "🟡 مربوط (في الخلفية)"
+        bat = f" | 🔋 {dev['battery_pct']}%" if dev["battery_pct"] >= 0 else ""
+        status_block = f"📱 جهازك: {dev['device_name']} ({state_icon}{bat})\n🔑 كود إعادة الربط (لو احتجته): `{code}`"
+    else:
+        status_block = f"📲 موبايلك لسه مش مربوط!\n🔑 كود الربط السريع بتاعك (صالح 10 دقائق): `{code}`"
+
+    text = (
+        "📱 مركز التحكم المباشر في الموبايل (A3MELY Android Bridge):\n\n"
+        f"{status_block}\n\n"
+        "إزاي تشغله في 30 ثانية؟\n"
+        "1️⃣ حمّل وثبّت تطبيق A3MELY Companion الخفيف من الزرار تحت.\n"
+        "2️⃣ افتح التطبيق واكتب كود الربط المكون من 6 أرقام.\n"
+        "3️⃣ بعدها اطلب مني أي حاجة في الشات:\n"
+        "• «ظبطلي منبه الساعة 7 الصبح» (بيظبط ساعة الموبايل الأصلية تلقائياً!)\n"
+        "• «افتح الكشاف» / «اطفي الكشاف»\n"
+        "• «اعمل الموبايل صامت» / «علي صوت الموبايل» / «موبايلي فين»\n"
+        "• «افتح يوتيوب وشغل سورة الكهف» / «افتح اللوكيشن على مدينة نصر»\n"
+        "• «بطارية موبايلي كام؟» / «خلي الموبايل يقول بصوت عالي يلا نتحرك»"
+    )
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="📥 ابعت ملف التطبيق (APK) في الشات", callback_data="send_apk")],
+            [InlineKeyboardButton(text="🌐 رابط مباشر لتحميل APK", url=apk_url)],
+            [InlineKeyboardButton(text="🔄 توليد كود ربط جديد", callback_data="menu:phone")],
+        ]
+    )
+    return text, kb
 
 
 async def render_google_hub_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
