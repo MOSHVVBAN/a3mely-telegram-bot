@@ -70,13 +70,15 @@ def _sync_read_webpage(url: str) -> str:
             )
         },
         timeout=8,
-        allow_redirects=True,
+        allow_redirects=False,
     )
-    resp.raise_for_status()
-    if resp.url != url.strip():
-        safe_redirect, reason_r = _is_safe_public_url(resp.url)
+    if resp.is_redirect or resp.is_permanent_redirect:
+        loc = resp.headers.get("Location", "")
+        safe_redirect, reason_r = _is_safe_public_url(loc)
         if not safe_redirect:
             return f"Blocked redirect URL: {reason_r}"
+        resp = requests.get(loc, headers={"User-Agent": "Mozilla/5.0"}, timeout=8, allow_redirects=False)
+    resp.raise_for_status()
 
     soup = BeautifulSoup(resp.text[:250_000], "html.parser")
     for tag in soup(["script", "style", "noscript", "svg", "footer", "nav", "header"]):

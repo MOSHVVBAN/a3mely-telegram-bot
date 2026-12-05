@@ -3,6 +3,7 @@ import time
 from collections import OrderedDict
 
 from knowledge.text_utils import normalize_text
+from security import is_prompt_injection_or_exploit
 
 # Collapse 3+ repeated characters (e.g. "احااااا" -> "احا", "fuuuuck" -> "fuck")
 _REPEAT_CHARS_RE = re.compile(r"(.)\1{2,}")
@@ -85,6 +86,12 @@ def check_content_safety(user_id: int, text: str) -> tuple[bool, str]:
         if mute_until > 0 and now >= mute_until:
             state[0] = 0
             state[1] = 0.0
+
+    if is_prompt_injection_or_exploit(text):
+        return (
+            False,
+            "🛡️ الطلب ده مرفوض أمنياً. أنا مساعد شخصي لتنظيم المهام والمصاريف والتذكيرات فقط.",
+        )
 
     if not contains_profanity(text):
         return True, ""

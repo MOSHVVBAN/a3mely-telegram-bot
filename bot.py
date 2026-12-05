@@ -27,6 +27,7 @@ from knowledge import init_knowledge_tables, seed_starter_knowledge, vote_knowle
 from limiter import authorize_ai_request, mark_inflight
 from local_brain import try_local_brain
 from moderation import check_content_safety
+from security import check_user_flood
 from scheduler import (
     build_briefing_text,
     get_tz,
@@ -159,8 +160,11 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
 
 @dp.callback_query(F.data.startswith("kb_vote:"))
 async def handle_kb_vote_callback(callback: CallbackQuery) -> None:
-    _, cache_id_str, direction = callback.data.split(":")
-    msg = await vote_knowledge_entry(int(cache_id_str), callback.from_user.id, is_upvote=(direction == "up"))
+    parts = callback.data.split(":")
+    if len(parts) != 3 or not parts[1].isdigit():
+        await callback.answer("طلب غير صالح")
+        return
+    msg = await vote_knowledge_entry(int(parts[1]), callback.from_user.id, is_upvote=(parts[2] == "up"))
     await callback.answer(msg, show_alert=False)
     try:
         await callback.message.edit_reply_markup(reply_markup=None)
@@ -170,7 +174,11 @@ async def handle_kb_vote_callback(callback: CallbackQuery) -> None:
 
 @dp.callback_query(F.data.startswith("task_done:"))
 async def handle_task_done_callback(callback: CallbackQuery) -> None:
-    task_id = int(callback.data.split(":", 1)[1])
+    id_str = callback.data.split(":", 1)[1]
+    if not id_str.isdigit():
+        await callback.answer("طلب غير صالح")
+        return
+    task_id = int(id_str)
     ok = await complete_task(callback.from_user.id, task_id)
     await callback.answer("عاش! تم إنجاز المهمة ✅" if ok else "المهمة خلصت بالفعل")
     text, kb = await render_tasks_view(callback.from_user.id)
@@ -179,7 +187,11 @@ async def handle_task_done_callback(callback: CallbackQuery) -> None:
 
 @dp.callback_query(F.data.startswith("rem_cancel:"))
 async def handle_rem_cancel_callback(callback: CallbackQuery) -> None:
-    rem_id = int(callback.data.split(":", 1)[1])
+    id_str = callback.data.split(":", 1)[1]
+    if not id_str.isdigit():
+        await callback.answer("طلب غير صالح")
+        return
+    rem_id = int(id_str)
     ok = await cancel_reminder(callback.from_user.id, rem_id)
     if ok:
         unschedule_reminder(rem_id)
@@ -199,8 +211,11 @@ async def handle_rem_ack_callback(callback: CallbackQuery) -> None:
 
 @dp.callback_query(F.data.startswith("rem_snooze:"))
 async def handle_rem_snooze_callback(callback: CallbackQuery, bot: Bot) -> None:
-    _, rem_id_str, mins_str = callback.data.split(":")
-    rem_id, mins = int(rem_id_str), int(mins_str)
+    parts = callback.data.split(":")
+    if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
+        await callback.answer("طلب غير صالح")
+        return
+    rem_id, mins = int(parts[1]), min(max(int(parts[2]), 1), 1440)
     orig = await get_reminder_by_id(callback.from_user.id, rem_id)
     rem_text = orig["text"] if orig else callback.message.text.split("\n", 1)[-1]
 
@@ -359,7 +374,11 @@ async def handle_text(message: Message, bot: Bot) -> None:
     user_id, chat_id = message.from_user.id, message.chat.id
     user_text = message.text or ""
 
-    # 0. Local Content Safety & Profanity Shield (blocks before DB or Google API!)
+    # 0. Anti-Flood + Local Content Safety & Security Shield (blocks before DB or Google API!)
+    flood_ok, flood_msg = check_user_flood(user_id)
+    if not flood_ok:
+        await message.answer(flood_msg)
+        return
     is_safe, safety_msg = check_content_safety(user_id, user_text)
     if not is_safe:
         await message.answer(safety_msg)

@@ -5,6 +5,11 @@ from zoneinfo import ZoneInfo
 from aiogram import Bot
 from aiogram.types import InlineKeyboardMarkup
 
+from alarm_parser import (
+    parse_daily_reminder,
+    parse_relative_minutes,
+    parse_scheduled_alarm,
+)
 from db import (
     add_expense,
     add_reminder,
@@ -22,6 +27,11 @@ from knowledge import (
 from scheduler import schedule_daily_reminder, schedule_reminder
 from ui_views import kb_feedback_keyboard
 
+_DEV_INFO_REPLY = (
+    "المطور بتاعي هو VORA 🚀\n"
+    "تقدر تتواصل معاه مباشرة من هنا: 01098290657 📞"
+)
+
 _CONVERSATIONAL_FAST_REPLIES: dict[str, str] = {
     "السلام عليكم": "وعليكم السلام ورحمة الله وبركاته! أهلاً بيك، أقدر أساعدك في إيه النهاردة؟ 🙌",
     "سلام عليكم": "وعليكم السلام! منورني، قولي ننجز إيه النهاردة؟ 🚀",
@@ -36,6 +46,17 @@ _CONVERSATIONAL_FAST_REPLIES: dict[str, str] = {
     "عامل اي": "الحمد لله زي الفل! 💪 إنت أخبارك إيه؟ جاهز لأي مهمة أو تذكير.",
     "اخبارك ايه": "كله تمام الحمد لله! 🚀 قولي محتاج نعمل إيه النهاردة؟",
     "انت مين": "أنا اعملي (A3MELY) 🤖 — مساعدك الشخصي الذكي على تليجرام! بنظم مهامك ومصاريفك وتذكيراتك، وبتعلم منك كل يوم.",
+    "اسمك ايه": "اسمي اعملي (A3MELY) 🤖 — مساعدك الشخصي الذكي!",
+    "اسمك اي": "اسمي اعملي (A3MELY) 🤖 — مساعدك الشخصي الذكي!",
+    "مين المطور بتاعك": _DEV_INFO_REPLY,
+    "مين مطورك": _DEV_INFO_REPLY,
+    "مين اللي عملك": _DEV_INFO_REPLY,
+    "مين برمجك": _DEV_INFO_REPLY,
+    "رقم المطور": _DEV_INFO_REPLY,
+    "التواصل مع المطور": _DEV_INFO_REPLY,
+    "اتواصل مع المطور ازاي": _DEV_INFO_REPLY,
+    "who is your developer": _DEV_INFO_REPLY,
+    "who made you": _DEV_INFO_REPLY,
     "شكرا": "العفو يا بطل! تحت أمرك في أي وقت 🙌",
     "الف شكر": "العفو على إيه! موجود دايماً لو احتجت حاجة ✨",
     "تسلم": "حبيبي الله يسلمك! 🚀",
@@ -65,64 +86,6 @@ def _parse_currency(norm_fragment: str) -> str:
     return "EGP"
 
 
-def _parse_relative_minutes(norm: str) -> tuple[int, str] | None:
-    m_en = re.match(
-        r"^remind me in (\d+)\s*(minute|minutes|min|mins|hour|hours|hr|hrs)\s*(?:to\s+)?(.+)$",
-        norm,
-    )
-    if m_en:
-        val = int(m_en.group(1))
-        mins = val * 60 if m_en.group(2).startswith(("hour", "hr")) else val
-        return mins, m_en.group(3).strip()
-
-    m_ar = re.match(r"^(?:يا اعملي\s+)?(?:فكرني|ذكرني)\s+(?:بعد|كمان)\s+(.+)$", norm)
-    if not m_ar:
-        return None
-    rest = m_ar.group(1).strip()
-
-    special_patterns = [
-        (r"^دقيقه(?:\s+واحده)?\s+(.+)$", 1),
-        (r"^دقيقتين\s+(.+)$", 2),
-        (r"^ربع ساعه\s+(.+)$", 15),
-        (r"^(?:تلت|ثلث) ساعه\s+(.+)$", 20),
-        (r"^(?:نص|نصف) ساعه\s+(.+)$", 30),
-        (r"^ساعه الا ربع\s+(.+)$", 45),
-        (r"^ساعه(?:\s+واحده)?\s+(.+)$", 60),
-        (r"^ساعتين\s+(.+)$", 120),
-        (r"^ساعه ونص\s+(.+)$", 90),
-    ]
-    for pat, mins in special_patterns:
-        m_sp = re.match(pat, rest)
-        if m_sp:
-            return mins, re.sub(r"^ب\s*", "", m_sp.group(1).strip())
-
-    m_num = re.match(r"^(\d+)\s*(دقيقه|دقايق|دقائق|د|ساعه|ساعات|س)\s+(.+)$", rest)
-    if m_num:
-        val = int(m_num.group(1))
-        mins = val * 60 if m_num.group(2).startswith("س") else val
-        return mins, m_num.group(3).strip()
-    return None
-
-
-def _parse_daily_reminder(norm: str) -> tuple[int, int, str] | None:
-    m = re.match(
-        r"^(?:فكرني|ذكرني)\s+كل يوم\s+الساعه\s+(\d{1,2})(?::(\d{1,2})|\s+ونص)?(?:\s+(الصبح|صباحا|العصر|المغرب|بليل|بالليل|مساء))?\s+(.+)$",
-        norm,
-    )
-    if not m:
-        return None
-    hour = int(m.group(1))
-    minute = int(m.group(2)) if m.group(2) else (30 if "ونص" in norm else 0)
-    period = m.group(3) or ""
-    if period in ("العصر", "المغرب", "بليل", "بالليل", "مساء") and hour < 12:
-        hour += 12
-    elif period in ("الصبح", "صباحا") and hour == 12:
-        hour = 0
-    if 0 <= hour <= 23 and 0 <= minute <= 59:
-        return hour, minute, m.group(4).strip()
-    return None
-
-
 async def try_local_brain(
     bot: Bot,
     user_id: int,
@@ -130,21 +93,25 @@ async def try_local_brain(
     raw_text: str,
     tz: ZoneInfo,
 ) -> tuple[str, InlineKeyboardMarkup | None] | None:
-    """Execute user request 100% locally ($0 API cost) via NLU, learned slang patterns, or FTS5 KB."""
+    """Execute user request 100% locally ($0 API cost) via NLU, alarms, learned patterns, or FTS5 KB."""
     clean_raw = raw_text.strip()
     if not clean_raw or "http://" in clean_raw or "https://" in clean_raw:
         return None
 
-    # Passively learn user's dialect, formality, and verbosity
     await observe_user_style(user_id, clean_raw)
 
     norm = normalize_text(clean_raw)
-    today_str = datetime.now(tz).strftime("%Y-%m-%d")
+    now = datetime.now(tz)
+    today_str = now.strftime("%Y-%m-%d")
 
-    # 1. Social & conversational fast-path
+    # 1. Social, identity & developer fast-path
     if norm in _CONVERSATIONAL_FAST_REPLIES:
         await record_local_brain_hit(today_str)
         return _CONVERSATIONAL_FAST_REPLIES[norm], None
+
+    if any(kw in norm for kw in ("المطور بتاعك", "مطور البوت", "صاحب البوت", "اتواصل مع المطور", "رقم المطور")):
+        await record_local_brain_hit(today_str)
+        return _DEV_INFO_REPLY, None
 
     # 2. Personal learned shortcut execution
     shortcut = await get_user_shortcut(user_id, norm)
@@ -187,7 +154,7 @@ async def try_local_brain(
     if norm in ("مهامي", "وريني مهامي", "ايه المهام اللي عليا", "التاسكات", "عندي مهام ايه"):
         await record_local_brain_hit(today_str)
         return "__VIEW_TASKS__", None
-    if norm in ("تذكيراتي", "وريني تذكيراتي", "التذكيرات", "عندي تذكيرات ايه"):
+    if norm in ("تذكيراتي", "وريني تذكيراتي", "التذكيرات", "المنبهات", "منبهاتي", "عندي تذكيرات ايه"):
         await record_local_brain_hit(today_str)
         return "__VIEW_REMINDERS__", None
     if norm in ("مصاريفي", "وريني مصاريفي", "صرفت كام", "تقرير المصاريف", "مصاريف الشهر"):
@@ -197,16 +164,16 @@ async def try_local_brain(
         await record_local_brain_hit(today_str)
         return "__VIEW_BRIEFING__", None
 
-    # 5. Relative & Daily Reminders
-    rel_rem = _parse_relative_minutes(norm)
+    # 5. Relative, Daily & Scheduled Alarms/Reminders ($0 API)
+    rel_rem = parse_relative_minutes(norm)
     if rel_rem and 1 <= rel_rem[0] <= 525_600 and rel_rem[1]:
-        run_at = datetime.now(tz) + timedelta(minutes=rel_rem[0])
+        run_at = now + timedelta(minutes=rel_rem[0])
         rem_id = await add_reminder(user_id, chat_id, rel_rem[1], run_at.isoformat(), cron_expr=None)
         schedule_reminder(bot, rem_id, chat_id, rel_rem[1], run_at)
         await record_local_brain_hit(today_str)
-        return f"⏰ تمام! ضبطت تذكير (#{rem_id}) على الساعة {run_at.strftime('%H:%M')}:\n«{rel_rem[1]}»", None
+        return f"⏰ تمام! ضبطت المنبه (#{rem_id}) على الساعة {run_at.strftime('%H:%M')}:\n«{rel_rem[1]}»", None
 
-    daily_rem = _parse_daily_reminder(norm)
+    daily_rem = parse_daily_reminder(norm)
     if daily_rem:
         hour, minute, rem_text = daily_rem
         cron_str = f"{hour:02d}:{minute:02d}"
@@ -214,6 +181,15 @@ async def try_local_brain(
         schedule_daily_reminder(bot, rem_id, chat_id, rem_text, hour, minute)
         await record_local_brain_hit(today_str)
         return f"🔁 تمام! هفكرك كل يوم الساعة {cron_str} بـ:\n«{rem_text}»", None
+
+    sched_alarm = parse_scheduled_alarm(norm, now)
+    if sched_alarm:
+        run_at, rem_text = sched_alarm
+        if run_at > now:
+            rem_id = await add_reminder(user_id, chat_id, rem_text, run_at.isoformat(), cron_expr=None)
+            schedule_reminder(bot, rem_id, chat_id, rem_text, run_at)
+            await record_local_brain_hit(today_str)
+            return f"⏰ تمام! ضبطتلك المنبه (#{rem_id}) ليوم {run_at.strftime('%Y-%m-%d')} الساعة {run_at.strftime('%H:%M')}:\n«{rem_text}»", None
 
     # 6. Core Expense & Task NLU
     m_exp1 = re.match(
@@ -238,7 +214,7 @@ async def try_local_brain(
         await record_local_brain_hit(today_str)
         return f"📋 ضفت لقائمة مهامك (#{task_id}): {title} ✅", None
 
-    # 7. Auto-Learned Slang & Intent Patterns (distilled from Gemini + Users!)
+    # 7. Auto-Learned Slang & Intent Patterns
     learned_intent = await match_learned_pattern(norm)
     if learned_intent:
         itype = learned_intent["intent_type"]
