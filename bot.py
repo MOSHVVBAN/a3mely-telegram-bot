@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 
 from agent import run_agent
 from android_bridge import init_device_tables
+from android_tools import init_learned_apps_table
 from calendar_ics import build_ics_file
 from db import (
     add_reminder,
@@ -560,6 +561,7 @@ async def main() -> None:
     await init_knowledge_tables()
     await init_google_tables()
     await init_device_tables()
+    await init_learned_apps_table()
     await seed_starter_knowledge()
     scheduler.start()
     await load_pending_reminders(bot)

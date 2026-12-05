@@ -7,6 +7,8 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.hardware.camera2.CameraManager;
 import android.media.AudioManager;
 import android.net.Uri;
@@ -111,6 +113,10 @@ public class DeviceExecutor {
                     return getPhoneStatus();
                 case "open_app":
                     return openApp(params.optString("package", ""), params.optString("label", ""));
+                case "play_store_open":
+                    return openPlayStore(params.optString("package", ""), params.optString("query", ""));
+                case "list_apps":
+                    return listInstalledApps();
                 case "dial":
                     return dialNumber(params.optString("phone", ""));
                 case "intent_action":
@@ -246,17 +252,69 @@ public class DeviceExecutor {
         return new ExecResult(true, successMsg);
     }
 
+    private Intent findLaunchIntentByLabel(String searchLabel) {
+        if (searchLabel == null || searchLabel.trim().isEmpty()) return null;
+        String q = searchLabel.trim().toLowerCase(Locale.ROOT);
+        PackageManager pm = ctx.getPackageManager();
+        Intent mainIntent = new Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER);
+        for (ResolveInfo ri : pm.queryIntentActivities(mainIntent, 0)) {
+            CharSequence lbl = ri.loadLabel(pm);
+            String name = lbl != null ? lbl.toString().toLowerCase(Locale.ROOT) : "";
+            String pkg = ri.activityInfo.packageName.toLowerCase(Locale.ROOT);
+            if (name.contains(q) || q.contains(name) || pkg.contains(q)) {
+                return pm.getLaunchIntentForPackage(ri.activityInfo.packageName);
+            }
+        }
+        return null;
+    }
+
+    private ExecResult listInstalledApps() {
+        PackageManager pm = ctx.getPackageManager();
+        Intent mainIntent = new Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER);
+        StringBuilder sb = new StringBuilder("التطبيقات المثبتة:\n");
+        int count = 0;
+        for (ResolveInfo ri : pm.queryIntentActivities(mainIntent, 0)) {
+            CharSequence lbl = ri.loadLabel(pm);
+            if (lbl != null && count < 40) {
+                sb.append("• ").append(lbl).append(" (").append(ri.activityInfo.packageName).append(")\n");
+                count++;
+            }
+        }
+        return new ExecResult(true, sb.toString());
+    }
+
+    private ExecResult openPlayStore(String pkg, String query) {
+        Uri uri;
+        if (pkg != null && !pkg.isEmpty()) {
+            uri = Uri.parse("market://details?id=" + Uri.encode(pkg));
+        } else {
+            uri = Uri.parse("market://search?q=" + Uri.encode(query));
+        }
+        Intent i = new Intent(Intent.ACTION_VIEW, uri);
+        i.setPackage("com.android.vending");
+        if (i.resolveActivity(ctx.getPackageManager()) == null) {
+            String webUrl = (pkg != null && !pkg.isEmpty())
+                    ? "https://play.google.com/store/apps/details?id=" + Uri.encode(pkg)
+                    : "https://play.google.com/store/search?q=" + Uri.encode(query);
+            i = new Intent(Intent.ACTION_VIEW, Uri.parse(webUrl));
+        }
+        return launchActivityFromBg(i, "تم فتح صفحة «" + (query.isEmpty() ? pkg : query) + "» في متجر Google Play على موبايلك جاهزة للتحديث أو التحميل ✅");
+    }
+
     private ExecResult openApp(String pkg, String label) {
-        Intent i;
+        Intent i = null;
         if ("ST_CAMERA".equals(pkg)) {
             i = new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
         } else if ("ST_SETTINGS".equals(pkg)) {
             i = new Intent(Settings.ACTION_SETTINGS);
-        } else {
+        } else if (pkg != null && !pkg.isEmpty()) {
             i = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
         }
+        if (i == null && label != null && !label.isEmpty()) {
+            i = findLaunchIntentByLabel(label);
+        }
         if (i == null) {
-            return new ExecResult(false, "التطبيق (" + (label.isEmpty() ? pkg : label) + ") غير مثبت على الهاتف");
+            return openPlayStore(pkg, label);
         }
         return launchActivityFromBg(i, "تم فتح «" + (label.isEmpty() ? pkg : label) + "» على الهاتف ✅");
     }

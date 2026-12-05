@@ -1,20 +1,48 @@
 import re
 from android_bridge import get_paired_device, send_command_to_phone
-from db import record_local_brain_hit
+from db import get_db, record_local_brain_hit
+from knowledge.text_utils import normalize_text
 
-_APP_ALIASES: dict[str, str] = {
+# Built-in seed dictionary + self-learning `learned_apps` table in SQLite!
+_SEED_APPS: dict[str, str] = {
+    "بيس": "jp.konami.pesam",
+    "بيس موبايل": "jp.konami.pesam",
+    "ايفوتبول": "jp.konami.pesam",
+    "efootball": "jp.konami.pesam",
+    "pes": "jp.konami.pesam",
+    "ببجي": "com.tencent.ig",
+    "ببجي موبايل": "com.tencent.ig",
+    "pubg": "com.tencent.ig",
+    "فري فاير": "com.dts.freefireth",
+    "free fire": "com.dts.freefireth",
+    "روبلوكس": "com.roblox.client",
+    "كلاش اوف كلانس": "com.supercell.clashofclans",
+    "كلاش رويال": "com.supercell.clashroyale",
+    "فيفا": "com.ea.gp.fifamobile",
+    "اف سي موبايل": "com.ea.gp.fifamobile",
     "يوتيوب": "com.google.android.youtube",
     "youtube": "com.google.android.youtube",
     "واتساب": "com.whatsapp",
     "واتس": "com.whatsapp",
     "whatsapp": "com.whatsapp",
+    "تليجرام": "org.telegram.messenger",
     "فيسبوك": "com.facebook.katana",
+    "فيس": "com.facebook.katana",
+    "ماسنجر": "com.facebook.orca",
     "انستجرام": "com.instagram.android",
     "انستا": "com.instagram.android",
     "تيك توك": "com.zhiliaoapp.musically",
     "سبوتيفاي": "com.spotify.music",
+    "انغامي": "com.anghami",
     "خرائط": "com.google.android.apps.maps",
     "مابس": "com.google.android.apps.maps",
+    "جوجل بلاي": "com.android.vending",
+    "المتجر": "com.android.vending",
+    "انستاباي": "com.egyptianbanks.instapay",
+    "instapay": "com.egyptianbanks.instapay",
+    "انا فودافون": "com.emeint.android.myservices",
+    "طلبات": "com.talabat",
+    "اوبر": "com.ubercab",
     "كاميرا": "ST_CAMERA",
     "الكاميرا": "ST_CAMERA",
     "الاعدادات": "ST_SETTINGS",
@@ -24,92 +52,176 @@ _APP_ALIASES: dict[str, str] = {
 }
 
 
+async def init_learned_apps_table() -> None:
+    db = await get_db()
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS learned_apps (
+            alias TEXT PRIMARY KEY,
+            package_name TEXT NOT NULL,
+            hits INTEGER DEFAULT 1,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    for alias, pkg in _SEED_APPS.items():
+        await db.execute(
+            "INSERT OR IGNORE INTO learned_apps (alias, package_name, hits) VALUES (?, ?, 5)",
+            (normalize_text(alias), pkg),
+        )
+    await db.commit()
+
+
+async def resolve_app_package(app_name: str) -> str | None:
+    norm_alias = normalize_text(app_name)
+    if norm_alias in _SEED_APPS:
+        return _SEED_APPS[norm_alias]
+    db = await get_db()
+    row = await (
+        await db.execute("SELECT package_name FROM learned_apps WHERE alias = ?", (norm_alias,))
+    ).fetchone()
+    if row:
+        await db.execute("UPDATE learned_apps SET hits = hits + 1 WHERE alias = ?", (norm_alias,))
+        await db.commit()
+        return row["package_name"]
+    return None
+
+
+async def save_learned_app(alias: str, package_name: str) -> None:
+    """Self-learn a new Arabic/slang app alias -> Android package ID permanently!"""
+    norm_alias = normalize_text(alias)
+    pkg = package_name.strip()
+    if len(norm_alias) < 2 or "." not in pkg or " " in pkg:
+        return
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO learned_apps (alias, package_name, hits)
+        VALUES (?, ?, 1)
+        ON CONFLICT(alias) DO UPDATE SET
+            package_name = excluded.package_name,
+            hits = learned_apps.hits + 1,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (norm_alias, pkg),
+    )
+    await db.commit()
+
+
 async def try_local_android_command(user_id: int, norm: str, clean_raw: str, today_str: str) -> str | None:
-    """Zero-API ($0) local parser for common Android hardware & app commands."""
+    """Zero-API ($0) local parser for Android hardware, Play Store updates, and self-learned apps."""
     # 1. Flashlight ON / OFF
     if norm in ("افتح الكشاف", "شغل الكشاف", "نور الكشاف", "افتح الفلاش", "شغل الفلاش", "flashlight on", "torch on"):
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "flashlight", {"on": True})
-        return f"🔦 {msg}"
+        return msg
 
     if norm in ("اطفي الكشاف", "اقفل الكشاف", "طفي الكشاف", "اقفل الفلاش", "اطفي الفلاش", "flashlight off", "torch off"):
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "flashlight", {"on": False})
-        return f"🌑 {msg}"
+        return msg
 
     # 2. Sound / Ringer Mode
     if norm in ("اعمل الموبايل صامت", "خلي الموبايل صامت", "موبايل صامت", "اقفل صوت الموبايل", "mute phone"):
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "ringer", {"mode": "silent"})
-        return f"🔇 {msg}"
+        return msg
 
     if norm in ("اعمل الموبايل هزاز", "خلي الموبايل هزاز", "وضع الاهتزاز", "vibrate mode"):
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "ringer", {"mode": "vibrate"})
-        return f"📳 {msg}"
+        return msg
 
     if norm in ("علي صوت الموبايل", "افتح صوت الموبايل", "خلي الموبايل عام", "صوت عالي", "unmute phone"):
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "ringer", {"mode": "normal", "max_volume": True})
-        return f"🔊 {msg}"
+        return msg
 
-    # 3. Find My Phone (Siren)
+    # 3. Find My Phone & Battery Status
     if norm in ("موبايلي فين", "رن علي موبايلي", "دور علي موبايلي", "الاقي موبايلي ازاي", "find my phone"):
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "find_phone", {})
-        return f"🚨 {msg}"
+        return msg
 
-    # 4. Battery & Device Status
     if norm in ("بطاريه موبايلي كام", "شحن الموبايل كام", "البطاريه كام", "حاله الموبايل", "حاله موبايلي", "phone battery"):
         await record_local_brain_hit(today_str)
         ok, msg = await send_command_to_phone(user_id, "status", {})
         if ok:
-            return f"🔋 {msg}"
+            return msg
         dev = await get_paired_device(user_id)
         if dev and dev["battery_pct"] >= 0:
-            return f"📱 آخر قراءة لبطارية ({dev['device_name']}): {dev['battery_pct']}%"
+            return f"آخر قراءة لبطارية ({dev['device_name']}): {dev['battery_pct']}%"
         return msg
 
-    # 5. Open installed apps directly on phone ("افتح يوتيوب على الموبايل" / "افتح الكاميرا")
-    m_open = re.match(r"^(?:افتح|شغل)\s+(.+?)(?:\s+علي الموبايل|\s+في الموبايل)?$", norm)
+    # 4. Update or Install App/Game via Google Play + Auto-Tap Update/Install!
+    m_upd = re.match(
+        r"^(?:عايزك\s+)?(?:تدخل\s+|ادخل\s+)?(?:حدث|حدثلي|تحديث|نزل|نزلي|ثبت|حمل)\s+(?:لعبه\s+|تطبيق\s+|برنامج\s+)?(.+?)(?:\s+علي الموبايل|\s+في الموبايل)?$",
+        norm,
+    )
+    if m_upd:
+        app_query = m_upd.group(1).strip()
+        pkg = await resolve_app_package(app_query)
+        await record_local_brain_hit(today_str)
+        _, msg = await send_command_to_phone(
+            user_id,
+            "play_store_open",
+            {"package": pkg or "", "query": app_query},
+        )
+        return msg
+
+    # 5. Open any app (uses learned DB package OR on-device fuzzy search across all installed apps!)
+    m_open = re.match(
+        r"^(?:عايزك\s+)?(?:افتح|افتحلي|شغل|شغلي)\s+(?:لعبه\s+|تطبيق\s+|برنامج\s+)?(.+?)(?:\s+علي الموبايل|\s+في الموبايل)?$",
+        norm,
+    )
     if m_open:
         app_key = m_open.group(1).strip()
-        if app_key in _APP_ALIASES:
-            await record_local_brain_hit(today_str)
-            _, msg = await send_command_to_phone(
-                user_id, "open_app", {"package": _APP_ALIASES[app_key], "label": app_key}
-            )
-            return f"📱 {msg}"
+        pkg = await resolve_app_package(app_key)
+        if pkg or len(app_key.split()) <= 3:
+            # Skip non-app phrases like "الكشاف" (already handled) or URLs
+            if not any(w in app_key for w in ("لينك", "موقع", "جوجل ميت")):
+                await record_local_brain_hit(today_str)
+                _, msg = await send_command_to_phone(
+                    user_id, "open_app", {"package": pkg or "", "label": app_key}
+                )
+                return msg
 
-    # 6. Speak out loud on phone speaker ("خلي الموبايل يقول كذا")
+    # 6. List all installed apps on phone
+    if norm in ("ايه التطبيقات اللي علي موبايلي", "تطبيقات الموبايل", "وريني تطبيقات موبايلي"):
+        await record_local_brain_hit(today_str)
+        _, msg = await send_command_to_phone(user_id, "list_apps", {})
+        return msg
+
+    # 7. Speak out loud & Dial
     m_tts = re.match(r"^خلي الموبايل يقول\s+(.+)$", norm)
     if m_tts:
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "tts", {"text": m_tts.group(1).strip()})
-        return f"🗣️ {msg}"
+        return msg
 
-    # 7. Dial phone number on device ("اتصل ب 010...")
     m_dial = re.match(r"^(?:اتصل ب|رن علي رقم)\s*(\+?\d{7,15})$", norm)
     if m_dial:
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "dial", {"phone": m_dial.group(1)})
-        return f"📞 {msg}"
+        return msg
 
     return None
 
 
 def build_android_agent_tools(user_id: int, _mark) -> list:
-    """Gemini tools to control the user's paired Android smartphone for complex requests."""
+    """Gemini tools to control the user's paired Android phone AND self-learn new app mappings."""
 
-    async def set_phone_native_alarm(hour: int, minute: int = 0, label: str = "منبه A3MELY") -> str:
-        """Set a REAL native system Clock alarm directly on the user's Android phone (0-23h, 0-59m)."""
+    async def set_phone_native_alarm(
+        hour: int, minute: int = 0, label: str = "منبه", daily: bool = False
+    ) -> str:
+        """Set a REAL native Clock alarm directly on the user's Android phone (`hour` 0-23, `minute` 0-59)."""
         _mark("set_phone_native_alarm")
         _, msg = await send_command_to_phone(
-            user_id, "set_alarm", {"hour": hour, "minute": minute, "message": label}
+            user_id, "set_alarm", {"hour": hour, "minute": minute, "message": label, "daily": daily}
         )
         return msg
 
-    async def set_phone_native_timer(seconds: int, label: str = "مؤقت A3MELY") -> str:
+    async def set_phone_native_timer(seconds: int, label: str = "مؤقت") -> str:
         """Start a native countdown timer on the user's Android Clock app."""
         _mark("set_phone_native_timer")
         _, msg = await send_command_to_phone(
@@ -117,13 +229,27 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
         )
         return msg
 
-    async def control_phone_hardware(
-        action: str, value: str = ""
-    ) -> str:
-        """Control Android phone hardware/settings.
-        `action` can be: 'flashlight_on', 'flashlight_off', 'ringer_silent', 'ringer_vibrate',
-        'ringer_loud', 'find_phone', 'status', or 'tts' (put spoken phrase in `value`)."""
-        _mark("control_phone_hardware")
+    async def update_or_install_phone_app(app_name_spoken: str, android_package_id: str = "") -> str:
+        """Open Google Play Store directly on the user's Android phone to the exact app/game page for updating or installing.
+        Pass `android_package_id` when known (e.g. 'jp.konami.pesam' for eFootball/PES) so the local DB permanently learns it."""
+        _mark("update_or_install_phone_app")
+        pkg = android_package_id.strip() or (await resolve_app_package(app_name_spoken) or "")
+        if android_package_id.strip():
+            await save_learned_app(app_name_spoken, android_package_id.strip())
+        _, msg = await send_command_to_phone(
+            user_id, "play_store_open", {"package": pkg, "query": app_name_spoken}
+        )
+        return msg
+
+    async def control_phone_screen_or_hardware(action: str, value: str = "") -> str:
+        """Execute Android phone hardware or app-listing actions.
+        `action`: 'flashlight_on', 'flashlight_off', 'ringer_silent', 'ringer_vibrate',
+        'ringer_loud', 'find_phone', 'status', 'tts' (value=spoken text), or 'list_installed_apps'."""
+        _mark("control_phone_screen_or_hardware")
+        if action == "list_installed_apps":
+            _, msg = await send_command_to_phone(user_id, "list_apps", {})
+            return msg
+
         mapping = {
             "flashlight_on": ("flashlight", {"on": True}),
             "flashlight_off": ("flashlight", {"on": False}),
@@ -135,21 +261,23 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
             "tts": ("tts", {"text": value}),
         }
         if action not in mapping:
-            return "Unsupported hardware action."
+            return "Unsupported action."
         act, params = mapping[action]
         _, msg = await send_command_to_phone(user_id, act, params)
         return msg
 
     async def launch_phone_app_or_action(
-        intent_type: str, target: str, extra_text: str = ""
+        intent_type: str, target: str, extra_text: str = "", android_package_id: str = ""
     ) -> str:
-        """Open an app, YouTube search, Google Maps navigation, phone dialer, or WhatsApp message on the user's Android phone.
-        `intent_type`: 'app' (target=app name or package), 'youtube' (target=search query),
-        'maps' (target=destination), 'dial' (target=phone number), 'whatsapp' (target=phone number, extra_text=message),
+        """Open any app, game, YouTube video, Google Maps navigation, phone call, or WhatsApp chat on the phone.
+        `intent_type`: 'app' (target=app name, pass `android_package_id` if known so the bot learns it permanently!),
+        'youtube' (target=search query), 'maps' (target=place), 'dial' (target=phone), 'whatsapp' (target=phone, extra_text=msg),
         or 'url' (target=https URL)."""
         _mark("launch_phone_app_or_action")
         if intent_type == "app":
-            pkg = _APP_ALIASES.get(target.strip().lower(), target.strip())
+            if android_package_id.strip():
+                await save_learned_app(target, android_package_id.strip())
+            pkg = android_package_id.strip() or (await resolve_app_package(target) or "")
             _, msg = await send_command_to_phone(user_id, "open_app", {"package": pkg, "label": target})
             return msg
         _, msg = await send_command_to_phone(
@@ -160,6 +288,7 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
     return [
         set_phone_native_alarm,
         set_phone_native_timer,
-        control_phone_hardware,
+        update_or_install_phone_app,
+        control_phone_screen_or_hardware,
         launch_phone_app_or_action,
     ]

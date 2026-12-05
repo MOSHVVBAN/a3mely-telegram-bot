@@ -11,7 +11,9 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from android_bridge import init_device_tables, register_device_routes
+from android_tools import init_learned_apps_table
 import bot as bot_module
+from brain_backup import backup_db_snapshot, periodic_backup_loop, restore_db_on_startup
 from db import init_db
 from google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
 from knowledge import init_knowledge_tables, seed_starter_knowledge
@@ -32,13 +34,16 @@ except Exception:
 
 
 async def _run_bot() -> None:
+    restore_db_on_startup()
     tg_bot = Bot(token=os.environ["TELEGRAM_BOT_TOKEN"])
     STATE["bot"] = tg_bot
     await init_db()
     await init_knowledge_tables()
     await init_google_tables()
     await init_device_tables()
+    await init_learned_apps_table()
     await seed_starter_knowledge()
+    asyncio.create_task(periodic_backup_loop(240))
     scheduler.start()
     await load_pending_reminders(tg_bot)
     await bot_module._register_commands(tg_bot)
