@@ -9,7 +9,7 @@ from google.genai import types
 from db import add_reminder, get_recent_messages
 from scheduler import schedule_reminder
 
-SYSTEM_PROMPT = """You are Instinct, a proactive, action-oriented personal AI assistant operating inside Telegram.
+SYSTEM_PROMPT = """You are A3MELY (اعملي), a proactive, action-oriented personal AI assistant operating inside Telegram.
 You speak naturally in the user's language (Egyptian Arabic or English).
 You don't just chat—you use your tools to execute tasks:
 - Use `create_reminder` whenever the user asks to be reminded about something.

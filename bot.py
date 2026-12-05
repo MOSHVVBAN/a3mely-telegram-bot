@@ -20,7 +20,7 @@ dp = Dispatcher()
 async def handle_start(message: Message) -> None:
     """Handle /start command."""
     await message.answer(
-        "أهلاً بك! أنا **Instinct** — مساعدك الشخصي على تليجرام.\n"
+        "أهلاً بك! أنا A3MELY | اعملي — مساعدك الشخصي على تليجرام.\n"
         "اكتبلي أي حاجة: اسألني، اطلب مني أبحثلك على النت، أو قولي أفكرك بحاجة في ميعاد معين."
     )
 
@@ -33,11 +33,14 @@ async def handle_text(message: Message, bot: Bot) -> None:
     user_text = message.text
 
     await bot.send_chat_action(chat_id=chat_id, action="typing")
-    reply = await run_agent(bot, user_id, chat_id, user_text)
-
-    await save_message(user_id, "user", user_text)
-    await save_message(user_id, "model", reply)
-    await message.answer(reply)
+    try:
+        reply = await run_agent(bot, user_id, chat_id, user_text)
+        await save_message(user_id, "user", user_text)
+        await save_message(user_id, "model", reply)
+        await message.answer(reply)
+    except Exception as e:
+        logging.exception("Error in handle_text")
+        await message.answer(f"حصل خطأ أثناء المعالجة:\n{e}")
 
 
 async def main() -> None:
