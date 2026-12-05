@@ -7,14 +7,18 @@ from google import genai
 from google.genai import types
 
 from db import get_memories, get_recent_messages, get_tasks
-from local_brain import maybe_learn_qa
+from knowledge import (
+    build_style_prompt_hint,
+    get_user_style,
+    learn_from_gemini_tool_calls,
+    store_knowledge_entry,
+)
 from tools import build_user_tools
 
 BASE_SYSTEM_PROMPT = """You are A3MELY (اعملي), an autonomous self-learning AI agent in Telegram.
-Speak naturally and concisely in Egyptian Arabic (or match the user's language).
 Rules:
 1. Action-first: proactively call tools (`save_personal_memory` for personal facts, `learn_personal_shortcut` when user defines a habit/shortcut, `add_user_task`, `log_expense`, `create_reminder`, `read_webpage` for URLs, `web_search` for live info).
-2. Keep replies brief and direct. Never use **asterisks** or ### markdown; use plain text, • bullets, and light emojis."""
+2. Keep replies clear and direct. Never use **asterisks** or ### markdown; use plain text, • bullets, and light emojis."""
 
 _genai_client: genai.Client | None = None
 _ai_semaphore: asyncio.Semaphore | None = None
@@ -41,10 +45,11 @@ def _clean_telegram_text(text: str) -> str:
 
 async def _build_dynamic_system_prompt(user_id: int, tz: ZoneInfo) -> str:
     now_str = datetime.now(tz).strftime("%Y-%m-%d %H:%M (%A) %Z")
+    style = await get_user_style(user_id)
     memories = await get_memories(user_id)
     open_tasks = await get_tasks(user_id, include_done=False)
 
-    sections = [BASE_SYSTEM_PROMPT, f"Now: {now_str}"]
+    sections = [BASE_SYSTEM_PROMPT, build_style_prompt_hint(style), f"Now: {now_str}"]
     if memories:
         mem_lines = "\n".join(f"- [#{m['id']}] {m['fact']}" for m in memories[:15])
         sections.append(f"User Facts:\n{mem_lines}")
@@ -62,10 +67,12 @@ async def run_agent(
     user_id: int,
     chat_id: int,
     user_message: str = "",
+    user_first_name: str = "",
     media_bytes: bytes | None = None,
     media_mime_type: str | None = None,
-) -> str:
-    """Run Gemini agent as fallback when local_brain delegates, and self-learn general Q&As."""
+) -> tuple[str, int | None]:
+    """Run Gemini agent and distill new knowledge + user slang patterns into the local DB.
+    Returns (clean_reply, optional_kb_cache_id_for_voting)."""
     client = get_genai_client()
     tz = ZoneInfo(os.getenv("DEFAULT_TIMEZONE", "Africa/Cairo"))
     max_input_chars = int(os.getenv("MAX_INPUT_CHARS", "1500"))
@@ -73,7 +80,7 @@ async def run_agent(
 
     trimmed_msg = user_message.strip()[:max_input_chars]
     system_instruction = await _build_dynamic_system_prompt(user_id, tz)
-    tool_tracker = {"called": False}
+    tool_tracker: dict = {"called": False, "calls": []}
     tools = build_user_tools(bot, user_id, chat_id, tz, tool_tracker)
 
     history = await get_recent_messages(user_id, limit=8)
@@ -129,8 +136,15 @@ async def run_agent(
                     continue
                 raise
 
-    # Self-Learn: if pure general text question (no media, no personal/web tool called), cache for all users!
-    if not media_bytes and not tool_tracker["called"] and trimmed_msg:
-        await maybe_learn_qa(trimmed_msg, clean_reply)
+    learned_cache_id: int | None = None
+    if not media_bytes and trimmed_msg:
+        if not tool_tracker["calls"]:
+            # Distill pure general Q&A into FTS5 Knowledge Base (privacy-sanitized!)
+            learned_cache_id = await store_knowledge_entry(
+                trimmed_msg, clean_reply, user_first_name=user_first_name
+            )
+        elif len(tool_tracker["calls"]) == 1:
+            # Distill user slang/intent phrasing from Gemini's tool execution!
+            await learn_from_gemini_tool_calls(trimmed_msg, tool_tracker["calls"])
 
-    return clean_reply
+    return clean_reply, learned_cache_id

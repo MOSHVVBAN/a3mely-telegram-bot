@@ -228,69 +228,7 @@ async def record_local_brain_hit(today_str: str) -> None:
     await db.commit()
 
 
-# --- Self-Learning Collective Cache ---
-
-async def get_exact_learned_answer(norm_query: str) -> str | None:
-    """Check exact normalized query in self-learned cache (valid for 14 days)."""
-    cutoff = (datetime.utcnow() - timedelta(days=14)).strftime("%Y-%m-%d %H:%M:%S")
-    db = await get_db()
-    cursor = await db.execute(
-        "SELECT id, answer FROM learned_cache WHERE norm_query = ? AND created_at >= ?",
-        (norm_query, cutoff),
-    )
-    row = await cursor.fetchone()
-    if row:
-        await db.execute("UPDATE learned_cache SET hits = hits + 1 WHERE id = ?", (row["id"],))
-        await db.commit()
-        return row["answer"]
-    return None
-
-
-async def get_recent_learned_candidates(limit: int = 300) -> list[dict]:
-    """Fetch recent learned Q&A entries for fast fuzzy token matching."""
-    cutoff = (datetime.utcnow() - timedelta(days=14)).strftime("%Y-%m-%d %H:%M:%S")
-    db = await get_db()
-    cursor = await db.execute(
-        """
-        SELECT id, tokens_str, answer FROM learned_cache
-        WHERE created_at >= ?
-        ORDER BY hits DESC, id DESC
-        LIMIT ?
-        """,
-        (cutoff, limit),
-    )
-    rows = await cursor.fetchall()
-    return [dict(r) for r in rows]
-
-
-async def increment_learned_hit(cache_id: int) -> None:
-    db = await get_db()
-    await db.execute("UPDATE learned_cache SET hits = hits + 1 WHERE id = ?", (cache_id,))
-    await db.commit()
-
-
-async def save_learned_answer(norm_query: str, tokens_str: str, answer: str) -> None:
-    """Store a newly learned general Q&A pair (bounded to 5,000 top entries)."""
-    db = await get_db()
-    await db.execute(
-        """
-        INSERT INTO learned_cache (norm_query, tokens_str, answer, hits)
-        VALUES (?, ?, ?, 1)
-        ON CONFLICT(norm_query) DO UPDATE SET
-            answer = excluded.answer,
-            created_at = CURRENT_TIMESTAMP
-        """,
-        (norm_query, tokens_str, answer),
-    )
-    await db.execute(
-        """
-        DELETE FROM learned_cache
-        WHERE id NOT IN (
-            SELECT id FROM learned_cache ORDER BY hits DESC, id DESC LIMIT 5000
-        )
-        """
-    )
-    await db.commit()
+# (Knowledge Base & FTS5 queries live in modular package `knowledge/fts_store.py`)
 
 
 # --- Personal Learned Shortcuts ---

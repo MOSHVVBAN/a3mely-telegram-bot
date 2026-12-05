@@ -2,7 +2,7 @@ import re
 import time
 from collections import OrderedDict
 
-from local_brain import normalize_text
+from knowledge.text_utils import normalize_text
 
 # Collapse 3+ repeated characters (e.g. "احااااا" -> "احا", "fuuuuck" -> "fuck")
 _REPEAT_CHARS_RE = re.compile(r"(.)\1{2,}")

@@ -25,7 +25,7 @@ from db import (
     save_user_shortcut,
     update_briefing_settings,
 )
-from local_brain import normalize_text
+from knowledge.text_utils import normalize_text
 from moderation import contains_profanity
 from scheduler import schedule_daily_reminder, schedule_reminder, unschedule_reminder
 
@@ -92,8 +92,9 @@ def _sync_read_webpage(url: str) -> str:
 def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tracker: dict) -> list:
     """Create user-scoped async tools and record whether any tool was called."""
 
-    def _mark() -> None:
+    def _mark(name: str = "other", **kwargs) -> None:
         tool_tracker["called"] = True
+        tool_tracker.setdefault("calls", []).append({"name": name, "args": kwargs})
 
     async def web_search(query: str) -> str:
         """Search the live internet for news, prices, facts, or current events."""
@@ -152,13 +153,13 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
 
     async def add_user_task(title: str, due_date: str = "") -> str:
         """Add a task to the user's to-do list. Optional due_date (e.g. '2026-12-06')."""
-        _mark()
+        _mark("add_user_task", title=title, due_date=due_date)
         task_id = await add_task(user_id, title, due_date)
         return f"Task #{task_id} added: {title}" + (f" (due: {due_date})" if due_date else "")
 
     async def list_user_tasks(include_completed: bool = False) -> str:
         """List the user's open tasks (or all tasks if include_completed is True)."""
-        _mark()
+        _mark("list_user_tasks", include_completed=include_completed)
         tasks = await get_tasks(user_id, include_done=include_completed)
         if not tasks:
             return "No tasks found."
@@ -184,14 +185,14 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         amount: float, category: str, note: str = "", currency: str = "EGP"
     ) -> str:
         """Record an expense spent by the user (food, transport, coffee, bills, shopping)."""
-        _mark()
+        _mark("log_expense", amount=amount, category=category, note=note, currency=currency)
         today = datetime.now(tz).strftime("%Y-%m-%d")
         exp_id = await add_expense(user_id, amount, category, note, currency, today)
         return f"Logged expense #{exp_id}: {amount} {currency} in '{category}' ({note or today})"
 
     async def get_expense_report(days: int = 30) -> str:
         """Get a summary of the user's expenses over the past N days."""
-        _mark()
+        _mark("get_expense_report", days=days)
         days = max(1, min(days, 365))
         summary = await get_expenses_summary(user_id, days=days)
         if not summary["by_category"]:
@@ -243,7 +244,7 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
 
     async def list_active_reminders() -> str:
         """List upcoming one-time and daily reminders for the user."""
-        _mark()
+        _mark("list_active_reminders")
         reminders = await get_user_active_reminders(user_id)
         if not reminders:
             return "No active reminders."

@@ -6,13 +6,7 @@ from datetime import datetime, timedelta
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
-from aiogram.types import (
-    BotCommand,
-    CallbackQuery,
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-    Message,
-)
+from aiogram.types import BotCommand, CallbackQuery, Message
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from dotenv import load_dotenv
 
@@ -23,15 +17,13 @@ from db import (
     clear_messages,
     close_db,
     complete_task,
-    get_expenses_summary,
     get_memories,
     get_reminder_by_id,
-    get_tasks,
-    get_user_active_reminders,
     init_db,
     save_message,
     upsert_user,
 )
+from knowledge import init_knowledge_tables, seed_starter_knowledge, vote_knowledge_entry
 from limiter import authorize_ai_request, mark_inflight
 from local_brain import try_local_brain
 from moderation import check_content_safety
@@ -43,6 +35,14 @@ from scheduler import (
     scheduler,
     unschedule_reminder,
 )
+from ui_views import (
+    kb_feedback_keyboard,
+    main_menu_keyboard,
+    render_expenses_view,
+    render_reminders_view,
+    render_stats_view,
+    render_tasks_view,
+)
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
@@ -51,77 +51,6 @@ dp = Dispatcher()
 
 MAX_VOICE_BYTES = 2 * 1024 * 1024   # 2 MB
 MAX_DOC_BYTES = 5 * 1024 * 1024     # 5 MB
-
-
-def _main_menu_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="📋 مهامي", callback_data="menu:tasks"),
-                InlineKeyboardButton(text="⏰ تذكيراتي", callback_data="menu:reminders"),
-            ],
-            [
-                InlineKeyboardButton(text="💸 مصاريفي", callback_data="menu:expenses"),
-                InlineKeyboardButton(text="☀️ ملخص اليوم", callback_data="menu:briefing"),
-            ],
-        ]
-    )
-
-
-async def _render_tasks_view(user_id: int) -> tuple[str, InlineKeyboardMarkup | None]:
-    tasks = await get_tasks(user_id, include_done=False)
-    if not tasks:
-        return "📋 معندكش أي مهام مفتوحة دلوقتي! ابعتلي أي مهمة صوت أو كتابة وهسجلها.", None
-
-    lines = [f"📋 مهامك المفتوحة ({len(tasks)}):\n"]
-    buttons = []
-    for t in tasks[:10]:
-        due = f" — 📅 {t['due_date']}" if t["due_date"] else ""
-        lines.append(f"• [{t['id']}] {t['title']}{due}")
-        short_title = t["title"][:22] + ("…" if len(t["title"]) > 22 else "")
-        buttons.append(
-            [InlineKeyboardButton(text=f"✅ إنجاز: {short_title}", callback_data=f"task_done:{t['id']}")]
-        )
-    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
-
-
-async def _render_reminders_view(user_id: int) -> tuple[str, InlineKeyboardMarkup | None]:
-    reminders = await get_user_active_reminders(user_id)
-    if not reminders:
-        return "⏰ مفيش تذكيرات نشطة حالياً. قولي مثلاً: «فكرني بعد نص ساعة أشرب مية».", None
-
-    lines = [f"⏰ تذكيراتك النشطة ({len(reminders)}):\n"]
-    buttons = []
-    for r in reminders[:10]:
-        if r["cron_expr"]:
-            when = f"يومياً {r['cron_expr']}"
-            icon = "🔁"
-        else:
-            when = r["run_at"][:16].replace("T", " ")
-            icon = "⏰"
-        lines.append(f"{icon} [{r['id']}] {r['text']} ({when})")
-        short_txt = r["text"][:20] + ("…" if len(r["text"]) > 20 else "")
-        buttons.append(
-            [InlineKeyboardButton(text=f"❌ إلغاء: {short_txt}", callback_data=f"rem_cancel:{r['id']}")]
-        )
-    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
-
-
-async def _render_expenses_view(user_id: int) -> str:
-    summary = await get_expenses_summary(user_id, days=30)
-    if not summary["by_category"]:
-        return "💸 مفيش مصاريف متسجلة آخر 30 يوم.\nقولي مثلاً: «صرفت 120 جنيه قهوة» أو ابعتلي صورة فاتورة!"
-
-    lines = ["💸 ملخص مصاريفك (آخر 30 يوم):\n"]
-    totals_by_curr: dict[str, float] = {}
-    for row in summary["by_category"]:
-        curr = row["currency"]
-        totals_by_curr[curr] = totals_by_curr.get(curr, 0.0) + row["total"]
-        lines.append(f"• {row['category']}: {row['total']:,.0f} {curr} ({row['count']} عملية)")
-
-    grand = " | ".join(f"{amt:,.0f} {curr}" for curr, amt in totals_by_curr.items())
-    lines.append(f"\n💰 الإجمالي: {grand}")
-    return "\n".join(lines)
 
 
 async def _download_telegram_file(bot: Bot, file_id: str) -> bytes:
@@ -153,10 +82,10 @@ async def handle_start(message: Message) -> None:
         "بقدر أعملك إيه؟\n"
         "🎙️ ابعت ريكورد صوتي أو كتابة بأي ميعاد أو مهمة أو مصروف وهنفذه فوراً\n"
         "📸 ابعت صورة فاتورة أو جدول مواعيد وهستخرج البيانات وأسجلها\n"
-        "🧠 بتعلم عاداتك وبفتكر معلوماتك، وتقدر تعلمني اختصاراتك الخاصة (مثلاً: «لما أقولك قهوة سجل 90 جنيه قهوة»)\n"
+        "🧠 بتعلم طريقتك وعاداتك تلقائياً، وببني ذاكرة ذكية سريعة\n"
         "🔗 ابعت أي لينك أدخل أقرأه وألخصهولك\n"
         "☀️ ببعتلك ملخص يومي الصبح على حسب وقت صحيانك!",
-        reply_markup=_main_menu_keyboard(),
+        reply_markup=main_menu_keyboard(),
     )
 
 
@@ -164,25 +93,24 @@ async def handle_start(message: Message) -> None:
 async def handle_briefing_cmd(message: Message) -> None:
     await _touch_user(message)
     text = await build_briefing_text(message.from_user.id, message.from_user.first_name or "")
-    await message.answer(text or "مفيش مهام حالياً!", reply_markup=_main_menu_keyboard())
+    await message.answer(text or "مفيش مهام حالياً!", reply_markup=main_menu_keyboard())
 
 
 @dp.message(Command("tasks"))
 async def handle_tasks_cmd(message: Message) -> None:
-    text, kb = await _render_tasks_view(message.from_user.id)
+    text, kb = await render_tasks_view(message.from_user.id)
     await message.answer(text, reply_markup=kb)
 
 
 @dp.message(Command("reminders"))
 async def handle_reminders_cmd(message: Message) -> None:
-    text, kb = await _render_reminders_view(message.from_user.id)
+    text, kb = await render_reminders_view(message.from_user.id)
     await message.answer(text, reply_markup=kb)
 
 
 @dp.message(Command("expenses"))
 async def handle_expenses_cmd(message: Message) -> None:
-    text = await _render_expenses_view(message.from_user.id)
-    await message.answer(text)
+    await message.answer(await render_expenses_view(message.from_user.id))
 
 
 @dp.message(Command("memories"))
@@ -191,10 +119,16 @@ async def handle_memories_cmd(message: Message) -> None:
     if not memories:
         await message.answer("🧠 لسه محفظتش معلومات دائمة عنك. كلمني عن شغلك أو اهتماماتك وهفتكرها دايماً!")
         return
-    lines = ["🧠 الحاجات اللي فاكرها عنك:\n"]
-    for m in memories:
-        lines.append(f"• [{m['id']}] {m['fact']} ({m['category']})")
+    lines = ["🧠 الحاجات اللي فاكرها عنك:\n"] + [
+        f"• [{m['id']}] {m['fact']} ({m['category']})" for m in memories
+    ]
     await message.answer("\n".join(lines))
+
+
+@dp.message(Command("stats"))
+async def handle_stats_cmd(message: Message) -> None:
+    today_str = datetime.now(get_tz()).strftime("%Y-%m-%d")
+    await message.answer(await render_stats_view(today_str))
 
 
 @dp.message(Command("clear"))
@@ -210,18 +144,28 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
     action = callback.data.split(":", 1)[1]
     uid = callback.from_user.id
     if action == "tasks":
-        text, kb = await _render_tasks_view(uid)
+        text, kb = await render_tasks_view(uid)
         await callback.message.answer(text, reply_markup=kb)
     elif action == "reminders":
-        text, kb = await _render_reminders_view(uid)
+        text, kb = await render_reminders_view(uid)
         await callback.message.answer(text, reply_markup=kb)
     elif action == "expenses":
-        text = await _render_expenses_view(uid)
-        await callback.message.answer(text)
+        await callback.message.answer(await render_expenses_view(uid))
     elif action == "briefing":
         text = await build_briefing_text(uid, callback.from_user.first_name or "")
         await callback.message.answer(text or "مفيش مهام حالياً!")
     await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("kb_vote:"))
+async def handle_kb_vote_callback(callback: CallbackQuery) -> None:
+    _, cache_id_str, direction = callback.data.split(":")
+    msg = await vote_knowledge_entry(int(cache_id_str), callback.from_user.id, is_upvote=(direction == "up"))
+    await callback.answer(msg, show_alert=False)
+    try:
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
 
 
 @dp.callback_query(F.data.startswith("task_done:"))
@@ -229,7 +173,7 @@ async def handle_task_done_callback(callback: CallbackQuery) -> None:
     task_id = int(callback.data.split(":", 1)[1])
     ok = await complete_task(callback.from_user.id, task_id)
     await callback.answer("عاش! تم إنجاز المهمة ✅" if ok else "المهمة خلصت بالفعل")
-    text, kb = await _render_tasks_view(callback.from_user.id)
+    text, kb = await render_tasks_view(callback.from_user.id)
     await callback.message.edit_text(text, reply_markup=kb)
 
 
@@ -241,7 +185,7 @@ async def handle_rem_cancel_callback(callback: CallbackQuery) -> None:
         unschedule_reminder(rem_id)
     await callback.answer("تم إلغاء التذكير ❌" if ok else "التذكير غير نشط")
     if callback.message.text and callback.message.text.startswith("⏰ تذكيراتك"):
-        text, kb = await _render_reminders_view(callback.from_user.id)
+        text, kb = await render_reminders_view(callback.from_user.id)
         await callback.message.edit_text(text, reply_markup=kb)
     else:
         await callback.message.edit_reply_markup(reply_markup=None)
@@ -272,12 +216,11 @@ async def handle_rem_snooze_callback(callback: CallbackQuery, bot: Bot) -> None:
     )
 
 
-# --- Multimodal & Hybrid Local-First Text Handlers ---
+# --- Multimodal & Hybrid Local-First Handlers ---
 
 @dp.message(F.voice | F.audio)
 async def handle_voice_or_audio(message: Message, bot: Bot) -> None:
-    user_id = message.from_user.id
-    chat_id = message.chat.id
+    user_id, chat_id = message.from_user.id, message.chat.id
     is_safe, safety_msg = check_content_safety(user_id, message.caption or "")
     if not is_safe:
         await message.answer(safety_msg)
@@ -301,8 +244,14 @@ async def handle_voice_or_audio(message: Message, bot: Bot) -> None:
         mime_type = media_obj.mime_type or ("audio/ogg" if message.voice else "audio/mpeg")
         caption = message.caption or ""
 
-        reply = await run_agent(
-            bot, user_id, chat_id, user_message=caption, media_bytes=audio_bytes, media_mime_type=mime_type
+        reply, _ = await run_agent(
+            bot,
+            user_id,
+            chat_id,
+            user_message=caption,
+            user_first_name=message.from_user.first_name or "",
+            media_bytes=audio_bytes,
+            media_mime_type=mime_type,
         )
         await save_message(user_id, "user", f"[رسالة صوتية] {caption}".strip())
         await save_message(user_id, "model", reply)
@@ -316,8 +265,7 @@ async def handle_voice_or_audio(message: Message, bot: Bot) -> None:
 
 @dp.message(F.photo)
 async def handle_photo(message: Message, bot: Bot) -> None:
-    user_id = message.from_user.id
-    chat_id = message.chat.id
+    user_id, chat_id = message.from_user.id, message.chat.id
     is_safe, safety_msg = check_content_safety(user_id, message.caption or "")
     if not is_safe:
         await message.answer(safety_msg)
@@ -339,8 +287,14 @@ async def handle_photo(message: Message, bot: Bot) -> None:
         await bot.send_chat_action(chat_id=chat_id, action="typing")
         img_bytes = await _download_telegram_file(bot, selected_photo.file_id)
         caption = message.caption or ""
-        reply = await run_agent(
-            bot, user_id, chat_id, user_message=caption, media_bytes=img_bytes, media_mime_type="image/jpeg"
+        reply, _ = await run_agent(
+            bot,
+            user_id,
+            chat_id,
+            user_message=caption,
+            user_first_name=message.from_user.first_name or "",
+            media_bytes=img_bytes,
+            media_mime_type="image/jpeg",
         )
         await save_message(user_id, "user", f"[صورة مرفقة] {caption}".strip())
         await save_message(user_id, "model", reply)
@@ -354,8 +308,7 @@ async def handle_photo(message: Message, bot: Bot) -> None:
 
 @dp.message(F.document)
 async def handle_document(message: Message, bot: Bot) -> None:
-    user_id = message.from_user.id
-    chat_id = message.chat.id
+    user_id, chat_id = message.from_user.id, message.chat.id
     is_safe, safety_msg = check_content_safety(user_id, message.caption or "")
     if not is_safe:
         await message.answer(safety_msg)
@@ -382,8 +335,14 @@ async def handle_document(message: Message, bot: Bot) -> None:
         await bot.send_chat_action(chat_id=chat_id, action="typing")
         doc_bytes = await _download_telegram_file(bot, doc.file_id)
         caption = message.caption or f"افحص الملف ده ({doc.file_name}) ولخص أهم اللي فيه أو نفذ المطلوب."
-        reply = await run_agent(
-            bot, user_id, chat_id, user_message=caption, media_bytes=doc_bytes, media_mime_type=mime
+        reply, _ = await run_agent(
+            bot,
+            user_id,
+            chat_id,
+            user_message=caption,
+            user_first_name=message.from_user.first_name or "",
+            media_bytes=doc_bytes,
+            media_mime_type=mime,
         )
         await save_message(user_id, "user", f"[ملف: {doc.file_name}] {message.caption or ''}".strip())
         await save_message(user_id, "model", reply)
@@ -397,8 +356,7 @@ async def handle_document(message: Message, bot: Bot) -> None:
 
 @dp.message(F.text)
 async def handle_text(message: Message, bot: Bot) -> None:
-    user_id = message.from_user.id
-    chat_id = message.chat.id
+    user_id, chat_id = message.from_user.id, message.chat.id
     user_text = message.text or ""
 
     # 0. Local Content Safety & Profanity Shield (blocks before DB or Google API!)
@@ -409,24 +367,24 @@ async def handle_text(message: Message, bot: Bot) -> None:
 
     await _touch_user(message)
 
-    # 1. Try Hybrid Local Brain FIRST ($0 API cost, < 2ms latency: NLU actions, shortcuts, & self-learned Q&A cache!)
+    # 1. Try Hybrid Local Brain FIRST ($0 API cost, < 2ms: NLU, learned slang patterns, & FTS5 KB!)
     local_result = await try_local_brain(bot, user_id, chat_id, user_text, get_tz())
     if local_result is not None:
         local_reply, local_kb = local_result
         if local_reply == "__VIEW_TASKS__":
-            text, kb = await _render_tasks_view(user_id)
+            text, kb = await render_tasks_view(user_id)
             await message.answer(text, reply_markup=kb)
             return
         if local_reply == "__VIEW_REMINDERS__":
-            text, kb = await _render_reminders_view(user_id)
+            text, kb = await render_reminders_view(user_id)
             await message.answer(text, reply_markup=kb)
             return
         if local_reply == "__VIEW_EXPENSES__":
-            await message.answer(await _render_expenses_view(user_id))
+            await message.answer(await render_expenses_view(user_id))
             return
         if local_reply == "__VIEW_BRIEFING__":
             text = await build_briefing_text(user_id, message.from_user.first_name or "")
-            await message.answer(text or "مفيش مهام حالياً!", reply_markup=_main_menu_keyboard())
+            await message.answer(text or "مفيش مهام حالياً!", reply_markup=main_menu_keyboard())
             return
 
         await save_message(user_id, "user", user_text)
@@ -434,7 +392,7 @@ async def handle_text(message: Message, bot: Bot) -> None:
         await message.answer(local_reply, reply_markup=local_kb)
         return
 
-    # 2. Fallback to Gemini AI (and automatically self-learn reusable answers for next time!)
+    # 2. Fallback to Gemini AI (distills new general answers & user slang patterns into DB!)
     allowed, block_msg = await authorize_ai_request(user_id)
     if not allowed:
         await message.answer(block_msg)
@@ -443,10 +401,17 @@ async def handle_text(message: Message, bot: Bot) -> None:
     mark_inflight(user_id, True)
     try:
         await bot.send_chat_action(chat_id=chat_id, action="typing")
-        reply = await run_agent(bot, user_id, chat_id, user_message=user_text)
+        reply, cache_id = await run_agent(
+            bot,
+            user_id,
+            chat_id,
+            user_message=user_text,
+            user_first_name=message.from_user.first_name or "",
+        )
         await save_message(user_id, "user", user_text)
         await save_message(user_id, "model", reply)
-        await message.answer(reply)
+        kb = kb_feedback_keyboard(cache_id) if cache_id else None
+        await message.answer(reply, reply_markup=kb)
     except Exception:
         logging.exception("Error in handle_text")
         await message.answer("⚠️ حصل ضغط مؤقت أثناء معالجة طلبك، جرب تبعته تاني بعد لحظة.")
@@ -462,6 +427,7 @@ async def _register_commands(bot: Bot) -> None:
         BotCommand(command="reminders", description="عرض وإلغاء التذكيرات"),
         BotCommand(command="expenses", description="تقرير مصاريفك"),
         BotCommand(command="memories", description="الحاجات اللي اعملي فاكرها عنك"),
+        BotCommand(command="stats", description="إحصائيات العقل المحلي وتوفير الـ API"),
         BotCommand(command="clear", description="مسح سجل المحادثة المؤقت"),
     ]
     await bot.set_my_commands(commands)
@@ -474,6 +440,8 @@ async def _health_handler(_request: web.Request) -> web.Response:
 async def main() -> None:
     bot = Bot(token=os.environ["TELEGRAM_BOT_TOKEN"])
     await init_db()
+    await init_knowledge_tables()
+    await seed_starter_knowledge()
     scheduler.start()
     await load_pending_reminders(bot)
     await _register_commands(bot)
