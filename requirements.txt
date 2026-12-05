@@ -4,3 +4,4 @@ apscheduler>=3.11.0
 aiosqlite>=0.22.0
 python-dotenv>=1.2.0
 ddgs>=9.16.0
+beautifulsoup4>=4.12.0

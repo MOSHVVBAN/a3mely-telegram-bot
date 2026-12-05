@@ -1,47 +1,69 @@
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 from zoneinfo import ZoneInfo
 from aiogram import Bot
-from ddgs import DDGS
 from google import genai
 from google.genai import types
 
-from db import add_reminder, get_recent_messages
-from scheduler import schedule_reminder
+from db import get_memories, get_recent_messages, get_tasks
+from tools import build_user_tools
 
-BASE_SYSTEM_PROMPT = """You are A3MELY (اعملي), a proactive, action-oriented personal AI assistant operating inside Telegram.
-You speak naturally in the user's language (Egyptian Arabic by default if they speak Arabic, or English).
-You don't just chat—you use your tools to execute tasks:
-- Use `create_reminder` whenever the user asks to be reminded about something.
-- Use `web_search` whenever the user asks for current/live information, news, prices, or facts you aren't sure about.
-Keep responses concise, helpful, and formatted cleanly as plain text for Telegram (do NOT use ** asterisks for bold, use plain text and emojis only)."""
+BASE_SYSTEM_PROMPT = """You are A3MELY (اعملي), an autonomous, proactive Zero-UI personal AI agent living inside Telegram (inspired by Instinct AI).
+You are NOT a generic chatbot—you are the user's personal chief-of-staff who remembers everything, listens to voice notes, reads images/receipts/links, and executes real actions immediately.
 
-
-def web_search(query: str) -> str:
-    """Search the web for live information."""
-    results = list(DDGS().text(query, max_results=4))
-    if not results:
-        return "No results found."
-    return "\n\n".join(
-        f"- {r.get('title', '')}: {r.get('body', '')} ({r.get('href', '')})"
-        for r in results
-    )
+Personality & Style:
+- Speak naturally, warmly, and concisely in Egyptian Arabic (unless the user speaks to you in English).
+- Be action-first: if the user mentions a fact about themselves (name, work, study, friends, habits, preferences), IMMEDIATELY save it using `save_personal_memory` without waiting to be asked!
+- If the user sends a voice note, photo (like a receipt, schedule, or screenshot), or document, understand it directly and execute the right tools (`log_expense`, `add_user_task`, `create_reminder`, `save_personal_memory`, etc.).
+- If the user sends a URL/link, use `read_webpage` to read its actual content before answering.
+- For live facts, prices, weather, or news, use `web_search`.
+- Formatting rule: Do NOT use Markdown double-asterisks (**bold**) or raw markdown headers (###); format cleanly using plain text, bullet points (•), and tasteful emojis."""
 
 
-async def run_agent(bot: Bot, user_id: int, chat_id: int, user_message: str) -> str:
-    """Run the Gemini AI agent with memory and tool calling."""
+def _clean_telegram_text(text: str) -> str:
+    """Strip raw markdown asterisks so plain-text Telegram messages look clean."""
+    return text.replace("**", "").strip()
+
+
+async def _build_dynamic_system_prompt(user_id: int, tz: ZoneInfo) -> str:
+    now_str = datetime.now(tz).strftime("%Y-%m-%d %H:%M (%A) %Z")
+    memories = await get_memories(user_id)
+    open_tasks = await get_tasks(user_id, include_done=False)
+
+    sections = [BASE_SYSTEM_PROMPT, f"\nCurrent Local Date & Time: {now_str}"]
+
+    if memories:
+        mem_lines = "\n".join(f"- [#{m['id']} | {m['category']}] {m['fact']}" for m in memories)
+        sections.append(f"\nKnown Permanent Facts About User (Long-Term Memory):\n{mem_lines}")
+    else:
+        sections.append("\nKnown Permanent Facts About User: None saved yet. Proactively save useful facts as you learn them!")
+
+    if open_tasks:
+        task_lines = "\n".join(
+            f"- [#{t['id']}] {t['title']}" + (f" (due: {t['due_date']})" if t["due_date"] else "")
+            for t in open_tasks[:10]
+        )
+        sections.append(f"\nUser's Currently Open Tasks ({len(open_tasks)} total):\n{task_lines}")
+
+    return "\n".join(sections)
+
+
+async def run_agent(
+    bot: Bot,
+    user_id: int,
+    chat_id: int,
+    user_message: str = "",
+    media_bytes: bytes | None = None,
+    media_mime_type: str | None = None,
+) -> str:
+    """Run the multimodal Gemini AI agent with long-term memory and 15 action tools."""
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
     tz = ZoneInfo(os.getenv("DEFAULT_TIMEZONE", "Africa/Cairo"))
-    now_str = datetime.now(tz).strftime("%Y-%m-%d %H:%M (%A) %Z")
 
-    async def create_reminder(text: str, minutes_from_now: int) -> str:
-        """Schedule a Telegram reminder for the user after a given number of minutes."""
-        run_at = datetime.now(tz) + timedelta(minutes=minutes_from_now)
-        reminder_id = await add_reminder(user_id, chat_id, text, run_at.isoformat())
-        schedule_reminder(bot, reminder_id, chat_id, text, run_at)
-        return f"Reminder #{reminder_id} scheduled for {run_at.strftime('%Y-%m-%d %H:%M %Z')}: {text}"
+    system_instruction = await _build_dynamic_system_prompt(user_id, tz)
+    tools = build_user_tools(bot, user_id, chat_id, tz)
 
-    history = await get_recent_messages(user_id, limit=12)
+    history = await get_recent_messages(user_id, limit=14)
     chat_history = [
         types.Content(
             role="user" if m["role"] == "user" else "model",
@@ -55,11 +77,31 @@ async def run_agent(bot: Bot, user_id: int, chat_id: int, user_message: str) -> 
         model=model_name,
         history=chat_history,
         config=types.GenerateContentConfig(
-            system_instruction=f"{BASE_SYSTEM_PROMPT}\nCurrent time: {now_str}",
-            tools=[create_reminder, web_search],
-            temperature=0.7,
+            system_instruction=system_instruction,
+            tools=tools,
+            temperature=0.6,
         ),
     )
 
-    response = await chat.send_message(user_message)
-    return response.text or "تم التنفيذ."
+    message_parts: list = []
+    if media_bytes and media_mime_type:
+        message_parts.append(types.Part.from_bytes(data=media_bytes, mime_type=media_mime_type))
+    if user_message.strip():
+        message_parts.append(types.Part.from_text(text=user_message.strip()))
+    elif media_bytes:
+        if media_mime_type and media_mime_type.startswith("audio/"):
+            message_parts.append(
+                types.Part.from_text(
+                    text="اسمع الرسالة الصوتية دي ونفذ أي طلب أو تذكير أو مهمة أو مصروف فيها، ورد عليا."
+                )
+            )
+        else:
+            message_parts.append(
+                types.Part.from_text(
+                    text="حلل الصورة أو الملف ده بدقة، ولو فيه فاتورة أو مواعيد أو مهام اعرض إنك تسجلها أو نفذ المطلوب."
+                )
+            )
+
+    response = await chat.send_message(message_parts)
+    raw_reply = response.text or "تم التنفيذ ✅"
+    return _clean_telegram_text(raw_reply)
