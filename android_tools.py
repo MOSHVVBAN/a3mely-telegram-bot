@@ -110,7 +110,18 @@ async def save_learned_app(alias: str, package_name: str) -> None:
 
 async def try_local_android_command(user_id: int, norm: str, clean_raw: str, today_str: str) -> str | None:
     """Zero-API ($0) local parser for Android hardware, Play Store updates, and self-learned apps."""
-    # 1. Flashlight ON / OFF
+    # 1. Smart Secretary / Focus Mode ($0 API!)
+    if norm in ("وضع السكرتير", "شغل وضع السكرتير", "شغل السكرتير", "فعل وضع السكرتير", "ابدا وضع السكرتير"):
+        await record_local_brain_hit(today_str)
+        _, msg = await send_command_to_phone(user_id, "secretary", {"enable": True})
+        return f"🛡️ {msg}"
+
+    if norm in ("اقفل وضع السكرتير", "وقف وضع السكرتير", "انهي وضع السكرتير", "ملخص السكرتير", "ايه اللي فاتني"):
+        await record_local_brain_hit(today_str)
+        _, msg = await send_command_to_phone(user_id, "secretary", {"enable": False})
+        return f"📋 {msg}"
+
+    # 1b. Flashlight ON / OFF
     if norm in ("افتح الكشاف", "شغل الكشاف", "نور الكشاف", "افتح الفلاش", "شغل الفلاش", "flashlight on", "torch on"):
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "flashlight", {"on": True})
@@ -352,6 +363,13 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
         )
         return msg
 
+    async def toggle_smart_secretary_mode(enable: bool) -> str:
+        """Enable or disable Smart Secretary Focus Mode on the user's Android phone.
+        When enabled: silences phone, breaks through ONLY for urgent emergencies/repeated calls, and summarizes missed counts when disabled!"""
+        _mark("toggle_smart_secretary_mode")
+        _, msg = await send_command_to_phone(user_id, "secretary", {"enable": enable})
+        return msg
+
     return [
         set_phone_native_alarm,
         set_phone_native_timer,
@@ -360,4 +378,5 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
         launch_phone_app_or_action,
         copy_to_phone_clipboard,
         configure_phone_shake_or_find_gps,
+        toggle_smart_secretary_mode,
     ]

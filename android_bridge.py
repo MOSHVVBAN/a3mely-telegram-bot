@@ -1,11 +1,14 @@
 import asyncio
+from datetime import datetime
+import os
 import secrets
 import time
 from collections import deque
+from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel
 
-from db import get_db
+from db import add_expense, get_db
 
 device_router = APIRouter(prefix="/api/device")
 
@@ -19,6 +22,12 @@ _battery_alert_state: dict[int, str] = {}
 class PairRequest(BaseModel):
     code: str
     device_name: str = "Android Phone"
+
+
+class AutoExpenseRequest(BaseModel):
+    amount: float
+    currency: str = "EGP"
+    provider: str = "InstaPay"
 
 
 class CommandResultRequest(BaseModel):
@@ -271,5 +280,31 @@ def register_device_routes(bot_state: dict) -> APIRouter:
             return {"ok": True}
 
         return asyncio.run_coroutine_threadsafe(_do_res(), loop).result(timeout=10)
+
+    @device_router.post("/auto_expense")
+    def report_auto_expense(req: AutoExpenseRequest, authorization: str = Header(default="")):
+        """Receive privacy-safe parsed transaction totals (amount + provider only) from phone."""
+        loop = bot_state.get("loop")
+        if loop is None or req.amount <= 0 or req.amount > 10_000_000:
+            raise HTTPException(status_code=400, detail="Invalid amount")
+
+        async def _save_exp():
+            uid = await _auth_device_token(authorization)
+            tz = ZoneInfo(os.getenv("DEFAULT_TIMEZONE", "Africa/Cairo"))
+            today = datetime.now(tz).strftime("%Y-%m-%d")
+            prov = req.provider.strip()[:40] or "معاملة بنكية"
+            curr = req.currency.strip().upper()[:6] or "EGP"
+            exp_id = await add_expense(uid, req.amount, prov, "تسجيل تلقائي", curr, today)
+            if bot_state.get("bot"):
+                try:
+                    await bot_state["bot"].send_message(
+                        chat_id=uid,
+                        text=f"💳 محاسب اعملي التلقائي (#{exp_id}):\nسجلتلك مصروف {req.amount:g} {curr} عبر ({prov}) تلقائياً ✅",
+                    )
+                except Exception:
+                    pass
+            return {"ok": True}
+
+        return asyncio.run_coroutine_threadsafe(_save_exp(), loop).result(timeout=10)
 
     return device_router

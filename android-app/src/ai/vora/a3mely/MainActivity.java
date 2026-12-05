@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
     private Button dndBtn;
     private Button batBtn;
     private Button locBtn;
+    private Button notifListenerBtn;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -161,6 +162,16 @@ public class MainActivity extends Activity {
         });
         permCard.addView(locBtn);
 
+        notifListenerBtn = makeOutlineBtn("");
+        notifListenerBtn.setOnClickListener(v -> {
+            if (!isNotifListenerEnabled()) {
+                startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+            } else {
+                Toast.makeText(this, "محاسب InstaPay ووضع السكرتير مفعل بالفعل", Toast.LENGTH_SHORT).show();
+            }
+        });
+        permCard.addView(notifListenerBtn);
+
         root.addView(permCard);
         scroll.addView(root);
         setContentView(scroll);
@@ -202,6 +213,15 @@ public class MainActivity extends Activity {
                 || checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION") == PackageManager.PERMISSION_GRANTED;
         locBtn.setText(loc ? "ميزة العثور على الهاتف بالخريطة (مفعل ✓)" : "تفعيل العثور على هاتفي على الخريطة");
         locBtn.setTextColor(Color.parseColor(loc ? "#15803D" : "#374151"));
+
+        boolean nl = isNotifListenerEnabled();
+        notifListenerBtn.setText(nl ? "محاسب InstaPay ووضع السكرتير (مفعل ✓)" : "تفعيل محاسب InstaPay ووضع السكرتير");
+        notifListenerBtn.setTextColor(Color.parseColor(nl ? "#15803D" : "#1D4ED8"));
+    }
+
+    private boolean isNotifListenerEnabled() {
+        String flat = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+        return flat != null && flat.contains(getPackageName());
     }
 
     private void pairWithServer() {

@@ -152,6 +152,8 @@ public class DeviceExecutor {
                     return new ExecResult(true, msg);
                 case "locate_phone":
                     return locateLostPhone();
+                case "secretary":
+                    return toggleSecretaryMode(params.optBoolean("enable", true));
                 default:
                     return new ExecResult(false, "أمر غير معروف: " + action);
             }
@@ -401,6 +403,22 @@ public class DeviceExecutor {
             }
         });
         return new ExecResult(true, "تم نسخ النص في حافظة الموبايل — جاهز على اللصق (Paste) فوراً ✅");
+    }
+
+    private ExecResult toggleSecretaryMode(boolean enable) {
+        String flat = Settings.Secure.getString(ctx.getContentResolver(), "enabled_notification_listeners");
+        if (flat == null || !flat.contains(ctx.getPackageName())) {
+            return new ExecResult(false, "افتح تطبيق اعملي واضغط على زر «تفعيل محاسب InstaPay ووضع السكرتير» مرة واحدة للسماح بفرز الإشعارات.");
+        }
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (enable) {
+            FinanceAndFocusService.setSecretaryMode(true);
+            if (am != null) am.setRingerMode(AudioManager.RINGER_MODE_SILENT);
+            return new ExecResult(true, "تم تشغيل وضع السكرتير الذكي:\n• كتمت صوت الموبايل للتركيز\n• هنبهك فقط لو جالك إشعار طارئ («ضروري / عاجل») أو حد بعت 3 مرات ورا بعض\n• اكتب «اقفل وضع السكرتير» لما تخلص عشان تاخد الملخص!");
+        } else {
+            if (am != null) am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
+            return new ExecResult(true, FinanceAndFocusService.finishAndBuildSummary());
+        }
     }
 
     private ExecResult locateLostPhone() {
