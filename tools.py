@@ -343,7 +343,9 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         return msg
 
     async def access_pc_workspace(action: str, filename_query: str = "") -> str:
-        """List files or fetch a file from the user's paired Laptop shared workspace folder (`action`: 'list_files' or 'fetch_file')."""
+        """Browse folders or fetch a file from the user's ALREADY-PAIRED Laptop workspace!
+        - `action='list_files'`: pass `filename_query=''` to list root folders/files, OR pass a subfolder name like `filename_query='EELU'` to list what is inside that folder!
+        - `action='fetch_file'`: pass the file name in `filename_query` to upload and send that file into Telegram chat!"""
         _mark("access_pc_workspace")
         _, msg = await send_command_to_pc(user_id, action, {"query": filename_query})
         return msg

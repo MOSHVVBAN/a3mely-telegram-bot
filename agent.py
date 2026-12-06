@@ -6,7 +6,9 @@ from aiogram import Bot
 from google import genai
 from google.genai import types
 
+from android_bridge import get_paired_device
 from db import get_memories, get_recent_messages, get_tasks
+from pc_bridge import get_paired_pc
 from knowledge import (
     build_style_prompt_hint,
     get_user_style,
@@ -63,8 +65,17 @@ async def _build_dynamic_system_prompt(user_id: int, tz: ZoneInfo) -> str:
     style = await get_user_style(user_id)
     memories = await get_memories(user_id)
     open_tasks = await get_tasks(user_id, include_done=False)
+    paired_ph = await get_paired_device(user_id)
+    paired_pc = await get_paired_pc(user_id)
 
     sections = [BASE_SYSTEM_PROMPT, build_style_prompt_hint(style), f"Now: {now_str}"]
+    dev_lines = []
+    if paired_ph:
+        dev_lines.append(f"- Android Phone: PAIRED ({paired_ph['device_name']})")
+    if paired_pc:
+        dev_lines.append(f"- Laptop/PC: PAIRED ({paired_pc['pc_name']}, folder: {paired_pc['shared_folder'] or 'Root Drive'}) — ALWAYS call `access_pc_workspace` when user asks about folders (e.g. EELU, E) or files!")
+    if dev_lines:
+        sections.append("Connected Devices:\n" + "\n".join(dev_lines))
     if memories:
         mem_lines = "\n".join(f"- [#{m['id']}] {m['fact']}" for m in memories[:15])
         sections.append(f"User Facts:\n{mem_lines}")
