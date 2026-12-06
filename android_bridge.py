@@ -115,7 +115,7 @@ async def _auth_device_token(authorization: str) -> int:
 
 
 async def send_command_to_phone(
-    user_id: int, action: str, params: dict | None = None, timeout_sec: float = 12.0
+    user_id: int, action: str, params: dict | None = None, timeout_sec: float = 18.0
 ) -> tuple[bool, str]:
     """Dispatch a command to the user's paired Android phone and await live confirmation."""
     dev = await get_paired_device(user_id)
@@ -248,6 +248,8 @@ def register_device_routes(bot_state: dict) -> APIRouter:
             items = []
             while q and len(items) < 5:
                 items.append(q.popleft())
+            await db.execute("UPDATE paired_devices SET last_seen = ? WHERE user_id = ?", (int(time.time()), uid))
+            await db.commit()
             return {"commands": items}
 
         return asyncio.run_coroutine_threadsafe(_do_poll(), loop).result(timeout=28)
