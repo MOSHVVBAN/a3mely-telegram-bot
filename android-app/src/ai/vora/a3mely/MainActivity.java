@@ -2,6 +2,8 @@ package ai.vora.a3mely;
 
 import android.app.Activity;
 import android.app.NotificationManager;
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -40,6 +42,7 @@ public class MainActivity extends Activity {
     private Button dndBtn;
     private Button batBtn;
     private Button locBtn;
+    private Button adminBtn;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -161,6 +164,21 @@ public class MainActivity extends Activity {
         });
         permCard.addView(locBtn);
 
+        adminBtn = makeOutlineBtn("");
+        adminBtn.setOnClickListener(v -> {
+            DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+            ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
+            if (dpm != null && !dpm.isAdminActive(comp)) {
+                Intent i = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                        .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, comp)
+                        .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "مطلوب للسماح للبوت بقفل شاشة الهاتف وقت المذاكرة أو عند الطلب.");
+                startActivity(i);
+            } else {
+                Toast.makeText(this, "صلاحية قفل الشاشة مفعلة بالفعل ✓", Toast.LENGTH_SHORT).show();
+            }
+        });
+        permCard.addView(adminBtn);
+
         root.addView(permCard);
         scroll.addView(root);
         setContentView(scroll);
@@ -202,6 +220,12 @@ public class MainActivity extends Activity {
                 || checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION") == PackageManager.PERMISSION_GRANTED;
         locBtn.setText(loc ? "ميزة العثور على الهاتف بالخريطة (مفعل ✓)" : "تفعيل العثور على هاتفي على الخريطة");
         locBtn.setTextColor(Color.parseColor(loc ? "#15803D" : "#374151"));
+
+        DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+        ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
+        boolean adm = dpm != null && dpm.isAdminActive(comp);
+        adminBtn.setText(adm ? "قفل شاشة الهاتف عن بُعد (مفعل ✓)" : "تفعيل قفل شاشة الهاتف (Device Admin)");
+        adminBtn.setTextColor(Color.parseColor(adm ? "#15803D" : "#1D4ED8"));
     }
 
     private void pairWithServer() {

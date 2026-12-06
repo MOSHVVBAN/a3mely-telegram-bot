@@ -5,6 +5,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -154,6 +156,8 @@ public class DeviceExecutor {
                     return locateLostPhone();
                 case "secretary":
                     return toggleSecretaryMode(params.optBoolean("enable", true));
+                case "lock_phone":
+                    return lockPhoneScreen();
                 default:
                     return new ExecResult(false, "أمر غير معروف: " + action);
             }
@@ -403,6 +407,16 @@ public class DeviceExecutor {
             }
         });
         return new ExecResult(true, "تم نسخ النص في حافظة الموبايل — جاهز على اللصق (Paste) فوراً ✅");
+    }
+
+    private ExecResult lockPhoneScreen() {
+        DevicePolicyManager dpm = (DevicePolicyManager) ctx.getSystemService(Context.DEVICE_POLICY_SERVICE);
+        ComponentName comp = new ComponentName(ctx, A3melyDeviceAdminReceiver.class);
+        if (dpm == null || !dpm.isAdminActive(comp)) {
+            return new ExecResult(false, "افتح تطبيق اعملي واضغط على زر «تفعيل قفل شاشة الهاتف» مرة واحدة للسماح بقفل الشاشة.");
+        }
+        dpm.lockNow();
+        return new ExecResult(true, "تم قفل شاشة الموبايل فوراً 🔒");
     }
 
     private ExecResult toggleSecretaryMode(boolean enable) {

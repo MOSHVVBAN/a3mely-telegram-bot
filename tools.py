@@ -335,11 +335,15 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
             return "No unread emails in Gmail."
         return "\n".join(f"- From {m['from']} | {m['subject']}: {m['snippet']}" for m in msgs)
 
-    async def monitor_webpage_or_price(url: str, label: str = "", target_keyword: str = "") -> str:
-        """Monitor a product URL or webpage every 15 minutes in the background and alert the user when price or content changes!"""
+    async def monitor_webpage_or_price(url: str = "", label: str = "", target_keyword: str = "", product_name: str = "") -> str:
+        """Monitor a product price or webpage every 15 minutes in the background!
+        Provide EITHER `url` OR `product_name` (if no URL is given, automatically searches Egyptian stores for `product_name` and watches the best offer)."""
         _mark("monitor_webpage_or_price")
-        from price_watchdog import add_watch_item
-        _, msg = await add_watch_item(user_id, chat_id, url, label=label, target_keyword=target_keyword)
+        from price_watchdog import add_watch_item, add_watch_item_by_name
+        if url.strip():
+            _, msg = await add_watch_item(user_id, chat_id, url, label=label, target_keyword=target_keyword)
+            return msg
+        _, msg = await add_watch_item_by_name(user_id, chat_id, product_name or label, target_keyword=target_keyword)
         return msg
 
     async def access_pc_workspace(action: str, filename_query: str = "") -> str:

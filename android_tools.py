@@ -121,7 +121,13 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
         _, msg = await send_command_to_phone(user_id, "secretary", {"enable": False})
         return f"📋 {msg}"
 
-    # 1b. Flashlight ON / OFF
+    # 1b. Lock Phone Screen ("اقفل شاشة الموبايل" / "اقفل الموبايل")
+    if norm in ("اقفل شاشه الموبايل", "اقفل الموبايل", "اقفل الفون", "قفل الشاشه", "lock phone"):
+        await record_local_brain_hit(today_str)
+        _, msg = await send_command_to_phone(user_id, "lock_phone", {})
+        return f"🔒 {msg}"
+
+    # 1c. Flashlight ON / OFF
     if norm in ("افتح الكشاف", "شغل الكشاف", "نور الكشاف", "افتح الفلاش", "شغل الفلاش", "flashlight on", "torch on"):
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "flashlight", {"on": True})
@@ -299,7 +305,7 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
     async def control_phone_screen_or_hardware(action: str, value: str = "") -> str:
         """Execute Android phone hardware or app-listing actions.
         `action`: 'flashlight_on', 'flashlight_off', 'ringer_silent', 'ringer_vibrate',
-        'ringer_loud', 'find_phone', 'status', 'tts' (value=spoken text), or 'list_installed_apps'."""
+        'ringer_loud', 'find_phone', 'lock_phone', 'status', 'tts' (value=spoken text), or 'list_installed_apps'."""
         _mark("control_phone_screen_or_hardware")
         if action == "list_installed_apps":
             _, msg = await send_command_to_phone(user_id, "list_apps", {})
@@ -312,6 +318,7 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
             "ringer_vibrate": ("ringer", {"mode": "vibrate"}),
             "ringer_loud": ("ringer", {"mode": "normal", "max_volume": True}),
             "find_phone": ("find_phone", {}),
+            "lock_phone": ("lock_phone", {}),
             "status": ("status", {}),
             "tts": ("tts", {"text": value}),
         }

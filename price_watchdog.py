@@ -130,6 +130,28 @@ async def cancel_watch_item(user_id: int, watch_id: int) -> str:
     return f"تم إيقاف المراقبة #{watch_id} ✅" if cur.rowcount > 0 else f"المراقبة #{watch_id} غير موجودة"
 
 
+async def add_watch_item_by_name(
+    user_id: int, chat_id: int, product_name: str, target_keyword: str = ""
+) -> tuple[bool, str]:
+    """Automatically search Egyptian stores for `product_name`, pick the cheapest/best URL, and watch it."""
+    from price_hunter import hunt_best_egypt_price
+    clean_name = product_name.strip()
+    if len(clean_name) < 2:
+        return False, "اكتب اسم المنتج اللي عايزني أراقب سعره."
+    # Find offers using price_hunter's sync search
+    from price_hunter import _sync_hunt_prices
+    try:
+        offers = await asyncio.to_thread(_sync_hunt_prices, clean_name)
+    except Exception as exc:
+        return False, f"تعذر البحث عن المنتج للمراقبة: {exc}"
+    if not offers:
+        return False, f"ملقتش صفحة منتج واضحة لـ «{clean_name}» في المتاجر المصرية عشان أراقبها."
+    best = offers[0]
+    return await add_watch_item(
+        user_id, chat_id, best["url"], label=f"{clean_name} ({best['store']})", target_keyword=target_keyword
+    )
+
+
 async def try_local_watchdog_command(
     user_id: int, chat_id: int, norm: str, clean_raw: str, today_str: str
 ) -> str | None:
@@ -142,11 +164,18 @@ async def try_local_watchdog_command(
         await record_local_brain_hit(today_str)
         return await cancel_watch_item(user_id, int(m_cancel.group(1)))
 
-    if any(clean_raw.strip().startswith(p) for p in ("راقب ", "راقبلي ", "تابع سعر ", "راقب سعر ")):
+    if any(clean_raw.strip().startswith(p) for p in ("راقب ", "راقبلي ", "تابع سعر ", "راقب سعر ", "تابع ")) or any(
+        k in norm for k in ("راقبلي سعر", "راقب سعر", "تابع سعر")
+    ):
+        await record_local_brain_hit(today_str)
         m_url = re.search(r"https?://\S+", clean_raw)
         if m_url:
-            await record_local_brain_hit(today_str)
             _, msg = await add_watch_item(user_id, chat_id, m_url.group(0))
+            return msg
+        # No URL provided -> extract product name and auto-discover cheapest store URL!
+        prod = re.sub(r"^(?:راقبلي|راقب|تابع)\s+(?:سعر\s+)?", "", clean_raw.strip(), flags=re.IGNORECASE).strip()
+        if len(prod) >= 2:
+            _, msg = await add_watch_item_by_name(user_id, chat_id, prod)
             return msg
     return None
 
