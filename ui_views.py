@@ -50,22 +50,20 @@ async def render_phone_hub_view(user_id: int, base_url: str = "") -> tuple[str, 
         status_block = f"📲 موبايلك لسه مش مربوط!\n🔑 كود الربط السريع بتاعك (صالح 10 دقائق): `{code}`"
 
     text = (
-        "📱 مركز التحكم المباشر في الموبايل (A3MELY Android Bridge):\n\n"
+        "📱 مركز ربط والتحكم في الهاتف:\n\n"
         f"{status_block}\n\n"
         "إزاي تشغله في 30 ثانية؟\n"
-        "1️⃣ حمّل وثبّت تطبيق A3MELY Companion الخفيف من الزرار تحت.\n"
+        "1️⃣ حمّل وثبّت تطبيق اعملي الخفيف من الزرار تحت.\n"
         "2️⃣ افتح التطبيق واكتب كود الربط المكون من 6 أرقام.\n"
         "3️⃣ بعدها اطلب مني أي حاجة في الشات:\n"
         "• «ظبطلي منبه الساعة 7 الصبح» (بيظبط ساعة الموبايل الأصلية تلقائياً!)\n"
-        "• «افتح الكشاف» / «اطفي الكشاف»\n"
+        "• «افتح الكشاف» / «اقفل الموبايل»\n"
         "• «اعمل الموبايل صامت» / «علي صوت الموبايل» / «موبايلي فين»\n"
-        "• «افتح يوتيوب وشغل سورة الكهف» / «افتح اللوكيشن على مدينة نصر»\n"
-        "• «بطارية موبايلي كام؟» / «خلي الموبايل يقول بصوت عالي يلا نتحرك»"
+        "• «افتح يوتيوب» / «افتح اللوكيشن على مدينة نصر»"
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="📥 ابعت ملف التطبيق (APK) في الشات", callback_data="send_apk")],
-            [InlineKeyboardButton(text="🌐 رابط مباشر لتحميل APK", url=apk_url)],
+            [InlineKeyboardButton(text="📥 تحميل تطبيق الموبايل (APK)", callback_data="send_apk")],
             [InlineKeyboardButton(text="🔄 توليد كود ربط جديد", callback_data="menu:phone")],
         ]
     )
@@ -159,11 +157,9 @@ async def render_expenses_view(user_id: int) -> str:
 async def render_stats_view(today_str: str) -> str:
     st = await get_knowledge_stats(today_str)
     return (
-        "🧠 إحصائيات العقل المحلي الذاتي (A3MELY Brain v2):\n\n"
-        f"📚 قاعدة المعرفة (FTS5): {st['kb_entries']:,} معلومة متعلمة ({st['kb_hits']:,} استخدام)\n"
-        f"🗣️ الصياغات العامية المكتسبة: {st['learned_patterns']:,} قالب ({st['pattern_hits']:,} تنفيذ محلي)\n"
-        f"🎭 بصمات أسلوب المستخدمين: {st['styled_users']:,} مستخدم\n\n"
-        f"⚡ ردود محلية اليوم ($0 API): {st['local_today']:,}\n"
-        f"🤖 طلبات Gemini API اليوم: {st['ai_today']:,}\n"
-        f"💰 نسبة توفير الـ API اليوم: {st['savings_pct']}%"
+        "🧠 إحصائيات ذاكرة اعملي الذكية:\n\n"
+        f"📚 معلومات متعلمة: {st['kb_entries']:,} معلومة ({st['kb_hits']:,} استخدام)\n"
+        f"🗣️ صياغات وعبارات مكتسبة: {st['learned_patterns']:,} عبارة ({st['pattern_hits']:,} تنفيذ تلقائي)\n"
+        f"🎭 أساليب محادثة متعلمة: {st['styled_users']:,} مستخدم\n"
+        f"⚡ سرعة الرد الفوري اليوم: {st['local_today']:,} استجابة فورية"
     )

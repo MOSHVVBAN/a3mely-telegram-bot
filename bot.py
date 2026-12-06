@@ -653,7 +653,7 @@ async def _register_commands(bot: Bot) -> None:
         BotCommand(command="export", description="تصدير مصاريفك في شيت Excel رسمي"),
         BotCommand(command="google", description="ربط وخدمات جوجل (Meet / Gmail / Calendar)"),
         BotCommand(command="memories", description="الحاجات اللي اعملي فاكرها عنك"),
-        BotCommand(command="stats", description="إحصائيات العقل المحلي وتوفير الـ API"),
+        BotCommand(command="stats", description="إحصائيات ذكاء وتعلم اعملي"),
         BotCommand(command="clear", description="مسح سجل المحادثة المؤقت"),
     ]
     await bot.set_my_commands(commands)
