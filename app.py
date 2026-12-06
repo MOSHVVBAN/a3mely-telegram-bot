@@ -25,6 +25,7 @@ from smart_routines import init_routines_table
 logging.basicConfig(level=logging.INFO)
 STATE: dict = {"loop": None, "bot": None, "status": "starting..."}
 APK_PATH = Path(__file__).parent / "static" / "a3mely-companion.apk"
+PC_WEB_PATH = Path(__file__).parent / "static" / "pc_web.html"
 
 try:
     import spaces
@@ -87,6 +88,13 @@ api.include_router(register_pc_routes(STATE))
 @api.get("/health")
 def health() -> JSONResponse:
     return JSONResponse({"status": STATE["status"], "service": "A3MELY"})
+
+
+@api.get("/pc")
+def pc_web_portal() -> HTMLResponse:
+    if PC_WEB_PATH.exists():
+        return HTMLResponse(PC_WEB_PATH.read_text(encoding="utf-8"))
+    return HTMLResponse("PC Portal loading...", status_code=404)
 
 
 @api.get("/download/a3mely-companion.apk")

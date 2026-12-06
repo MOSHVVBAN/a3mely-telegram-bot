@@ -192,20 +192,26 @@ async def handle_watches_cmd(message: Message) -> None:
 
 @dp.message(Command("pc"))
 async def handle_pc_cmd(message: Message) -> None:
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
     from android_bridge import create_pairing_code
     uid = message.from_user.id
     code = await create_pairing_code(uid)
     pc = await get_paired_pc(uid)
+    base = (os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "") or "https://moshvvban-a3mely-bot.hf.space").rstrip("/")
+    pc_url = f"{base}/pc"
     status = f"🟢 مربوط: {pc['pc_name']} ({pc['shared_folder']})" if pc else "⚪ اللابتوب غير مربوط حالياً"
-    pc_script = Path(__file__).parent / "static" / "a3mely_pc.py"
-    await message.answer_document(
-        document=FSInputFile(pc_script, filename="a3mely_pc.py"),
-        caption=(
-            f"💻 جسر ملفات الشغل للابتوب/الكمبيوتر:\n{status}\n\n"
-            f"🔑 كود الربط السريع: `{code}`\n"
-            "1️⃣ شغل الملف ده على اللابتوب بـ `python a3mely_pc.py` وحدد مجلد شغلك.\n"
-            "2️⃣ بعدها اطلب أي ملف من تليجرام: «وريني ملفات اللابتوب» أو «هاتلي ملف cv.pdf من اللابتوب»!"
-        ),
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="💻 فتح رابط ربط اللابتوب المباشر (من المتصفح)", url=pc_url)],
+        ]
+    )
+    await message.answer(
+        f"💻 جسر ملفات الشغل للابتوب (بدون أوامر أو جدار حماية!):\n{status}\n\n"
+        f"🔑 كود الربط السريع: `{code}`\n\n"
+        "1️⃣ افتح الزرار تحت من متصفح اللابتوب (Chrome أو Edge).\n"
+        "2️⃣ اكتب الكود واختَر الفولدر أو البارتيشن (مثلاً `E:\\`) من نافذة ويندوز.\n"
+        "3️⃣ بعدها اطلب أي ملف في الشات: «وريني ملفات اللابتوب» أو «هاتلي ملف كذا من اللابتوب»!",
+        reply_markup=kb,
     )
 
 

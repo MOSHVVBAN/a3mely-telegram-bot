@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>اعملي — ربط ملفات اللابتوب</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; }
+    body { margin: 0; background: #F5F6F8; color: #111827; display: flex; justify-content: center; padding: 40px 16px; }
+    .card { background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 16px; max-width: 480px; width: 100%; padding: 28px 24px; box-shadow: 0 2px 8px rgba(0,0,0,0.04); }
+    h1 { margin: 0 0 6px; font-size: 24px; text-align: center; }
+    .sub { color: #6B7280; font-size: 14px; text-align: center; margin-bottom: 22px; }
+    .status { padding: 12px; border-radius: 10px; font-size: 14px; font-weight: 600; text-align: center; margin-bottom: 16px; background: #FEF3C7; color: #92400E; }
+    .status.ok { background: #DCFCE7; color: #166534; }
+    .status.err { background: #FEE2E2; color: #991B1B; }
+    input { width: 100%; padding: 13px; font-size: 17px; text-align: center; border: 1px solid #D1D5DB; border-radius: 10px; background: #F9FAFB; margin-bottom: 12px; }
+    button { width: 100%; padding: 14px; font-size: 15px; font-weight: 600; border: none; border-radius: 10px; cursor: pointer; background: #1A73E8; color: #FFF; margin-bottom: 10px; }
+    button:hover { background: #1557B0; }
+    button.sec { background: #F3F4F6; color: #374151; border: 1px solid #D1D5DB; }
+    .log { margin-top: 16px; font-size: 13px; color: #4B5563; background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 10px; padding: 12px; max-height: 180px; overflow-y: auto; line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>اعملي — ربط اللابتوب</h1>
+    <div class="sub">وصول آمن وسريع لملفات شغلك مباشرة من المتصفح (بدون أوامر أو جدار حماية)</div>
+
+    <div id="statusBox" class="status">غير متصل حالياً — اكتب كود /pc واختَر مجلد الشغل</div>
+
+    <div id="pairSection">
+      <input id="codeInput" type="text" maxlength="6" placeholder="أدخل كود الربط (6 أرقام من /pc)" />
+    </div>
+
+    <button id="pickBtn" onclick="connectAndPickFolder()">📂 اختر مجلد العمل وابدأ الاتصال</button>
+    <button id="resetBtn" class="sec" style="display:none;" onclick="resetPairing()">تغيير الكود أو المجلد</button>
+
+    <div class="log" id="logBox">جاهز للربط... خلي التاب دي مفتوحة في المتصفح وقت ما تحب تسحب ملفاتك من تليجرام.</div>
+  </div>
+
+  <script>
+    const SKIP_DIRS = new Set(["$RECYCLE.BIN", "System Volume Information", "node_modules", ".git", ".venv", "__pycache__", "Windows", "Program Files", "Program Files (x86)"]);
+    let dirHandle = null;
+    let polling = false;
+
+    function addLog(msg) {
+      const box = document.getElementById("logBox");
+      const time = new Date().toLocaleTimeString("ar-EG");
+      box.innerHTML = `<div>[${time}] ${msg}</div>` + box.innerHTML;
+    }
+
+    function setStatus(text, cls) {
+      const el = document.getElementById("statusBox");
+      el.textContent = text;
+      el.className = "status " + (cls || "");
+    }
+
+    function updateUiMode() {
+      const tok = localStorage.getItem("a3mely_pc_token");
+      document.getElementById("pairSection").style.display = tok ? "none" : "block";
+      document.getElementById("resetBtn").style.display = tok ? "block" : "none";
+      document.getElementById("pickBtn").textContent = tok
+        ? "📂 اختر المجلد لتفعيل الجلسة الآن"
+        : "📂 اختر مجلد العمل وابدأ الاتصال";
+      if (tok && !dirHandle) {
+        setStatus("الكود محفوظ ✓ — اضغط الزر الأزرق لاختيار المجلد وتفعيل السحب", "");
+      }
+    }
+
+    function resetPairing() {
+      localStorage.removeItem("a3mely_pc_token");
+      polling = false;
+      dirHandle = null;
+      updateUiMode();
+      setStatus("تم مسح الربط السابق — أدخل كود /pc جديد", "");
+    }
+
+    async function connectAndPickFolder() {
+      if (!window.showDirectoryPicker) {
+        setStatus("استخدم متصفح Chrome أو Edge لدعم اختيار المجلدات", "err");
+        return;
+      }
+      let token = localStorage.getItem("a3mely_pc_token") || "";
+      const code = document.getElementById("codeInput").value.trim();
+
+      if (!token && code.length < 6) {
+        setStatus("أدخل الكود المكون من 6 أرقام من أمر /pc أولاً", "err");
+        return;
+      }
+
+      try {
+        dirHandle = await window.showDirectoryPicker({ mode: "read" });
+      } catch (e) {
+        return;
+      }
+
+      if (!token) {
+        setStatus("جاري الربط بالسيرفر...", "");
+        try {
+          const r = await fetch("/api/pc/pair", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              code: code,
+              pc_name: navigator.platform || "Windows PC",
+              shared_folder: dirHandle.name
+            })
+          });
+          if (!r.ok) {
+            setStatus("الكود غير صحيح أو منتهي — ابعت /pc في تليجرام وهات كود جديد", "err");
+            return;
+          }
+          const data = await r.json();
+          token = data.pc_token;
+          localStorage.setItem("a3mely_pc_token", token);
+        } catch (err) {
+          setStatus("تعذر الاتصال بالسيرفر: " + err, "err");
+          return;
+        }
+      }
+
+      updateUiMode();
+      setStatus(`🟢 متصل الآن | المجلد المشترك: ${dirHandle.name}`, "ok");
+      addLog(`تم تفعيل المجلد «${dirHandle.name}» بنجاح — جرب تطلب ملفاتك من تليجرام!`);
+      if (!polling) {
+        polling = true;
+        pollLoop();
+      }
+    }
+
+    async function collectFiles(handle, prefix = "", depth = 0, out = []) {
+      if (depth > 4 || out.length >= 80) return out;
+      for await (const [name, entry] of handle.entries()) {
+        if (out.length >= 80) break;
+        if (name.startsWith(".") || SKIP_DIRS.has(name)) continue;
+        const rel = prefix ? `${prefix}/${name}` : name;
+        if (entry.kind === "file") {
+          out.push({ rel, entry });
+        } else if (entry.kind === "directory") {
+          await collectFiles(entry, rel, depth + 1, out);
+        }
+      }
+      return out;
+    }
+
+    async function handleServerCommand(cmd, token) {
+      const cid = cmd.cmd_id;
+      const act = cmd.action;
+      const params = cmd.params || {};
+      addLog(`استلام أمر من تليجرام: ${act}`);
+
+      const files = await collectFiles(dirHandle);
+      if (act === "list_files") {
+        const listTxt = files.length
+          ? `📂 ملفات المجلد (${dirHandle.name}):\n` + files.slice(0, 40).map(f => `• ${f.rel}`).join("\n")
+          : `المجلد (${dirHandle.name}) فارغ حالياً`;
+        await fetch("/api/pc/result", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+          body: JSON.stringify({ cmd_id: cid, ok: true, message: listTxt })
+        });
+        addLog("تم إرسال قائمة الملفات لتليجرام ✓");
+        return;
+      }
+
+      if (act === "fetch_file") {
+        const q = (params.query || "").trim().toLowerCase();
+        const found = files.find(f => f.rel.toLowerCase().includes(q));
+        if (!found) {
+          await fetch("/api/pc/result", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+            body: JSON.stringify({ cmd_id: cid, ok: false, message: `ملقتش ملف باسم «${q}» جوه مجلد (${dirHandle.name})` })
+          });
+          addLog(`لم يتم العثور على: ${q}`);
+          return;
+        }
+        const fileObj = await found.entry.getFile();
+        if (fileObj.size > 25 * 1024 * 1024) {
+          await fetch("/api/pc/result", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+            body: JSON.stringify({ cmd_id: cid, ok: false, message: "حجم الملف أكبر من 25 ميجا" })
+          });
+          return;
+        }
+        const fd = new FormData();
+        fd.append("cmd_id", cid);
+        fd.append("file", fileObj, fileObj.name);
+        await fetch("/api/pc/upload_file", {
+          method: "POST",
+          headers: { "Authorization": "Bearer " + token },
+          body: fd
+        });
+        addLog(`تم رفع وإرسال الملف «${fileObj.name}» لشات تليجرام ✓`);
+      }
+    }
+
+    async function pollLoop() {
+      while (polling && dirHandle) {
+        const token = localStorage.getItem("a3mely_pc_token");
+        if (!token) { polling = false; break; }
+        try {
+          const r = await fetch("/api/pc/poll", {
+            headers: { "Authorization": "Bearer " + token }
+          });
+          if (r.status === 401) {
+            resetPairing();
+            break;
+          }
+          if (r.ok) {
+            const data = await r.json();
+            for (const cmd of (data.commands || [])) {
+              await handleServerCommand(cmd, token);
+            }
+          } else {
+            await new Promise(res => setTimeout(res, 3000));
+          }
+        } catch (e) {
+          await new Promise(res => setTimeout(res, 3000));
+        }
+      }
+    }
+
+    updateUiMode();
+  </script>
+</body>
+</html>
