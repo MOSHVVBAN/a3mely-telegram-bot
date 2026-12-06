@@ -5,9 +5,12 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.os.BatteryManager;
 import android.os.IBinder;
+import android.os.PowerManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -44,8 +47,31 @@ public class BridgeService extends Service {
         if (!running) {
             running = true;
             new Thread(this::pollLoop, "A3melyPollThread").start();
+            new Thread(this::focusLockGuardLoop, "A3melyFocusGuard").start();
         }
         return START_STICKY;
+    }
+
+    private void focusLockGuardLoop() {
+        DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
+        while (running) {
+            long until = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                    .getLong("focus_lock_until", 0L);
+            if (until > System.currentTimeMillis()) {
+                if (pm != null && pm.isInteractive() && dpm != null && dpm.isAdminActive(comp)) {
+                    dpm.lockNow();
+                }
+                sleepMs(900);
+            } else {
+                if (until > 0L) {
+                    getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                            .edit().putLong("focus_lock_until", 0L).apply();
+                }
+                sleepMs(3000);
+            }
+        }
     }
 
     private void pollLoop() {

@@ -121,7 +121,23 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
         _, msg = await send_command_to_phone(user_id, "secretary", {"enable": False})
         return f"📋 {msg}"
 
-    # 1b. Lock Phone Screen ("اقفل شاشة الموبايل" / "اقفل الموبايل")
+    # 1b. Lock Phone Screen ("اقفل شاشة الموبايل" / "اقفل الموبايل لمدة ربع ساعة" / "فك قفل الموبايل")
+    if norm in ("فك قفل الموبايل", "الغاء قفل الموبايل", "افتح قفل الموبايل", "unlock phone"):
+        await record_local_brain_hit(today_str)
+        _, msg = await send_command_to_phone(user_id, "focus_unlock", {})
+        return f"🔓 {msg}"
+
+    m_lock_mins = re.match(
+        r"^(?:اقفل|امنع\s+(?:ان\s+)?افتح)\s+(?:شاشه\s+)?(?:الموبايل|الفون)\s+(?:لمده\s+|الا\s+بعد\s+)?(\d+|ربع ساعه|نص ساعه|نصف ساعه|ساعه)(?:\s*(?:دقيقه|دقايق|دقائق|ساعه))?$",
+        norm,
+    )
+    if m_lock_mins:
+        raw_t = m_lock_mins.group(1)
+        mins = 15 if "ربع" in raw_t else (30 if "نص" in raw_t else (60 if raw_t == "ساعه" else int(raw_t)))
+        await record_local_brain_hit(today_str)
+        _, msg = await send_command_to_phone(user_id, "focus_lock", {"minutes": max(1, min(mins, 240))})
+        return f"🔒 {msg}"
+
     if norm in ("اقفل شاشه الموبايل", "اقفل الموبايل", "اقفل الفون", "قفل الشاشه", "lock phone"):
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "lock_phone", {})
@@ -305,8 +321,16 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
     async def control_phone_screen_or_hardware(action: str, value: str = "") -> str:
         """Execute Android phone hardware or app-listing actions.
         `action`: 'flashlight_on', 'flashlight_off', 'ringer_silent', 'ringer_vibrate',
-        'ringer_loud', 'find_phone', 'lock_phone', 'status', 'tts' (value=spoken text), or 'list_installed_apps'."""
+        'ringer_loud', 'find_phone', 'lock_phone', 'focus_lock' (value=minutes as string, e.g. '15' — keeps phone locked until timer ends!),
+        'focus_unlock', 'status', 'tts' (value=spoken text), or 'list_installed_apps'."""
         _mark("control_phone_screen_or_hardware")
+        if action == "focus_lock":
+            mins = int(value) if value.strip().isdigit() else 15
+            _, msg = await send_command_to_phone(user_id, "focus_lock", {"minutes": max(1, min(mins, 240))})
+            return msg
+        if action == "focus_unlock":
+            _, msg = await send_command_to_phone(user_id, "focus_unlock", {})
+            return msg
         if action == "list_installed_apps":
             _, msg = await send_command_to_phone(user_id, "list_apps", {})
             return msg

@@ -158,6 +158,10 @@ public class DeviceExecutor {
                     return toggleSecretaryMode(params.optBoolean("enable", true));
                 case "lock_phone":
                     return lockPhoneScreen();
+                case "focus_lock":
+                    return startFocusLock(params.optInt("minutes", 15));
+                case "focus_unlock":
+                    return stopFocusLock();
                 default:
                     return new ExecResult(false, "أمر غير معروف: " + action);
             }
@@ -417,6 +421,31 @@ public class DeviceExecutor {
         }
         dpm.lockNow();
         return new ExecResult(true, "تم قفل شاشة الموبايل فوراً 🔒");
+    }
+
+    private ExecResult startFocusLock(int minutes) {
+        DevicePolicyManager dpm = (DevicePolicyManager) ctx.getSystemService(Context.DEVICE_POLICY_SERVICE);
+        ComponentName comp = new ComponentName(ctx, A3melyDeviceAdminReceiver.class);
+        if (dpm == null || !dpm.isAdminActive(comp)) {
+            return new ExecResult(false, "افتح تطبيق اعملي واضغط على زر «تفعيل قفل شاشة الهاتف» مرة واحدة للسماح بمنع فتح الشاشة.");
+        }
+        int mins = Math.max(1, Math.min(minutes, 240));
+        long until = System.currentTimeMillis() + mins * 60_000L;
+        ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                .edit().putLong("focus_lock_until", until).apply();
+
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) am.setRingerMode(AudioManager.RINGER_MODE_SILENT);
+        dpm.lockNow();
+        return new ExecResult(true, "تم تفعيل القفل الصارم لمدة " + mins + " دقيقة — لو حاولت تفتح الشاشة هتقفل تاني فوراً! (لإلغائه من أي جهاز تاني اكتب: فك قفل الموبايل)");
+    }
+
+    private ExecResult stopFocusLock() {
+        ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                .edit().putLong("focus_lock_until", 0L).apply();
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
+        return new ExecResult(true, "تم فك القفل الصارم وإعادة الصوت العام للهاتف ✅");
     }
 
     private ExecResult toggleSecretaryMode(boolean enable) {
