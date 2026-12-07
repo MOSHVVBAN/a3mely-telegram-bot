@@ -19,7 +19,14 @@ from features.smart_summarizer import (
     summarize_youtube,
 )
 from voice.local_stt import transcribe_audio_bytes_local
-from features.habits import render_habits_view, seed_starter_habits, toggle_habit_today
+from features.habits import (
+    delete_habit,
+    render_habit_packs_view,
+    render_habits_view,
+    seed_habit_pack,
+    seed_starter_habits,
+    toggle_habit_today,
+)
 from features.images_to_pdf import build_and_pop_pdf, cancel_pdf_session
 from features.password_tools import generate_strong_password
 from features.pdf_merger import build_and_pop_merged_pdf, cancel_pdf_merge
@@ -140,6 +147,44 @@ async def handle_habit_seed_cb(callback: CallbackQuery) -> None:
     text, kb = await render_habits_view(callback.from_user.id, get_tz())
     await callback.answer("تم إضافة العادات الجاهزة! 🔥")
     await callback.message.edit_text(text, reply_markup=kb)
+
+
+@feature_router.callback_query(F.data == "habit_packs_menu")
+async def handle_habit_packs_menu_cb(callback: CallbackQuery) -> None:
+    text, kb = render_habit_packs_view()
+    await callback.answer()
+    await callback.message.edit_text(text, reply_markup=kb)
+
+
+@feature_router.callback_query(F.data == "habit_back")
+async def handle_habit_back_cb(callback: CallbackQuery) -> None:
+    text, kb = await render_habits_view(callback.from_user.id, get_tz())
+    await callback.answer()
+    await callback.message.edit_text(text, reply_markup=kb)
+
+
+@feature_router.callback_query(F.data.startswith("habit_pack:"))
+async def handle_habit_pack_cb(callback: CallbackQuery) -> None:
+    pack_key = callback.data.split(":", 1)[1]
+    msg = await seed_habit_pack(callback.from_user.id, pack_key)
+    text, kb = await render_habits_view(callback.from_user.id, get_tz())
+    await callback.answer(msg)
+    await callback.message.edit_text(text, reply_markup=kb)
+
+
+@feature_router.callback_query(F.data.startswith("habit_del:"))
+async def handle_habit_del_cb(callback: CallbackQuery) -> None:
+    id_str = callback.data.split(":", 1)[1]
+    if not id_str.isdigit():
+        await callback.answer("طلب غير صالح")
+        return
+    deleted = await delete_habit(callback.from_user.id, int(id_str))
+    await callback.answer("تم حذف العادة 🗑️" if deleted else "غير موجودة")
+    text, kb = await render_habits_view(callback.from_user.id, get_tz())
+    try:
+        await callback.message.edit_text(text, reply_markup=kb)
+    except Exception:
+        pass
 
 
 @feature_router.callback_query(F.data.startswith("habit_toggle:"))

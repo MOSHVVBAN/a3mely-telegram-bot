@@ -7,7 +7,15 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from core.db import get_db, record_local_brain_hit
 
-DEFAULT_STARTER_HABITS = ("صلاة", "جيم", "مذاكرة", "شرب مية")
+DEFAULT_STARTER_HABITS = ("صلاة في وقتها", "شرب 2 لتر مية", "مشي 30 دقيقة", "قراءة 10 صفحات")
+
+HABIT_PACKS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "worship": ("🕌 عبادة وروحانيات", ("صلاة في وقتها", "أذكار الصباح والمساء", "ورد قرآن يومي")),
+    "work": ("💼 شغل وإنتاجية", ("تخطيط مهام اليوم", "ساعة تركيز عميق", "مراجعة الإنجاز")),
+    "health": ("💪 صحة ونشاط", ("شرب 2 لتر مية", "مشي 30 دقيقة", "نوم بدري")),
+    "study": ("📚 طالب ومذاكرة", ("مذاكرة يومية", "مراجعة محاضرة", "حل تمارين")),
+    "growth": ("🧠 تطوير ذات", ("قراءة 10 صفحات", "تعلم مهارة جديدة", "تقليل السوشيال")),
+}
 
 
 async def init_habits_tables() -> None:
@@ -57,6 +65,50 @@ async def seed_starter_habits(user_id: int) -> None:
     for name in DEFAULT_STARTER_HABITS:
         await db.execute("INSERT OR IGNORE INTO habits (user_id, name) VALUES (?, ?)", (user_id, name))
     await db.commit()
+
+
+async def seed_habit_pack(user_id: int, pack_key: str) -> str:
+    pack = HABIT_PACKS.get(pack_key)
+    if not pack:
+        return "باقة غير موجودة."
+    label, items = pack
+    db = await get_db()
+    for name in items:
+        await db.execute("INSERT OR IGNORE INTO habits (user_id, name) VALUES (?, ?)", (user_id, name))
+    await db.commit()
+    return f"تم إضافة باقة {label}! 🔥"
+
+
+def _packs_keyboard(include_back: bool = False) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(text=HABIT_PACKS["worship"][0], callback_data="habit_pack:worship"),
+            InlineKeyboardButton(text=HABIT_PACKS["health"][0], callback_data="habit_pack:health"),
+        ],
+        [
+            InlineKeyboardButton(text=HABIT_PACKS["work"][0], callback_data="habit_pack:work"),
+            InlineKeyboardButton(text=HABIT_PACKS["study"][0], callback_data="habit_pack:study"),
+        ],
+        [
+            InlineKeyboardButton(text=HABIT_PACKS["growth"][0], callback_data="habit_pack:growth"),
+        ],
+    ]
+    if include_back:
+        rows.append([InlineKeyboardButton(text="🔙 رجوع لعاداتي", callback_data="habit_back")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def render_habit_packs_view() -> tuple[str, InlineKeyboardMarkup]:
+    text = (
+        "📦 اختار الباقة اللي تناسب يومك وحياتك:\n\n"
+        "• 🕌 عبادة وروحانيات: صلاة، أذكار، ورد قرآن\n"
+        "• 💪 صحة ونشاط: مية، مشي 30 دقيقة، نوم بدري\n"
+        "• 💼 شغل وإنتاجية: تخطيط اليوم، تركيز عميق، مراجعة\n"
+        "• 📚 طالب ومذاكرة: مذاكرة يومية، مراجعة، تمارين\n"
+        "• 🧠 تطوير ذات: قراءة، مهارة جديدة، تقليل السوشيال\n\n"
+        "💡 أو اكتب أي عادة بنفسك: «ضيف عادة ...»"
+    )
+    return text, _packs_keyboard(include_back=True)
 
 
 async def delete_habit(user_id: int, habit_id: int) -> bool:
@@ -136,28 +188,36 @@ async def render_habits_view(user_id: int, tz: ZoneInfo) -> tuple[str, InlineKey
     if not habits:
         text = (
             "🔥 متابع العادات اليومية (Habit Tracker):\n\n"
-            "لسه مضفتش عادات يومية!\n"
-            "• تقدر تضيف العادات الجاهزة بضغطة واحدة تحت (صلاة، جيم، مذاكرة، شرب مية)\n"
-            "• أو اكتبلي مثلاً: «ضيف عادة قراءة 10 صفحات»"
+            "لسه مضفتش عادات! اختار باقة تناسب روتينك من تحت بضغطة واحدة،\n"
+            "أو اكتب أي عادة خاصة بيك مثل: «ضيف عادة شرب قهوة بدون سكر» ✨"
         )
-        kb = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="✨ أضف العادات الجاهزة (صلاة/جيم/مذاكرة/مية)", callback_data="habit_seed")],
-            ]
-        )
-        return text, kb
+        return text, _packs_keyboard(include_back=False)
 
     done_cnt = sum(1 for h in habits if h["done_today"])
-    lines = [f"🔥 عاداتك اليومية ({done_cnt}/{len(habits)} مكتمل النهاردة):\n"]
+    total = len(habits)
+    pct = int(round((done_cnt / total) * 100)) if total else 0
+    filled = int(round((done_cnt / total) * 8)) if total else 0
+    bar = "█" * filled + "░" * (8 - filled)
+
+    lines = [
+        f"🔥 عاداتك اليومية ({done_cnt}/{total} مكتمل):",
+        f"[{bar}] {pct}%\n",
+    ]
     buttons: list[list[InlineKeyboardButton]] = []
     for h in habits:
         icon = "✅" if h["done_today"] else "⬜"
         streak_txt = f" — 🔥 {h['streak']} يوم" if h["streak"] > 0 else ""
         lines.append(f"{icon} {h['name']}{streak_txt}")
-        btn_label = f"✅ عملتها: {h['name']}" if not h["done_today"] else f"↩️ إلغاء: {h['name']}"
-        buttons.append([InlineKeyboardButton(text=btn_label[:35], callback_data=f"habit_toggle:{h['id']}")])
+        btn_label = f"✅ {h['name']}" if not h["done_today"] else f"↩️ {h['name']}"
+        buttons.append(
+            [
+                InlineKeyboardButton(text=btn_label[:30], callback_data=f"habit_toggle:{h['id']}"),
+                InlineKeyboardButton(text="🗑️", callback_data=f"habit_del:{h['id']}"),
+            ]
+        )
 
-    lines.append("\n💡 لإضافة عادة جديدة اكتب: «ضيف عادة ...»")
+    buttons.append([InlineKeyboardButton(text="📦 إضافة باقة عادات جاهزة", callback_data="habit_packs_menu")])
+    lines.append("\n💡 لإضافة أي عادة خاصة اكتب: «ضيف عادة ...»")
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
