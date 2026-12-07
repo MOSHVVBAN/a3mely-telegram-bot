@@ -27,7 +27,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 17;
+    private static final int APP_VERSION_CODE = 18;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
@@ -171,14 +171,14 @@ public class BridgeService extends Service {
             peekIntent.setAction(ACTION_EMERGENCY_PEEK);
             PendingIntent peekPi = PendingIntent.getService(
                     this, 1002, peekIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            nb.setContentTitle(isEn ? "A3MELY — Focus Lock Active 🔒" : "اعملي — وضع التركيز مفعل 🔒")
+            nb.setContentTitle(isEn ? "A3MELY | اعملي — Focus Lock 🔒" : "A3MELY | اعملي — وضع التركيز 🔒")
                     .setContentText(isEn ? "Tap button 3 times quickly for a 2-min emergency peek" : "للطوارئ اضغط الزر 3 مرات سريعة لمهلة دقيقتين")
                     .addAction(new Notification.Action.Builder(
                             null,
                             isEn ? "🚨 Emergency Peek (2m)" : "🚨 مهلة طوارئ (دقيقتين)",
                             peekPi).build());
         } else {
-            nb.setContentTitle(isEn ? "A3MELY — Connected" : "اعملي — متصل وجاهز")
+            nb.setContentTitle(isEn ? "A3MELY | اعملي — Connected" : "A3MELY | اعملي — متصل وجاهز")
                     .setContentText(isEn ? "Ready to execute commands on your phone" : "جاهز لتنفيذ أوامرك على الهاتف");
         }
         return nb.build();
