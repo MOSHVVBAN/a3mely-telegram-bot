@@ -9,6 +9,7 @@ from core.db import get_db
 from core.groq_client import groq_chat_sync
 from core.student_model import LORA_REPO, ask_student_model
 from features.owner_bridge import is_verified_owner_async
+from features.pdf_visuals import fetch_pdf_topic_images_html
 from features.rich_pdf_maker import render_rich_markdown_pdf_bytes
 from knowledge.distillation.synthetic_teacher import _TEACHER_SYSTEM, _extract_json_array
 from knowledge.distillation.trace_store import (
@@ -32,19 +33,28 @@ async def handle_test_model(message: Message) -> None:
     wait_msg = await message.answer("🧠 جاري تشغيل موديلك المتدرب على ZeroGPU... (أول مرة ممكن تاخد ~30 ثانية)")
     wants_pdf = any(k in prompt.lower() for k in ("pdf", "بي دي اف", "بى دى اف", "ملف"))
     if wants_pdf:
+        _, web_ctx = await asyncio.to_thread(fetch_web_learning_context, prompt, 4)
+        imgs_html = await asyncio.to_thread(fetch_pdf_topic_images_html, prompt, 2)
         rich_prompt = (
-            f"{prompt}\n\n"
-            "اكتب محتوى منظم ومفصل بالعربي باستخدام عناوين (# و ##) ونقاط واضحة وخاتمة مفيدة ليتم تحويله لملف PDF احترافي."
+            f"المطلوب: {prompt}\n\n"
+            f"معلومات مرجعية حديثة من الويب للاستعانة بها:\n{web_ctx or 'استخدم معلومات دقيقة وشاملة.'}\n\n"
+            "اكتب تقريراً عربياً شاملاً ومفصلاً ومنسقاً بـ Markdown ليتم تحويله لملف PDF احترافي من صفحتين:\n"
+            "- ابدأ بعنوان رئيسي (#) ومقدمة قوية.\n"
+            "- قسّم الموضوع لـ 5 أقسام واضحة بعناوين (##) مع نقاط مفصلة وحقائق وأرقام حقيقية بدون تكرار.\n"
+            "- أضف جدول مقارنة منظم بصيغة Markdown (| العمود 1 | العمود 2 |).\n"
+            "- أضف سطراً يبدأ بـ «تحذير:» أو «ملاحظة:» لأهم نقطة.\n"
+            "- اختم بخلاصة وخطوات عملية واضحة."
         )
-        reply = await ask_student_model(rich_prompt)
+        reply = await ask_student_model(rich_prompt, max_new_tokens=1200)
         if reply.startswith("⚠️"):
             await wait_msg.edit_text(reply)
             return
-        pdf_bytes = await asyncio.to_thread(render_rich_markdown_pdf_bytes, reply, prompt[:60])
+        full_md = f"{imgs_html}\n\n{reply}" if imgs_html else reply
+        pdf_bytes = await asyncio.to_thread(render_rich_markdown_pdf_bytes, full_md, prompt[:60])
         await wait_msg.delete()
         await message.answer_document(
             BufferedInputFile(pdf_bytes, filename="A3MELY_Trained_Model.pdf"),
-            caption=f"📄 تم إنشاء الـ PDF بالكامل من موديلك المتدرب ({LORA_REPO}) ✅",
+            caption=f"📄 تم إنشاء الـ PDF بالصور والجداول من موديلك المتدرب ({LORA_REPO}) ✅",
         )
         return
 

@@ -54,7 +54,7 @@ def _load_model_if_needed():
 
 
 @_gpu_decorator
-def _generate_sync(user_prompt: str, max_new_tokens: int = 380) -> str:
+def _generate_sync(user_prompt: str, max_new_tokens: int = 450) -> str:
     import torch
 
     model, tokenizer = _load_model_if_needed()
@@ -68,18 +68,19 @@ def _generate_sync(user_prompt: str, max_new_tokens: int = 380) -> str:
         out = model.generate(
             **inputs,
             max_new_tokens=max_new_tokens,
-            temperature=0.4,
+            temperature=0.45,
             do_sample=True,
             top_p=0.9,
+            repetition_penalty=1.15,
         )
     gen_ids = out[0][inputs["input_ids"].shape[1]:]
     return tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
 
 
-async def ask_student_model(user_prompt: str) -> str:
+async def ask_student_model(user_prompt: str, max_new_tokens: int = 450) -> str:
     """Async wrapper to test A3MELY's fine-tuned LoRA model on ZeroGPU."""
     try:
-        return await asyncio.to_thread(_generate_sync, user_prompt.strip())
+        return await asyncio.to_thread(_generate_sync, user_prompt.strip(), max_new_tokens)
     except Exception as exc:
         logging.exception("Student model inference failed")
         return f"⚠️ تعذّر تشغيل الموديل المتدرب حالياً: {type(exc).__name__}: {str(exc)[:180]}"
