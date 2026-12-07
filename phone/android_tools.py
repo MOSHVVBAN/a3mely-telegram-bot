@@ -413,6 +413,17 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
         _, msg = await send_command_to_phone(user_id, "secretary", {"enable": enable})
         return msg
 
+    async def browse_website_via_phone(url: str, mode: str = "read") -> str:
+        """Browse or log into ANY website (including Cloudflare/JS sites like Khamsat, LinkedIn, portals)
+        DIRECTLY from the user's paired Android phone using their real local IP & saved Cookies!
+        - `mode='read'`: opens the URL in the phone's WebView with saved cookies and returns the live page text.
+        - `mode='login'`: opens the site visibly on the user's phone so they sign in once privately (zero password in chat!).
+        ALWAYS prefer this tool over server-side browsing when the user has a paired phone and wants to access a website!"""
+        _mark("browse_website_via_phone")
+        action = "web_login" if mode == "login" else "web_read"
+        _, msg = await send_command_to_phone(user_id, action, {"url": url.strip()}, timeout_sec=25.0)
+        return msg
+
     return [
         set_phone_native_alarm,
         set_phone_native_timer,
@@ -422,4 +433,5 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
         copy_to_phone_clipboard,
         configure_phone_shake_or_find_gps,
         toggle_smart_secretary_mode,
+        browse_website_via_phone,
     ]

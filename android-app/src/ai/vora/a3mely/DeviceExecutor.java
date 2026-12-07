@@ -119,6 +119,10 @@ public class DeviceExecutor {
             switch (action) {
                 case "set_alarm":
                     return setNativeAlarm(params);
+                case "web_login":
+                    return openWebPortal(params.optString("url", ""), "login");
+                case "web_read":
+                    return openWebPortal(params.optString("url", ""), "read");
                 case "set_timer":
                     return setNativeTimer(params);
                 case "flashlight":
@@ -461,6 +465,32 @@ public class DeviceExecutor {
         if (am != null) am.setRingerMode(AudioManager.RINGER_MODE_SILENT);
         dpm.lockNow();
         return new ExecResult(true, "تم تفعيل القفل الصارم لمدة " + mins + " دقيقة 🔒 — للطوارئ اضغط زر الصوت 5 مرات سريعة (أو زر الإشعار 3 مرات) لمهلة دقيقتين!");
+    }
+
+    private ExecResult openWebPortal(String url, String mode) {
+        if (url == null || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+            return new ExecResult(false, "رابط غير صالح.");
+        }
+        try {
+            if ("read".equals(mode)) {
+                WebPortalActivity.prepareReadSession();
+            }
+            Intent i = new Intent(ctx, WebPortalActivity.class)
+                    .putExtra(WebPortalActivity.EXTRA_URL, url)
+                    .putExtra(WebPortalActivity.EXTRA_MODE, mode)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+            if ("read".equals(mode)) {
+                String content = WebPortalActivity.awaitReadResult(16L);
+                if (content != null && !content.trim().isEmpty()) {
+                    return new ExecResult(true, content);
+                }
+                return new ExecResult(false, "تعذر قراءة الصفحة من الموبايل حالياً (تأكد إن الشاشة مفتوحة أو جرب تاني).");
+            }
+            return new ExecResult(true, "فتحتلك صفحة الدخول الآمن على موبايلك! سجّل دخولك بإيدك واضغط «تم التسجيل ✓» عشان أقدر أتصفح الموقع بأمان من موبايلك.");
+        } catch (Exception e) {
+            return new ExecResult(false, "تعذر فتح المتصفح على الموبايل: " + e.getMessage());
+        }
     }
 
     private ExecResult stopFocusLock() {
