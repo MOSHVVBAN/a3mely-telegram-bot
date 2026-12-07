@@ -452,6 +452,8 @@ public class DeviceExecutor {
                 .edit()
                 .putLong("focus_lock_until", untilWall)
                 .putLong("focus_lock_elapsed_until", untilElapsed)
+                .putLong("focus_peek_until_elapsed", 0L)
+                .putBoolean("focus_peek_used", false)
                 .apply();
         BridgeKeepAliveReceiver.scheduleNextWatchdog(ctx, 15_000L);
 
@@ -466,6 +468,8 @@ public class DeviceExecutor {
                 .edit()
                 .putLong("focus_lock_until", 0L)
                 .putLong("focus_lock_elapsed_until", 0L)
+                .putLong("focus_peek_until_elapsed", 0L)
+                .putBoolean("focus_peek_used", false)
                 .apply();
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         if (am != null) am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);

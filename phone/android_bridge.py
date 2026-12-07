@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from core.db import add_expense, get_db
 
-LATEST_APK_VERSION = 14
+LATEST_APK_VERSION = 15
 device_router = APIRouter(prefix="/api/device")
 
 # In-memory command queues and result waiters for instant (<100ms) execution

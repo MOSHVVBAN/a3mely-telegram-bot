@@ -27,7 +27,10 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 14;
+    private static final int APP_VERSION_CODE = 15;
+    public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
+    private int peekTapCount = 0;
+    private long peekFirstTapMs = 0L;
     private volatile boolean running = false;
     private volatile HttpURLConnection activeConn;
     private Thread pollThread;
@@ -48,11 +51,16 @@ public class BridgeService extends Service {
         createChannel();
         Intent openUi = new Intent(this, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 0, openUi, PendingIntent.FLAG_IMMUTABLE);
+        Intent peekIntent = new Intent(this, BridgeService.class);
+        peekIntent.setAction(ACTION_EMERGENCY_PEEK);
+        PendingIntent peekPi = PendingIntent.getService(
+                this, 1002, peekIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification notif = new Notification.Builder(this, CH_ID)
-                .setContentTitle("اعملي — متصل")
-                .setContentText("جاهز لتنفيذ الأوامر على الهاتف")
-                .setSmallIcon(android.R.drawable.ic_menu_manage)
+                .setContentTitle("اعملي — متصل وجاهز")
+                .setContentText("متصل بحسابك • للطارئ أثناء القفل اضغط الزر 3 مرات")
+                .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentIntent(pi)
+                .addAction(new Notification.Action.Builder(null, "🚨 مهلة طوارئ (دقيقتين)", peekPi).build())
                 .setOngoing(true)
                 .build();
         startForeground(1001, notif);
@@ -63,6 +71,9 @@ public class BridgeService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_EMERGENCY_PEEK.equals(intent.getAction())) {
+            handleEmergencyPeekTap();
+        }
         if (!running) {
             running = true;
             pollThread = new Thread(this::pollLoop, "A3melyPollThread");
@@ -70,6 +81,33 @@ public class BridgeService extends Service {
             new Thread(this::focusLockGuardLoop, "A3melyFocusGuard").start();
         }
         return START_STICKY;
+    }
+
+    private void handleEmergencyPeekTap() {
+        android.content.SharedPreferences sp = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+        if (!isFocusLockActive(this)) {
+            return;
+        }
+        if (sp.getBoolean("focus_peek_used", false)) {
+            android.widget.Toast.makeText(this, "تم استخدام مهلة الطوارئ لهذه الجلسة بالفعل 🔒", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (peekFirstTapMs == 0L || (now - peekFirstTapMs) > 5000L) {
+            peekFirstTapMs = now;
+            peekTapCount = 1;
+        } else {
+            peekTapCount++;
+        }
+        if (peekTapCount >= 3) {
+            peekTapCount = 0;
+            peekFirstTapMs = 0L;
+            sp.edit()
+                    .putBoolean("focus_peek_used", true)
+                    .putLong("focus_peek_until_elapsed", now + 120_000L)
+                    .apply();
+            android.widget.Toast.makeText(this, "🚨 مهلة طوارئ دقيقتين — سيعود القفل تلقائياً بعدها!", android.widget.Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override
@@ -116,10 +154,15 @@ public class BridgeService extends Service {
 
     public static boolean isFocusLockActive(Context ctx) {
         android.content.SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+        long nowElapsed = android.os.SystemClock.elapsedRealtime();
+        long peekUntil = sp.getLong("focus_peek_until_elapsed", 0L);
+        // Temporary 2-minute emergency peek window — automatically re-locks once expired!
+        if (peekUntil > 0L && nowElapsed < peekUntil) {
+            return false;
+        }
         long untilWall = sp.getLong("focus_lock_until", 0L);
         long untilElapsed = sp.getLong("focus_lock_elapsed_until", 0L);
         long nowWall = System.currentTimeMillis();
-        long nowElapsed = android.os.SystemClock.elapsedRealtime();
         // Tamper-proof: active if EITHER monotonic hardware clock OR wall clock hasn't expired
         if (untilElapsed > 0L && untilElapsed > nowElapsed) {
             return true;
