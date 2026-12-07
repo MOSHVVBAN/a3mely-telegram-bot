@@ -121,8 +121,16 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
         _, msg = await send_command_to_phone(user_id, "secretary", {"enable": False})
         return f"📋 {msg}"
 
-    # 1b. Lock Phone Screen ("اقفل شاشة الموبايل" / "اقفل الموبايل لمدة ربع ساعة" / "فك قفل الموبايل")
-    if norm in ("فك قفل الموبايل", "الغاء قفل الموبايل", "افتح قفل الموبايل", "unlock phone"):
+    # 1b. Lock / Unlock Phone Screen & Cancel Study/Focus Mode
+    _UNLOCK_PHRASES = (
+        "فك قفل الموبايل", "الغاء قفل الموبايل", "افتح قفل الموبايل", "unlock phone",
+        "افتح الموبايل", "افتح الفون", "افتح التليفون", "افتح الشاشه", "افتح الشاشة",
+        "فك الموبايل", "فك الفون", "فك التليفون", "فك القفل", "الغاء القفل", "فك قفل الفون",
+        "اقفل وضع المذاكره", "اقفل وضع المذاكرة", "وقف وضع المذاكره", "وقف وضع المذاكرة",
+        "الغاء وضع المذاكره", "الغاء وضع المذاكرة", "انهي وضع المذاكره", "انهي وضع المذاكرة",
+        "اقفل وضع التركيز", "وقف وضع التركيز", "الغاء وضع التركيز", "unlock",
+    )
+    if norm in _UNLOCK_PHRASES:
         await record_local_brain_hit(today_str)
         _, msg = await send_command_to_phone(user_id, "focus_unlock", {})
         return f"🔓 {msg}"
@@ -246,8 +254,8 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
         app_key = m_open.group(1).strip()
         pkg = await resolve_app_package(app_key)
         if pkg or len(app_key.split()) <= 3:
-            # Skip non-app phrases like "الكشاف" (already handled) or URLs
-            if not any(w in app_key for w in ("لينك", "موقع", "جوجل ميت")):
+            # Skip non-app phrases like "الكشاف", "الموبايل", "الشاشه", or URLs
+            if not any(w in app_key for w in ("لينك", "موقع", "جوجل ميت", "موبايل", "الموبايل", "الفون", "التليفون", "الشاشه", "الشاشة", "قفل", "وضع")):
                 await record_local_brain_hit(today_str)
                 _, msg = await send_command_to_phone(
                     user_id, "open_app", {"package": pkg or "", "label": app_key}
