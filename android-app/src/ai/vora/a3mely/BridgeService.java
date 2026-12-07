@@ -28,10 +28,12 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 22;
+    private static final int APP_VERSION_CODE = 23;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
+    private static int powerPeekCount = 0;
+    private static long powerPeekFirstMs = 0L;
     private boolean lastNotifLocked = false;
     private volatile boolean running = false;
     private volatile HttpURLConnection activeConn;
@@ -46,7 +48,10 @@ public class BridgeService extends Service {
         super.onCreate();
         executor = new DeviceExecutor(this);
         unlockReceiver = new UnlockReceiver();
-        registerReceiver(unlockReceiver, new IntentFilter(Intent.ACTION_USER_PRESENT));
+        IntentFilter uf = new IntentFilter();
+        uf.addAction(Intent.ACTION_USER_PRESENT);
+        uf.addAction(Intent.ACTION_SCREEN_ON);
+        registerReceiver(unlockReceiver, uf);
         createChannel();
         lastNotifLocked = isFocusLockActive(this);
         startForeground(1001, buildBridgeNotification(lastNotifLocked));
@@ -69,15 +74,27 @@ public class BridgeService extends Service {
         return START_STICKY;
     }
 
-    private void handleEmergencyPeekTap() {
-        android.content.SharedPreferences sp = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
-        if (!isFocusLockActive(this)) {
-            return;
-        }
+    public static void activateEmergencyPeek(Context ctx) {
+        android.content.SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+        if (!isFocusLockActive(ctx)) return;
         if (sp.getBoolean("focus_peek_used", false)) {
-            android.widget.Toast.makeText(this, "تم استخدام مهلة الطوارئ لهذه الجلسة بالفعل 🔒", android.widget.Toast.LENGTH_SHORT).show();
+            android.widget.Toast.makeText(ctx, "تم استخدام مهلة الطوارئ لهذه الجلسة بالفعل 🔒", android.widget.Toast.LENGTH_SHORT).show();
             return;
         }
+        long now = android.os.SystemClock.elapsedRealtime();
+        sp.edit()
+                .putBoolean("focus_peek_used", true)
+                .putLong("focus_peek_until_elapsed", now + 120_000L)
+                .apply();
+        try {
+            android.os.Vibrator vib = (android.os.Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            if (vib != null) vib.vibrate(android.os.VibrationEffect.createOneShot(250, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+        } catch (Exception ignored) {}
+        android.widget.Toast.makeText(ctx, "🚨 مهلة طوارئ دقيقتين — سيعود القفل تلقائياً بعدها!", android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void handleEmergencyPeekTap() {
+        if (!isFocusLockActive(this)) return;
         long now = android.os.SystemClock.elapsedRealtime();
         if (peekFirstTapMs == 0L || (now - peekFirstTapMs) > 5000L) {
             peekFirstTapMs = now;
@@ -88,11 +105,7 @@ public class BridgeService extends Service {
         if (peekTapCount >= 3) {
             peekTapCount = 0;
             peekFirstTapMs = 0L;
-            sp.edit()
-                    .putBoolean("focus_peek_used", true)
-                    .putLong("focus_peek_until_elapsed", now + 120_000L)
-                    .apply();
-            android.widget.Toast.makeText(this, "🚨 مهلة طوارئ دقيقتين — سيعود القفل تلقائياً بعدها!", android.widget.Toast.LENGTH_LONG).show();
+            activateEmergencyPeek(this);
         }
     }
 
@@ -446,6 +459,23 @@ public class BridgeService extends Service {
         @Override
         public void onReceive(Context context, Intent intent) {
             String act = intent.getAction();
+            // 5 rapid screen-on toggles (Power button) within 8s triggers 2-min Emergency Peek
+            // — works even when Lock Screen notifications are completely disabled!
+            if (Intent.ACTION_SCREEN_ON.equals(act) && BridgeService.isFocusLockActive(context)) {
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (powerPeekFirstMs == 0L || (now - powerPeekFirstMs) > 8000L) {
+                    powerPeekFirstMs = now;
+                    powerPeekCount = 1;
+                } else {
+                    powerPeekCount++;
+                }
+                if (powerPeekCount >= 5) {
+                    powerPeekCount = 0;
+                    powerPeekFirstMs = 0L;
+                    BridgeService.activateEmergencyPeek(context);
+                }
+                return;
+            }
             // Instant 0ms re-lock on unlock during Focus Lock (while keeping Lock Screen usable for Emergency Peek!)
             if (Intent.ACTION_USER_PRESENT.equals(act) && BridgeService.isFocusLockActive(context)) {
                 try {
