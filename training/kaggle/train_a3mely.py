@@ -22,11 +22,10 @@ def main() -> None:
 
     _pip("unsloth", "huggingface_hub", "datasets", "trl")
 
+    from unsloth import FastLanguageModel
     from datasets import load_dataset
     from huggingface_hub import hf_hub_download
-    from transformers import TrainingArguments
-    from trl import SFTTrainer
-    from unsloth import FastLanguageModel
+    from trl import SFTConfig, SFTTrainer
 
     hf_db_dataset = os.environ.get("HF_DB_DATASET", "moshvvban/a3mely-brain-db")
     output_repo = os.environ.get("OUTPUT_LORA_REPO", "moshvvban/a3mely-qwen2.5-7b-lora")
@@ -125,11 +124,11 @@ def main() -> None:
 
     trainer = SFTTrainer(
         model=model,
-        tokenizer=tokenizer,
+        processing_class=tokenizer,
         train_dataset=dataset,
-        dataset_text_field="text",
-        max_seq_length=2048,
-        args=TrainingArguments(
+        args=SFTConfig(
+            dataset_text_field="text",
+            max_length=2048,
             per_device_train_batch_size=2,
             gradient_accumulation_steps=4,
             warmup_steps=5,
@@ -139,6 +138,7 @@ def main() -> None:
             logging_steps=10,
             output_dir="outputs",
             optim="adamw_8bit",
+            report_to="none",
         ),
     )
     trainer.train()
