@@ -445,9 +445,15 @@ public class DeviceExecutor {
             return new ExecResult(false, "افتح تطبيق اعملي واضغط على زر «تفعيل قفل شاشة الهاتف» مرة واحدة للسماح بمنع فتح الشاشة.");
         }
         int mins = Math.max(1, Math.min(minutes, 240));
-        long until = System.currentTimeMillis() + mins * 60_000L;
+        long durationMs = mins * 60_000L;
+        long untilWall = System.currentTimeMillis() + durationMs;
+        long untilElapsed = android.os.SystemClock.elapsedRealtime() + durationMs;
         ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
-                .edit().putLong("focus_lock_until", until).apply();
+                .edit()
+                .putLong("focus_lock_until", untilWall)
+                .putLong("focus_lock_elapsed_until", untilElapsed)
+                .apply();
+        BridgeKeepAliveReceiver.scheduleNextWatchdog(ctx, 15_000L);
 
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         if (am != null) am.setRingerMode(AudioManager.RINGER_MODE_SILENT);
@@ -457,7 +463,10 @@ public class DeviceExecutor {
 
     private ExecResult stopFocusLock() {
         ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
-                .edit().putLong("focus_lock_until", 0L).apply();
+                .edit()
+                .putLong("focus_lock_until", 0L)
+                .putLong("focus_lock_elapsed_until", 0L)
+                .apply();
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         if (am != null) am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
         return new ExecResult(true, "تم فك القفل الصارم وإعادة الصوت العام للهاتف ✅");

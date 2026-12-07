@@ -27,7 +27,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 13;
+    private static final int APP_VERSION_CODE = 14;
     private volatile boolean running = false;
     private volatile HttpURLConnection activeConn;
     private Thread pollThread;
@@ -41,7 +41,10 @@ public class BridgeService extends Service {
         super.onCreate();
         executor = new DeviceExecutor(this);
         unlockReceiver = new UnlockReceiver();
-        registerReceiver(unlockReceiver, new IntentFilter(Intent.ACTION_USER_PRESENT));
+        IntentFilter uf = new IntentFilter();
+        uf.addAction(Intent.ACTION_USER_PRESENT);
+        uf.addAction(Intent.ACTION_SCREEN_ON);
+        registerReceiver(unlockReceiver, uf);
         createChannel();
         Intent openUi = new Intent(this, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 0, openUi, PendingIntent.FLAG_IMMUTABLE);
@@ -111,22 +114,33 @@ public class BridgeService extends Service {
         }
     }
 
+    public static boolean isFocusLockActive(Context ctx) {
+        android.content.SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+        long untilWall = sp.getLong("focus_lock_until", 0L);
+        long untilElapsed = sp.getLong("focus_lock_elapsed_until", 0L);
+        long nowWall = System.currentTimeMillis();
+        long nowElapsed = android.os.SystemClock.elapsedRealtime();
+        // Tamper-proof: active if EITHER monotonic hardware clock OR wall clock hasn't expired
+        if (untilElapsed > 0L && untilElapsed > nowElapsed) {
+            return true;
+        }
+        return untilWall > 0L && untilWall > nowWall;
+    }
+
     private void focusLockGuardLoop() {
         DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
         while (running) {
-            long until = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
-                    .getLong("focus_lock_until", 0L);
-            if (until > System.currentTimeMillis()) {
+            if (isFocusLockActive(this)) {
                 if (pm != null && pm.isInteractive() && dpm != null && dpm.isAdminActive(comp)) {
                     dpm.lockNow();
                 }
-                sleepMs(900);
+                sleepMs(300);
             } else {
-                if (until > 0L) {
-                    getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
-                            .edit().putLong("focus_lock_until", 0L).apply();
+                android.content.SharedPreferences sp = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+                if (sp.getLong("focus_lock_until", 0L) > 0L || sp.getLong("focus_lock_elapsed_until", 0L) > 0L) {
+                    sp.edit().putLong("focus_lock_until", 0L).putLong("focus_lock_elapsed_until", 0L).apply();
                 }
                 sleepMs(3000);
             }
@@ -280,7 +294,20 @@ public class BridgeService extends Service {
     private static class UnlockReceiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (Intent.ACTION_USER_PRESENT.equals(intent.getAction())) {
+            String act = intent.getAction();
+            // Instant 0ms re-lock on screen-on or unlock during Focus Lock (offline & tamper-proof)
+            if ((Intent.ACTION_SCREEN_ON.equals(act) || Intent.ACTION_USER_PRESENT.equals(act))
+                    && BridgeService.isFocusLockActive(context)) {
+                try {
+                    DevicePolicyManager dpm = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
+                    ComponentName comp = new ComponentName(context, A3melyDeviceAdminReceiver.class);
+                    if (dpm != null && dpm.isAdminActive(comp)) {
+                        dpm.lockNow();
+                    }
+                } catch (Exception ignored) {}
+                return;
+            }
+            if (Intent.ACTION_USER_PRESENT.equals(act)) {
                 boolean armed = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
                         .getBoolean(AntiTheftHelper.KEY_ARMED, false);
                 if (armed) {

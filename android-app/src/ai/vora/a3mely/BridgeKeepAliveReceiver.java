@@ -2,7 +2,9 @@ package ai.vora.a3mely;
 
 import android.app.AlarmManager;
 import android.app.PendingIntent;
+import android.app.admin.DevicePolicyManager;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
@@ -10,20 +12,31 @@ import android.os.SystemClock;
 
 /**
  * Restarts BridgeService automatically on phone reboot, app update, or watchdog alarm
- * whenever the phone is paired (device_token saved).
+ * whenever the phone is paired (device_token saved) OR Focus Lock is active.
  */
 public class BridgeKeepAliveReceiver extends BroadcastReceiver {
     public static final String ACTION_WATCHDOG = "ai.vora.a3mely.ACTION_BRIDGE_WATCHDOG";
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        boolean focusActive = BridgeService.isFocusLockActive(context);
+        if (focusActive) {
+            // Re-lock immediately even after reboot or offline!
+            try {
+                DevicePolicyManager dpm = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
+                ComponentName comp = new ComponentName(context, A3melyDeviceAdminReceiver.class);
+                if (dpm != null && dpm.isAdminActive(comp)) {
+                    dpm.lockNow();
+                }
+            } catch (Exception ignored) {}
+        }
         String token = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
                 .getString("device_token", "");
-        if (token == null || token.isEmpty()) {
+        if (!focusActive && (token == null || token.isEmpty())) {
             return;
         }
         startBridgeSafe(context);
-        scheduleNextWatchdog(context, 180_000L);
+        scheduleNextWatchdog(context, focusActive ? 15_000L : 180_000L);
     }
 
     public static void startBridgeSafe(Context context) {
