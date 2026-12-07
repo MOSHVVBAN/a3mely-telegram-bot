@@ -3,58 +3,117 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>A3MELY | اعملي — دخول آمن مشفّر</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src https://zatona-503dc49d-default-rtdb.firebaseio.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none';" />
+  <meta name="referrer" content="no-referrer" />
+  <title>A3MELY | اعملي — بوابة الدخول الآمن</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
   <style>
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    * { box-sizing: border-box; font-family: 'Cairo', system-ui, -apple-system, sans-serif; }
     body {
       margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-      background: #222B3A; color: #F1F5F9; padding: 20px;
+      background: radial-gradient(circle at top, #2B374B 0%, #1D2533 65%, #161C27 100%);
+      color: #F1F5F9; padding: 20px;
     }
     .card {
-      width: 100%; max-width: 420px; background: #2B3648; border: 1px solid #39475E;
-      border-radius: 18px; padding: 26px; box-shadow: 0 20px 50px rgba(0,0,0,0.35);
+      width: 100%; max-width: 430px; background: rgba(34, 43, 58, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 22px;
+      padding: 32px 28px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(12px);
     }
-    .brand { text-align: center; font-size: 24px; font-weight: 800; letter-spacing: 1px; margin-bottom: 4px; }
-    .brand span { color: #0A84FF; }
-    .sub { text-align: center; color: #94A3B8; font-size: 13px; margin-bottom: 20px; }
-    .badge {
-      background: rgba(28, 200, 160, 0.12); color: #1CC8A0; border: 1px solid rgba(28, 200, 160, 0.35);
-      border-radius: 10px; padding: 10px 12px; font-size: 12.5px; margin-bottom: 18px; line-height: 1.5;
+    .logo-wrap { display: flex; justify-content: center; margin-bottom: 10px; }
+    .logo-wrap img { width: 195px; height: auto; display: block; user-select: none; }
+    .sub { text-align: center; color: #94A3B8; font-size: 14px; font-weight: 600; margin-bottom: 22px; }
+    .site-pill {
+      display: none; text-align: center; background: rgba(10, 132, 255, 0.12);
+      color: #60A5FA; border: 1px solid rgba(10, 132, 255, 0.3);
+      border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 700;
+      margin: 0 auto 18px auto; width: fit-content; direction: ltr;
     }
-    label { display: block; font-size: 13px; color: #CBD5E1; margin-bottom: 6px; font-weight: 600; }
+    .shield-box {
+      background: rgba(28, 200, 160, 0.08); border: 1px solid rgba(28, 200, 160, 0.28);
+      border-radius: 14px; padding: 12px 14px; margin-bottom: 22px;
+      display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; color: #A7F3D0; line-height: 1.7;
+    }
+    .field { margin-bottom: 16px; }
+    label { display: block; font-size: 13px; color: #CBD5E1; margin-bottom: 6px; font-weight: 700; }
+    .input-wrap { position: relative; }
     input {
       width: 100%; padding: 13px 14px; border-radius: 12px; border: 1px solid #39475E;
-      background: #1B2330; color: #F8FAFC; font-size: 15px; margin-bottom: 14px; outline: none;
+      background: #171E2B; color: #F8FAFC; font-size: 15px; outline: none;
+      direction: ltr; text-align: left; transition: border-color 0.2s, box-shadow 0.2s;
     }
-    input:focus { border-color: #0A84FF; }
-    button {
-      width: 100%; padding: 14px; border: none; border-radius: 12px; background: #0A84FF;
+    input:focus { border-color: #0A84FF; box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.18); }
+    .toggle-pass {
+      position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
+      background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 13px;
+      padding: 4px 6px; width: auto; font-weight: 600;
+    }
+    .submit-btn {
+      width: 100%; padding: 14px; border: none; border-radius: 12px;
+      background: linear-gradient(135deg, #0A84FF 0%, #0066CC 100%);
       color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
+      transition: transform 0.15s, opacity 0.2s; margin-top: 4px;
     }
-    button:disabled { opacity: 0.55; cursor: not-allowed; }
-    #status { margin-top: 14px; text-align: center; font-size: 13.5px; min-height: 20px; }
+    .submit-btn:hover:not(:disabled) { transform: translateY(-1px); }
+    .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    #status { margin-top: 16px; text-align: center; font-size: 13.5px; font-weight: 600; line-height: 1.6; }
+    .expired-box {
+      display: none; text-align: center; padding: 18px 14px; border-radius: 14px;
+      background: rgba(248, 113, 113, 0.08); border: 1px solid rgba(248, 113, 113, 0.3);
+      color: #FCA5A5; font-size: 14px; line-height: 1.8;
+    }
+    .footer { text-align: center; margin-top: 20px; font-size: 11.5px; color: #64748B; }
   </style>
 </head>
 <body>
   <div class="card">
-    <div class="brand">A3MELY <span>| اعملي</span></div>
-    <div class="sub" id="siteTitle">بوابة الدخول المشفّر لمرة واحدة</div>
-    <div class="badge">
-      🔒 تشفير طرف لطرف (AES-256-GCM) داخل متصفحك قبل الإرسال.<br/>
-      البيانات تُستخدم مرة واحدة فقط في الذاكرة وتُمسح فوراً ولا تُحفظ أبداً.
+    <div class="logo-wrap">
+      <img src="./logo.png" alt="A3MELY" />
     </div>
-    <form id="loginForm">
-      <label for="u">الإيميل أو اسم المستخدم</label>
-      <input id="u" type="text" autocomplete="username" required placeholder="example@email.com" />
-      <label for="p">كلمة المرور</label>
-      <input id="p" type="password" autocomplete="current-password" required placeholder="••••••••" />
-      <button id="btn" type="submit">🔐 تشفير وإرسال بأمان</button>
-    </form>
-    <div id="status"></div>
+    <div class="sub">بوابة الدخول المشفّر لمرة واحدة</div>
+    <div class="site-pill" id="sitePill"></div>
+
+    <div class="expired-box" id="expiredBox">
+      ⚠️ رابط الجلسة غير صالح أو منتهي الصلاحية.<br />
+      ارجع لبوت <strong>A3MELY | اعملي</strong> على تليجرام واطلب رابطاً جديداً.
+    </div>
+
+    <div id="formContainer">
+      <div class="shield-box">
+        <div>🛡️</div>
+        <div>
+          تشفير طرف لطرف (<strong>AES-256-GCM</strong>) داخل متصفحك قبل الإرسال.<br />
+          تُستخدم البيانات مرة واحدة فقط في الذاكرة وتُمسح فوراً ولا تُحفظ أبداً.
+        </div>
+      </div>
+
+      <form id="loginForm" autocomplete="off">
+        <div class="field">
+          <label for="u">البريد الإلكتروني أو اسم المستخدم</label>
+          <input id="u" type="text" maxlength="120" required placeholder="name@example.com" />
+        </div>
+        <div class="field">
+          <label for="p">كلمة المرور</label>
+          <div class="input-wrap">
+            <input id="p" type="password" maxlength="128" required placeholder="••••••••••" style="padding-right: 54px;" />
+            <button type="button" class="toggle-pass" id="togglePass">إظهار</button>
+          </div>
+        </div>
+        <button id="btn" class="submit-btn" type="submit">تشفير وإرسال بأمان</button>
+      </form>
+      <div id="status"></div>
+    </div>
+
+    <div class="footer">End-to-End Encrypted • Zero-Knowledge Vault</div>
   </div>
 
   <script>
+    "use strict";
     const FB_BASE = "https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay/secure_login";
+    const SID_RE = /^[A-Za-z0-9_-]{16,64}$/;
+    const KEY_RE = /^[A-Za-z0-9_-]{40,48}$/;
 
     function b64uToBytes(str) {
       const pad = "=".repeat((4 - (str.length % 4)) % 4);
@@ -72,38 +131,55 @@
     }
 
     const hashParams = new URLSearchParams(window.location.hash.slice(1));
-    const sid = hashParams.get("s") || "";
-    const keyB64 = hashParams.get("k") || "";
-    const siteB64 = hashParams.get("site") || "";
+    const sid = (hashParams.get("s") || "").trim();
+    const keyB64 = (hashParams.get("k") || "").trim();
+    const siteB64 = (hashParams.get("site") || "").trim();
+
+    const formContainer = document.getElementById("formContainer");
+    const expiredBox = document.getElementById("expiredBox");
+    const sitePill = document.getElementById("sitePill");
     const statusEl = document.getElementById("status");
     const btn = document.getElementById("btn");
+    const passInput = document.getElementById("p");
+    const togglePass = document.getElementById("togglePass");
 
-    if (siteB64) {
+    togglePass.addEventListener("click", () => {
+      const isPwd = passInput.type === "password";
+      passInput.type = isPwd ? "text" : "password";
+      togglePass.textContent = isPwd ? "إخفاء" : "إظهار";
+    });
+
+    if (siteB64 && /^[A-Za-z0-9_-]{2,140}$/.test(siteB64)) {
       try {
-        const site = new TextDecoder().decode(b64uToBytes(siteB64));
-        document.getElementById("siteTitle").textContent = "تسجيل دخول مشفّر لـ: " + site;
+        const cleanSite = new TextDecoder().decode(b64uToBytes(siteB64)).replace(/[<>"'`\/\\]/g, "").slice(0, 60);
+        if (cleanSite) {
+          sitePill.textContent = cleanSite;
+          sitePill.style.display = "block";
+        }
       } catch (_) {}
     }
 
-    if (!sid || !keyB64) {
-      btn.disabled = true;
-      statusEl.style.color = "#F87171";
-      statusEl.textContent = "⚠️ الرابط غير صالح أو منتهي — اطلب رابطاً جديداً من البوت.";
+    if (!SID_RE.test(sid) || !KEY_RE.test(keyB64)) {
+      formContainer.style.display = "none";
+      expiredBox.style.display = "block";
     }
 
     document.getElementById("loginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (!SID_RE.test(sid) || !KEY_RE.test(keyB64)) return;
+      const uVal = document.getElementById("u").value.replace(/[\x00-\x1F\x7F]/g, "").trim();
+      const pVal = passInput.value.replace(/[\x00-\x1F\x7F]/g, "");
+      if (!uVal || !pVal) return;
+
       btn.disabled = true;
       statusEl.style.color = "#94A3B8";
-      statusEl.textContent = "🔐 جاري التشفير بـ AES-256-GCM...";
+      statusEl.textContent = "جاري التشفير بـ AES-256-GCM...";
       try {
         const rawKey = b64uToBytes(keyB64);
+        if (rawKey.length !== 32) throw new Error("Invalid key length");
         const cryptoKey = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt"]);
         const iv = crypto.getRandomValues(new Uint8Array(12));
-        const payload = JSON.stringify({
-          u: document.getElementById("u").value.trim(),
-          p: document.getElementById("p").value,
-        });
+        const payload = JSON.stringify({ u: uVal, p: pVal });
         const ctBuf = await crypto.subtle.encrypt(
           { name: "AES-GCM", iv },
           cryptoKey,
@@ -116,10 +192,11 @@
         });
         if (!resp.ok) throw new Error("Upload failed");
         document.getElementById("u").value = "";
-        document.getElementById("p").value = "";
+        passInput.value = "";
+        window.history.replaceState(null, "", window.location.pathname);
         statusEl.style.color = "#1CC8A0";
-        statusEl.textContent = "✅ تم التشفير والإرسال بنجاح! ارجع لتليجرام الآن ويمكنك إغلاق هذه الصفحة.";
-      } catch (err) {
+        statusEl.textContent = "✅ تم التشفير والإرسال بنجاح! ارجع لتليجرام الآن ويمكنك إغلاق الصفحة.";
+      } catch (_) {
         btn.disabled = false;
         statusEl.style.color = "#F87171";
         statusEl.textContent = "⚠️ تعذر الإرسال — تأكد من الاتصال بالإنترنت وجرب تاني.";
