@@ -64,7 +64,7 @@ async def record_training_trace(
     low_p = clean_prompt.lower()
     if any(k in low_p for k in ("باسورد", "باسوورد", "كلمة السر", "كلمه السر", "password", "pass:")):
         return
-    if any("login_and_browse_website" in str(c) for c in (tool_calls or [])):
+    if any("login_and_browse_website" in str(c) or "secure_website_login_and_read" in str(c) for c in (tool_calls or [])):
         return
     try:
         tools_json = json.dumps(tool_calls or [], ensure_ascii=False, default=str)[:4000]

@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>A3MELY | اعملي — دخول آمن مشفّر</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: #222B3A; color: #F1F5F9; padding: 20px;
+    }
+    .card {
+      width: 100%; max-width: 420px; background: #2B3648; border: 1px solid #39475E;
+      border-radius: 18px; padding: 26px; box-shadow: 0 20px 50px rgba(0,0,0,0.35);
+    }
+    .brand { text-align: center; font-size: 24px; font-weight: 800; letter-spacing: 1px; margin-bottom: 4px; }
+    .brand span { color: #0A84FF; }
+    .sub { text-align: center; color: #94A3B8; font-size: 13px; margin-bottom: 20px; }
+    .badge {
+      background: rgba(28, 200, 160, 0.12); color: #1CC8A0; border: 1px solid rgba(28, 200, 160, 0.35);
+      border-radius: 10px; padding: 10px 12px; font-size: 12.5px; margin-bottom: 18px; line-height: 1.5;
+    }
+    label { display: block; font-size: 13px; color: #CBD5E1; margin-bottom: 6px; font-weight: 600; }
+    input {
+      width: 100%; padding: 13px 14px; border-radius: 12px; border: 1px solid #39475E;
+      background: #1B2330; color: #F8FAFC; font-size: 15px; margin-bottom: 14px; outline: none;
+    }
+    input:focus { border-color: #0A84FF; }
+    button {
+      width: 100%; padding: 14px; border: none; border-radius: 12px; background: #0A84FF;
+      color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    #status { margin-top: 14px; text-align: center; font-size: 13.5px; min-height: 20px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">A3MELY <span>| اعملي</span></div>
+    <div class="sub" id="siteTitle">بوابة الدخول المشفّر لمرة واحدة</div>
+    <div class="badge">
+      🔒 تشفير طرف لطرف (AES-256-GCM) داخل متصفحك قبل الإرسال.<br/>
+      البيانات تُستخدم مرة واحدة فقط في الذاكرة وتُمسح فوراً ولا تُحفظ أبداً.
+    </div>
+    <form id="loginForm">
+      <label for="u">الإيميل أو اسم المستخدم</label>
+      <input id="u" type="text" autocomplete="username" required placeholder="example@email.com" />
+      <label for="p">كلمة المرور</label>
+      <input id="p" type="password" autocomplete="current-password" required placeholder="••••••••" />
+      <button id="btn" type="submit">🔐 تشفير وإرسال بأمان</button>
+    </form>
+    <div id="status"></div>
+  </div>
+
+  <script>
+    const FB_BASE = "https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay/secure_login";
+
+    function b64uToBytes(str) {
+      const pad = "=".repeat((4 - (str.length % 4)) % 4);
+      const b64 = (str + pad).replace(/-/g, "+").replace(/_/g, "/");
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+
+    function bytesToB64u(bytes) {
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+
+    const hashParams = new URLSearchParams(window.location.hash.slice(1));
+    const sid = hashParams.get("s") || "";
+    const keyB64 = hashParams.get("k") || "";
+    const siteB64 = hashParams.get("site") || "";
+    const statusEl = document.getElementById("status");
+    const btn = document.getElementById("btn");
+
+    if (siteB64) {
+      try {
+        const site = new TextDecoder().decode(b64uToBytes(siteB64));
+        document.getElementById("siteTitle").textContent = "تسجيل دخول مشفّر لـ: " + site;
+      } catch (_) {}
+    }
+
+    if (!sid || !keyB64) {
+      btn.disabled = true;
+      statusEl.style.color = "#F87171";
+      statusEl.textContent = "⚠️ الرابط غير صالح أو منتهي — اطلب رابطاً جديداً من البوت.";
+    }
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      btn.disabled = true;
+      statusEl.style.color = "#94A3B8";
+      statusEl.textContent = "🔐 جاري التشفير بـ AES-256-GCM...";
+      try {
+        const rawKey = b64uToBytes(keyB64);
+        const cryptoKey = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt"]);
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const payload = JSON.stringify({
+          u: document.getElementById("u").value.trim(),
+          p: document.getElementById("p").value,
+        });
+        const ctBuf = await crypto.subtle.encrypt(
+          { name: "AES-GCM", iv },
+          cryptoKey,
+          new TextEncoder().encode(payload)
+        );
+        const resp = await fetch(`${FB_BASE}/${encodeURIComponent(sid)}.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ iv: bytesToB64u(iv), ct: bytesToB64u(new Uint8Array(ctBuf)) }),
+        });
+        if (!resp.ok) throw new Error("Upload failed");
+        document.getElementById("u").value = "";
+        document.getElementById("p").value = "";
+        statusEl.style.color = "#1CC8A0";
+        statusEl.textContent = "✅ تم التشفير والإرسال بنجاح! ارجع لتليجرام الآن ويمكنك إغلاق هذه الصفحة.";
+      } catch (err) {
+        btn.disabled = false;
+        statusEl.style.color = "#F87171";
+        statusEl.textContent = "⚠️ تعذر الإرسال — تأكد من الاتصال بالإنترنت وجرب تاني.";
+      }
+    });
+  </script>
+</body>
+</html>
