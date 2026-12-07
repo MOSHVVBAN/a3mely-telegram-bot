@@ -38,19 +38,26 @@ async def handle_test_model(message: Message) -> None:
         rich_prompt = (
             f"المطلوب: {prompt}\n\n"
             f"معلومات مرجعية حديثة من الويب للاستعانة بها:\n{web_ctx or 'استخدم معلومات دقيقة وشاملة.'}\n\n"
-            "اكتب تقريراً عربياً شاملاً ومفصلاً ومنسقاً بـ Markdown ليتم تحويله لملف PDF احترافي من صفحتين:\n"
-            "- ابدأ بعنوان رئيسي (#) ومقدمة قوية.\n"
-            "- قسّم الموضوع لـ 5 أقسام واضحة بعناوين (##) مع نقاط مفصلة وحقائق وأرقام حقيقية بدون تكرار.\n"
-            "- أضف جدول مقارنة منظم بصيغة Markdown (| العمود 1 | العمود 2 |).\n"
-            "- أضف سطراً يبدأ بـ «تحذير:» أو «ملاحظة:» لأهم نقطة.\n"
-            "- اختم بخلاصة وخطوات عملية واضحة."
+            "اكتب تقريراً عربياً موسّعاً وشاملاً ومفصلاً بـ Markdown ليتم تحويله لملف PDF احترافي من صفحتين إلى 3 صفحات:\n"
+            "- ابدأ السطر الأول بعنوان رئيسي نظيف (# عنوان احترافي للموضوع بدون كلمات مثل اعملي أو pdf).\n"
+            "- اكتب مقدمة قوية (فقرتين) ثم قسّم التقرير إلى 6 أقسام غنية بعناوين (##)، وكل قسم يحتوي على شرح تفصيلي + 4 نقاط واضحة (-) وأرقام/حقائق حقيقية.\n"
+            "- أضف جدول مقارنة منظم بصيغة Markdown (| البند | التفاصيل | الأثر |) فيه 5 صفوف على الأقل.\n"
+            "- أضف سطراً يبدأ بـ «تحذير:» وسطرًا يبدأ بـ «ملاحظة:».\n"
+            "- أضف قسم «## أسئلة شائعة وإجاباتها» (3 أسئلة وإجابات وافية) ثم «## الخلاصة والخطوات العملية»."
         )
-        reply = await ask_student_model(rich_prompt, max_new_tokens=1200)
+        reply = await ask_student_model(rich_prompt, max_new_tokens=2000)
         if reply.startswith("⚠️"):
             await wait_msg.edit_text(reply)
             return
-        full_md = f"{imgs_html}\n\n{reply}" if imgs_html else reply
-        pdf_bytes = await asyncio.to_thread(render_rich_markdown_pdf_bytes, full_md, prompt[:60])
+        # Place topic images directly UNDER the clean H1 title so the raw user prompt never becomes a banner
+        lines = reply.splitlines()
+        if lines and lines[0].lstrip().startswith("# "):
+            clean_title = lines[0].lstrip("# ").strip()
+            full_md = f"{lines[0]}\n\n{imgs_html}\n\n" + "\n".join(lines[1:]) if imgs_html else reply
+        else:
+            clean_title = prompt.replace("اعملي", "").replace("pdf", "").replace("PDF", "").strip() or "تقرير منظم"
+            full_md = f"# {clean_title}\n\n{imgs_html}\n\n{reply}" if imgs_html else f"# {clean_title}\n\n{reply}"
+        pdf_bytes = await asyncio.to_thread(render_rich_markdown_pdf_bytes, full_md, clean_title[:70])
         await wait_msg.delete()
         await message.answer_document(
             BufferedInputFile(pdf_bytes, filename="A3MELY_Trained_Model.pdf"),
