@@ -11,7 +11,7 @@
 - **GitHub Repo:** `MOSHVVBAN/a3mely-telegram-bot` (**PRIVATE** — always push with `env -u GITHUB_TOKEN git push origin main`).
 - **Persistent DB Backup:** Private HF Dataset `moshvvban/a3mely-brain-db` (`core/brain_backup.py` restores `a3mely.db` on startup, syncs every ~4 minutes, and syncs immediately on phone pairing & `/train_on`).
 - **Trained Student LoRA Model:** Private HF Repo `moshvvban/a3mely-qwen2.5-7b-lora` (Qwen2.5-7B-Instruct QLoRA, auto-trained daily at 03:00 AM Cairo via GitHub Actions -> Kaggle GPU T4 x2 `moshvvban/a3mely-auto-trainer`).
-- **Android Relay:** Firebase Realtime Database (`https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay`) — allows HF Space to stay **100% PRIVATE** with instant (<100ms) SSE delivery and ZERO HF URL inside the APK.
+- **Android Relay:** Firebase Realtime Database (`https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay`) using Short REST GET (scales to 1,000+ devices on $0 Firebase Spark free tier) — allows HF Space to stay **100% PRIVATE** with ZERO HF URL inside the APK.
 - **AI Models:**
   - **Primary Fallback Agent:** `gemini-3.5-flash-lite` (called in `core/agent.py` ONLY when `core/local_brain.py` cannot handle a request locally).
   - **Groq Fast Text/Markdown Engine:** `core/groq_client.py` (`GROQ_API_KEY` secret in `.env` & HF Space) using `openai/gpt-oss-120b` + `openai/gpt-oss-20b` (note: `llama-3.3-70b-versatile` is 404 on this key, and `qwen/qwen3.8-27b` has tiny output token limit).
@@ -27,7 +27,7 @@
 - `app.py` — **Hugging Face Spaces entrypoint** (MUST stay at root): restores DB, starts Telegram polling in background thread, launches Gradio (`demo.launch(prevent_thread_lock=True, ssr_mode=False)`), injects FastAPI routes (`/health`, `/download/a3mely-companion.apk`, `/oauth/google/callback`, `/api/device/*`). Contains `@spaces.GPU` placeholder required by ZeroGPU.
 - `deploy_hf.py` — Uploads the Space to `moshvvban/a3mely-bot` and syncs Space Secrets from `.env` (`HF_TOKEN` is already saved in `.env` and auto-loaded!).
 - `requirements.txt` — All Python dependencies (`aiogram`, `google-genai`, `apscheduler`, `aiosqlite`, `ddgs`, `openpyxl`, `fpdf2`, `arabic-reshaper`, `python-bidi`, `edge-tts`, `faster-whisper`, `yt-dlp`, `pypdf`).
-- `static/a3mely-companion.apk` — Signed Android Companion **v20.0** (`A3MELY | اعملي`, Firebase Real-Time SSE, stripped debug symbols `javac -g:none`, sent directly in Telegram via `send_apk` callback).
+- `static/a3mely-companion.apk` — Signed Android Companion **v22.0** (`A3MELY | اعملي`, Firebase Short REST Relay, stripped debug symbols `javac -g:none`, sent directly in Telegram via `send_apk` callback).
 
 ### `core/` (Core Bot, Agent, Brain, DB, Scheduler, Security)
 - `core/bot.py` — `dp` (`Dispatcher`), includes `feature_router`, `callbacks_router`, `media_router`, slash commands (`/start`, `/phone`, `/habits`, `/pomodoro`, `/islamic`, `/briefing`), `handle_text`, `_register_commands`.
@@ -40,7 +40,7 @@
 - `core/humanizer.py` — Zero-API dynamic Egyptian greeting rotation & natural KB answer variation so replies never feel copy-pasted.
 - `core/wait_indicator.py` — Auto-deleting animated wait indicator (`⏳`/`🧠`/`⚡` or `WAIT_STICKER_ID`) when a request takes >2.5s.
 - `core/groq_client.py` — Lightweight `requests` client for Groq (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`).
-- `core/nag_alarm.py`, `core/alarm_parser.py`, `core/limiter.py` (smooth per-user async wait queue), `core/moderation.py`, `core/security.py`, `core/brain_backup.py`, `core/google_workspace.py`, `core/calendar_ics.py`.
+- `core/nag_alarm.py`, `core/alarm_parser.py`, `core/limiter.py` (smooth per-user async wait queue), `core/moderation.py`, `core/security.py` (prompt injection + outbound GitHub/HF/token redaction), `core/file_guard.py` (blocks malware, disguised executables/scripts via magic bytes, path traversal & Pillow image bombs), `core/brain_backup.py`, `core/google_workspace.py`, `core/calendar_ics.py`.
 
 ### `handlers/` (Aiogram Routers & UI Views)
 - `handlers/ui_views.py` — `main_menu_keyboard`, `render_phone_hub_view` (smart single toggle for Anti-Theft + smart `LATEST_APK_VERSION = 12` check + 1-tap copyable `<code>{code}</code>`), `render_tasks_view`, `render_reminders_view`, `render_expenses_view`, `render_google_hub_view`, `render_stats_view`.
@@ -81,14 +81,15 @@
 - `features/rich_pdf_maker.py`, `features/pdf_structurer.py`, & `features/pdf_visuals.py` — Multi-message (`/makepdf`) & `.txt`/`.md` -> Claude-grade WeasyPrint HTML/CSS RTL PDF with Flexbox ER cards, tables, callouts, LaTeX cleanup, inline compressed topic images (`pdf_visuals.py`), and Groq+SQLite self-learning structuring.
 - `features/price_hunter.py`, `features/price_watchdog.py`, `features/quiz_maker.py`, `features/doc_exporter.py`.
 
-### `phone/` & `android-app/` (Android Companion v20.0 — `A3MELY | اعملي`)
+### `phone/` & `android-app/` (Android Companion v22.0 — `A3MELY | اعملي`)
 - `phone/firebase_relay.py` — Firebase RTDB REST relay (`publish_pairing_code_to_firebase`, `fetch_firebase_device_info`, `send_command_via_firebase`).
-- `phone/android_bridge.py` — `LATEST_APK_VERSION = 20`, dispatches commands via Firebase Relay, immediate `backup_db_snapshot()` on pairing.
+- `phone/firebase_media_sync.py` — Background inbox watcher forwarding remote Camera photos & Anti-Theft alerts from Firebase to Telegram.
+- `phone/android_bridge.py` — `LATEST_APK_VERSION = 22`, 3-minute pairing code TTL, dispatches commands via Firebase Relay, immediate `backup_db_snapshot()` on pairing.
 - `phone/update_notifier.py` — Safe rate-limited (150ms pacing) background notifier that alerts paired users on older APK versions once per release.
 - `phone/android_tools.py` (includes `"افتح الموبايل"` / `"اقفل وضع المذاكرة"` -> `focus_unlock`, excludes phone words from Play Store open), `phone/smart_routines.py`, `phone/security_camera_tools.py`.
 - `android-app/src/ai/vora/a3mely/` (Pure Java, Android SDK 34, `minSdk 26`, built with `javac -g:none`, signed with `a3mely.keystore`):
   - `MainActivity.java` (Dark Slate `#222B3A` UI + seamless transparent `a3mely_logo.png`, `EN`/`عربي` toggle without globe emoji, no version numbers in UI, auto-hides pairing box when paired, 1-tap `Paste & Pair` via Firebase).
-  - `BridgeService.java` (Firebase Real-Time SSE `Accept: text/event-stream`, `PARTIAL_WAKE_LOCK`, `ReconnectNetworkCallback`, tamper-proof Focus Lock using `elapsedRealtime()` + Lock Screen visible for 3-tap 2-min Emergency Peek, 0ms slam-lock on unlock, lock-only Emergency Peek notification).
+  - `BridgeService.java` (Firebase Short REST GET every 2.5s for 1,000+ device scale on $0 Spark, `PARTIAL_WAKE_LOCK`, `ReconnectNetworkCallback`, tamper-proof Focus Lock using `elapsedRealtime()` + Lock Screen visible for 3-tap 2-min Emergency Peek, 0ms slam-lock on unlock, lock-only Emergency Peek notification).
   - `BridgeKeepAliveReceiver.java` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, periodic watchdog + immediate Focus Lock re-lock after reboot).
   - `DeviceExecutor.java`, `CameraSnapActivity.java`, `CameraSnapHelper.java`, `AntiTheftHelper.java`, `ShakeDetectorHelper.java`, `A3melyDeviceAdminReceiver.java`, `AlarmReceiver.java`, `AlarmRingActivity.java`.
   - **IMPORTANT Java `d8` Build Rule:** Never use nested anonymous inner classes (e.g. `new Foo() { new Bar() {} }`) — `d8` in build-tools `34.0.0` with Java 21 `--release 11` crashes on them. Always use `private static class` helpers!
