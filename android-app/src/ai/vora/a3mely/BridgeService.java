@@ -27,10 +27,11 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 15;
+    private static final int APP_VERSION_CODE = 16;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
+    private boolean lastNotifLocked = false;
     private volatile boolean running = false;
     private volatile HttpURLConnection activeConn;
     private Thread pollThread;
@@ -49,21 +50,8 @@ public class BridgeService extends Service {
         uf.addAction(Intent.ACTION_SCREEN_ON);
         registerReceiver(unlockReceiver, uf);
         createChannel();
-        Intent openUi = new Intent(this, MainActivity.class);
-        PendingIntent pi = PendingIntent.getActivity(this, 0, openUi, PendingIntent.FLAG_IMMUTABLE);
-        Intent peekIntent = new Intent(this, BridgeService.class);
-        peekIntent.setAction(ACTION_EMERGENCY_PEEK);
-        PendingIntent peekPi = PendingIntent.getService(
-                this, 1002, peekIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification notif = new Notification.Builder(this, CH_ID)
-                .setContentTitle("اعملي — متصل وجاهز")
-                .setContentText("متصل بحسابك • للطارئ أثناء القفل اضغط الزر 3 مرات")
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentIntent(pi)
-                .addAction(new Notification.Action.Builder(null, "🚨 مهلة طوارئ (دقيقتين)", peekPi).build())
-                .setOngoing(true)
-                .build();
-        startForeground(1001, notif);
+        lastNotifLocked = isFocusLockActive(this);
+        startForeground(1001, buildBridgeNotification(lastNotifLocked));
         acquireWakeLockSafe();
         registerNetworkCallbackSafe();
         BridgeKeepAliveReceiver.scheduleNextWatchdog(this, 180_000L);
@@ -170,12 +158,49 @@ public class BridgeService extends Service {
         return untilWall > 0L && untilWall > nowWall;
     }
 
+    private Notification buildBridgeNotification(boolean focusLocked) {
+        Intent openUi = new Intent(this, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, openUi, PendingIntent.FLAG_IMMUTABLE);
+        boolean isEn = "en".equals(getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString("app_lang", "ar"));
+        Notification.Builder nb = new Notification.Builder(this, CH_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentIntent(pi)
+                .setOngoing(true);
+        if (focusLocked) {
+            Intent peekIntent = new Intent(this, BridgeService.class);
+            peekIntent.setAction(ACTION_EMERGENCY_PEEK);
+            PendingIntent peekPi = PendingIntent.getService(
+                    this, 1002, peekIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            nb.setContentTitle(isEn ? "A3MELY — Focus Lock Active 🔒" : "اعملي — وضع التركيز مفعل 🔒")
+                    .setContentText(isEn ? "Tap button 3 times quickly for a 2-min emergency peek" : "للطوارئ اضغط الزر 3 مرات سريعة لمهلة دقيقتين")
+                    .addAction(new Notification.Action.Builder(
+                            null,
+                            isEn ? "🚨 Emergency Peek (2m)" : "🚨 مهلة طوارئ (دقيقتين)",
+                            peekPi).build());
+        } else {
+            nb.setContentTitle(isEn ? "A3MELY — Connected" : "اعملي — متصل وجاهز")
+                    .setContentText(isEn ? "Ready to execute commands on your phone" : "جاهز لتنفيذ أوامرك على الهاتف");
+        }
+        return nb.build();
+    }
+
+    private void syncNotificationState(boolean focusLocked) {
+        if (focusLocked == lastNotifLocked) return;
+        lastNotifLocked = focusLocked;
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.notify(1001, buildBridgeNotification(focusLocked));
+        }
+    }
+
     private void focusLockGuardLoop() {
         DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
         while (running) {
-            if (isFocusLockActive(this)) {
+            boolean locked = isFocusLockActive(this);
+            syncNotificationState(locked);
+            if (locked) {
                 if (pm != null && pm.isInteractive() && dpm != null && dpm.isAdminActive(comp)) {
                     dpm.lockNow();
                 }
@@ -183,9 +208,13 @@ public class BridgeService extends Service {
             } else {
                 android.content.SharedPreferences sp = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
                 if (sp.getLong("focus_lock_until", 0L) > 0L || sp.getLong("focus_lock_elapsed_until", 0L) > 0L) {
-                    sp.edit().putLong("focus_lock_until", 0L).putLong("focus_lock_elapsed_until", 0L).apply();
+                    long peekUntil = sp.getLong("focus_peek_until_elapsed", 0L);
+                    long nowElapsed = android.os.SystemClock.elapsedRealtime();
+                    if (peekUntil == 0L || nowElapsed >= peekUntil) {
+                        sp.edit().putLong("focus_lock_until", 0L).putLong("focus_lock_elapsed_until", 0L).apply();
+                    }
                 }
-                sleepMs(3000);
+                sleepMs(2000);
             }
         }
     }

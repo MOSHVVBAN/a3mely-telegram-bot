@@ -3,6 +3,8 @@ package ai.vora.a3mely;
 import android.app.Activity;
 import android.app.NotificationManager;
 import android.app.admin.DevicePolicyManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -18,6 +20,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -32,19 +35,30 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Scanner;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     public static final String PREFS = "a3mely_prefs";
     public static final String SERVER_URL = "https://moshvvban-a3mely-bot.hf.space";
 
+    private LinearLayout rootLayout;
+    private Button langBtn;
+    private TextView subLabel;
     private TextView statusLabel;
+    private LinearLayout pairInputBox;
     private EditText codeInput;
+    private Button pastePairBtn;
+    private Button pairBtn;
+    private Button repairToggleBtn;
+    private TextView permHeader;
     private Button overlayBtn;
     private Button dndBtn;
     private Button batBtn;
     private Button locBtn;
     private Button camBtn;
     private Button adminBtn;
+    private boolean forceShowPairBox = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -57,39 +71,57 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.parseColor("#222B3A"));
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        rootLayout = new LinearLayout(this);
+        rootLayout.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(20);
-        root.setPadding(pad, dp(28), pad, dp(32));
+        rootLayout.setPadding(pad, dp(16), pad, dp(32));
 
+        // Top bar with Language Toggle pill
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.END);
+        langBtn = new Button(this);
+        langBtn.setAllCaps(false);
+        langBtn.setTextSize(12);
+        langBtn.setTextColor(Color.parseColor("#CBD5E1"));
+        langBtn.setBackground(borderedBox("#2B3648", "#39475E", 20));
+        langBtn.setPadding(dp(14), dp(6), dp(14), dp(6));
+        langBtn.setMinHeight(0);
+        langBtn.setMinimumHeight(0);
+        langBtn.setOnClickListener(v -> toggleLanguage());
+        topBar.addView(langBtn);
+        rootLayout.addView(topBar);
+
+        // Seamless transparent A3MELY logo
         ImageView logoView = new ImageView(this);
         logoView.setImageResource(R.drawable.a3mely_logo);
         logoView.setAdjustViewBounds(true);
         logoView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(210), dp(82));
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(220), dp(80));
         logoLp.gravity = Gravity.CENTER_HORIZONTAL;
-        logoLp.setMargins(0, 0, 0, dp(6));
-        root.addView(logoView, logoLp);
+        logoLp.setMargins(0, dp(4), 0, dp(4));
+        rootLayout.addView(logoView, logoLp);
 
-        TextView sub = new TextView(this);
-        sub.setText("مساعدك الذكي والتحكم المباشر في الهاتف • v15.0");
-        sub.setTextSize(13);
-        sub.setTextColor(Color.parseColor("#94A3B8"));
-        sub.setGravity(Gravity.CENTER);
-        sub.setPadding(0, 0, 0, dp(20));
-        root.addView(sub);
+        subLabel = new TextView(this);
+        subLabel.setTextSize(13);
+        subLabel.setTextColor(Color.parseColor("#94A3B8"));
+        subLabel.setGravity(Gravity.CENTER);
+        subLabel.setPadding(0, 0, 0, dp(18));
+        rootLayout.addView(subLabel);
 
         // Card 1: Connection & Pairing
         LinearLayout pairCard = makeCard();
         statusLabel = new TextView(this);
-        statusLabel.setTextSize(14);
+        statusLabel.setTextSize(15);
         statusLabel.setTypeface(Typeface.DEFAULT_BOLD);
         statusLabel.setGravity(Gravity.CENTER);
-        statusLabel.setPadding(dp(10), dp(8), dp(10), dp(12));
+        statusLabel.setPadding(dp(8), dp(6), dp(8), dp(10));
         pairCard.addView(statusLabel);
 
+        pairInputBox = new LinearLayout(this);
+        pairInputBox.setOrientation(LinearLayout.VERTICAL);
+
         codeInput = new EditText(this);
-        codeInput.setHint("أدخل كود الربط (6 أرقام)");
         codeInput.setHintTextColor(Color.parseColor("#64748B"));
         codeInput.setTextColor(Color.parseColor("#F8FAFC"));
         codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
@@ -98,13 +130,28 @@ public class MainActivity extends Activity {
         codeInput.setPadding(dp(12), dp(14), dp(12), dp(14));
         codeInput.setBackground(borderedBox("#1B2330", "#39475E", 12));
         LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(-1, -2);
-        inLp.setMargins(0, dp(4), 0, dp(12));
-        pairCard.addView(codeInput, inLp);
+        inLp.setMargins(0, dp(4), 0, dp(10));
+        pairInputBox.addView(codeInput, inLp);
 
-        Button pairBtn = makePrimaryBtn("ربط الهاتف الآن");
+        pastePairBtn = makeSecondaryAccentBtn("");
+        pastePairBtn.setOnClickListener(v -> pasteAndPair());
+        LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(-1, -2);
+        ppLp.setMargins(0, 0, 0, dp(8));
+        pairInputBox.addView(pastePairBtn, ppLp);
+
+        pairBtn = makePrimaryBtn("");
         pairBtn.setOnClickListener(v -> pairWithServer());
-        pairCard.addView(pairBtn);
-        root.addView(pairCard);
+        pairInputBox.addView(pairBtn);
+        pairCard.addView(pairInputBox);
+
+        repairToggleBtn = makeOutlineBtn("");
+        repairToggleBtn.setTextColor(Color.parseColor("#94A3B8"));
+        repairToggleBtn.setOnClickListener(v -> {
+            forceShowPairBox = !forceShowPairBox;
+            refreshUiState();
+        });
+        pairCard.addView(repairToggleBtn);
+        rootLayout.addView(pairCard);
 
         // Card 2: Required System Permissions
         LinearLayout permCard = makeCard();
@@ -112,8 +159,7 @@ public class MainActivity extends Activity {
         cardLp.setMargins(0, dp(16), 0, 0);
         permCard.setLayoutParams(cardLp);
 
-        TextView permHeader = new TextView(this);
-        permHeader.setText("الصلاحيات المطلوبة للتشغيل المستمر");
+        permHeader = new TextView(this);
         permHeader.setTextColor(Color.parseColor("#F1F5F9"));
         permHeader.setTypeface(Typeface.DEFAULT_BOLD);
         permHeader.setTextSize(15);
@@ -126,7 +172,7 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         Uri.parse("package:" + getPackageName())));
             } else {
-                Toast.makeText(this, "صلاحية الظهور فوق التطبيقات مفعلة بالفعل", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, t("صلاحية الظهور فوق التطبيقات مفعلة ✓", "Display over apps is already enabled ✓"), Toast.LENGTH_SHORT).show();
             }
         });
         permCard.addView(overlayBtn);
@@ -137,7 +183,7 @@ public class MainActivity extends Activity {
             if (nm != null && !nm.isNotificationPolicyAccessGranted()) {
                 startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
             } else {
-                Toast.makeText(this, "صلاحية التحكم في الصامت مفعلة بالفعل", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, t("صلاحية الوضع الصامت مفعلة ✓", "Silent / DND control is already enabled ✓"), Toast.LENGTH_SHORT).show();
             }
         });
         permCard.addView(dndBtn);
@@ -149,7 +195,7 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                         Uri.parse("package:" + getPackageName())));
             } else {
-                Toast.makeText(this, "التشغيل المستمر في الخلفية مفعل بالفعل", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, t("العمل المستمر في الخلفية مفعل ✓", "Background keep-alive is already enabled ✓"), Toast.LENGTH_SHORT).show();
             }
         });
         permCard.addView(batBtn);
@@ -162,7 +208,7 @@ public class MainActivity extends Activity {
                         "android.permission.ACCESS_COARSE_LOCATION"
                 }, 102);
             } else {
-                Toast.makeText(this, "ميزة العثور على الهاتف على الخريطة مفعلة بالفعل", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, t("ميزة العثور على الهاتف مفعلة ✓", "Find My Phone location is already enabled ✓"), Toast.LENGTH_SHORT).show();
             }
         });
         permCard.addView(locBtn);
@@ -172,7 +218,7 @@ public class MainActivity extends Activity {
             if (checkSelfPermission("android.permission.CAMERA") != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{"android.permission.CAMERA"}, 103);
             } else {
-                Toast.makeText(this, "صلاحية الكاميرا للتصوير عن بُعد مفعلة بالفعل ✓", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, t("صلاحية الكاميرا مفعلة ✓", "Camera permission is already enabled ✓"), Toast.LENGTH_SHORT).show();
             }
         });
         permCard.addView(camBtn);
@@ -184,16 +230,18 @@ public class MainActivity extends Activity {
             if (dpm != null && !dpm.isAdminActive(comp)) {
                 Intent i = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
                         .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, comp)
-                        .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "مطلوب للسماح للبوت بقفل شاشة الهاتف وقت المذاكرة أو عند الطلب.");
+                        .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                t("مطلوب للسماح للبوت بقفل شاشة الهاتف وقت التركيز أو عند الطلب.",
+                                        "Required to allow A3MELY to lock the screen during Focus Mode or on demand."));
                 startActivity(i);
             } else {
-                Toast.makeText(this, "صلاحية قفل الشاشة مفعلة بالفعل ✓", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, t("صلاحية قفل الشاشة مفعلة ✓", "Screen lock admin is already enabled ✓"), Toast.LENGTH_SHORT).show();
             }
         });
         permCard.addView(adminBtn);
 
-        root.addView(permCard);
-        scroll.addView(root);
+        rootLayout.addView(permCard);
+        scroll.addView(rootLayout);
         setContentView(scroll);
     }
 
@@ -203,56 +251,114 @@ public class MainActivity extends Activity {
         refreshUiState();
     }
 
+    private boolean isEnglish() {
+        return "en".equals(getSharedPreferences(PREFS, MODE_PRIVATE).getString("app_lang", "ar"));
+    }
+
+    private String t(String ar, String en) {
+        return isEnglish() ? en : ar;
+    }
+
+    private void toggleLanguage() {
+        String next = isEnglish() ? "ar" : "en";
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("app_lang", next).apply();
+        refreshUiState();
+    }
+
+    private void pasteAndPair() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip()) {
+                ClipData clip = cm.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0 && clip.getItemAt(0).getText() != null) {
+                    String raw = clip.getItemAt(0).getText().toString();
+                    Matcher m = Pattern.compile("\\b(\\d{6})\\b").matcher(raw);
+                    if (m.find()) {
+                        codeInput.setText(m.group(1));
+                        pairWithServer();
+                        return;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        Toast.makeText(this, t("انسخ الكود المكون من 6 أرقام من /phone أولاً", "Copy the 6-digit code from /phone first"), Toast.LENGTH_SHORT).show();
+    }
+
     private void refreshUiState() {
+        boolean en = isEnglish();
+        rootLayout.setLayoutDirection(en ? View.LAYOUT_DIRECTION_LTR : View.LAYOUT_DIRECTION_RTL);
+        langBtn.setText(en ? "🌐 عربي" : "🌐 EN");
+        subLabel.setText(t("مساعدك الذكي والتحكم المباشر في الهاتف • v16.0", "Your AI Phone Companion & Controller • v16.0"));
+        codeInput.setHint(t("أدخل كود الربط (6 أرقام)", "Enter 6-digit pairing code"));
+        pastePairBtn.setText(t("📋 لصق الكود والربط فوراً", "📋 Paste Code & Pair Instantly"));
+        pairBtn.setText(t("ربط الهاتف الآن", "Pair Phone Now"));
+        permHeader.setText(t("الصلاحيات المطلوبة للتشغيل المستمر", "Required System Permissions"));
+
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         String tok = sp.getString("device_token", "");
-        if (!tok.isEmpty()) {
-            statusLabel.setText("● متصل وجاهز للتنفيذ");
+        boolean isPaired = !tok.isEmpty();
+
+        if (isPaired) {
+            statusLabel.setText(t("● متصل وجاهز للتنفيذ", "● Connected & Ready"));
             statusLabel.setTextColor(Color.parseColor("#1CC8A0"));
             startForegroundService(new Intent(this, BridgeService.class));
+            pairInputBox.setVisibility(forceShowPairBox ? View.VISIBLE : View.GONE);
+            repairToggleBtn.setVisibility(View.VISIBLE);
+            repairToggleBtn.setText(forceShowPairBox
+                    ? t("إخفاء خانة إعادة الربط", "Hide Re-pair Box")
+                    : t("تغيير الربط بحساب آخر", "Switch / Re-pair Account"));
         } else {
-            statusLabel.setText("○ غير مربوط — اطلب الكود من /phone");
+            statusLabel.setText(t("○ غير مربوط — اطلب الكود من /phone", "○ Not Paired — Get code via /phone"));
             statusLabel.setTextColor(Color.parseColor("#F59E0B"));
+            pairInputBox.setVisibility(View.VISIBLE);
+            repairToggleBtn.setVisibility(View.GONE);
         }
 
         boolean ov = Settings.canDrawOverlays(this);
-        overlayBtn.setText(ov ? "الظهور فوق التطبيقات والمنبهات ✓" : "تفعيل الظهور فوق التطبيقات (للمنبهات)");
+        overlayBtn.setText(ov ? t("الظهور فوق التطبيقات والمنبهات ✓", "Display Over Apps & Alarms ✓")
+                : t("تفعيل الظهور فوق التطبيقات (للمنبهات)", "Enable Display Over Apps (Alarms)"));
         overlayBtn.setTextColor(Color.parseColor(ov ? "#1CC8A0" : "#60A5FA"));
 
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         boolean dnd = nm != null && nm.isNotificationPolicyAccessGranted();
-        dndBtn.setText(dnd ? "التحكم في الوضع الصامت ✓" : "تفعيل التحكم في الوضع الصامت");
+        dndBtn.setText(dnd ? t("التحكم في الوضع الصامت ✓", "Silent / DND Control ✓")
+                : t("تفعيل التحكم في الوضع الصامت", "Enable Silent / DND Control"));
         dndBtn.setTextColor(Color.parseColor(dnd ? "#1CC8A0" : "#E2E8F0"));
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         boolean bat = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
-        batBtn.setText(bat ? "العمل المستمر بالخلفية ✓" : "السماح بالعمل المستمر في الخلفية (مهم)");
+        batBtn.setText(bat ? t("العمل المستمر بالخلفية ✓", "Unrestricted Background Keep-Alive ✓")
+                : t("السماح بالعمل المستمر في الخلفية (مهم)", "Allow Unrestricted Background (Important)"));
         batBtn.setTextColor(Color.parseColor(bat ? "#1CC8A0" : "#F59E0B"));
 
         boolean loc = checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED
                 || checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION") == PackageManager.PERMISSION_GRANTED;
-        locBtn.setText(loc ? "العثور على الهاتف بالخريطة ✓" : "تفعيل العثور على هاتفي على الخريطة");
+        locBtn.setText(loc ? t("العثور على الهاتف بالخريطة ✓", "Find My Phone (GPS) ✓")
+                : t("تفعيل العثور على هاتفي على الخريطة", "Enable Find My Phone (GPS)"));
         locBtn.setTextColor(Color.parseColor(loc ? "#1CC8A0" : "#E2E8F0"));
 
         boolean cam = checkSelfPermission("android.permission.CAMERA") == PackageManager.PERMISSION_GRANTED;
-        camBtn.setText(cam ? "الكاميرا عن بُعد والحماية ✓" : "تفعيل صلاحية الكاميرا (للتصوير والأمان)");
+        camBtn.setText(cam ? t("الكاميرا عن بُعد والحماية ✓", "Remote Camera & Security ✓")
+                : t("تفعيل صلاحية الكاميرا (للتصوير والأمان)", "Enable Camera Permission (Security)"));
         camBtn.setTextColor(Color.parseColor(cam ? "#1CC8A0" : "#E2E8F0"));
 
         DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
         ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
         boolean adm = dpm != null && dpm.isAdminActive(comp);
-        adminBtn.setText(adm ? "قفل شاشة الهاتف عن بُعد ✓" : "تفعيل قفل شاشة الهاتف (Device Admin)");
+        adminBtn.setText(adm ? t("قفل شاشة الهاتف عن بُعد ✓", "Remote Screen Lock (Admin) ✓")
+                : t("تفعيل قفل شاشة الهاتف (Device Admin)", "Enable Screen Lock (Device Admin)"));
         adminBtn.setTextColor(Color.parseColor(adm ? "#1CC8A0" : "#60A5FA"));
     }
 
     private void pairWithServer() {
         final String code = codeInput.getText().toString().trim();
         if (code.length() < 6) {
-            Toast.makeText(this, "أدخل الكود المكون من 6 أرقام أولاً", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, t("أدخل الكود المكون من 6 أرقام أولاً", "Enter the 6-digit code first"), Toast.LENGTH_SHORT).show();
             return;
         }
-        statusLabel.setText("جاري الاتصال...");
-        statusLabel.setTextColor(Color.parseColor("#4B5563"));
+        statusLabel.setText(t("جاري الاتصال...", "Connecting..."));
+        statusLabel.setTextColor(Color.parseColor("#94A3B8"));
         new Thread(() -> {
             try {
                 URL url = new URL(SERVER_URL + "/api/device/pair");
@@ -278,24 +384,20 @@ public class MainActivity extends Activity {
                     getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("device_token", token).apply();
                     runOnUiThread(() -> {
                         codeInput.setText("");
-                        Toast.makeText(this, "تم ربط الهاتف بنجاح", Toast.LENGTH_SHORT).show();
+                        forceShowPairBox = false;
+                        Toast.makeText(this, t("تم ربط الهاتف بنجاح ✅", "Phone paired successfully ✅"), Toast.LENGTH_SHORT).show();
                         refreshUiState();
-                        if (!Settings.canDrawOverlays(this)) {
-                            Toast.makeText(this, "يرجى تفعيل الظهور فوق التطبيقات لتسجيل المنبهات", Toast.LENGTH_LONG).show();
-                            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:" + getPackageName())));
-                        }
                     });
                 } else {
                     runOnUiThread(() -> {
-                        statusLabel.setText("الكود غير صحيح أو منتهي — اطلب /phone مجدداً");
-                        statusLabel.setTextColor(Color.parseColor("#DC2626"));
+                        statusLabel.setText(t("الكود غير صحيح أو منتهي — اطلب /phone مجدداً", "Invalid or expired code — run /phone again"));
+                        statusLabel.setTextColor(Color.parseColor("#F87171"));
                     });
                 }
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    statusLabel.setText("تعذر الاتصال بالسيرفر");
-                    statusLabel.setTextColor(Color.parseColor("#DC2626"));
+                    statusLabel.setText(t("تعذر الاتصال بالسيرفر", "Could not reach server"));
+                    statusLabel.setTextColor(Color.parseColor("#F87171"));
                 });
             }
         }).start();
@@ -322,6 +424,21 @@ public class MainActivity extends Activity {
         gd.setCornerRadius(dp(12));
         b.setBackground(gd);
         b.setPadding(dp(12), dp(14), dp(12), dp(14));
+        return b;
+    }
+
+    private Button makeSecondaryAccentBtn(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(Color.parseColor("#0F172A"));
+        b.setTextSize(14);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(Color.parseColor("#1CC8A0"));
+        gd.setCornerRadius(dp(12));
+        b.setBackground(gd);
+        b.setPadding(dp(12), dp(12), dp(12), dp(12));
         return b;
     }
 
