@@ -73,8 +73,28 @@ def main() -> None:
             }
         )
 
-    if len(examples) < 10:
-        print(f"Only {len(examples)} traces found (<10). Skipping training.")
+    if len(examples) < 50:
+        try:
+            ext_ds = load_dataset("arbml/CIDAR", split="train[:200]")
+            for row in ext_ds:
+                ins = (row.get("instruction") or "").strip()
+                out = (row.get("output") or "").strip()
+                if ins and out:
+                    examples.append(
+                        {
+                            "messages": [
+                                {"role": "system", "content": default_sys},
+                                {"role": "user", "content": ins},
+                                {"role": "assistant", "content": out},
+                            ]
+                        }
+                    )
+            print(f"Mixed in public Arabic dataset (arbml/CIDAR). Total examples: {len(examples)} ✅")
+        except Exception as exc:
+            print(f"Skipping external dataset fallback: {exc}")
+
+    if len(examples) < 5:
+        print(f"Only {len(examples)} traces found (<5). Skipping training.")
         return
 
     with open("train.jsonl", "w", encoding="utf-8") as f:
