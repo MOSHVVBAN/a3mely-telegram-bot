@@ -473,21 +473,19 @@ public class DeviceExecutor {
         }
         try {
             if ("read".equals(mode)) {
-                WebPortalActivity.prepareReadSession();
-            }
-            Intent i = new Intent(ctx, WebPortalActivity.class)
-                    .putExtra(WebPortalActivity.EXTRA_URL, url)
-                    .putExtra(WebPortalActivity.EXTRA_MODE, mode)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(i);
-            if ("read".equals(mode)) {
-                String content = WebPortalActivity.awaitReadResult(16L);
+                // 100% invisible background WebView read — never interrupts the user's screen!
+                String content = BackgroundWebReader.readSilently(ctx, url, 16L);
                 if (content != null && !content.trim().isEmpty()) {
                     return new ExecResult(true, content);
                 }
-                return new ExecResult(false, "تعذر قراءة الصفحة من الموبايل حالياً (تأكد إن الشاشة مفتوحة أو جرب تاني).");
+                return new ExecResult(false, "تعذر قراءة الصفحة في الخلفية حالياً — جرب تاني بعد لحظة.");
             }
-            return new ExecResult(true, "فتحتلك صفحة الدخول الآمن على موبايلك! سجّل دخولك بإيدك واضغط «تم التسجيل ✓» عشان أقدر أتصفح الموقع بأمان من موبايلك.");
+            Intent i = new Intent(ctx, WebPortalActivity.class)
+                    .putExtra(WebPortalActivity.EXTRA_URL, url)
+                    .putExtra(WebPortalActivity.EXTRA_MODE, "login")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+            return new ExecResult(true, "فتحتلك صفحة الدخول الآمن على موبايلك! سجّل دخولك بإيدك واضغط «تم التسجيل ✓» وهبلغك تلقائياً أول ما يخلص.");
         } catch (Exception e) {
             return new ExecResult(false, "تعذر فتح المتصفح على الموبايل: " + e.getMessage());
         }

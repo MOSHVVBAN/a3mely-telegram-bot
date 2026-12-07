@@ -151,9 +151,51 @@ public class WebPortalActivity extends Activity {
     void onDoneClicked() {
         CookieManager.getInstance().flush();
         if (!autoReadMode) {
-            Toast.makeText(this, "تم حفظ جلسة الدخول على موبايلك بأمان ✅", Toast.LENGTH_SHORT).show();
+            String curUrl = webView != null && webView.getUrl() != null ? webView.getUrl() : "";
+            notifyBotLoginSuccess(curUrl);
+            Toast.makeText(this, "تم حفظ جلسة الدخول وإبلاغ البوت بنجاح ✅", Toast.LENGTH_SHORT).show();
         }
         finishWithResult("");
+    }
+
+    private void notifyBotLoginSuccess(String currentUrl) {
+        String token = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString("device_token", "");
+        if (token == null || token.isEmpty()) return;
+        new Thread(new NotifyLoginRunnable(token, currentUrl)).start();
+    }
+
+    private static class NotifyLoginRunnable implements Runnable {
+        private final String token;
+        private final String currentUrl;
+
+        NotifyLoginRunnable(String token, String currentUrl) {
+            this.token = token;
+            this.currentUrl = currentUrl;
+        }
+
+        @Override
+        public void run() {
+            try {
+                long ts = System.currentTimeMillis();
+                java.net.URL u = new java.net.URL(
+                        MainActivity.SERVER_URL + "/devices/" + token + "/inbox/login_" + ts + ".json");
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) u.openConnection();
+                conn.setRequestMethod("PUT");
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                org.json.JSONObject body = new org.json.JSONObject();
+                body.put("type", "web_login_done");
+                body.put("url", currentUrl);
+                body.put("ts", ts / 1000L);
+                try (java.io.OutputStream os = conn.getOutputStream()) {
+                    os.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                conn.getResponseCode();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private void finishWithResult(String text) {

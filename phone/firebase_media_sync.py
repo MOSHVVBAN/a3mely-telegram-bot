@@ -22,6 +22,15 @@ async def _deliver_inbox_item(bot: Bot, user_id: int, item: dict) -> None:
         except Exception:
             raw_img = b""
 
+    if kind == "web_login_done":
+        url_str = str(item.get("url") or "")[:140]
+        await bot.send_message(
+            chat_id=user_id,
+            text=f"✅ تم تسجيل دخولك بنجاح وحفظ الجلسة بأمان!\n🌐 {url_str}\n\nقولي دلوقتي عايزني أشوفلك أو أعملك إيه على الموقع في الخلفية! 🚀",
+            disable_web_page_preview=True,
+        )
+        return
+
     if kind == "security_alert":
         reason = str(item.get("reason") or "تم رصد حركة أو محاولة فتح!")[:200]
         bat = int(item.get("battery_pct", -1))

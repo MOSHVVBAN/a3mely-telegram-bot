@@ -416,9 +416,9 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
     async def browse_website_via_phone(url: str, mode: str = "read") -> str:
         """Browse or log into ANY website (including Cloudflare/JS sites like Khamsat, LinkedIn, portals)
         DIRECTLY from the user's paired Android phone using their real local IP & saved Cookies!
-        - `mode='read'`: opens the URL in the phone's WebView with saved cookies and returns the live page text.
-        - `mode='login'`: opens the site visibly on the user's phone so they sign in once privately (zero password in chat!).
-        ALWAYS prefer this tool over server-side browsing when the user has a paired phone and wants to access a website!"""
+        - `mode='read'`: SILENTLY reads the URL in the background on the phone (no popup!) and returns BOTH `TEXT:` AND real clickable `LINKS:`.
+        - `mode='login'`: opens the site visibly on the user's phone so they sign in once privately.
+        CRITICAL ANTI-404 RULE: NEVER guess sub-URLs like `/profile` or `/account`! First call `mode='read'` on the site's homepage (e.g. `https://khamsat.com`), find the EXACT real link in `LINKS:` (e.g. user profile / messages / settings), and then call `mode='read'` on THAT exact URL!"""
         _mark("browse_website_via_phone")
         action = "web_login" if mode == "login" else "web_read"
         _, msg = await send_command_to_phone(user_id, action, {"url": url.strip()}, timeout_sec=25.0)
