@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.webkit.CookieManager;
 import android.webkit.WebSettings;
+import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
@@ -44,6 +45,25 @@ public class BackgroundWebReader {
         return reader.resultRef.get();
     }
 
+    public static void clearAllSessions(Context ctx) {
+        CountDownLatch done = new CountDownLatch(1);
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                CookieManager cm = CookieManager.getInstance();
+                cm.removeAllCookies(null);
+                cm.flush();
+                WebStorage.getInstance().deleteAllData();
+            } catch (Exception ignored) {
+            } finally {
+                done.countDown();
+            }
+        });
+        try {
+            done.await(3, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+        }
+    }
+
     void startOnMainThread() {
         try {
             webView = new WebView(ctx);
@@ -79,18 +99,42 @@ public class BackgroundWebReader {
         }
         String js =
                 "(function(){"
-                + "var txt = document.body ? document.body.innerText.trim().substring(0, 3200) : '';"
-                + "var links = [];"
-                + "var seen = {};"
-                + "var as = document.querySelectorAll('a[href]');"
-                + "for (var i = 0; i < as.length && links.length < 25; i++) {"
-                + "  var h = as[i].href || '';"
-                + "  var t = (as[i].innerText || as[i].getAttribute('aria-label') || '').trim().replace(/\\s+/g,' ');"
-                + "  if (h.indexOf('http') === 0 && t.length > 1 && !seen[h]) {"
-                + "    seen[h] = 1; links.push(t.substring(0,40) + ' -> ' + h);"
-                + "  }"
+                + "var txt = document.body ? document.body.innerText.trim().substring(0, 4200) : '';"
+                + "var fields = [];"
+                + "var els = document.querySelectorAll('textarea, input, select');"
+                + "for (var j = 0; j < els.length && fields.length < 30; j++) {"
+                + "  var el = els[j];"
+                + "  var tp = (el.type || '').toLowerCase();"
+                + "  var nm = (el.name || el.id || el.placeholder || '').toLowerCase();"
+                + "  if (tp === 'password' || tp === 'hidden' || tp === 'submit' || tp === 'button' || tp === 'file' || nm.indexOf('token') >= 0 || nm.indexOf('csrf') >= 0) continue;"
+                + "  var v = '';"
+                + "  if (el.tagName === 'SELECT') { v = el.options && el.selectedIndex >= 0 ? el.options[el.selectedIndex].text : ''; }"
+                + "  else if (tp === 'checkbox' || tp === 'radio') { if (!el.checked) continue; v = el.value || 'checked'; }"
+                + "  else { v = (el.value || '').trim(); }"
+                + "  if (!v) continue;"
+                + "  var lbl = el.placeholder || el.getAttribute('aria-label') || el.name || el.id || el.tagName;"
+                + "  if (el.id) { var lb = document.querySelector('label[for=\"' + el.id + '\"]'); if (lb && lb.textContent) lbl = lb.textContent.trim(); }"
+                + "  fields.push(lbl.replace(/\\s+/g,' ').substring(0,45) + ': ' + v.replace(/\\s+/g,' ').substring(0,400));"
                 + "}"
-                + "return 'URL: ' + location.href + '\\n\\nTEXT:\\n' + txt + '\\n\\nLINKS:\\n' + links.join('\\n');"
+                + "var prio = []; var rest = []; var seen = {};"
+                + "var as = document.querySelectorAll('a[href]');"
+                + "for (var i = 0; i < as.length; i++) {"
+                + "  var h = as[i].href || '';"
+                + "  if (h.indexOf('http') !== 0 || seen[h]) continue;"
+                + "  var t = (as[i].innerText || as[i].textContent || as[i].getAttribute('aria-label') || as[i].getAttribute('title') || '').trim().replace(/\\s+/g,' ');"
+                + "  if (t.length < 2) t = h.replace(/^https?:\\/\\/[^\\/]+/, '');"
+                + "  seen[h] = 1;"
+                + "  var entry = t.substring(0,45) + ' -> ' + h;"
+                + "  var hl = h.toLowerCase();"
+                + "  if (hl.indexOf('/user') >= 0 || hl.indexOf('/profile') >= 0 || hl.indexOf('/account') >= 0 || hl.indexOf('/settings') >= 0 || hl.indexOf('/message') >= 0 || hl.indexOf('/order') >= 0 || hl.indexOf('/dashboard') >= 0 || hl.indexOf('logout') >= 0) {"
+                + "    if (prio.length < 20) prio.push(entry);"
+                + "  } else if (rest.length < 25) { rest.push(entry); }"
+                + "}"
+                + "var allLinks = prio.concat(rest);"
+                + "var out = 'URL: ' + location.href + '\\n\\nTEXT:\\n' + txt;"
+                + "if (fields.length > 0) out += '\\n\\nFORM_FIELDS:\\n' + fields.join('\\n');"
+                + "out += '\\n\\nLINKS:\\n' + allLinks.join('\\n');"
+                + "return out;"
                 + "})();";
         webView.evaluateJavascript(js, val -> onJsResult(val));
     }

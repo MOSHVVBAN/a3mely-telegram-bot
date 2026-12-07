@@ -123,6 +123,9 @@ public class DeviceExecutor {
                     return openWebPortal(params.optString("url", ""), "login");
                 case "web_read":
                     return openWebPortal(params.optString("url", ""), "read");
+                case "web_logout":
+                    BackgroundWebReader.clearAllSessions(ctx);
+                    return new ExecResult(true, "تم تسجيل الخروج ومسح جلسات التصفح المحفوظة على موبايلك بالكامل ✅");
                 case "set_timer":
                     return setNativeTimer(params);
                 case "flashlight":
