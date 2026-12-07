@@ -189,7 +189,7 @@ async def render_habits_view(user_id: int, tz: ZoneInfo) -> tuple[str, InlineKey
         text = (
             "🔥 متابع العادات اليومية (Habit Tracker):\n\n"
             "لسه مضفتش عادات! اختار باقة تناسب روتينك من تحت بضغطة واحدة،\n"
-            "أو اكتب أي عادة خاصة بيك مثل: «ضيف عادة شرب قهوة بدون سكر» ✨"
+            "أو اكتبلي أي عادة خاصة بيك (ولو فيها ميعاد هظبطلك تذكيرها أوتوماتيك!) ✨"
         )
         return text, _packs_keyboard(include_back=False)
 
@@ -244,6 +244,11 @@ async def try_local_habit_command(
 
     m_add = re.match(r"^(?:ضيف|اضف|سجل|اعمل)\s+عاده\s+(.+)$", norm)
     if m_add:
+        # If the user included a time, schedule, or multi-step intent (e.g., "الساعه 7 الصبح كل يوم"),
+        # let the AI Agent think and handle BOTH the clean habit name AND the daily reminder!
+        _TIME_CUES = ("الساعه", "الساعة", "ساعه", "ساعة", "الصبح", "صباح", "مساء", "بليل", "الظهر", "العصر", "المغرب", "العشاء", "كل يوم", "فكرني", "منبه")
+        if any(k in norm for k in _TIME_CUES) or re.search(r"\d", norm):
+            return None
         parts = clean_raw.split(maxsplit=2)
         name = parts[2].strip() if len(parts) >= 3 else m_add.group(1).strip()
         _, msg = await add_habit(user_id, name)
@@ -268,7 +273,8 @@ async def try_local_habit_command(
 def build_habit_agent_tools(user_id: int, tz: ZoneInfo, _mark) -> list:
     async def manage_daily_habit(action: str, habit_name: str = "") -> str:
         """Manage the user's daily Habit Tracker & Streaks.
-        `action`: 'add' (adds habit_name), 'done' (marks habit_name done today), or 'list' (lists habits & streaks)."""
+        `action`: 'add' (adds ONLY the clean short habit_name, e.g. 'الجري' without time words), 'done' (marks habit_name done today), or 'list' (lists habits & streaks).
+        IMPORTANT: If the user specifies a time/schedule (e.g. 'الجري الساعة 7 الصبح كل يوم'), pass ONLY the clean habit name ('الجري') here AND ALSO call `create_daily_reminder` (or `create_reminder`) for that exact time!"""
         _mark("manage_daily_habit")
         today_str = datetime.now(tz).strftime("%Y-%m-%d")
         if action == "add" and habit_name.strip():
