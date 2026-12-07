@@ -26,7 +26,6 @@ def main_menu_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(text="📱 التحكم في الموبايل", callback_data="menu:phone"),
-                InlineKeyboardButton(text="🌐 خدمات جوجل", callback_data="menu:google"),
             ],
         ]
     )
