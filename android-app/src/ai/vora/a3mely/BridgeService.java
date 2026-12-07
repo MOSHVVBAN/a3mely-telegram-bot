@@ -259,7 +259,10 @@ public class BridgeService extends Service {
                         }
                     }
                 } else if (status == 401) {
-                    sleepMs(10000);
+                    // Token was revoked or lost on server — clear locally so UI honestly asks to re-pair
+                    getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                            .edit().remove("device_token").apply();
+                    sleepMs(5000);
                 } else {
                     sleepMs(3000);
                 }

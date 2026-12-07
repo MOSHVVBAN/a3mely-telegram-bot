@@ -10,6 +10,7 @@ from aiogram.types import BufferedInputFile
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel
 
+from core.brain_backup import backup_db_snapshot
 from core.db import add_expense, get_db
 
 LATEST_APK_VERSION = 16
@@ -224,6 +225,8 @@ def register_device_routes(bot_state: dict) -> APIRouter:
                 (uid, token, req.device_name[:60], now),
             )
             await db.commit()
+            # Persist new device_token immediately so Space restarts NEVER lose phone pairing!
+            asyncio.create_task(backup_db_snapshot())
             if bot_state.get("bot"):
                 try:
                     await bot_state["bot"].send_message(
