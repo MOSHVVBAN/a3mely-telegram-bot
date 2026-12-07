@@ -52,6 +52,7 @@ from features.rich_pdf_maker import (
 )
 from features.islamic_hub import (
     init_islamic_tables,
+    is_islamic_hub_hidden,
     register_prayer_alert_job,
     render_islamic_hub_view,
     restore_azkar_interval_jobs,
@@ -107,15 +108,16 @@ async def handle_start(message: Message) -> None:
     await _touch_user(message)
     acknowledge_all_chat_nags(message.chat.id)
     user = message.from_user
+    hide_isl = await is_islamic_hub_hidden(user.id)
     await message.answer(
         f"أهلاً يا {user.first_name or 'صديقي'}! 👋\n"
         "أنا A3MELY | اعملي — مساعدك الذكي على تليجرام ✨\n\n"
         "بقدر أعملك إيه؟\n"
         "🎙️ ابعت صوت أو كتابة لأي ميعاد أو مهمة أو مصروف\n"
         "📸 ابعت صورة فاتورة أو جدول وهحلله وأنظمهولك\n"
-        "📱 تحكم في موبايلك، عاداتك، مذاكرتك، والمركز الإسلامي\n"
+        "📱 تحكم في موبايلك، عاداتك، مذاكرتك، وأدواتك اليومية\n"
         "☀️ ملخص يومي الصبح على حسب وقت صحيانك!",
-        reply_markup=main_menu_keyboard(),
+        reply_markup=main_menu_keyboard(hide_islamic=hide_isl),
     )
 
 

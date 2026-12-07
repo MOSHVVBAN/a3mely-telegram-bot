@@ -93,6 +93,7 @@ async def init_islamic_tables() -> None:
     for col_sql in (
         "ALTER TABLE islamic_prefs ADD COLUMN tasbeeh_count INTEGER DEFAULT 0",
         "ALTER TABLE islamic_prefs ADD COLUMN tasbeeh_date TEXT DEFAULT ''",
+        "ALTER TABLE islamic_prefs ADD COLUMN hide_hub INTEGER DEFAULT 0",
     ):
         try:
             await db.execute(col_sql)
@@ -522,6 +523,13 @@ async def render_islamic_hub_view(user_id: int) -> tuple[str, InlineKeyboardMark
         text="🔕 إيقاف تنبيه الأذان" if prayer_on else "🕌 تفعيل تنبيه كل صلاة",
         callback_data="islamic:toggle_prayer",
     )
+    now_hr = datetime.now(ZoneInfo("Africa/Cairo")).hour
+    # Morning Azkar: midnight (00:00) until Dhuhr/Zawal (12:00); Evening Azkar: Zawal (12:00) until midnight
+    azkar_time_btn = (
+        InlineKeyboardButton(text="☀️ أذكار الصباح", callback_data="islamic:azkar_morning")
+        if now_hr < 12
+        else InlineKeyboardButton(text="🌙 أذكار المساء", callback_data="islamic:azkar_evening")
+    )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -529,17 +537,41 @@ async def render_islamic_hub_view(user_id: int) -> tuple[str, InlineKeyboardMark
                 InlineKeyboardButton(text="📖 حديث شريف", callback_data="islamic:hadith"),
             ],
             [
-                InlineKeyboardButton(text="☀️ أذكار الصباح", callback_data="islamic:azkar_morning"),
-                InlineKeyboardButton(text="🌙 أذكار المساء", callback_data="islamic:azkar_evening"),
+                azkar_time_btn,
+                InlineKeyboardButton(text="📿 سبحة إلكترونية", callback_data="islamic:tasbeeh"),
             ],
             [prayer_btn, toggle_btn],
             [
-                InlineKeyboardButton(text="📿 سبحة إلكترونية", callback_data="islamic:tasbeeh"),
                 InlineKeyboardButton(text="🌍 تغيير الدولة", callback_data="islamic:pick_country"),
+                InlineKeyboardButton(text="🙈 إخفاء القسم", callback_data="islamic:hide_hub"),
             ],
         ]
     )
     return text, kb
+
+
+async def set_islamic_hub_hidden(user_id: int, chat_id: int, hidden: bool = True) -> None:
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO islamic_prefs (user_id, chat_id, hide_hub, prayer_enabled, azkar_enabled)
+        VALUES (?, ?, ?, 0, 0)
+        ON CONFLICT(user_id) DO UPDATE SET
+            hide_hub = excluded.hide_hub,
+            prayer_enabled = CASE WHEN excluded.hide_hub = 1 THEN 0 ELSE islamic_prefs.prayer_enabled END,
+            azkar_enabled = CASE WHEN excluded.hide_hub = 1 THEN 0 ELSE islamic_prefs.azkar_enabled END
+        """,
+        (user_id, chat_id, 1 if hidden else 0),
+    )
+    await db.commit()
+
+
+async def is_islamic_hub_hidden(user_id: int) -> bool:
+    db = await get_db()
+    row = await (
+        await db.execute("SELECT hide_hub FROM islamic_prefs WHERE user_id = ?", (user_id,))
+    ).fetchone()
+    return bool(row and row["hide_hub"])
 
 
 async def update_and_render_tasbeeh(user_id: int, chat_id: int, delta: int = 0, reset: bool = False) -> tuple[str, InlineKeyboardMarkup]:
@@ -583,7 +615,10 @@ async def update_and_render_tasbeeh(user_id: int, chat_id: int, delta: int = 0, 
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=f"📿 سبّح ({pos + 1})", callback_data="islamic:tasbeeh_inc")],
+            [
+                InlineKeyboardButton(text=f"📿 سبّح ({pos + 1})", callback_data="islamic:tasbeeh_inc"),
+                InlineKeyboardButton(text="⚡ +10", callback_data="islamic:tasbeeh_inc10"),
+            ],
             [
                 InlineKeyboardButton(text="🔄 تصفير اليوم", callback_data="islamic:tasbeeh_reset"),
                 InlineKeyboardButton(text="↩️ رجوع", callback_data="islamic:back"),

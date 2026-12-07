@@ -43,6 +43,7 @@ from features.islamic_hub import (
     set_user_country,
     toggle_prayer_alerts,
     toggle_user_azkar,
+    set_islamic_hub_hidden,
     update_and_render_tasbeeh,
 )
 from features.pomodoro import render_pomodoro_view, start_pomodoro_session, stop_pomodoro_session
@@ -111,15 +112,26 @@ async def handle_islamic_cb(callback: CallbackQuery, bot: Bot) -> None:
     elif act == "surah_114":
         await callback.answer("سورة الناس 📗")
         await callback.message.answer(await get_quran_surah(114))
-    elif act in ("tasbeeh", "tasbeeh_inc", "tasbeeh_reset"):
-        delta = 1 if act == "tasbeeh_inc" else 0
+    elif act in ("tasbeeh", "tasbeeh_inc", "tasbeeh_inc10", "tasbeeh_reset"):
+        delta = 10 if act == "tasbeeh_inc10" else (1 if act == "tasbeeh_inc" else 0)
         reset = act == "tasbeeh_reset"
+        # Answer callback IMMEDIATELY so button spinner never hangs on rapid taps
+        try:
+            await callback.answer("تقبل الله 📿" if delta else ("تم التصفير" if reset else ""))
+        except Exception:
+            pass
         text, kb = await update_and_render_tasbeeh(uid, callback.message.chat.id, delta=delta, reset=reset)
-        await callback.answer("تقبل الله 📿" if delta else ("تم التصفير" if reset else ""))
         try:
             await callback.message.edit_text(text, reply_markup=kb)
         except Exception:
-            await callback.message.answer(text, reply_markup=kb)
+            pass
+    elif act == "hide_hub":
+        await set_islamic_hub_hidden(uid, callback.message.chat.id, hidden=True)
+        await callback.answer("تم إخفاء القسم الإسلامي وإيقاف تنبيهاته ✅")
+        try:
+            await callback.message.edit_text("✅ تم إخفاء القسم الإسلامي من قائمتك الرئيسية وإيقاف تنبيهاته.\n(لو حبيت ترجّعه في أي وقت ابعت /islamic)")
+        except Exception:
+            pass
     elif act == "toggle_prayer":
         on = await toggle_prayer_alerts(uid, callback.message.chat.id)
         await callback.answer("تم تفعيل تنبيه كل صلاة تلقائياً 🕌" if on else "تم إيقاف تنبيه الأذان 🔕")

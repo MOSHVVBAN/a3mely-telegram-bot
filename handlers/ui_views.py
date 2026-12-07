@@ -6,29 +6,25 @@ from core.google_workspace import build_google_oauth_url, get_connected_google_e
 from knowledge import get_knowledge_stats
 
 
-def main_menu_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="📋 مهامي", callback_data="menu:tasks"),
-                InlineKeyboardButton(text="⏰ تذكيراتي", callback_data="menu:reminders"),
-            ],
-            [
-                InlineKeyboardButton(text="💸 مصاريفي", callback_data="menu:expenses"),
-                InlineKeyboardButton(text="☀️ ملخص اليوم", callback_data="menu:briefing"),
-            ],
-            [
-                InlineKeyboardButton(text="🔥 عاداتي (Streak)", callback_data="menu:habits"),
-                InlineKeyboardButton(text="🍅 بومودورو مذاكرة", callback_data="menu:pomodoro"),
-            ],
-            [
-                InlineKeyboardButton(text="🕌 المركز الإسلامي (أذكار/صلاة)", callback_data="menu:islamic"),
-            ],
-            [
-                InlineKeyboardButton(text="📱 التحكم في الموبايل", callback_data="menu:phone"),
-            ],
-        ]
-    )
+def main_menu_keyboard(hide_islamic: bool = False) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            InlineKeyboardButton(text="📋 مهامي", callback_data="menu:tasks"),
+            InlineKeyboardButton(text="⏰ تذكيراتي", callback_data="menu:reminders"),
+        ],
+        [
+            InlineKeyboardButton(text="💸 مصاريفي", callback_data="menu:expenses"),
+            InlineKeyboardButton(text="☀️ ملخص اليوم", callback_data="menu:briefing"),
+        ],
+        [
+            InlineKeyboardButton(text="🔥 عاداتي (Streak)", callback_data="menu:habits"),
+            InlineKeyboardButton(text="🍅 بومودورو مذاكرة", callback_data="menu:pomodoro"),
+        ],
+    ]
+    if not hide_islamic:
+        rows.append([InlineKeyboardButton(text="🕌 المركز الإسلامي (أذكار/صلاة)", callback_data="menu:islamic")])
+    rows.append([InlineKeyboardButton(text="📱 التحكم في الموبايل", callback_data="menu:phone")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def kb_feedback_keyboard(cache_id: int) -> InlineKeyboardMarkup:
