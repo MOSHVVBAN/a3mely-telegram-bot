@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from core.agent import run_agent
 from phone.android_bridge import init_device_tables
 from phone.android_tools import init_learned_apps_table
+from phone.update_notifier import init_update_notifier_table, notify_users_of_new_apk_update
 from handlers.bot_callbacks import callbacks_router
 from handlers.bot_feature_handlers import feature_router
 from handlers.bot_media_handlers import handle_reply_shortcut, media_router
@@ -453,6 +454,7 @@ async def main() -> None:
     await init_training_traces_table()
     await init_google_tables()
     await init_device_tables()
+    await init_update_notifier_table()
     await init_watchdog_table()
     await init_learned_apps_table()
     await init_routines_table()
@@ -476,6 +478,7 @@ async def main() -> None:
     register_med_tracker_job(scheduler, bot)
     register_auto_teacher_job(scheduler)
     await _register_commands(bot)
+    asyncio.create_task(notify_users_of_new_apk_update(bot))
 
     webhook_url = os.getenv("WEBHOOK_URL", "").strip().rstrip("/")
     try:

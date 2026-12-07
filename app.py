@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from phone.android_bridge import init_device_tables, register_device_routes
 from phone.android_tools import init_learned_apps_table
+from phone.update_notifier import init_update_notifier_table, notify_users_of_new_apk_update
 import core.bot as bot_module
 from core.brain_backup import backup_db_snapshot, periodic_backup_loop, restore_db_on_startup
 from core.db import init_db
@@ -60,6 +61,7 @@ async def _run_bot() -> None:
     await init_knowledge_tables()
     await init_google_tables()
     await init_device_tables()
+    await init_update_notifier_table()
     await init_watchdog_table()
     await init_learned_apps_table()
     await init_routines_table()
@@ -88,6 +90,7 @@ async def _run_bot() -> None:
     register_med_tracker_job(scheduler, tg_bot)
     register_auto_teacher_job(scheduler)
     await bot_module._register_commands(tg_bot)
+    asyncio.create_task(notify_users_of_new_apk_update(tg_bot))
     await tg_bot.delete_webhook(drop_pending_updates=False)
     STATE["status"] = "running ✅"
     await bot_module.dp.start_polling(tg_bot, handle_signals=False)

@@ -232,7 +232,7 @@ async def handle_pomo_stats_cb(callback: CallbackQuery) -> None:
 
 @feature_router.callback_query(F.data == "apk_up_to_date")
 async def handle_apk_up_to_date_cb(callback: CallbackQuery) -> None:
-    await callback.answer(f"✅ تطبيقك على أحدث إصدار بالفعل (v{LATEST_APK_VERSION}.0)!", show_alert=True)
+    await callback.answer("✅ تطبيقك على أحدث إصدار بالفعل!", show_alert=True)
 
 
 @feature_router.callback_query(F.data.startswith("sec_action:"))

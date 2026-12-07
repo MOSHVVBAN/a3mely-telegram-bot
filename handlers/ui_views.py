@@ -69,9 +69,9 @@ async def render_phone_hub_view(user_id: int, base_url: str = "") -> tuple[str, 
     is_latest = bool(dev and app_ver >= LATEST_APK_VERSION)
 
     apk_btn = (
-        InlineKeyboardButton(text=f"✅ التطبيق على أحدث إصدار (v{LATEST_APK_VERSION}.0)", callback_data="apk_up_to_date")
+        InlineKeyboardButton(text="✅ التطبيق على أحدث إصدار", callback_data="apk_up_to_date")
         if is_latest
-        else InlineKeyboardButton(text=f"📥 تحميل أحدث نسخة من التطبيق (v{LATEST_APK_VERSION}.0)", callback_data="send_apk")
+        else InlineKeyboardButton(text="📥 تحميل أحدث نسخة من التطبيق", callback_data="send_apk")
     )
     theft_btn = (
         InlineKeyboardButton(text="🔓 إيقاف وضع السرقة (مفعل 🟢)", callback_data="sec_action:antitheft_off")

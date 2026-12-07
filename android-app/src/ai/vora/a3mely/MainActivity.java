@@ -288,8 +288,8 @@ public class MainActivity extends Activity {
     private void refreshUiState() {
         boolean en = isEnglish();
         rootLayout.setLayoutDirection(en ? View.LAYOUT_DIRECTION_LTR : View.LAYOUT_DIRECTION_RTL);
-        langBtn.setText(en ? "🌐 عربي" : "🌐 EN");
-        subLabel.setText(t("مساعدك الذكي والتحكم المباشر في الهاتف • v16.0", "Your AI Phone Companion & Controller • v16.0"));
+        langBtn.setText(en ? "عربي" : "EN");
+        subLabel.setText(t("مساعدك الذكي والتحكم المباشر في الهاتف", "Your AI Phone Companion & Controller"));
         codeInput.setHint(t("أدخل كود الربط (6 أرقام)", "Enter 6-digit pairing code"));
         pastePairBtn.setText(t("📋 لصق الكود والربط فوراً", "📋 Paste Code & Pair Instantly"));
         pairBtn.setText(t("ربط الهاتف الآن", "Pair Phone Now"));
