@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from core.db import add_expense, get_db
 
-LATEST_APK_VERSION = 12
+LATEST_APK_VERSION = 13
 device_router = APIRouter(prefix="/api/device")
 
 # In-memory command queues and result waiters for instant (<100ms) execution
@@ -117,7 +117,7 @@ async def get_paired_device(user_id: int) -> dict | None:
     ).fetchone()
     if not row:
         return None
-    online = (int(time.time()) - int(row["last_seen"] or 0)) < 90
+    online = (int(time.time()) - int(row["last_seen"] or 0)) < 150
     return {
         "device_name": row["device_name"],
         "battery_pct": row["battery_pct"],
@@ -154,7 +154,7 @@ async def _auth_device_token(authorization: str) -> int:
 
 
 async def send_command_to_phone(
-    user_id: int, action: str, params: dict | None = None, timeout_sec: float = 18.0
+    user_id: int, action: str, params: dict | None = None, timeout_sec: float = 25.0
 ) -> tuple[bool, str]:
     """Dispatch a command to the user's paired Android phone and await live confirmation."""
     dev = await get_paired_device(user_id)

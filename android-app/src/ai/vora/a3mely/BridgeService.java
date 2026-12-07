@@ -11,6 +11,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.BatteryManager;
 import android.os.IBinder;
 import android.os.PowerManager;
@@ -25,8 +27,12 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 12;
+    private static final int APP_VERSION_CODE = 13;
     private volatile boolean running = false;
+    private volatile HttpURLConnection activeConn;
+    private Thread pollThread;
+    private PowerManager.WakeLock wakeLock;
+    private ConnectivityManager.NetworkCallback networkCallback;
     private DeviceExecutor executor;
     private BroadcastReceiver unlockReceiver;
 
@@ -47,16 +53,62 @@ public class BridgeService extends Service {
                 .setOngoing(true)
                 .build();
         startForeground(1001, notif);
+        acquireWakeLockSafe();
+        registerNetworkCallbackSafe();
+        BridgeKeepAliveReceiver.scheduleNextWatchdog(this, 180_000L);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (!running) {
             running = true;
-            new Thread(this::pollLoop, "A3melyPollThread").start();
+            pollThread = new Thread(this::pollLoop, "A3melyPollThread");
+            pollThread.start();
             new Thread(this::focusLockGuardLoop, "A3melyFocusGuard").start();
         }
         return START_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        BridgeKeepAliveReceiver.scheduleNextWatchdog(this, 2500L);
+        super.onTaskRemoved(rootIntent);
+    }
+
+    private void acquireWakeLockSafe() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "A3mely:BridgeKeepAlive");
+                wakeLock.setReferenceCounted(false);
+                wakeLock.acquire();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void registerNetworkCallbackSafe() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm != null && networkCallback == null) {
+                networkCallback = new ReconnectNetworkCallback(this);
+                cm.registerDefaultNetworkCallback(networkCallback);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    void triggerImmediateReconnect() {
+        try {
+            HttpURLConnection c = activeConn;
+            if (c != null) c.disconnect();
+        } catch (Exception ignored) {
+        }
+        try {
+            Thread t = pollThread;
+            if (t != null) t.interrupt();
+        } catch (Exception ignored) {
+        }
     }
 
     private void focusLockGuardLoop() {
@@ -97,6 +149,7 @@ public class BridgeService extends Service {
                 URL url = new URL(MainActivity.SERVER_URL + "/api/device/poll?battery=" + bat
                         + "&charging=" + chg + "&ver=" + APP_VERSION_CODE + "&armed=" + armed);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                activeConn = conn;
                 conn.setRequestMethod("GET");
                 conn.setRequestProperty("Authorization", "Bearer " + token);
                 conn.setConnectTimeout(10000);
@@ -125,7 +178,9 @@ public class BridgeService extends Service {
                     sleepMs(3000);
                 }
             } catch (Exception e) {
-                sleepMs(4000);
+                sleepMs(2500);
+            } finally {
+                activeConn = null;
             }
         }
     }
@@ -185,11 +240,36 @@ public class BridgeService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        triggerImmediateReconnect();
+        if (networkCallback != null) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                if (cm != null) cm.unregisterNetworkCallback(networkCallback);
+            } catch (Exception ignored) {}
+            networkCallback = null;
+        }
+        if (wakeLock != null && wakeLock.isHeld()) {
+            try { wakeLock.release(); } catch (Exception ignored) {}
+        }
         if (unlockReceiver != null) {
             try { unregisterReceiver(unlockReceiver); } catch (Exception ignored) {}
         }
         if (executor != null) executor.shutdown();
+        BridgeKeepAliveReceiver.scheduleNextWatchdog(this, 3000L);
         super.onDestroy();
+    }
+
+    private static class ReconnectNetworkCallback extends ConnectivityManager.NetworkCallback {
+        private final BridgeService svc;
+
+        ReconnectNetworkCallback(BridgeService svc) {
+            this.svc = svc;
+        }
+
+        @Override
+        public void onAvailable(Network network) {
+            svc.triggerImmediateReconnect();
+        }
     }
 
     @Override
