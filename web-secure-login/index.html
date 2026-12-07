@@ -84,8 +84,8 @@
       <div class="shield-box">
         <div>🛡️</div>
         <div>
-          تشفير طرف لطرف (<strong>AES-256-GCM</strong>) داخل متصفحك قبل الإرسال.<br />
-          تُستخدم البيانات مرة واحدة فقط في الذاكرة وتُمسح فوراً ولا تُحفظ أبداً.
+          اطمئن تماماً، بياناتك محمية ومشفّرة بالكامل قبل الإرسال.<br />
+          تُستخدم لمرة واحدة فقط لتنفيذ طلبك وتُمسح فوراً ولا يتم حفظها أبداً.
         </div>
       </div>
 
@@ -106,7 +106,7 @@
       <div id="status"></div>
     </div>
 
-    <div class="footer">End-to-End Encrypted • Zero-Knowledge Vault</div>
+    <div class="footer">A3MELY | اعملي • بوابة حماية البيانات</div>
   </div>
 
   <script>
@@ -173,7 +173,7 @@
 
       btn.disabled = true;
       statusEl.style.color = "#94A3B8";
-      statusEl.textContent = "جاري التشفير بـ AES-256-GCM...";
+      statusEl.textContent = "جاري الإرسال بأمان...";
       try {
         const rawKey = b64uToBytes(keyB64);
         if (rawKey.length !== 32) throw new Error("Invalid key length");

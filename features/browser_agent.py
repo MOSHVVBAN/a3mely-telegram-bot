@@ -4,12 +4,31 @@ import logging
 from urllib.parse import urlparse
 
 from aiogram import Bot
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from features.secure_login_vault import create_secure_login_session, wait_and_consume_credentials
 from features.web_session_agent import _has_captcha, _is_safe_public_url, login_and_read_webpage
 
 # Strict concurrency cap: max 2 Chromium instances at once so RAM stays safe on HF Space
 _BROWSER_SEM = asyncio.Semaphore(2)
+_CHROMIUM_READY = False
+
+
+async def _ensure_chromium_installed() -> bool:
+    global _CHROMIUM_READY
+    if _CHROMIUM_READY:
+        return True
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "playwright", "install", "chromium",
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await asyncio.wait_for(proc.wait(), timeout=120)
+        _CHROMIUM_READY = (proc.returncode == 0)
+        return _CHROMIUM_READY
+    except Exception:
+        return False
 
 
 async def _run_playwright_login(login_url: str, username: str, password: str, target_url: str = "") -> str:
@@ -22,10 +41,18 @@ async def _run_playwright_login(login_url: str, username: str, password: str, ta
     async with _BROWSER_SEM:
         try:
             async with async_playwright() as pw:
-                browser = await pw.chromium.launch(
-                    headless=True,
-                    args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
-                )
+                try:
+                    browser = await pw.chromium.launch(
+                        headless=True,
+                        args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+                    )
+                except Exception:
+                    if not await _ensure_chromium_installed():
+                        return await login_and_read_webpage(login_url, username, password, target_url=target_url)
+                    browser = await pw.chromium.launch(
+                        headless=True,
+                        args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+                    )
                 try:
                     ctx = await browser.new_context(
                         viewport={"width": 1280, "height": 800},
@@ -102,27 +129,31 @@ def build_browser_agent_tools(bot: Bot, user_id: int, chat_id: int, _mark) -> li
 
         site_host = urlparse(login_url).hostname or login_url[:40]
         sid, secure_url = create_secure_login_session(user_id, site_host, ttl_sec=180)
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text="🔐 افتح صفحة الدخول الآمن", url=secure_url)]]
+        )
         prompt_msg = await bot.send_message(
             chat_id=chat_id,
             text=(
-                f"🔐 عشان أمانك 100% وماتكتبش الباسورد في الشات:\n"
-                f"افتح اللينك المشفّر ده (صالح لـ 3 دقايق ولمرة واحدة فقط) واكتب بيانات دخولك لـ **{site_host}**:\n\n"
-                f"{secure_url}\n\n"
-                "🛡️ بياناتك بتتشفّر في متصفحك بـ AES-256-GCM وتتمسح فوراً أول ما أسجل دخول."
+                "🔐 بوابة الدخول الآمن\n\n"
+                f"• الموقع: {site_host}\n"
+                "• صلاحية الرابط: 3 دقائق ولمرة واحدة فقط\n\n"
+                "اطمئن تماماً، بياناتك محمية ومشفّرة بالكامل ولا يتم حفظها أبداً.\n"
+                "اضغط الزر بالأسفل لإدخال بياناتك بأمان:"
             ),
-            disable_web_page_preview=True,
+            reply_markup=kb,
         )
 
         creds = await wait_and_consume_credentials(sid, timeout_sec=175.0)
         if not creds:
             try:
-                await prompt_msg.edit_text("⏱️ انتهت صلاحية رابط الدخول المشفّر (3 دقايق) وتم مسح الجلسة بأمان.")
+                await prompt_msg.edit_text("⏱️ انتهت صلاحية رابط الدخول الآمن وتم مسح الجلسة.")
             except Exception:
                 pass
             return "انتهت مهلة رابط الدخول الآمن ولم يتم إدخال البيانات."
 
         try:
-            await prompt_msg.edit_text(f"⚙️ تم استلام البيانات مشفّرة ومسحها من الوسيط — جاري الدخول لـ {site_host}...")
+            await prompt_msg.edit_text(f"⚙️ جاري تسجيل الدخول إلى {site_host} وتنفيذ طلبك...")
         except Exception:
             pass
 
