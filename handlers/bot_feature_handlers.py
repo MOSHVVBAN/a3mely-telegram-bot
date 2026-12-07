@@ -32,6 +32,7 @@ from features.password_tools import generate_strong_password
 from features.pdf_merger import build_and_pop_merged_pdf, cancel_pdf_merge
 from features.rich_pdf_maker import build_and_pop_text_pdf, cancel_text_pdf_session
 from features.video_montage import get_user_video, process_video_action
+from features.azkar_cards import advance_azkar_deck, start_azkar_deck
 from features.islamic_hub import (
     get_azkar_by_category,
     get_prayer_times,
@@ -102,10 +103,30 @@ async def handle_islamic_cb(callback: CallbackQuery, bot: Bot) -> None:
             pass
     elif act == "azkar_morning":
         await callback.answer("أذكار الصباح ☀️")
-        await callback.message.answer(await get_azkar_by_category("الصباح"))
+        text, kb = await start_azkar_deck(uid, "الصباح", "أذكار الصباح")
+        try:
+            await callback.message.edit_text(text, reply_markup=kb)
+        except Exception:
+            await callback.message.answer(text, reply_markup=kb)
     elif act == "azkar_evening":
         await callback.answer("أذكار المساء 🌙")
-        await callback.message.answer(await get_azkar_by_category("المساء"))
+        text, kb = await start_azkar_deck(uid, "المساء", "أذكار المساء")
+        try:
+            await callback.message.edit_text(text, reply_markup=kb)
+        except Exception:
+            await callback.message.answer(text, reply_markup=kb)
+    elif act in ("azk_tap", "azk_skip"):
+        try:
+            await callback.answer("تقبل الله 📿" if act == "azk_tap" else "")
+        except Exception:
+            pass
+        res = advance_azkar_deck(uid, skip=(act == "azk_skip"))
+        if res:
+            text, kb = res
+            try:
+                await callback.message.edit_text(text, reply_markup=kb)
+            except Exception:
+                pass
     elif act == "hadith":
         await callback.answer("حديث شريف 📖")
         await callback.message.answer(await get_random_hadith())

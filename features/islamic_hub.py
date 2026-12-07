@@ -209,13 +209,26 @@ async def get_azkar_by_category(keyword: str, limit: int = 5) -> str:
     db = await get_db()
     rows = await (
         await db.execute(
-            "SELECT category, content, count_str FROM islamic_azkar WHERE category LIKE ? ORDER BY RANDOM() LIMIT ?",
+            """
+            SELECT category, content, count_str FROM islamic_azkar
+            WHERE category LIKE ?
+              AND lower(trim(content)) != 'stop'
+              AND length(trim(content)) >= 8
+            ORDER BY RANDOM() LIMIT ?
+            """,
             (f"%{keyword}%", limit),
         )
     ).fetchall()
     if not rows:
         rows = await (
-            await db.execute("SELECT category, content, count_str FROM islamic_azkar ORDER BY RANDOM() LIMIT ?", (limit,))
+            await db.execute(
+                """
+                SELECT category, content, count_str FROM islamic_azkar
+                WHERE lower(trim(content)) != 'stop' AND length(trim(content)) >= 8
+                ORDER BY RANDOM() LIMIT ?
+                """,
+                (limit,),
+            )
         ).fetchall()
     if not rows:
         return "تعذر تحميل الأذكار حالياً، جرب مرة تانية بعد لحظة."
@@ -526,32 +539,22 @@ async def _get_today_timings(code: str) -> dict:
         return {}
 
 
-async def _get_azkar_time_button(code: str) -> InlineKeyboardButton:
-    """Return Morning or Evening Azkar button based on actual daily prayer times, highlighting the best window."""
+async def _get_azkar_time_button(code: str) -> InlineKeyboardButton | None:
+    """Show Morning Azkar ONLY during best window (Fajr -> Sunrise) and Evening Azkar ONLY during best window (Asr -> Maghrib)."""
     tz_name = COUNTRY_PRESETS[code][4]
     now = datetime.now(ZoneInfo(tz_name))
     now_min = now.hour * 60 + now.minute
     timings = await _get_today_timings(code)
     fajr_min = _hhmm_to_min(timings.get("Fajr", ""), 5 * 60)
     sunrise_min = _hhmm_to_min(timings.get("Sunrise", ""), 6 * 60 + 30)
-    dhuhr_min = _hhmm_to_min(timings.get("Dhuhr", ""), 12 * 60)
     asr_min = _hhmm_to_min(timings.get("Asr", ""), 15 * 60 + 30)
     maghrib_min = _hhmm_to_min(timings.get("Maghrib", ""), 18 * 60)
 
-    night_len = (24 * 60 - maghrib_min) + fajr_min
-    islamic_midnight = (maghrib_min + night_len // 2) % (24 * 60)
-    is_morning = (
-        (islamic_midnight <= now_min < dhuhr_min)
-        if islamic_midnight < dhuhr_min
-        else (now_min >= islamic_midnight or now_min < dhuhr_min)
-    )
-    if is_morning:
-        in_best = fajr_min <= now_min <= sunrise_min
-        label = "☀️ أذكار الصباح (الوقت الأفضل ✨)" if in_best else "☀️ أذكار الصباح"
-        return InlineKeyboardButton(text=label, callback_data="islamic:azkar_morning")
-    in_best = asr_min <= now_min <= maghrib_min
-    label = "🌙 أذكار المساء (الوقت الأفضل ✨)" if in_best else "🌙 أذكار المساء"
-    return InlineKeyboardButton(text=label, callback_data="islamic:azkar_evening")
+    if fajr_min <= now_min <= sunrise_min:
+        return InlineKeyboardButton(text="☀️ أذكار الصباح", callback_data="islamic:azkar_morning")
+    if asr_min <= now_min <= maghrib_min:
+        return InlineKeyboardButton(text="🌙 أذكار المساء", callback_data="islamic:azkar_evening")
+    return None
 
 
 async def render_islamic_hub_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
@@ -584,16 +587,16 @@ async def render_islamic_hub_view(user_id: int) -> tuple[str, InlineKeyboardMark
         callback_data="islamic:toggle_prayer",
     )
     azkar_time_btn = await _get_azkar_time_button(code)
+    second_row = [InlineKeyboardButton(text="📿 سبحة إلكترونية", callback_data="islamic:tasbeeh")]
+    if azkar_time_btn is not None:
+        second_row.insert(0, azkar_time_btn)
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(text="🕌 مواقيت الصلاة", callback_data="islamic:prayer"),
                 InlineKeyboardButton(text="📖 حديث شريف", callback_data="islamic:hadith"),
             ],
-            [
-                azkar_time_btn,
-                InlineKeyboardButton(text="📿 سبحة إلكترونية", callback_data="islamic:tasbeeh"),
-            ],
+            second_row,
             [prayer_btn, toggle_btn],
             [
                 InlineKeyboardButton(text="🌍 تغيير الدولة", callback_data="islamic:pick_country"),
