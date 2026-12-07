@@ -12,8 +12,13 @@ from pydantic import BaseModel
 
 from core.brain_backup import backup_db_snapshot
 from core.db import add_expense, get_db
+from phone.firebase_relay import (
+    fetch_firebase_device_info,
+    publish_pairing_code_to_firebase,
+    send_command_via_firebase,
+)
 
-LATEST_APK_VERSION = 19
+LATEST_APK_VERSION = 20
 device_router = APIRouter(prefix="/api/device")
 
 # In-memory command queues and result waiters for instant (<100ms) execution
@@ -95,16 +100,27 @@ async def init_device_tables() -> None:
 
 
 async def create_pairing_code(user_id: int) -> str:
-    """Generate a 6-digit one-time pairing code valid for 10 minutes."""
+    """Generate a 6-digit one-time pairing code valid for 10 minutes (synced to Firebase Relay)."""
     code = f"{secrets.randbelow(900000) + 100000}"
     expires = int(time.time()) + 600
+    token = secrets.token_urlsafe(32)
     db = await get_db()
     await db.execute("DELETE FROM pairing_codes WHERE user_id = ? OR expires_at < ?", (user_id, int(time.time())))
     await db.execute(
         "INSERT INTO pairing_codes (code, user_id, expires_at) VALUES (?, ?, ?)",
         (code, user_id, expires),
     )
+    await db.execute(
+        """
+        INSERT INTO paired_devices (user_id, device_token, device_name, last_seen)
+        VALUES (?, ?, 'Android Phone', 0)
+        ON CONFLICT(user_id) DO UPDATE SET device_token = excluded.device_token
+        """,
+        (user_id, token),
+    )
     await db.commit()
+    await publish_pairing_code_to_firebase(code, user_id, token, expires)
+    asyncio.create_task(backup_db_snapshot())
     return code
 
 
@@ -112,19 +128,39 @@ async def get_paired_device(user_id: int) -> dict | None:
     db = await get_db()
     row = await (
         await db.execute(
-            "SELECT device_name, battery_pct, last_seen, app_version, anti_theft_armed FROM paired_devices WHERE user_id = ?",
+            "SELECT device_token, device_name, battery_pct, last_seen, app_version, anti_theft_armed FROM paired_devices WHERE user_id = ?",
             (user_id,),
         )
     ).fetchone()
     if not row:
         return None
-    online = (int(time.time()) - int(row["last_seen"] or 0)) < 150
+    dev_name = row["device_name"]
+    bat = row["battery_pct"]
+    last_seen = int(row["last_seen"] or 0)
+    app_ver = int(row["app_version"] or 0)
+    armed = bool(row["anti_theft_armed"])
+    now = int(time.time())
+    if (now - last_seen) > 45 and row["device_token"]:
+        fb_info = await fetch_firebase_device_info(row["device_token"])
+        if fb_info:
+            dev_name = str(fb_info.get("device_name") or dev_name)
+            bat = int(fb_info.get("battery_pct", bat))
+            last_seen = int(fb_info.get("last_seen", last_seen))
+            app_ver = int(fb_info.get("ver", app_ver))
+            armed = bool(fb_info.get("armed", armed))
+            await db.execute(
+                "UPDATE paired_devices SET device_name=?, battery_pct=?, last_seen=?, app_version=?, anti_theft_armed=? WHERE user_id=?",
+                (dev_name[:60], bat, last_seen, app_ver, 1 if armed else 0, user_id),
+            )
+            await db.commit()
+    online = (now - last_seen) < 180
     return {
-        "device_name": row["device_name"],
-        "battery_pct": row["battery_pct"],
-        "last_seen": row["last_seen"],
-        "app_version": int(row["app_version"] or 0),
-        "anti_theft_armed": bool(row["anti_theft_armed"]),
+        "device_token": row["device_token"],
+        "device_name": dev_name,
+        "battery_pct": bat,
+        "last_seen": last_seen,
+        "app_version": app_ver,
+        "anti_theft_armed": armed,
         "online": online,
     }
 
@@ -157,37 +193,17 @@ async def _auth_device_token(authorization: str) -> int:
 async def send_command_to_phone(
     user_id: int, action: str, params: dict | None = None, timeout_sec: float = 25.0
 ) -> tuple[bool, str]:
-    """Dispatch a command to the user's paired Android phone and await live confirmation."""
+    """Dispatch a command to the user's paired Android phone via Firebase Realtime Relay."""
     dev = await get_paired_device(user_id)
-    if not dev:
+    if not dev or not dev.get("device_token"):
         return (
             False,
-            "📱 موبايلك لسه مش مربوط بالبوت! ابعت `/phone` عشان تحمل تطبيق A3MELY الخفيف وتربطه بكود من 6 أرقام في ثواني.",
+            "📱 موبايلك لسه مش مربوط بالبوت! ابعت `/phone` عشان تحمل تطبيق A3MELY | اعملي وتربطه بكود من 6 أرقام في ثواني.",
         )
-
     cmd_id = secrets.token_hex(8)
-    payload = {"cmd_id": cmd_id, "action": action, "params": params or {}}
-
-    loop = asyncio.get_running_loop()
-    fut: asyncio.Future = loop.create_future()
-    _pending_results[cmd_id] = fut
-
-    _cmd_queues.setdefault(user_id, deque()).append(payload)
-    ev = _wake_events.get(user_id)
-    if ev:
-        ev.set()
-
-    try:
-        res: CommandResultRequest = await asyncio.wait_for(fut, timeout=timeout_sec)
-        if res.ok:
-            return True, res.message or "تم التنفيذ على الموبايل ✅"
-        return False, f"FAILED: {res.message or 'تعذر التنفيذ على الموبايل ⚠️'}"
-    except asyncio.TimeoutError:
-        if not dev["online"]:
-            return False, f"FAILED: 📴 موبايلك ({dev['device_name']}) مش متصل حالياً — افتح تطبيق اعملي على الموبايل وجرب تاني."
-        return False, f"FAILED: ⚠️ موبايلك ({dev['device_name']}) مردش ولم يتم التأكد من تنفيذ الأمر — افتح تطبيق اعملي وجرب تاني."
-    finally:
-        _pending_results.pop(cmd_id, None)
+    return await send_command_via_firebase(
+        dev["device_token"], cmd_id, action, params or {}, timeout_sec=timeout_sec
+    )
 
 
 def register_device_routes(bot_state: dict) -> APIRouter:

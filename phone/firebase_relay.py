@@ -1,0 +1,90 @@
+"""Modular Firebase Realtime Database Relay for A3MELY Android Companion.
+
+Allows the Hugging Face Space to be 100% PRIVATE while maintaining real-time,
+high-throughput communication with paired Android devices via Firebase RTDB REST API.
+"""
+import asyncio
+import logging
+import os
+import time
+import requests
+
+FIREBASE_RELAY_URL = os.getenv(
+    "FIREBASE_RELAY_URL",
+    "https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay",
+).rstrip("/")
+
+
+def _fb_put(path: str, data: dict) -> bool:
+    try:
+        r = requests.put(f"{FIREBASE_RELAY_URL}/{path}.json", json=data, timeout=8)
+        return r.ok
+    except Exception:
+        logging.debug("Firebase PUT failed for %s", path, exc_info=True)
+        return False
+
+
+def _fb_get(path: str):
+    try:
+        r = requests.get(f"{FIREBASE_RELAY_URL}/{path}.json", timeout=8)
+        if r.ok:
+            return r.json()
+    except Exception:
+        logging.debug("Firebase GET failed for %s", path, exc_info=True)
+    return None
+
+
+def _fb_delete(path: str) -> None:
+    try:
+        requests.delete(f"{FIREBASE_RELAY_URL}/{path}.json", timeout=6)
+    except Exception:
+        pass
+
+
+async def publish_pairing_code_to_firebase(
+    code: str, user_id: int, device_token: str, expires_at: int
+) -> bool:
+    payload = {
+        "user_id": user_id,
+        "device_token": device_token,
+        "expires_at": expires_at,
+    }
+    return await asyncio.to_thread(_fb_put, f"pair_codes/{code}", payload)
+
+
+async def fetch_firebase_device_info(device_token: str) -> dict | None:
+    data = await asyncio.to_thread(_fb_get, f"devices/{device_token}/info")
+    return data if isinstance(data, dict) else None
+
+
+async def send_command_via_firebase(
+    device_token: str,
+    cmd_id: str,
+    action: str,
+    params: dict,
+    timeout_sec: float = 22.0,
+) -> tuple[bool, str]:
+    """Push command to Firebase RTDB and await real-time execution result from phone."""
+    cmd_path = f"devices/{device_token}/cmds/{cmd_id}"
+    res_path = f"devices/{device_token}/results/{cmd_id}"
+    payload = {"cmd_id": cmd_id, "action": action, "params": params or {}, "ts": int(time.time())}
+
+    ok_put = await asyncio.to_thread(_fb_put, cmd_path, payload)
+    if not ok_put:
+        return False, "FAILED: تعذر الاتصال بخادم المزامنة حالياً — جرب تاني بعد لحظات."
+
+    deadline = time.monotonic() + timeout_sec
+    try:
+        while time.monotonic() < deadline:
+            res = await asyncio.to_thread(_fb_get, res_path)
+            if isinstance(res, dict):
+                ok = bool(res.get("ok", True))
+                msg = str(res.get("message") or "")
+                if ok:
+                    return True, msg or "تم التنفيذ على الموبايل ✅"
+                return False, f"FAILED: {msg or 'تعذر التنفيذ على الموبايل ⚠️'}"
+            await asyncio.sleep(0.35)
+        return False, "FAILED: 📴 موبايلك مش متصل حالياً — افتح تطبيق A3MELY | اعملي على الموبايل وجرب تاني."
+    finally:
+        asyncio.create_task(asyncio.to_thread(_fb_delete, cmd_path))
+        asyncio.create_task(asyncio.to_thread(_fb_delete, res_path))

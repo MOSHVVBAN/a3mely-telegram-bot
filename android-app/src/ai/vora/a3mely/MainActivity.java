@@ -40,7 +40,7 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     public static final String PREFS = "a3mely_prefs";
-    public static final String SERVER_URL = "https://moshvvban-a3mely-bot.hf.space";
+    public static final String SERVER_URL = "https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay";
 
     private LinearLayout rootLayout;
     private Button langBtn;
@@ -361,26 +361,56 @@ public class MainActivity extends Activity {
         statusLabel.setTextColor(Color.parseColor("#94A3B8"));
         new Thread(() -> {
             try {
-                URL url = new URL(SERVER_URL + "/api/device/pair");
+                URL url = new URL(SERVER_URL + "/pair_codes/" + code + ".json");
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("Content-Type", "application/json");
-                conn.setDoOutput(true);
+                conn.setRequestMethod("GET");
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
 
-                JSONObject body = new JSONObject();
-                body.put("code", code);
-                body.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
-
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
-                }
-
                 if (conn.getResponseCode() == 200) {
                     Scanner sc = new Scanner(conn.getInputStream(), "UTF-8").useDelimiter("\\A");
-                    JSONObject resp = new JSONObject(sc.hasNext() ? sc.next() : "{}");
-                    String token = resp.getString("device_token");
+                    String raw = sc.hasNext() ? sc.next().trim() : "null";
+                    if ("null".equals(raw) || raw.isEmpty()) {
+                        runOnUiThread(() -> {
+                            statusLabel.setText(t("الكود غير صحيح أو منتهي — اطلب /phone مجدداً", "Invalid or expired code — run /phone again"));
+                            statusLabel.setTextColor(Color.parseColor("#F87171"));
+                        });
+                        return;
+                    }
+                    JSONObject resp = new JSONObject(raw);
+                    long exp = resp.optLong("expires_at", 0L);
+                    String token = resp.optString("device_token", "");
+                    if (token.isEmpty() || (exp > 0L && (System.currentTimeMillis() / 1000L) > exp)) {
+                        runOnUiThread(() -> {
+                            statusLabel.setText(t("الكود منتهي الصلاحية — اطلب /phone مجدداً", "Code expired — run /phone again"));
+                            statusLabel.setTextColor(Color.parseColor("#F87171"));
+                        });
+                        return;
+                    }
+
+                    // Register device info directly in Firebase Relay
+                    JSONObject info = new JSONObject();
+                    info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
+                    info.put("last_seen", System.currentTimeMillis() / 1000L);
+                    info.put("ver", 20);
+                    info.put("paired", true);
+                    URL infoUrl = new URL(SERVER_URL + "/devices/" + token + "/info.json");
+                    HttpURLConnection ic = (HttpURLConnection) infoUrl.openConnection();
+                    ic.setRequestMethod("PUT");
+                    ic.setRequestProperty("Content-Type", "application/json");
+                    ic.setDoOutput(true);
+                    try (OutputStream os = ic.getOutputStream()) {
+                        os.write(info.toString().getBytes(StandardCharsets.UTF_8));
+                    }
+                    ic.getResponseCode();
+
+                    // Consume one-time pairing code
+                    try {
+                        HttpURLConnection dc = (HttpURLConnection) url.openConnection();
+                        dc.setRequestMethod("DELETE");
+                        dc.getResponseCode();
+                    } catch (Exception ignored) {}
+
                     getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("device_token", token).apply();
                     runOnUiThread(() -> {
                         codeInput.setText("");

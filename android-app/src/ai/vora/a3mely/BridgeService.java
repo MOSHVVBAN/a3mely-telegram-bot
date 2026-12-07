@@ -28,7 +28,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 19;
+    private static final int APP_VERSION_CODE = 20;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
@@ -222,6 +222,7 @@ public class BridgeService extends Service {
     }
 
     private void pollLoop() {
+        long lastHeartbeatMs = 0L;
         while (running) {
             String token = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
                     .getString("device_token", "");
@@ -230,58 +231,128 @@ public class BridgeService extends Service {
                 continue;
             }
             try {
-                int bat = getBatteryPercent();
-                int chg = isDeviceCharging() ? 1 : 0;
-                int armed = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
-                        .getBoolean(AntiTheftHelper.KEY_ARMED, false) ? 1 : 0;
-                URL url = new URL(MainActivity.SERVER_URL + "/api/device/poll?battery=" + bat
-                        + "&charging=" + chg + "&ver=" + APP_VERSION_CODE + "&armed=" + armed);
+                long nowMs = System.currentTimeMillis();
+                if (nowMs - lastHeartbeatMs > 45_000L) {
+                    sendHeartbeat(token);
+                    lastHeartbeatMs = nowMs;
+                }
+
+                // Real-time Firebase SSE stream: receives commands in <100ms with ZERO polling waste!
+                URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/cmds.json");
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 activeConn = conn;
                 conn.setRequestMethod("GET");
-                conn.setRequestProperty("Authorization", "Bearer " + token);
+                conn.setRequestProperty("Accept", "text/event-stream");
                 conn.setConnectTimeout(10000);
-                conn.setReadTimeout(32000);
+                conn.setReadTimeout(55000);
 
                 int status = conn.getResponseCode();
                 if (status == 200) {
-                    Scanner sc = new Scanner(conn.getInputStream(), "UTF-8").useDelimiter("\\A");
-                    JSONObject data = new JSONObject(sc.hasNext() ? sc.next() : "{}");
-                    JSONArray cmds = data.optJSONArray("commands");
-                    if (cmds != null) {
-                        for (int i = 0; i < cmds.length(); i++) {
-                            JSONObject cmd = cmds.getJSONObject(i);
-                            String cmdId = cmd.getString("cmd_id");
-                            String action = cmd.getString("action");
-                            JSONObject params = cmd.optJSONObject("params");
-                            if (params == null) params = new JSONObject();
-
-                            DeviceExecutor.ExecResult res = executor.execute(action, params);
-                            sendResult(token, cmdId, res, getBatteryPercent());
+                    java.io.BufferedReader br = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                    String line;
+                    while (running && (line = br.readLine()) != null) {
+                        if (line.startsWith("data: ")) {
+                            String jsonStr = line.substring(6).trim();
+                            if (!jsonStr.isEmpty() && !"null".equals(jsonStr)) {
+                                handleFirebaseEvent(token, jsonStr);
+                            }
+                        }
+                        if (System.currentTimeMillis() - lastHeartbeatMs > 45_000L) {
+                            sendHeartbeat(token);
+                            lastHeartbeatMs = System.currentTimeMillis();
                         }
                     }
-                } else if (status == 401) {
-                    // Token was revoked or lost on server — clear locally so UI honestly asks to re-pair
-                    getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
-                            .edit().remove("device_token").apply();
-                    sleepMs(5000);
                 } else {
                     sleepMs(3000);
                 }
             } catch (Exception e) {
-                sleepMs(2500);
+                sleepMs(2000);
             } finally {
                 activeConn = null;
             }
         }
     }
 
+    private void handleFirebaseEvent(String token, String eventJson) {
+        try {
+            JSONObject ev = new JSONObject(eventJson);
+            Object dataObj = ev.opt("data");
+            if (dataObj == null || dataObj == JSONObject.NULL) return;
+            if (dataObj instanceof JSONObject) {
+                JSONObject obj = (JSONObject) dataObj;
+                if (obj.has("cmd_id") && obj.has("action")) {
+                    executeAndReply(token, obj);
+                } else {
+                    java.util.Iterator<String> keys = obj.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        JSONObject cmd = obj.optJSONObject(k);
+                        if (cmd != null && cmd.has("action")) {
+                            if (!cmd.has("cmd_id")) cmd.put("cmd_id", k);
+                            executeAndReply(token, cmd);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void executeAndReply(String token, JSONObject cmd) {
+        try {
+            String cmdId = cmd.getString("cmd_id");
+            String action = cmd.getString("action");
+            JSONObject params = cmd.optJSONObject("params");
+            if (params == null) params = new JSONObject();
+
+            // Delete command first so it never executes twice
+            try {
+                URL delUrl = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/cmds/" + cmdId + ".json");
+                HttpURLConnection dc = (HttpURLConnection) delUrl.openConnection();
+                dc.setRequestMethod("DELETE");
+                dc.setConnectTimeout(6000);
+                dc.getResponseCode();
+            } catch (Exception ignored) {}
+
+            DeviceExecutor.ExecResult res = executor.execute(action, params);
+            sendResult(token, cmdId, res, getBatteryPercent());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void sendHeartbeat(String token) {
+        try {
+            int bat = getBatteryPercent();
+            int armed = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                    .getBoolean(AntiTheftHelper.KEY_ARMED, false) ? 1 : 0;
+            JSONObject info = new JSONObject();
+            info.put("device_name", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
+            info.put("battery_pct", bat);
+            info.put("ver", APP_VERSION_CODE);
+            info.put("armed", armed);
+            info.put("last_seen", System.currentTimeMillis() / 1000L);
+
+            URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/info.json");
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("PUT");
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(info.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            conn.getResponseCode();
+        } catch (Exception ignored) {
+        }
+    }
+
     private void sendResult(String token, String cmdId, DeviceExecutor.ExecResult res, int bat) {
         try {
-            URL url = new URL(MainActivity.SERVER_URL + "/api/device/result");
+            URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/results/" + cmdId + ".json");
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setRequestProperty("Authorization", "Bearer " + token);
+            conn.setRequestMethod("PUT");
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setDoOutput(true);
             conn.setConnectTimeout(8000);
