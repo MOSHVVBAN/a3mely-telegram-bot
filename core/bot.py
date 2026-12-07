@@ -16,7 +16,11 @@ from phone.android_tools import init_learned_apps_table
 from handlers.bot_callbacks import callbacks_router
 from handlers.bot_feature_handlers import feature_router
 from handlers.bot_media_handlers import handle_reply_shortcut, media_router
-from knowledge.distillation.owner_train_commands import train_admin_router
+from knowledge.distillation.owner_train_commands import (
+    handle_test_model,
+    handle_train_on,
+    handle_train_status,
+)
 from core.db import clear_messages, close_db, get_memories, init_db, save_message, upsert_user
 from core.google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
 from features.exam_coach import init_exams_table, register_exam_coach_job
@@ -79,7 +83,6 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO)
 
 dp = Dispatcher()
-dp.include_router(train_admin_router)
 dp.include_router(feature_router)
 dp.include_router(callbacks_router)
 dp.include_router(media_router)
@@ -147,6 +150,24 @@ async def handle_admin_stats_root_cmd(message: Message) -> None:
         return
     report = await build_admin_stats_report()
     await message.answer(report)
+
+
+@dp.message(Command("test_model"))
+async def handle_test_model_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    await handle_test_model(message)
+
+
+@dp.message(Command("train_status"))
+async def handle_train_status_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    await handle_train_status(message)
+
+
+@dp.message(Command("train_on"))
+async def handle_train_on_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    await handle_train_on(message)
 
 
 @dp.message(Command("tasks"))
