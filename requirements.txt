@@ -21,3 +21,7 @@ docaligner-docsaid>=1.1.0
 onnxruntime>=1.18.0
 weasyprint>=62.0
 markdown>=3.6
+transformers>=4.46.0
+peft>=0.13.0
+accelerate>=1.0.0
+bitsandbytes>=0.44.0

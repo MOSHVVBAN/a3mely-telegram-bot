@@ -16,6 +16,7 @@ from phone.android_tools import init_learned_apps_table
 from handlers.bot_callbacks import callbacks_router
 from handlers.bot_feature_handlers import feature_router
 from handlers.bot_media_handlers import handle_reply_shortcut, media_router
+from knowledge.distillation.owner_train_commands import train_admin_router
 from core.db import clear_messages, close_db, get_memories, init_db, save_message, upsert_user
 from core.google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
 from features.exam_coach import init_exams_table, register_exam_coach_job
@@ -78,6 +79,7 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO)
 
 dp = Dispatcher()
+dp.include_router(train_admin_router)
 dp.include_router(feature_router)
 dp.include_router(callbacks_router)
 dp.include_router(media_router)
