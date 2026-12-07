@@ -245,17 +245,19 @@ def register_device_routes(bot_state: dict) -> APIRouter:
     @device_router.get("/poll")
     def poll_commands(
         authorization: str = Header(default=""),
+        x_device_token: str = Header(default="", alias="X-Device-Token"),
         battery: int = -1,
         charging: int = 0,
         ver: int = 0,
         armed: int = -1,
     ):
+        auth_header = x_device_token or authorization
         loop = bot_state.get("loop")
         if loop is None:
             raise HTTPException(status_code=503, detail="Bot starting")
 
         async def _do_poll():
-            uid = await _auth_device_token(authorization)
+            uid = await _auth_device_token(auth_header)
             db = await get_db()
             if ver > 0:
                 await db.execute("UPDATE paired_devices SET app_version = ? WHERE user_id = ?", (ver, uid))
