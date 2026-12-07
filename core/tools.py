@@ -452,4 +452,5 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         *__import__("features.exam_coach", fromlist=["*"]).build_exam_agent_tools(user_id, chat_id, tz, _mark),
         *__import__("phone.security_camera_tools", fromlist=["*"]).build_security_camera_agent_tools(user_id, _mark),
         *__import__("features.owner_bridge", fromlist=["*"]).build_owner_bridge_agent_tools(bot, user_id, chat_id, _mark),
+        *__import__("features.web_session_agent", fromlist=["*"]).build_web_session_agent_tools(_mark),
     ]
