@@ -7,9 +7,11 @@
 ## 1. Project Identity, Models & Hosting
 - **Bot Name:** `A3MELY | اعملي` (`@A3mely_bot` on Telegram) — developed by **VORA** (founder: **Mohamed**, Portfolio: `https://vora-portfolio.vercel.app`, WhatsApp: `https://wa.me/201098290657`).
 - **Workspace Path:** `/workspaces/portfolio/instinct-bot`
-- **Production Host:** Hugging Face Spaces (`moshvvban/a3mely-bot`, Gradio SDK 6.33.0, Python 3.12, ZeroGPU).
-  - Public URL: `https://moshvvban-a3mely-bot.hf.space`
-- **Persistent DB Backup:** Private HF Dataset `moshvvban/a3mely-brain-db` (`core/brain_backup.py` restores `a3mely.db` on startup with legacy fallback, and syncs every ~4 minutes using `HF_STORAGE_TOKEN`).
+- **Production Host:** Hugging Face Spaces (`moshvvban/a3mely-bot`, **PRIVATE**, Gradio SDK 6.33.0, Python 3.12, ZeroGPU).
+- **GitHub Repo:** `MOSHVVBAN/a3mely-telegram-bot` (**PRIVATE** — always push with `env -u GITHUB_TOKEN git push origin main`).
+- **Persistent DB Backup:** Private HF Dataset `moshvvban/a3mely-brain-db` (`core/brain_backup.py` restores `a3mely.db` on startup, syncs every ~4 minutes, and syncs immediately on phone pairing & `/train_on`).
+- **Trained Student LoRA Model:** Private HF Repo `moshvvban/a3mely-qwen2.5-7b-lora` (Qwen2.5-7B-Instruct QLoRA, auto-trained daily at 03:00 AM Cairo via GitHub Actions -> Kaggle GPU T4 x2 `moshvvban/a3mely-auto-trainer`).
+- **Android Relay:** Firebase Realtime Database (`https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay`) — allows HF Space to stay **100% PRIVATE** with instant (<100ms) SSE delivery and ZERO HF URL inside the APK.
 - **AI Models:**
   - **Primary Fallback Agent:** `gemini-3.5-flash-lite` (called in `core/agent.py` ONLY when `core/local_brain.py` cannot handle a request locally).
   - **Groq Fast Text/Markdown Engine:** `core/groq_client.py` (`GROQ_API_KEY` secret in `.env` & HF Space) using `openai/gpt-oss-120b` + `openai/gpt-oss-20b` (note: `llama-3.3-70b-versatile` is 404 on this key, and `qwen/qwen3.8-27b` has tiny output token limit).
@@ -25,7 +27,7 @@
 - `app.py` — **Hugging Face Spaces entrypoint** (MUST stay at root): restores DB, starts Telegram polling in background thread, launches Gradio (`demo.launch(prevent_thread_lock=True, ssr_mode=False)`), injects FastAPI routes (`/health`, `/download/a3mely-companion.apk`, `/oauth/google/callback`, `/api/device/*`). Contains `@spaces.GPU` placeholder required by ZeroGPU.
 - `deploy_hf.py` — Uploads the Space to `moshvvban/a3mely-bot` and syncs Space Secrets from `.env` (`HF_TOKEN` is already saved in `.env` and auto-loaded!).
 - `requirements.txt` — All Python dependencies (`aiogram`, `google-genai`, `apscheduler`, `aiosqlite`, `ddgs`, `openpyxl`, `fpdf2`, `arabic-reshaper`, `python-bidi`, `edge-tts`, `faster-whisper`, `yt-dlp`, `pypdf`).
-- `static/a3mely-companion.apk` — Signed Android Companion **v12.0** (sent directly in Telegram via `send_apk` callback).
+- `static/a3mely-companion.apk` — Signed Android Companion **v20.0** (`A3MELY | اعملي`, Firebase Real-Time SSE, stripped debug symbols `javac -g:none`, sent directly in Telegram via `send_apk` callback).
 
 ### `core/` (Core Bot, Agent, Brain, DB, Scheduler, Security)
 - `core/bot.py` — `dp` (`Dispatcher`), includes `feature_router`, `callbacks_router`, `media_router`, slash commands (`/start`, `/phone`, `/habits`, `/pomodoro`, `/islamic`, `/briefing`), `handle_text`, `_register_commands`.
@@ -76,20 +78,30 @@
 - `features/fridge_chef.py` & `features/reply_coach.py` — Self-learning FTS5-cached Budget Fridge Chef & Diplomatic Reply Coach.
 - `features/flashcards.py` — Interactive AI Flashcards from Photo/PDF/Text (`👀 إظهار الإجابة` -> `✅ حفظتها` / `🔁 راجعها تاني`).
 - `features/study_planner.py` & `features/image_ocr.py` — Weighted backlog-aware Study Planner & formatted Arabic/English Image OCR.
-- `features/rich_pdf_maker.py` & `features/pdf_structurer.py` — Multi-message (`/makepdf`) & `.txt`/`.md` -> Claude-grade WeasyPrint HTML/CSS RTL PDF with Flexbox ER cards, tables, callouts, LaTeX cleanup, and Groq+SQLite self-learning structuring.
+- `features/rich_pdf_maker.py`, `features/pdf_structurer.py`, & `features/pdf_visuals.py` — Multi-message (`/makepdf`) & `.txt`/`.md` -> Claude-grade WeasyPrint HTML/CSS RTL PDF with Flexbox ER cards, tables, callouts, LaTeX cleanup, inline compressed topic images (`pdf_visuals.py`), and Groq+SQLite self-learning structuring.
 - `features/price_hunter.py`, `features/price_watchdog.py`, `features/quiz_maker.py`, `features/doc_exporter.py`.
 
-### `phone/` & `android-app/` (Android Companion v12.0)
-- `phone/android_bridge.py` — FastAPI `/api/device/*` (`/pair`, `/poll` with `ver` & `armed`, `/result`, `/photo`, `/security_alert`, `/auto_expense`), `send_command_to_phone` (strictly returns `False` + `FAILED:` on timeout/offline — never fakes success!), `LATEST_APK_VERSION = 12`.
-- `phone/android_tools.py`, `phone/smart_routines.py`, `phone/security_camera_tools.py`.
-- `android-app/src/ai/vora/a3mely/` (Pure Java, Android SDK 34, `minSdk 26`, signed with `a3mely.keystore`, alias `a3mely`, pass `a3melypass`):
-  - `MainActivity.java`, `BridgeService.java` (sends `ver=12&armed=0|1`, `UnlockReceiver`), `DeviceExecutor.java`, `CameraSnapActivity.java` (1x1 translucent Activity for Android 14 Camera2), `CameraSnapHelper.java`, `AntiTheftHelper.java`, `ShakeDetectorHelper.java`, `A3melyDeviceAdminReceiver.java` (`force-lock` + `watch-login`), `AlarmReceiver.java`, `AlarmRingActivity.java`.
+### `phone/` & `android-app/` (Android Companion v20.0 — `A3MELY | اعملي`)
+- `phone/firebase_relay.py` — Firebase RTDB REST relay (`publish_pairing_code_to_firebase`, `fetch_firebase_device_info`, `send_command_via_firebase`).
+- `phone/android_bridge.py` — `LATEST_APK_VERSION = 20`, dispatches commands via Firebase Relay, immediate `backup_db_snapshot()` on pairing.
+- `phone/update_notifier.py` — Safe rate-limited (150ms pacing) background notifier that alerts paired users on older APK versions once per release.
+- `phone/android_tools.py` (includes `"افتح الموبايل"` / `"اقفل وضع المذاكرة"` -> `focus_unlock`, excludes phone words from Play Store open), `phone/smart_routines.py`, `phone/security_camera_tools.py`.
+- `android-app/src/ai/vora/a3mely/` (Pure Java, Android SDK 34, `minSdk 26`, built with `javac -g:none`, signed with `a3mely.keystore`):
+  - `MainActivity.java` (Dark Slate `#222B3A` UI + seamless transparent `a3mely_logo.png`, `EN`/`عربي` toggle without globe emoji, no version numbers in UI, auto-hides pairing box when paired, 1-tap `Paste & Pair` via Firebase).
+  - `BridgeService.java` (Firebase Real-Time SSE `Accept: text/event-stream`, `PARTIAL_WAKE_LOCK`, `ReconnectNetworkCallback`, tamper-proof Focus Lock using `elapsedRealtime()` + Lock Screen visible for 3-tap 2-min Emergency Peek, 0ms slam-lock on unlock, lock-only Emergency Peek notification).
+  - `BridgeKeepAliveReceiver.java` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, periodic watchdog + immediate Focus Lock re-lock after reboot).
+  - `DeviceExecutor.java`, `CameraSnapActivity.java`, `CameraSnapHelper.java`, `AntiTheftHelper.java`, `ShakeDetectorHelper.java`, `A3melyDeviceAdminReceiver.java`, `AlarmReceiver.java`, `AlarmRingActivity.java`.
   - **IMPORTANT Java `d8` Build Rule:** Never use nested anonymous inner classes (e.g. `new Foo() { new Bar() {} }`) — `d8` in build-tools `34.0.0` with Java 21 `--release 11` crashes on them. Always use `private static class` helpers!
 
-### `voice/` & `knowledge/`
+### `voice/`, `knowledge/`, `training/`, & `tests/`
 - `voice/local_stt.py` — `faster-whisper` local Arabic STT.
 - `voice/voice_reply.py` — `edge-tts` helper (currently NOT auto-sent on voice notes because user prefers clean text replies).
-- `knowledge/` — `text_utils.py`, `fts_store.py` (consensus voting, no DB jargon in toasts), `intent_miner.py`, `style_learner.py` (natural default tone + instant user tone switching), `feedback_trainer.py` (per-user Reward/Penalty lessons in `user_lessons`), `seed_data.py`.
+- `knowledge/` — `text_utils.py`, `fts_store.py`, `intent_miner.py`, `style_learner.py`, `feedback_trainer.py`, `seed_data.py`.
+- `knowledge/distillation/` — Real Knowledge Distillation package:
+  - `trace_store.py` (`training_traces` table with automatic PII/secret redaction), `exporter.py` (ChatML/Tool-Calling JSONL), `web_researcher.py` (`ddgs` web search), `synthetic_teacher.py` (Groq + web self-teaching), `auto_teacher_job.py` (runs 60s after startup + every 6h), `owner_train_commands.py` (owner-only `/test_model`, `/train_status`, `/train_on <topic>` registered directly on `dp` before `F.text`).
+- `core/student_model.py` — ZeroGPU 4-bit inference client for `moshvvban/a3mely-qwen2.5-7b-lora` (with `repetition_penalty=1.15`, up to 2000 tokens for multi-page PDFs).
+- `training/` & `.github/workflows/auto_train_a3mely.yml` — Automated daily (03:00 AM Cairo) Kaggle GPU T4 x2 Unsloth QLoRA training (`training/kaggle/train_a3mely.py`, `kernel-metadata.json`, `colab_train_a3mely.ipynb`) using GitHub Secrets `KAGGLE_API_TOKEN`, `KAGGLE_USERNAME`, `HF_TOKEN`.
+- `tests/qa_stress_test.py` — Pre-launch QA, HTTP load, SQLite WAL concurrency, NLU/anti-hallucination, PDF & privacy test suite.
 
 ---
 
