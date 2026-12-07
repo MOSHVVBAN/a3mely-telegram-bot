@@ -34,9 +34,9 @@ from features.islamic_hub import (
     restore_azkar_interval_jobs,
 )
 from knowledge import init_knowledge_tables, seed_starter_knowledge
-from features.pomodoro import init_pomodoro_tables
+from features.pomodoro import init_pomodoro_tables, restore_active_pomodoro_sessions
 from features.price_watchdog import init_watchdog_table, register_watchdog_job
-from core.scheduler import load_pending_reminders, scheduler
+from core.scheduler import get_tz, load_pending_reminders, scheduler
 from phone.smart_routines import init_routines_table
 from features.vault import init_vault_table
 
@@ -84,6 +84,7 @@ async def _run_bot() -> None:
     scheduler.start()
     register_watchdog_job(scheduler, tg_bot)
     await load_pending_reminders(tg_bot)
+    await restore_active_pomodoro_sessions(tg_bot, get_tz())
     await restore_azkar_interval_jobs(scheduler, tg_bot)
     register_prayer_alert_job(scheduler, tg_bot)
     register_exam_coach_job(scheduler, tg_bot)

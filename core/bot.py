@@ -63,7 +63,7 @@ from core.limiter import authorize_ai_request, mark_inflight
 from core.local_brain import try_local_brain
 from core.moderation import check_content_safety
 from core.nag_alarm import acknowledge_all_chat_nags
-from features.pomodoro import init_pomodoro_tables, render_pomodoro_view
+from features.pomodoro import init_pomodoro_tables, render_pomodoro_view, restore_active_pomodoro_sessions
 from features.price_watchdog import init_watchdog_table, list_watch_items, register_watchdog_job
 from core.scheduler import build_briefing_text, get_tz, load_pending_reminders, scheduler
 from core.security import check_user_flood
@@ -472,6 +472,7 @@ async def main() -> None:
     scheduler.start()
     register_watchdog_job(scheduler, bot)
     await load_pending_reminders(bot)
+    await restore_active_pomodoro_sessions(bot, get_tz())
     await restore_azkar_interval_jobs(scheduler, bot)
     register_prayer_alert_job(scheduler, bot)
     register_exam_coach_job(scheduler, bot)

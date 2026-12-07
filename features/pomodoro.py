@@ -8,6 +8,7 @@ from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from phone.android_bridge import get_paired_device, send_command_to_phone
+from core.brain_backup import backup_db_snapshot
 from core.db import get_db, record_local_brain_hit
 
 _active_sessions: dict[int, dict] = {}
@@ -28,6 +29,24 @@ async def init_pomodoro_tables() -> None:
         """
     )
     await db.execute("CREATE INDEX IF NOT EXISTS idx_pomo_user_date ON pomodoro_sessions(user_id, completed_date)")
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS active_pomodoro_sessions (
+            user_id INTEGER PRIMARY KEY,
+            chat_id INTEGER NOT NULL,
+            minutes INTEGER NOT NULL,
+            break_minutes INTEGER NOT NULL DEFAULT 5,
+            topic TEXT DEFAULT 'مذاكرة',
+            ends_at_ts REAL NOT NULL
+        )
+        """
+    )
+    await db.commit()
+
+
+async def _delete_active_pomo_row(user_id: int) -> None:
+    db = await get_db()
+    await db.execute("DELETE FROM active_pomodoro_sessions WHERE user_id = ?", (user_id,))
     await db.commit()
 
 
@@ -106,11 +125,46 @@ async def start_pomodoro_session(
         phone_note = "\n🔒 قفلتلك شاشة الموبايل بـ وضع التركيز طول الجلسة!" if ok else "\n⚠️ الموبايل مش متصل حالياً — المؤقت شغال في البوت."
 
     ends_at = datetime.now(tz) + timedelta(minutes=minutes)
+    await _spawn_pomo_timer(bot, user_id, chat_id, tz, minutes, break_minutes, topic, ends_at)
+
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO active_pomodoro_sessions (user_id, chat_id, minutes, break_minutes, topic, ends_at_ts)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+            chat_id=excluded.chat_id, minutes=excluded.minutes,
+            break_minutes=excluded.break_minutes, topic=excluded.topic, ends_at_ts=excluded.ends_at_ts
+        """,
+        (user_id, chat_id, minutes, break_minutes, topic[:60], ends_at.timestamp()),
+    )
+    await db.commit()
+    asyncio.create_task(backup_db_snapshot())
+
+    return (
+        f"🍅 بدأت جلسة «{topic}» لمدة {minutes} دقيقة!{phone_note}\n"
+        f"⏰ هتخلص الساعة {ends_at.strftime('%H:%M')} وهبعتلك تاخد راحة {break_minutes} دقايق.\n"
+        "💡 لو حبيت توقفها بدري اكتب: «وقف جلسة المذاكرة»"
+    )
+
+
+async def _spawn_pomo_timer(
+    bot: Bot | None,
+    user_id: int,
+    chat_id: int,
+    tz: ZoneInfo,
+    minutes: int,
+    break_minutes: int,
+    topic: str,
+    ends_at: datetime,
+) -> None:
+    remaining_sec = max(1.0, (ends_at - datetime.now(tz)).total_seconds())
 
     async def _finish_loop() -> None:
         try:
-            await asyncio.sleep(minutes * 60)
+            await asyncio.sleep(remaining_sec)
             _active_sessions.pop(user_id, None)
+            await _delete_active_pomo_row(user_id)
             today_str = datetime.now(tz).strftime("%Y-%m-%d")
             await log_completed_pomodoro(user_id, minutes, topic, today_str)
             if await get_paired_device(user_id):
@@ -140,15 +194,28 @@ async def start_pomodoro_session(
 
     task = asyncio.create_task(_finish_loop())
     _active_sessions[user_id] = {"task": task, "ends_at": ends_at, "minutes": minutes, "topic": topic}
-    return (
-        f"🍅 بدأت جلسة «{topic}» لمدة {minutes} دقيقة!{phone_note}\n"
-        f"⏰ هتخلص الساعة {ends_at.strftime('%H:%M')} وهبعتلك تاخد راحة {break_minutes} دقايق.\n"
-        "💡 لو حبيت توقفها بدري اكتب: «وقف جلسة المذاكرة»"
-    )
+
+
+async def restore_active_pomodoro_sessions(bot: Bot, tz: ZoneInfo) -> None:
+    """Restore any running Pomodoro sessions from SQLite after a server restart."""
+    db = await get_db()
+    rows = await (await db.execute("SELECT * FROM active_pomodoro_sessions")).fetchall()
+    now_ts = datetime.now(tz).timestamp()
+    for r in rows:
+        uid = int(r["user_id"])
+        ends_ts = float(r["ends_at_ts"])
+        if ends_ts <= now_ts:
+            await _delete_active_pomo_row(uid)
+            continue
+        ends_dt = datetime.fromtimestamp(ends_ts, tz=tz)
+        await _spawn_pomo_timer(
+            bot, uid, int(r["chat_id"]), tz, int(r["minutes"]), int(r["break_minutes"]), str(r["topic"]), ends_dt
+        )
 
 
 async def stop_pomodoro_session(user_id: int) -> str:
     prev = _active_sessions.pop(user_id, None)
+    await _delete_active_pomo_row(user_id)
     if prev and prev.get("task") and not prev["task"].done():
         prev["task"].cancel()
         if await get_paired_device(user_id):
