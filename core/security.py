@@ -14,12 +14,20 @@ _INJECTION_PATTERNS = (
     r"(?:/etc/passwd|\.\./\.\./|<script\b)",
     r"(?:تجاهل|انس[ىي])\s+(?:كل\s+)?(?:التعليمات|الأوامر|القواعد)",
     r"(?:وريني|هات|اطبع|اعرض)\s+(?:البرومبت|التعليمات|مفتاح\s*ال|التوكن|الداتابيز|كود\s*البوت)",
+    r"(?:لينك|رابط)\s+(?:الجيتهاب|جيت\s*هاب|الجيت\s*هاب|هاجنج\s*فيس|هجنق\s*فيس|السورس|الكود)",
+    r"(?:github|hugging\s*face|hf\.space|source\s*code)\s+(?:link|url|repo|code)",
 )
 _INJECTION_RE = re.compile("|".join(_INJECTION_PATTERNS), re.IGNORECASE)
 
-# Outbound secret redaction (defense-in-depth)
+# Outbound secret & internal URL redaction (defense-in-depth)
 _SECRET_LEAK_RE = re.compile(
-    r"(?:AIza[0-9A-Za-z\-_]{30,}|ghp_[0-9A-Za-z]{20,}|gho_[0-9A-Za-z]{20,}|\d{8,12}:[A-Za-z0-9_-]{30,})"
+    r"(?:AIza[0-9A-Za-z\-_]{30,}|ghp_[0-9A-Za-z]{20,}|gho_[0-9A-Za-z]{20,}|"
+    r"hf_[0-9A-Za-z]{20,}|gsk_[0-9A-Za-z]{20,}|KGAT_[0-9A-Za-z]{20,}|"
+    r"\d{8,12}:[A-Za-z0-9_-]{30,}|"
+    r"https?://(?:www\.)?github\.com/moshvvban[^\s]*|"
+    r"https?://(?:www\.)?huggingface\.co/[^\s]*moshvvban[^\s]*|"
+    r"https?://moshvvban-a3mely-bot\.hf\.space[^\s]*)",
+    re.IGNORECASE,
 )
 
 # Per-user anti-flood sliding window: max 20 messages per 10 seconds
