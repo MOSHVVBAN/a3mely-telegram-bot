@@ -1,75 +1,123 @@
-# A3MELY | اعملي — Complete Project Handoff & AI Context
+# A3MELY | اعملي — Complete Project Handoff & AI Context (Current Architecture)
 
-> **Purpose:** Give this file to any AI assistant (or in a new chat) to immediately understand the entire architecture, live deployment, build pipeline, and strict rules without re-explaining anything.
-
-## 1. Project Identity & Live Hosting
-- **Bot Name:** `A3MELY | اعملي` (`@A3mely_bot` on Telegram) — developed by **VORA** (contact: `01098290657`).
-- **Workspace Path:** `/workspaces/portfolio/instinct-bot`
-- **Production Host:** Hugging Face Spaces (`moshvvban/a3mely-bot`, Gradio SDK 6.33.0, Python 3.12, ZeroGPU).
-  - Public URL: `https://moshvvban-a3mely-bot.hf.space`
-- **Persistent DB Backup:** Private HF Dataset `moshvvban/a3mely-brain-db` (`brain_backup.py` restores `instinct.db` on startup and syncs every ~4 minutes).
-- **AI Model:** `gemini-3.5-flash-lite` (used only as fallback when local brain cannot handle a request).
+> **READ THIS FIRST:** Every file path, import path, model name, and command below reflects the **exact live codebase**. Never guess flat paths like `bot.py` or `db.py` — the project is organized into clean packages (`core/`, `features/`, `phone/`, `handlers/`, `voice/`, `knowledge/`).
 
 ---
 
-## 2. Modular Architecture (File Map)
+## 1. Project Identity, Models & Hosting
+- **Bot Name:** `A3MELY | اعملي` (`@A3mely_bot` on Telegram) — developed by **VORA** (founder: **Mohamed**, Portfolio: `https://vora-portfolio.vercel.app`, WhatsApp: `https://wa.me/201098290657`).
+- **Workspace Path:** `/workspaces/portfolio/instinct-bot`
+- **Production Host:** Hugging Face Spaces (`moshvvban/a3mely-bot`, Gradio SDK 6.33.0, Python 3.12, ZeroGPU).
+  - Public URL: `https://moshvvban-a3mely-bot.hf.space`
+- **Persistent DB Backup:** Private HF Dataset `moshvvban/a3mely-brain-db` (`core/brain_backup.py` restores `a3mely.db` on startup with legacy fallback, and syncs every ~4 minutes using `HF_STORAGE_TOKEN`).
+- **AI Models:**
+  - **Primary Fallback Agent:** `gemini-3.5-flash-lite` (called in `core/agent.py` ONLY when `core/local_brain.py` cannot handle a request locally).
+  - **Groq Fast Text/Markdown Engine:** `core/groq_client.py` (`GROQ_API_KEY` secret in `.env` & HF Space) using `openai/gpt-oss-120b` + `openai/gpt-oss-20b` (note: `llama-3.3-70b-versatile` is 404 on this key, and `qwen/qwen3.8-27b` has tiny output token limit).
+- **Local Voice STT:** `faster-whisper` (`base`, `device="cpu"`, `compute_type="int8"`, `cpu_threads=4`, `language="ar"`) in `voice/local_stt.py` (`transcribe_audio_bytes_local`).
+- **Python Environment:** Always use `/workspaces/portfolio/instinct-bot/.venv/bin/python` for running scripts like `deploy_hf.py`.
+- **Auto-Deploy Rule:** ALWAYS run `compileall` and then `.venv/bin/python deploy_hf.py` automatically after every edit — NEVER ask the user before deploying! Keep commands short and split so no command hangs in the background.
 
-### Core Bot & Entrypoints
-- `app.py` — Hugging Face Spaces entrypoint: restores DB, starts Telegram bot polling in background thread, launches Gradio (`ssr_mode=False`), exposes `/health`, `/pc`, `/download/a3mely-companion.apk`, `/oauth/google/callback`, `/api/device/*`, `/api/pc/*`.
-- `bot.py` — Aiogram handlers, commands, callbacks, flood/safety shields, and local polling entrypoint.
-- `agent.py` — Gemini agent runner, dynamic prompt (user style, memories, open tasks, connected phone/PC state), self-learning hooks, and output secret redaction.
-- `tools.py` — Gemini function-calling tools (tasks, expenses, alarms, Meet/Gmail, web search/read, price hunter, quiz maker, Excel/PDF export, price watchdog, PC workspace, Android tools).
-- `db.py` — Async SQLite (`instinct.db`, WAL mode) for users, tasks, expenses, reminders, memories, shortcuts, and global usage.
-- `ui_views.py` — Inline keyboards and clean user-facing views (`/phone`, `/google`, `/stats`, tasks, reminders, expenses).
-- `scheduler.py` — APScheduler for hourly morning briefings and reminders.
-- `limiter.py` — Per-user AI rate limit and global daily safety cap.
-- `moderation.py` & `security.py` — Local profanity/NSFW shield, 3-strike mute, prompt-injection/SQLi blocker, anti-flood (20 msgs/10s), and secret redaction.
+---
 
-### Hybrid Local-First Brain (`$0` API)
-- `local_brain.py` — Deterministic NLU router: greetings, developer info (VORA), shortcuts, alarms, expenses, tasks, smart routines, PC commands, price hunting, Excel/PDF export, Android commands, and FTS5 KB lookup.
-- `alarm_parser.py` — Parses Arabic/English relative, daily, and weekday/date alarms.
-- `knowledge/` package:
-  - `text_utils.py` — Arabic normalization, light stemming, privacy sanitizer (`sanitize_and_validate_qa`), and TTL calculation.
-  - `fts_store.py` — SQLite `FTS5` knowledge base (`kb_entries`, `kb_fts`, `kb_votes` for 👍/👎).
-  - `intent_miner.py` — Auto-learns new Egyptian slang templates from Gemini tool calls.
-  - `style_learner.py` — Passively learns user dialect (`ar_eg`/`ar_msa`/`en`), tone (`casual`/`pampered`/`formal`), and verbosity.
-  - `seed_data.py` — Starter slang patterns and Q&As.
+## 2. Exact Package & File Map (Use These Exact Import Paths!)
 
-### Android Phone Controller (`android-app/` + `android_bridge.py` + `android_tools.py`)
-- `android_bridge.py` — HTTP long-polling bridge (`/api/device/pair`, `/poll`, `/result`), battery guardian alerts (<=15% low, 100% full), and live GPS location forwarding.
-- `android_tools.py` — Zero-API Arabic Android NLU + Gemini tools + self-learning `learned_apps` table (e.g. `بيس موبايل -> jp.konami.pesam`).
-- `smart_routines.py` — Multi-step Android macros (`وضع النوم`, `وضع المذاكرة`, `وضع الخروج`, and user-taught routines).
-- `android-app/` (Pure Java, Android SDK 34, `minSdk 26`, signed `APK v10.0` at `static/a3mely-companion.apk`):
-  - `MainActivity.java` — Clean light UI (`اعملي`) for 6-digit pairing & permissions (Overlay, DND, Battery Optimization, Location, Device Admin).
-  - `BridgeService.java` — Foreground service polling `/api/device/poll` + `focusLockGuardLoop` (enforces `focus_lock` by re-locking screen if unlocked before timer expires).
-  - `DeviceExecutor.java` — Executes `set_alarm` (native Clock), `set_timer`, `flashlight`, `ringer`, `find_phone`, `lock_phone`, `focus_lock`, `focus_unlock`, `open_app` (with installed app search), `play_store_open`, `list_apps`, `dial`, `intent_action` (YouTube/Maps/WhatsApp), `tts`, `clipboard`, `shake_config`, `locate_phone`.
-  - `ShakeDetectorHelper.java` — Programmable double-shake accelerometer gesture.
-  - `A3melyDeviceAdminReceiver.java` — Official `DevicePolicyManager.lockNow()` receiver.
-  - `AlarmReceiver.java` & `AlarmRingActivity.java` — Exact alarm fallback UI.
+### Root (`/workspaces/portfolio/instinct-bot/`)
+- `app.py` — **Hugging Face Spaces entrypoint** (MUST stay at root): restores DB, starts Telegram polling in background thread, launches Gradio (`demo.launch(prevent_thread_lock=True, ssr_mode=False)`), injects FastAPI routes (`/health`, `/download/a3mely-companion.apk`, `/oauth/google/callback`, `/api/device/*`). Contains `@spaces.GPU` placeholder required by ZeroGPU.
+- `deploy_hf.py` — Uploads the Space to `moshvvban/a3mely-bot` and syncs Space Secrets from `.env` (`HF_TOKEN` is already saved in `.env` and auto-loaded!).
+- `requirements.txt` — All Python dependencies (`aiogram`, `google-genai`, `apscheduler`, `aiosqlite`, `ddgs`, `openpyxl`, `fpdf2`, `arabic-reshaper`, `python-bidi`, `edge-tts`, `faster-whisper`, `yt-dlp`, `pypdf`).
+- `static/a3mely-companion.apk` — Signed Android Companion **v12.0** (sent directly in Telegram via `send_apk` callback).
 
-### Productivity & Integrations
-- `pc_bridge.py` & `static/a3mely_pc.html` (`static/pc_web.html` served at `/pc`) — Browser File System Access portal (`showDirectoryPicker`) to browse/fetch files from a chosen PC folder/drive with near-zero bandwidth (no Python/firewall issues).
-- `price_watchdog.py` — Background 15-min monitor for URLs or auto-discovered product prices by name.
-- `price_hunter.py` — Compares live EGP prices across Egyptian stores (Amazon.eg, Noon, B.TECH, Jumia, 2B, Dream2000).
-- `quiz_maker.py` — Sends native clickable Telegram Quiz Polls (`type="quiz"`).
-- `doc_exporter.py` — Generates RTL `.xlsx` spreadsheets (`=SUM` formulas) and RTL Arabic `.pdf` documents.
-- `google_workspace.py` & `calendar_ics.py` — Optional OAuth2 sync for Google Calendar, Meet, and Gmail.
+### `core/` (Core Bot, Agent, Brain, DB, Scheduler, Security)
+- `core/bot.py` — `dp` (`Dispatcher`), includes `feature_router`, `callbacks_router`, `media_router`, slash commands (`/start`, `/phone`, `/habits`, `/pomodoro`, `/islamic`, `/briefing`), `handle_text`, `_register_commands`.
+- `core/agent.py` — `run_agent(...)`, `BASE_SYSTEM_PROMPT`, `_build_dynamic_system_prompt`, anti-hallucination guard for phone tools, 14-message history, self-learning hooks (`store_knowledge_entry`, `learn_from_gemini_tool_calls`).
+- `core/local_brain.py` — `try_local_brain(bot, user_id, chat_id, raw_text, tz)` — **always runs BEFORE Gemini** ($0 API): routes social video downloads, QR, Vault, Watchdog, Price Hunter, Habits, Pomodoro, Islamic Hub, Weather, Egypt Directory, Exam Coach, PDF Merge/Images-to-PDF, Passwords, Translator, Avatar, Video Montage/Trim, Phone Routines, Android Commands, Alarms, Tasks/Expenses, Learned Patterns, and FTS5 KB.
+- `core/tools.py` — `build_user_tools(...)` — registers all Gemini function-calling tools (tasks, expenses, reminders, Google Meet/Gmail, web search/read, price hunter/watchdog, quiz maker, Excel/PDF export, ATS CV, Formal Letters, Exam Coach + Web Form Submitter, Android tools, Habits, Pomodoro, Islamic Chat Azkar, QR, Security/Camera).
+- `core/db.py` — Async SQLite (`a3mely.db` at repo root, WAL mode): `get_db`, `init_db`, `upsert_user`, `add_task`, `add_expense`, `add_reminder`, `save_message`, `get_recent_messages`, `record_local_brain_hit`.
+- `core/scheduler.py` — `scheduler` (`AsyncIOScheduler`), `get_tz()`, `build_briefing_text` (includes Weather + Tasks + Reminders + Expenses + Habits Streak + Upcoming Exams + Upcoming Bills), `_send_reminder`.
+- `core/intent_guard.py` — Distinguishes conversational questions/hypotheticals from imperative commands so side-effect actions never misfire.
+- `core/humanizer.py` — Zero-API dynamic Egyptian greeting rotation & natural KB answer variation so replies never feel copy-pasted.
+- `core/wait_indicator.py` — Auto-deleting animated wait indicator (`⏳`/`🧠`/`⚡` or `WAIT_STICKER_ID`) when a request takes >2.5s.
+- `core/groq_client.py` — Lightweight `requests` client for Groq (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`).
+- `core/nag_alarm.py`, `core/alarm_parser.py`, `core/limiter.py` (smooth per-user async wait queue), `core/moderation.py`, `core/security.py`, `core/brain_backup.py`, `core/google_workspace.py`, `core/calendar_ics.py`.
+
+### `handlers/` (Aiogram Routers & UI Views)
+- `handlers/ui_views.py` — `main_menu_keyboard`, `render_phone_hub_view` (smart single toggle for Anti-Theft + smart `LATEST_APK_VERSION = 12` check + 1-tap copyable `<code>{code}</code>`), `render_tasks_view`, `render_reminders_view`, `render_expenses_view`, `render_google_hub_view`, `render_stats_view`.
+- `handlers/bot_callbacks.py` — `callbacks_router`: `menu:*`, `send_apk`, `ics_dl:*`, `kb_vote:*`, `task_done:*`, `rem_cancel:*`, `rem_ack:*`, `rem_snooze:*`.
+- `handlers/bot_feature_handlers.py` — `feature_router`: `/habits`, `/pomodoro`, `/islamic`, and callbacks `habit_*`, `pomo_*`, `islamic:*`, `sec_action:*`, `apk_up_to_date`, `pdf_build`, `pdf_cancel`, `pdfm_build`, `pdfm_cancel`, `vm:*`, `pw_gen:*`, `av:*`.
+- `handlers/bot_media_handlers.py` — `media_router` + `handle_reply_shortcut`: `handle_voice_or_audio` (local Whisper STT -> `local_brain` -> agent), `handle_photo` (Images-to-PDF, Format Converter, last-photo memory, Vision), `handle_document` (PDF Merger, Image Document Converter, PDF/text analysis), `handle_video` (Video Montage toolbar).
+
+### `features/` (Modular User Features — All Small & Focused)
+- `features/habits.py` — Habit Tracker + Streak (`/habits`, `init_habits_tables`, `render_habits_view`, `build_habits_briefing_section`).
+- `features/pomodoro.py` — Pomodoro Timer linked with Android `focus_lock` (`/pomodoro`, `init_pomodoro_tables`, `start_pomodoro_session`).
+- `features/islamic_hub.py` — Prayer Times (12h Arabic + country selector + automatic adhan alerts `register_prayer_alert_job`), cached Azkar + chat interval scheduler (`restore_azkar_interval_jobs`), Hadith, Quran surahs, and interactive Digital Tasbeeh (`/islamic`).
+- `features/exam_coach.py` — Proactive Student Exam Coach (`init_exams_table`, `register_exam_coach_job`, `submit_web_form_and_read` for ASP.NET/HTML university portals, `save_exam_schedule` with past-vs-upcoming date awareness).
+- `features/cv_builder.py` — Classic black-and-white Harvard/Overleaf ATS CV PDF generator (`generate_ats_cv_pdf`, sends single message with caption via `__CV_SENT_NO_EXTRA_MSG__` -> `__SILENT__`).
+- `features/formal_letters.py` — Executive Cover Letter & Formal Letters PDF generator (`generate_formal_letter_pdf`).
+- `features/video_downloader.py` — TikTok / Instagram Reels / YouTube Shorts / FB downloader without watermark (`yt-dlp`, `$0` API).
+- `features/video_montage.py` — Local `ffmpeg` Video Montage Studio (MP3, mute, 1.5x/0.75x, compress, Reels 9:16, GIF, auto Jump-Cut silence removal, trim).
+- `features/images_to_pdf.py` — Multi-image to single PDF collector/converter (Pillow).
+- `features/pdf_merger.py` — Multi-PDF merger (`pypdf`).
+- `features/format_converter.py` — Local Voice->MP3 (`ffmpeg`) & Photo->PNG/JPG/WEBP/Compressed/Sticker (`Pillow`) + last-photo memory.
+- `features/weather_service.py` — WeatherAPI.com Arabic forecasts (`WEATHER_API_KEY` secret, 30-min cache) + morning briefing line.
+- `features/translator.py` — RapidAPI Context-Aware Translator (`RAPIDAPI_KEY` secret) + MyMemory free fallback (direct & Reply).
+- `features/qr_maker.py` — QuickChart `POST /qr` styled rounded QR PNG + social handle auto-resolver + `create_qr_code` tool.
+- `features/avatar_maker.py` — DiceBear PNG avatars by name + local Pillow identicon fallback.
+- `features/password_tools.py` — Cryptographic password generator (`<code>` 1-tap copy) & strength checker.
+- `features/vault.py` — Saved Links & Quick Notes Vault (`init_vault_table`, direct & Reply-to-save).
+- `features/egypt_directory.py` — Complete 0-API directory of Egyptian emergency, police, hospitals, utilities, telecom, banks, embassies & universities (strictly guarded `len(norm) <= 80`).
+- `features/bills_splitter.py` — 0-API group bill splitter & recurring monthly subscriptions/bills tracker (`/bills` + daily 10 AM reminder).
+- `features/smart_summarizer.py` & `features/summary_cache.py` — Native YouTube/PDF/Voice/Text summarizer + self-learning SQLite & FTS5 cache (`video_summaries` + `file_unique_id` PDF cache).
+- `features/owner_bridge.py` & `features/owner_panel.py` — Human-in-the-Loop escalation strictly locked to `@moshvvban` (`is_verified_owner_async`), supports Reply & `#ticket_id` routing, one-time ticket lock, `/busy`, `/admin_stats`, `/tickets`, and 2-min follow-up.
+- `features/smart_reactions.py` — 0-API non-blocking Telegram message reactions across 13+ daily scenarios.
+- `features/gold_currency.py` — 0-API live Egypt Sagha gold buy/sell prices (`golden-circle.net/ar/prices`, 3-min cache) + FX rates & converter.
+- `features/doc_scanner.py` — Local CamScanner (`DocAligner` ONNX 4-corner warp + LAB CLAHE `Enhance + Details 100` filter -> PDF).
+- `features/med_tracker.py` — 0-API medication dose tracker with interactive `✅ أخدت الجرعة` buttons.
+- `features/file_compressor.py` — 0-API local image & PDF compressor (`Pillow` + `pypdf`).
+- `features/fridge_chef.py` & `features/reply_coach.py` — Self-learning FTS5-cached Budget Fridge Chef & Diplomatic Reply Coach.
+- `features/flashcards.py` — Interactive AI Flashcards from Photo/PDF/Text (`👀 إظهار الإجابة` -> `✅ حفظتها` / `🔁 راجعها تاني`).
+- `features/study_planner.py` & `features/image_ocr.py` — Weighted backlog-aware Study Planner & formatted Arabic/English Image OCR.
+- `features/rich_pdf_maker.py` & `features/pdf_structurer.py` — Multi-message (`/makepdf`) & `.txt`/`.md` -> Claude-grade WeasyPrint HTML/CSS RTL PDF with Flexbox ER cards, tables, callouts, LaTeX cleanup, and Groq+SQLite self-learning structuring.
+- `features/price_hunter.py`, `features/price_watchdog.py`, `features/quiz_maker.py`, `features/doc_exporter.py`.
+
+### `phone/` & `android-app/` (Android Companion v12.0)
+- `phone/android_bridge.py` — FastAPI `/api/device/*` (`/pair`, `/poll` with `ver` & `armed`, `/result`, `/photo`, `/security_alert`, `/auto_expense`), `send_command_to_phone` (strictly returns `False` + `FAILED:` on timeout/offline — never fakes success!), `LATEST_APK_VERSION = 12`.
+- `phone/android_tools.py`, `phone/smart_routines.py`, `phone/security_camera_tools.py`.
+- `android-app/src/ai/vora/a3mely/` (Pure Java, Android SDK 34, `minSdk 26`, signed with `a3mely.keystore`, alias `a3mely`, pass `a3melypass`):
+  - `MainActivity.java`, `BridgeService.java` (sends `ver=12&armed=0|1`, `UnlockReceiver`), `DeviceExecutor.java`, `CameraSnapActivity.java` (1x1 translucent Activity for Android 14 Camera2), `CameraSnapHelper.java`, `AntiTheftHelper.java`, `ShakeDetectorHelper.java`, `A3melyDeviceAdminReceiver.java` (`force-lock` + `watch-login`), `AlarmReceiver.java`, `AlarmRingActivity.java`.
+  - **IMPORTANT Java `d8` Build Rule:** Never use nested anonymous inner classes (e.g. `new Foo() { new Bar() {} }`) — `d8` in build-tools `34.0.0` with Java 21 `--release 11` crashes on them. Always use `private static class` helpers!
+
+### `voice/` & `knowledge/`
+- `voice/local_stt.py` — `faster-whisper` local Arabic STT.
+- `voice/voice_reply.py` — `edge-tts` helper (currently NOT auto-sent on voice notes because user prefers clean text replies).
+- `knowledge/` — `text_utils.py`, `fts_store.py` (consensus voting, no DB jargon in toasts), `intent_miner.py`, `style_learner.py` (natural default tone + instant user tone switching), `feedback_trainer.py` (per-user Reward/Penalty lessons in `user_lessons`), `seed_data.py`.
 
 ---
 
 ## 3. Strict Rules & Forbidden Actions ("الحاجات الممنوعة")
-1. **Modular Code Only:** NEVER put 1000 lines in one file. Keep files small, focused, and split into clean modules.
-2. **No Play Protect Triggers:** NEVER add `BIND_NOTIFICATION_LISTENER_SERVICE` or `NotificationListenerService` to `AndroidManifest.xml` — Google Play Protect blocks sideloaded APKs that declare it.
-3. **Alarms Go to Phone Only:** Do NOT create chat-based alarm nagging or `.ics` spam when setting alarms; alarms go directly to the paired Android phone's Clock (or prompt `/phone` if unpaired).
-4. **Hide Internal Technical Details:** NEVER show `API`, `Gemini`, `FTS5`, `Bridge`, `$0`, or raw direct APK download URLs in user-facing Telegram messages (`/phone`, `/stats`, etc.).
-5. **Hugging Face Gradio Rules:** In `app.py`, Gradio MUST own port `7860` with `demo.launch(prevent_thread_lock=True, ssr_mode=False)`, then inject FastAPI routes into `demo.app.router.routes`. ZeroGPU Spaces require at least one `@spaces.GPU` decorated function.
-6. **Secrets & Repo Hygiene:** NEVER commit `.env`, `*.db`, `*.keystore`, or API/HF/GitHub tokens to git or Hugging Face public files.
-7. **Timeout Safety:** Keep operations fast (< 300s) and never leave hanging background tasks in this chat environment.
+1. **Modular Code Only:** NEVER put 600–1000 lines in one file. Put new features in small focused files inside `features/`, `phone/`, or `handlers/`.
+2. **No Play Protect Triggers:** NEVER add `BIND_NOTIFICATION_LISTENER_SERVICE` or `NotificationListenerService` to `AndroidManifest.xml`.
+3. **Alarms Go to Phone Only (EXCEPT Chat Azkar):** Alarms go to paired Android Clock (or prompt `/phone`). Azkar reminders ALWAYS go to Telegram chat via `set_chat_azkar_schedule` — NEVER set a phone alarm for Azkar.
+4. **Hide Internal Technical Details:** NEVER show `API`, `Gemini`, `FTS5`, `Bridge`, `$0`, local caching details, or raw APK URLs in user-facing Telegram messages.
+5. **Hugging Face Gradio Rules:** `app.py` MUST stay at repo root, own port `7860` with `demo.launch(prevent_thread_lock=True, ssr_mode=False)`, inject FastAPI routes into `demo.app.router.routes`, and keep `@spaces.GPU`.
+6. **Secrets & Repo Hygiene:** NEVER commit `.env`, `*.db`, `*.keystore`, or tokens to git or HF public files.
+7. **Honest Execution:** Never let the bot claim it executed a phone action if the tool wasn't called or returned `FAILED:`. Never send fake `"تم التنفيذ ✅"` when the model returns empty text.
+8. **Critical Gotchas Remembered:**
+   - **Init tables in BOTH `app.py` AND `core/bot.py`:** Hugging Face runs `app.py`, NOT `core/bot.py` directly!
+   - **Aiogram 3 Command Priority:** Register owner/slash commands on `dp` in `core/bot.py` BEFORE `@dp.message(F.text)` so `F.text` never hijacks them.
+   - **Never ask LLM for raw `<svg>` pixel coordinates:** Use HTML Flexbox `.er-row` / `.er-box` / `.er-rel` cards in WeasyPrint PDFs.
+   - **Never use `instinct` branding** anywhere in code/DB (`a3mely.db` only).
+   - **Always auto-deploy** (`compileall` then `.venv/bin/python deploy_hf.py`) without asking the user.
 
 ---
 
-## 4. Build & Deploy Commands
-- **Rebuild & Sign Android APK** (requires Java 21 + Android SDK 34 `build-tools;34.0.0`):
-  - `aapt2 compile --dir android-app/res` -> `aapt2 link` -> `javac --release 11` -> `d8 --min-api 26` -> `zip` -> `zipalign` -> `apksigner sign` -> `static/a3mely-companion.apk`.
-- **Deploy to Hugging Face Space:**
-  - `HF_TOKEN=<write_token> python deploy_hf.py`
+## 4. Exact Build & Deploy Commands
+- **Compile Check (always run before deploy):**
+  ```bash
+  cd /workspaces/portfolio/instinct-bot && python3 -m compileall -q app.py core features phone handlers voice knowledge
+  ```
+- **Deploy to Hugging Face Space (`HF_TOKEN` is already in `.env`):**
+  ```bash
+  cd /workspaces/portfolio/instinct-bot && .venv/bin/python deploy_hf.py
+  ```
+- **Rebuild & Sign Android APK (SDK is at `/tmp/android-sdk`, build-tools `34.0.0`):**
+  - `aapt2 compile` -> `aapt2 link` -> `javac --release 11` -> `d8 --min-api 26` -> `zip` -> `zipalign` -> `apksigner sign --ks android-app/a3mely.keystore --ks-key-alias a3mely --ks-pass pass:a3melypass --key-pass pass:a3melypass --out static/a3mely-companion.apk`.

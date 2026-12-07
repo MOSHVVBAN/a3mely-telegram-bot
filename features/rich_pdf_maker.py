@@ -1,0 +1,510 @@
+"""Rich Study & Document PDF Maker (تحويل الكلام الطويل والمحاضرات لـ PDF منظم وشيك).
+Collects multi-part Telegram messages without cutting off, then renders a styled PDF with:
+- Header banner & page numbers
+- Styled H1/H2/H3 headings & callout boxes
+- Separate LTR monospace code blocks (```...```)
+- Clean RTL Arabic + English shaping (fpdf2 + arabic_reshaper + python-bidi)."""
+import asyncio
+import io
+import re
+from pathlib import Path
+from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
+import arabic_reshaper
+from bidi.algorithm import get_display
+from fpdf import FPDF
+
+_FONT_CANDIDATES = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+    "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+)
+_MONO_CANDIDATES = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+)
+
+# Active multi-message collector sessions: {user_id: [chunk1, chunk2, ...]}
+_SESSIONS: dict[int, list[str]] = {}
+# Remember last .txt/.md document sent by user: {user_id: (file_id, file_name)}
+_LAST_TEXT_DOC: dict[int, tuple[str, str]] = {}
+
+
+def remember_user_text_doc(user_id: int, file_id: str, file_name: str = "notes.txt") -> None:
+    _LAST_TEXT_DOC[user_id] = (file_id, file_name)
+
+
+def get_user_text_doc(user_id: int) -> tuple[str, str] | None:
+    return _LAST_TEXT_DOC.get(user_id)
+
+
+def _find_font(candidates: tuple[str, ...]) -> str | None:
+    for p in candidates:
+        if Path(p).exists():
+            return p
+    return None
+
+
+def _has_arabic(text: str) -> bool:
+    return any("\u0600" <= ch <= "\u06ff" for ch in text)
+
+
+def _safe_pdf_text(text: str) -> str:
+    """Strip 4-byte emojis unsupported by DejaVuSans TTF so fpdf2 never crashes."""
+    return "".join(ch for ch in (text or "") if ord(ch) <= 0xFFFF)
+
+
+def _shape_line(text: str) -> str:
+    s = _safe_pdf_text(text)
+    if not s or not _has_arabic(s):
+        return s
+    return get_display(arabic_reshaper.reshape(s))
+
+
+def _pdf_kb(count: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=f"📄 إنشاء الـ PDF الآن ({count} جزء)", callback_data="txtpdf:build")],
+            [InlineKeyboardButton(text="❌ إلغاء", callback_data="txtpdf:cancel")],
+        ]
+    )
+
+
+def start_text_pdf_session(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    _SESSIONS[user_id] = []
+    return (
+        "📄 وضع تجميع الـ PDF شغّال!\n\n"
+        "ابعت كل الكلام أو شرح المحاضرة (حتى لو تيليجرام قسّمه على 5 أو 10 رسائل ورا بعض)، "
+        "وأول ما تخلص اضغط على زرار «📄 إنشاء الـ PDF الآن» تحت وهعملهولك PDF منظم واحترافي بالألوان والأكواد! ✨",
+        _pdf_kb(0),
+    )
+
+
+def is_collecting_text_pdf(user_id: int) -> bool:
+    return user_id in _SESSIONS
+
+
+def add_text_to_pdf_session(user_id: int, text: str) -> tuple[str, InlineKeyboardMarkup]:
+    chunks = _SESSIONS.setdefault(user_id, [])
+    chunks.append(text)
+    total_chars = sum(len(c) for c in chunks)
+    return (
+        f"✅ تم استلام الجزء #{len(chunks)} (إجمالي {total_chars:,} حرف).\n"
+        "ابعت باقي الكلام لو لسه في، أو اضغط الزرار تحت لإنشاء الـ PDF فوراً:",
+        _pdf_kb(len(chunks)),
+    )
+
+
+def cancel_text_pdf_session(user_id: int) -> None:
+    _SESSIONS.pop(user_id, None)
+
+
+class _StudyPDF(FPDF):
+    def __init__(self, ar_font: str | None, mono_font: str | None, title: str):
+        super().__init__(orientation="P", unit="mm", format="A4")
+        self.set_auto_page_break(auto=True, margin=16)
+        self.set_margins(14, 16, 14)
+        self._ar_font = "ArFont" if ar_font else "Helvetica"
+        self._mono_font = "MonoFont" if mono_font else "Courier"
+        if ar_font:
+            self.add_font("ArFont", "", ar_font)
+            self.add_font("ArFont", "B", ar_font)
+        if mono_font:
+            self.add_font("MonoFont", "", mono_font)
+        self._doc_title = title
+
+    def footer(self) -> None:
+        self.set_y(-12)
+        self.set_font(self._ar_font, "", 8)
+        self.set_text_color(130, 140, 155)
+        self.cell(0, 6, f"A3MELY | Page {self.page_no()}", align="C")
+
+
+_STUDY_PDF_CSS = """
+@page {
+  size: A4;
+  margin: 12mm 12mm 13mm 12mm;
+  @bottom-center {
+    content: counter(page) " / " counter(pages);
+    font-family: 'Noto Sans Arabic', 'DejaVu Sans', sans-serif;
+    font-size: 8.5pt;
+    color: #64748b;
+  }
+}
+body {
+  direction: rtl;
+  text-align: right;
+  font-family: 'Noto Sans Arabic', 'DejaVu Sans', sans-serif;
+  font-size: 9.3pt;
+  line-height: 1.52;
+  color: #1e293b;
+}
+.hero-banner {
+  background: linear-gradient(135deg, #1e40af, #2563eb);
+  color: #ffffff;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 14pt;
+  font-weight: 700;
+  margin-bottom: 12px;
+}
+h1 {
+  background: linear-gradient(135deg, #1d4ed8, #2563eb);
+  color: #ffffff;
+  padding: 7px 13px;
+  border-radius: 8px;
+  font-size: 12pt;
+  margin: 12px 0 7px 0;
+  page-break-after: avoid;
+}
+h2 {
+  color: #1d4ed8;
+  font-size: 10.8pt;
+  border-right: 4px solid #2563eb;
+  padding-right: 8px;
+  margin: 10px 0 5px 0;
+  page-break-after: avoid;
+}
+h3 {
+  color: #0f172a;
+  font-size: 9.8pt;
+  margin: 8px 0 4px 0;
+  page-break-after: avoid;
+}
+p { margin: 0 0 5px 0; }
+ul, ol { margin: 3px 0 6px 0; padding-right: 18px; }
+li { margin-bottom: 2.5px; }
+code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  background: #f1f5f9;
+  color: #0f172a;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  padding: 0.5px 4px;
+  font-family: 'DejaVu Sans Mono', monospace;
+  font-size: 8.3pt;
+}
+pre {
+  direction: ltr;
+  text-align: left;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-left: 3.5px solid #2563eb;
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-family: 'DejaVu Sans Mono', monospace;
+  font-size: 8.2pt;
+  line-height: 1.38;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 6px 0 8px 0;
+  page-break-inside: avoid;
+}
+pre code { background: none; border: none; padding: 0; }
+blockquote, .callout-note {
+  background: #f0fdf4;
+  border-right: 4px solid #22c55e;
+  border-radius: 6px;
+  padding: 7px 11px;
+  margin: 6px 0 8px 0;
+  color: #14532d;
+  page-break-inside: avoid;
+}
+.callout-warn {
+  background: #fefce8;
+  border-right: 4px solid #eab308;
+  border-radius: 6px;
+  padding: 7px 11px;
+  margin: 6px 0 8px 0;
+  color: #713f12;
+  page-break-inside: avoid;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 7px 0 10px 0;
+  font-size: 8.8pt;
+  page-break-inside: avoid;
+}
+th {
+  background: #1d4ed8;
+  color: #ffffff;
+  padding: 6px 8px;
+  text-align: right;
+  font-weight: 700;
+}
+td {
+  border: 1px solid #cbd5e1;
+  padding: 5px 8px;
+  vertical-align: top;
+}
+tr:nth-child(even) td { background: #f8fafc; }
+hr { border: none; border-top: 1px solid #e2e8f0; margin: 8px 0; }
+.er-row {
+  direction: ltr;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 12px 0;
+  padding: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  page-break-inside: avoid;
+}
+.er-box {
+  background: #dbeafe;
+  border: 1.5px solid #1e40af;
+  color: #0f172a;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-size: 9pt;
+}
+.er-rel {
+  background: #fef3c7;
+  border: 1.5px solid #b45309;
+  color: #78350f;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 16px;
+  font-size: 8.8pt;
+}
+.er-arrow { color: #1e293b; font-weight: 700; font-size: 11pt; }
+"""
+
+
+def _clean_latex_symbols(text: str) -> str:
+    """Replace raw LaTeX symbols like $\\rightarrow$ and $a_4$ with clean Unicode characters."""
+    replacements = {
+        r"$\rightarrow$": "→",
+        r"$\leftarrow$": "←",
+        r"$\leftrightarrow$": "↔",
+        r"$\Rightarrow$": "⇒",
+        r"$\le$": "≤",
+        r"$\ge$": "≥",
+        r"$\ne$": "≠",
+        r"$\times$": "×",
+        r"\rightarrow": "→",
+        r"\leftarrow": "←",
+        r"\leftrightarrow": "↔",
+        r"\in": "∈",
+        r"\{": "{",
+        r"\}": "}",
+        r"\dots": "...",
+        r"\ldots": "...",
+        r"\mid": "|",
+        r"\subseteq": "⊆",
+        r"\subset": "⊂",
+        r"\cup": "∪",
+        r"\cap": "∩",
+    }
+    out = text
+    for k, v in replacements.items():
+        out = out.replace(k, v)
+    # Strip stray inline math $x$ wrappers like $A$, $a_4$, $B$
+    out = re.sub(r"\$([^$\n]{1,30})\$", r"\1", out)
+    return out
+
+
+def _render_weasyprint_pdf(full_text: str, title: str) -> bytes | None:
+    """Render Claude-level HTML+CSS RTL Arabic/English PDF via WeasyPrint (native Pango BiDi)."""
+    try:
+        import html as html_lib
+        import markdown
+        from weasyprint import HTML
+
+        cleaned_text = _clean_latex_symbols(full_text)
+        # Unwrap ```svg ... ``` code fences so WeasyPrint renders inline <svg> as real vector diagrams!
+        cleaned_text = re.sub(
+            r"```(?:svg|xml|html)?\s*\n?(<svg[\s\S]*?</svg>)\s*\n?```",
+            r"\n\1\n",
+            cleaned_text,
+            flags=re.IGNORECASE,
+        )
+
+        # Pre-format special Arabic callout lines & ensure blank line before Markdown tables
+        processed_lines: list[str] = []
+        in_code = False
+        prev_was_table = False
+        for line in cleaned_text.splitlines():
+            s = line.strip()
+            if s.startswith("```"):
+                in_code = not in_code
+                processed_lines.append(line)
+                prev_was_table = False
+                continue
+            if not in_code:
+                is_table_row = s.startswith("|") and s.endswith("|")
+                if is_table_row and not prev_was_table and processed_lines and processed_lines[-1].strip():
+                    processed_lines.append("")
+                prev_was_table = is_table_row
+                if any(s.startswith(p) for p in ("ملاحظة:", "ملحوظة:", "Note:", "قواعد")):
+                    processed_lines.append(f'<div class="callout-note">{html_lib.escape(s)}</div>')
+                    continue
+                if any(s.startswith(p) for p in ("مثال:", "Example:", "تحذير:", "مهم:")):
+                    processed_lines.append(f'<div class="callout-warn">{html_lib.escape(s)}</div>')
+                    continue
+            processed_lines.append(line)
+
+        md_body = "\n".join(processed_lines)
+        html_body = markdown.markdown(md_body, extensions=["fenced_code", "tables"])
+        has_top_h1 = md_body.lstrip().startswith("# ")
+        banner_html = "" if has_top_h1 else f'<div class="hero-banner">{html_lib.escape(_clean_latex_symbols(title))}</div>'
+        full_html = (
+            f'<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+            f"<style>{_STUDY_PDF_CSS}</style></head><body>"
+            f"{banner_html}{html_body}</body></html>"
+        )
+        return HTML(string=full_html).write_pdf()
+    except Exception:
+        return None
+
+
+def render_rich_markdown_pdf_bytes(full_text: str, title: str = "ملخص وشرح منظم — A3MELY") -> bytes:
+    """Render long Arabic/English Markdown + Code Blocks into a Claude-grade styled study PDF."""
+    weasy_pdf = _render_weasyprint_pdf(full_text, title)
+    if weasy_pdf:
+        return weasy_pdf
+
+    ar_font = _find_font(_FONT_CANDIDATES)
+    mono_font = _find_font(_MONO_CANDIDATES)
+    pdf = _StudyPDF(ar_font, mono_font, title)
+    pdf.add_page()
+
+    # Top Navy Banner
+    pdf.set_fill_color(24, 48, 92)
+    pdf.rect(0, 0, 210, 24, style="F")
+    pdf.set_xy(14, 7)
+    pdf.set_font(pdf._ar_font, "B", 14)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(182, 10, _shape_line(title), align="C")
+    pdf.set_y(30)
+
+    in_code = False
+    code_buf: list[str] = []
+
+    def _flush_code() -> None:
+        if not code_buf:
+            return
+        pdf.ln(2)
+        pdf.set_x(14)
+        pdf.set_fill_color(242, 245, 250)
+        pdf.set_draw_color(180, 195, 220)
+        pdf.set_font(pdf._mono_font, "", 8.5)
+        pdf.set_text_color(30, 41, 59)
+        code_text = _safe_pdf_text("\n".join(code_buf))
+        pdf.multi_cell(182, 5.0, code_text, border=1, fill=True, align="L")
+        pdf.ln(3)
+        code_buf.clear()
+
+    for raw_line in full_text.splitlines():
+        line = raw_line.rstrip()
+        if line.strip().startswith("```"):
+            if in_code:
+                _flush_code()
+                in_code = False
+            else:
+                in_code = True
+            continue
+        if in_code:
+            code_buf.append(line)
+            continue
+
+        stripped = line.strip()
+        if not stripped:
+            pdf.ln(3)
+            continue
+        if stripped in ("---", "***", "___"):
+            pdf.set_draw_color(210, 220, 235)
+            pdf.line(14, pdf.get_y() + 1, 196, pdf.get_y() + 1)
+            pdf.ln(4)
+            continue
+
+        clean = _safe_pdf_text(stripped.replace("**", ""))
+        if not clean:
+            continue
+        is_rtl = _has_arabic(clean)
+        align = "R" if is_rtl else "L"
+        pdf.set_x(14)
+
+        # Headings H1 / H2 / H3
+        if clean.startswith("# "):
+            pdf.ln(3)
+            pdf.set_x(14)
+            pdf.set_fill_color(232, 240, 254)
+            pdf.set_text_color(24, 48, 92)
+            pdf.set_font(pdf._ar_font, "B", 13)
+            pdf.multi_cell(182, 8, _shape_line(clean[2:].strip()), fill=True, align=align)
+            pdf.ln(2)
+            continue
+        if clean.startswith("## "):
+            pdf.ln(2)
+            pdf.set_x(14)
+            pdf.set_text_color(37, 99, 235)
+            pdf.set_font(pdf._ar_font, "B", 11.5)
+            pdf.multi_cell(182, 7, _shape_line(clean[3:].strip()), align=align)
+            pdf.set_draw_color(37, 99, 235)
+            pdf.line(14, pdf.get_y(), 196, pdf.get_y())
+            pdf.ln(2)
+            continue
+        if clean.startswith("### "):
+            pdf.ln(1.5)
+            pdf.set_x(14)
+            pdf.set_text_color(55, 65, 81)
+            pdf.set_font(pdf._ar_font, "B", 10.5)
+            pdf.multi_cell(182, 6.5, _shape_line(clean[4:].strip()), align=align)
+            continue
+
+        # Callout / Example / Note highlight box
+        if any(clean.startswith(p) for p in ("> ", "مثال:", "ملاحظة:", "Note:", "Example:", "✓")):
+            pdf.set_fill_color(248, 250, 252)
+            pdf.set_text_color(30, 58, 138)
+            pdf.set_font(pdf._ar_font, "", 10)
+            pdf.multi_cell(182, 6.2, _shape_line(clean.lstrip("> ").strip()), fill=True, align=align)
+            pdf.ln(1)
+            continue
+
+        # Bullet points
+        if clean.startswith(("- ", "• ", "* ")):
+            pdf.set_text_color(31, 41, 55)
+            pdf.set_font(pdf._ar_font, "", 10)
+            bullet_txt = "• " + clean[2:].strip()
+            pdf.multi_cell(182, 6.2, _shape_line(bullet_txt), align=align)
+            continue
+
+        # Regular paragraph
+        pdf.set_text_color(31, 41, 55)
+        pdf.set_font(pdf._ar_font, "", 10)
+        pdf.multi_cell(182, 6.2, _shape_line(clean), align=align)
+
+    _flush_code()
+    return bytes(pdf.output())
+
+
+async def build_and_pop_text_pdf(user_id: int) -> BufferedInputFile | None:
+    chunks = _SESSIONS.pop(user_id, [])
+    if not chunks:
+        return None
+    from features.pdf_structurer import structure_text_for_pdf
+
+    full_text = await structure_text_for_pdf("\n\n".join(chunks))
+    first_line = next((l.strip().lstrip("# ").replace("**", "") for l in full_text.splitlines() if l.strip()), "A3MELY Notes")
+    title = first_line[:60] if len(first_line) >= 3 else "ملخص منظم — A3MELY"
+    pdf_bytes = await asyncio.to_thread(render_rich_markdown_pdf_bytes, full_text, title)
+    return BufferedInputFile(pdf_bytes, filename="A3MELY_Study_Notes.pdf")
+
+
+async def convert_text_bytes_to_pdf_file(raw_bytes: bytes, orig_name: str = "notes.txt") -> BufferedInputFile:
+    """Convert any .txt/.md file bytes into a Claude-grade structured study PDF (cached in SQLite)."""
+    from features.pdf_structurer import structure_text_for_pdf
+
+    raw_text = raw_bytes.decode("utf-8", errors="ignore")
+    full_text = await structure_text_for_pdf(raw_text)
+    first_line = next((l.strip().lstrip("# ").replace("**", "") for l in full_text.splitlines() if l.strip()), orig_name)
+    title = first_line[:60] if len(first_line) >= 3 else "ملخص منظم — A3MELY"
+    pdf_bytes = await asyncio.to_thread(render_rich_markdown_pdf_bytes, full_text, title)
+    out_name = re.sub(r"\.(txt|md)$", "", orig_name, flags=re.IGNORECASE) + ".pdf"
+    return BufferedInputFile(pdf_bytes, filename=out_name if out_name != ".pdf" else "A3MELY_Study_Notes.pdf")

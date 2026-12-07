@@ -1,0 +1,15 @@
+{
+  "id": "__KAGGLE_USERNAME__/a3mely-auto-trainer",
+  "title": "A3MELY Auto Trainer",
+  "code_file": "train_a3mely.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

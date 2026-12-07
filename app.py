@@ -10,22 +10,37 @@ from aiogram import Bot
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
-from android_bridge import init_device_tables, register_device_routes
-from android_tools import init_learned_apps_table
-import bot as bot_module
-from brain_backup import backup_db_snapshot, periodic_backup_loop, restore_db_on_startup
-from db import init_db
-from google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
+from phone.android_bridge import init_device_tables, register_device_routes
+from phone.android_tools import init_learned_apps_table
+import core.bot as bot_module
+from core.brain_backup import backup_db_snapshot, periodic_backup_loop, restore_db_on_startup
+from core.db import init_db
+from core.google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
+from features.exam_coach import init_exams_table, register_exam_coach_job
+from features.bills_splitter import init_bills_table, register_bills_reminder_job
+from features.med_tracker import init_med_tracker_table, register_med_tracker_job
+from features.summary_cache import init_summary_cache_table
+from features.owner_bridge import init_owner_bridge_tables
+from knowledge.feedback_trainer import init_feedback_trainer_table
+from knowledge.distillation import init_training_traces_table, register_auto_teacher_job
+from features.habits import init_habits_tables
+from features.islamic_hub import (
+    ensure_azkar_cached,
+    ensure_hadith_cached,
+    init_islamic_tables,
+    register_prayer_alert_job,
+    restore_azkar_interval_jobs,
+)
 from knowledge import init_knowledge_tables, seed_starter_knowledge
-from pc_bridge import init_pc_tables, register_pc_routes
-from price_watchdog import init_watchdog_table, register_watchdog_job
-from scheduler import load_pending_reminders, scheduler
-from smart_routines import init_routines_table
+from features.pomodoro import init_pomodoro_tables
+from features.price_watchdog import init_watchdog_table, register_watchdog_job
+from core.scheduler import load_pending_reminders, scheduler
+from phone.smart_routines import init_routines_table
+from features.vault import init_vault_table
 
 logging.basicConfig(level=logging.INFO)
 STATE: dict = {"loop": None, "bot": None, "status": "starting..."}
 APK_PATH = Path(__file__).parent / "static" / "a3mely-companion.apk"
-PC_WEB_PATH = Path(__file__).parent / "static" / "pc_web.html"
 
 try:
     import spaces
@@ -45,15 +60,33 @@ async def _run_bot() -> None:
     await init_knowledge_tables()
     await init_google_tables()
     await init_device_tables()
-    await init_pc_tables()
     await init_watchdog_table()
     await init_learned_apps_table()
     await init_routines_table()
+    await init_habits_tables()
+    await init_pomodoro_tables()
+    await init_islamic_tables()
+    await init_vault_table()
+    await init_exams_table()
+    await init_bills_table()
+    await init_med_tracker_table()
+    await init_summary_cache_table()
+    await init_owner_bridge_tables()
+    await init_feedback_trainer_table()
+    await init_training_traces_table()
+    asyncio.create_task(ensure_azkar_cached())
+    asyncio.create_task(ensure_hadith_cached())
     await seed_starter_knowledge()
     asyncio.create_task(periodic_backup_loop(240))
     scheduler.start()
     register_watchdog_job(scheduler, tg_bot)
     await load_pending_reminders(tg_bot)
+    await restore_azkar_interval_jobs(scheduler, tg_bot)
+    register_prayer_alert_job(scheduler, tg_bot)
+    register_exam_coach_job(scheduler, tg_bot)
+    register_bills_reminder_job(scheduler, tg_bot)
+    register_med_tracker_job(scheduler, tg_bot)
+    register_auto_teacher_job(scheduler)
     await bot_module._register_commands(tg_bot)
     await tg_bot.delete_webhook(drop_pending_updates=False)
     STATE["status"] = "running ✅"
@@ -61,14 +94,23 @@ async def _run_bot() -> None:
 
 
 def _bot_thread() -> None:
-    loop = asyncio.new_event_loop()
-    STATE["loop"] = loop
-    asyncio.set_event_loop(loop)
-    try:
-        loop.run_until_complete(_run_bot())
-    except Exception as exc:
-        logging.exception("Bot crashed")
-        STATE["status"] = f"crashed ❌: {exc}"
+    import time
+
+    while True:
+        loop = asyncio.new_event_loop()
+        STATE["loop"] = loop
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(_run_bot())
+        except Exception as exc:
+            logging.exception("Bot crashed; auto-restarting in 5s")
+            STATE["status"] = f"restarting... ({exc})"
+            time.sleep(5)
+        finally:
+            try:
+                loop.close()
+            except Exception:
+                pass
 
 
 async def _finish_oauth(uid: int, code: str) -> str:
@@ -82,19 +124,11 @@ async def _finish_oauth(uid: int, code: str) -> str:
 
 api = FastAPI()
 api.include_router(register_device_routes(STATE))
-api.include_router(register_pc_routes(STATE))
 
 
 @api.get("/health")
 def health() -> JSONResponse:
     return JSONResponse({"status": STATE["status"], "service": "A3MELY"})
-
-
-@api.get("/pc")
-def pc_web_portal() -> HTMLResponse:
-    if PC_WEB_PATH.exists():
-        return HTMLResponse(PC_WEB_PATH.read_text(encoding="utf-8"))
-    return HTMLResponse("PC Portal loading...", status_code=404)
 
 
 @api.get("/download/a3mely-companion.apk")

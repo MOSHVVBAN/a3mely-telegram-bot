@@ -15,4 +15,13 @@ public class A3melyDeviceAdminReceiver extends DeviceAdminReceiver {
     public void onDisabled(Context context, Intent intent) {
         Toast.makeText(context, "تم إيقاف صلاحية قفل الشاشة", Toast.LENGTH_SHORT).show();
     }
+
+    @Override
+    public void onPasswordFailed(Context context, Intent intent) {
+        boolean armed = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                .getBoolean(AntiTheftHelper.KEY_ARMED, false);
+        if (armed) {
+            AntiTheftHelper.triggerSecurityAlert(context, "محاولة فتح شاشة بكلمة سر خاطئة! 🔐");
+        }
+    }
 }

@@ -1,11 +1,11 @@
 from datetime import datetime, timedelta
-from db import get_db
+from core.db import get_db
 from knowledge.text_utils import (
     extract_meaningful_tokens,
     normalize_text,
     sanitize_and_validate_qa,
 )
-from moderation import contains_profanity
+from core.moderation import contains_profanity
 
 MAX_KB_ENTRIES = 100_000  # Massive local KB capacity
 
@@ -250,26 +250,26 @@ async def vote_knowledge_entry(cache_id: int, user_id: int, is_upvote: bool) -> 
         (cache_id, user_id, vote_val),
     )
 
-    delta = 2 if is_upvote else -2
+    delta = 1 if is_upvote else -1
     if is_upvote:
-        long_exp = (datetime.utcnow() + timedelta(days=365)).strftime("%Y-%m-%d %H:%M:%S")
-        await db.execute(
-            "UPDATE kb_entries SET score = score + ?, expires_at = ? WHERE id = ?",
-            (delta, long_exp, cache_id),
-        )
+        await db.execute("UPDATE kb_entries SET score = score + ? WHERE id = ?", (delta, cache_id))
+        row = await (await db.execute("SELECT score FROM kb_entries WHERE id = ?", (cache_id,))).fetchone()
+        if row and row["score"] >= 3:
+            long_exp = (datetime.utcnow() + timedelta(days=180)).strftime("%Y-%m-%d %H:%M:%S")
+            await db.execute("UPDATE kb_entries SET expires_at = ? WHERE id = ?", (long_exp, cache_id))
         await db.commit()
-        return "عاش! ثبتنا المعلومة دي في الداتابيز عشان تفيد الكل 👍🧠"
+        return "شكراً لتقييمك! 👍"
 
     await db.execute("UPDATE kb_entries SET score = score + ? WHERE id = ?", (delta, cache_id))
     row = await (await db.execute("SELECT score FROM kb_entries WHERE id = ?", (cache_id,))).fetchone()
-    if row and row["score"] <= 0:
+    if row and row["score"] <= -1:
         await db.execute("DELETE FROM kb_fts WHERE rowid = ?", (cache_id,))
         await db.execute("DELETE FROM kb_entries WHERE id = ?", (cache_id,))
         await db.commit()
-        return "شكراً لتنبيهك! مسحت الرد ده من الداتابيز عشان أجاوب بدقة أعلى المرة الجاية 🧹✨"
+        return "شكراً لملاحظتك، هحسّن الرد المرة الجاية 🙏"
 
     await db.commit()
-    return "تم تسجيل ملاحظتك لتحسين جودة الردود 🙏"
+    return "شكراً لملاحظتك، هحسّن الرد المرة الجاية 🙏"
 
 
 async def get_knowledge_stats(today_str: str) -> dict:

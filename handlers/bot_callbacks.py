@@ -1,0 +1,166 @@
+"""Modular Callback Query Router extracted from `bot.py` to keep every module small and clean."""
+import os
+from datetime import datetime, timedelta
+from pathlib import Path
+from aiogram import Bot, F, Router
+from aiogram.types import CallbackQuery, FSInputFile
+
+from core.calendar_ics import build_ics_file
+from core.db import add_reminder, cancel_reminder, complete_task, get_reminder_by_id
+from features.habits import render_habits_view
+from features.islamic_hub import render_islamic_hub_view
+from knowledge import vote_knowledge_entry
+from core.nag_alarm import acknowledge_nag
+from features.pomodoro import render_pomodoro_view
+from core.scheduler import build_briefing_text, get_tz, schedule_reminder, unschedule_reminder
+from handlers.ui_views import (
+    render_expenses_view,
+    render_google_hub_view,
+    render_phone_hub_view,
+    render_reminders_view,
+    render_tasks_view,
+)
+
+callbacks_router = Router()
+
+
+@callbacks_router.callback_query(F.data.startswith("menu:"))
+async def handle_menu_callback(callback: CallbackQuery) -> None:
+    action = callback.data.split(":", 1)[1]
+    uid = callback.from_user.id
+    if action == "tasks":
+        text, kb = await render_tasks_view(uid)
+        await callback.message.answer(text, reply_markup=kb)
+    elif action == "reminders":
+        text, kb = await render_reminders_view(uid)
+        await callback.message.answer(text, reply_markup=kb)
+    elif action == "expenses":
+        await callback.message.answer(await render_expenses_view(uid))
+    elif action == "briefing":
+        text = await build_briefing_text(uid, callback.from_user.first_name or "")
+        await callback.message.answer(text or "مفيش مهام حالياً!")
+    elif action == "google":
+        text, kb = await render_google_hub_view(uid)
+        await callback.message.answer(text, reply_markup=kb)
+    elif action == "phone":
+        base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
+        text, kb = await render_phone_hub_view(uid, base_url=base)
+        await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
+    elif action == "habits":
+        text, kb = await render_habits_view(uid, get_tz())
+        await callback.message.answer(text, reply_markup=kb)
+    elif action == "pomodoro":
+        text, kb = await render_pomodoro_view(uid, get_tz())
+        await callback.message.answer(text, reply_markup=kb)
+    elif action == "islamic":
+        text, kb = await render_islamic_hub_view(uid)
+        await callback.message.answer(text, reply_markup=kb)
+    await callback.answer()
+
+
+@callbacks_router.callback_query(F.data == "send_apk")
+async def handle_send_apk_callback(callback: CallbackQuery) -> None:
+    apk_file = Path(__file__).resolve().parent.parent / "static" / "a3mely-companion.apk"
+    if not apk_file.exists():
+        await callback.answer("جاري تجهيز ملف التطبيق...", show_alert=True)
+        return
+    await callback.answer("جاري إرسال التطبيق 📲")
+    await callback.message.answer_document(
+        document=FSInputFile(apk_file, filename="A3MELY-Companion.apk"),
+        caption="📲 ثبت تطبيق A3MELY على موبايلك الأندرويد، افتحه واكتب كود الربط المكون من 6 أرقام!",
+    )
+
+
+@callbacks_router.callback_query(F.data.startswith("ics_dl:"))
+async def handle_ics_download_callback(callback: CallbackQuery) -> None:
+    id_str = callback.data.split(":", 1)[1]
+    if not id_str.isdigit():
+        await callback.answer("طلب غير صالح")
+        return
+    rem = await get_reminder_by_id(callback.from_user.id, int(id_str))
+    if not rem or rem.get("cron_expr"):
+        await callback.answer("الموعد غير متاح")
+        return
+    run_at = datetime.fromisoformat(rem["run_at"])
+    if run_at.tzinfo is None:
+        run_at = run_at.replace(tzinfo=get_tz())
+    await callback.message.answer_document(
+        document=build_ics_file(rem["id"], rem["text"], run_at),
+        caption="📅 اضغط على الملف لتسجيله في تقويم موبايلك برنة المنبه الرسمية!",
+    )
+    await callback.answer("تم إرسال ملف التقويم 📅")
+
+
+@callbacks_router.callback_query(F.data.startswith("kb_vote:"))
+async def handle_kb_vote_callback(callback: CallbackQuery) -> None:
+    parts = callback.data.split(":")
+    if len(parts) != 3 or not parts[1].isdigit():
+        await callback.answer("طلب غير صالح")
+        return
+    msg = await vote_knowledge_entry(int(parts[1]), callback.from_user.id, is_upvote=(parts[2] == "up"))
+    await callback.answer(msg, show_alert=False)
+    try:
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+
+
+@callbacks_router.callback_query(F.data.startswith("task_done:"))
+async def handle_task_done_callback(callback: CallbackQuery) -> None:
+    id_str = callback.data.split(":", 1)[1]
+    if not id_str.isdigit():
+        await callback.answer("طلب غير صالح")
+        return
+    ok = await complete_task(callback.from_user.id, int(id_str))
+    await callback.answer("عاش! تم إنجاز المهمة ✅" if ok else "المهمة خلصت بالفعل")
+    text, kb = await render_tasks_view(callback.from_user.id)
+    await callback.message.edit_text(text, reply_markup=kb)
+
+
+@callbacks_router.callback_query(F.data.startswith("rem_cancel:"))
+async def handle_rem_cancel_callback(callback: CallbackQuery) -> None:
+    id_str = callback.data.split(":", 1)[1]
+    if not id_str.isdigit():
+        await callback.answer("طلب غير صالح")
+        return
+    rem_id = int(id_str)
+    ok = await cancel_reminder(callback.from_user.id, rem_id)
+    if ok:
+        unschedule_reminder(rem_id)
+    await callback.answer("تم إلغاء التذكير ❌" if ok else "التذكير غير نشط")
+    if callback.message.text and callback.message.text.startswith("⏰ تذكيراتك"):
+        text, kb = await render_reminders_view(callback.from_user.id)
+        await callback.message.edit_text(text, reply_markup=kb)
+    else:
+        await callback.message.edit_reply_markup(reply_markup=None)
+
+
+@callbacks_router.callback_query(F.data.startswith("rem_ack:"))
+async def handle_rem_ack_callback(callback: CallbackQuery) -> None:
+    id_str = callback.data.split(":", 1)[1]
+    if id_str.isdigit():
+        acknowledge_nag(int(id_str))
+    await callback.answer("صحيت يا بطل! وقفت رن المنبه 👍")
+    await callback.message.edit_text(f"{callback.message.text}\n\n✅ تم الاستلام وإيقاف التكرار", reply_markup=None)
+
+
+@callbacks_router.callback_query(F.data.startswith("rem_snooze:"))
+async def handle_rem_snooze_callback(callback: CallbackQuery, bot: Bot) -> None:
+    parts = callback.data.split(":")
+    if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
+        await callback.answer("طلب غير صالح")
+        return
+    rem_id, mins = int(parts[1]), min(max(int(parts[2]), 1), 1440)
+    acknowledge_nag(rem_id)
+    orig = await get_reminder_by_id(callback.from_user.id, rem_id)
+    rem_text = orig["text"] if orig else callback.message.text.split("\n", 1)[-1]
+    run_at = datetime.now(get_tz()) + timedelta(minutes=mins)
+    new_id = await add_reminder(
+        callback.from_user.id, callback.message.chat.id, rem_text, run_at.isoformat(), cron_expr=None
+    )
+    schedule_reminder(bot, new_id, callback.message.chat.id, rem_text, run_at, user_id=callback.from_user.id)
+    await callback.answer(f"هفكرك تاني كمان {mins} دقايق ⏰")
+    await callback.message.edit_text(
+        f"{callback.message.text}\n\n💤 اتأجل {mins} دقايق (للساعة {run_at.strftime('%H:%M')})",
+        reply_markup=None,
+    )

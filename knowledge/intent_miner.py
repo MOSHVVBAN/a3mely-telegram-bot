@@ -1,7 +1,7 @@
 import re
-from db import get_db
+from core.db import get_db
 from knowledge.text_utils import normalize_text
-from moderation import contains_profanity
+from core.moderation import contains_profanity
 
 _CURRENCY_STRIP_RE = re.compile(r"\b(?:جنيه|جنيها|ج|egp|دولار|usd|ريال|sar|يورو|eur)\b")
 _OPT_CURR_RGX = r"(?:\s*(?:جنيه|جنيها|ج|egp|دولار|usd|ريال|sar|يورو|eur))?"

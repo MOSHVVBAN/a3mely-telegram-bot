@@ -12,7 +12,7 @@ pinned: false
 
 # A3MELY | اعملي — Self-Learning Hybrid AI Agent on Telegram
 
-Inspired by **Instinct AI**, **A3MELY (اعملي)** is a 100% Free, Zero-UI autonomous personal AI agent operating directly inside Telegram, powered by a **Hybrid Local-First Self-Learning Brain** + **Gemini 3.5 Flash-Lite**.
+**A3MELY | اعملي** is a 100% Free, Zero-UI autonomous personal AI agent operating directly inside Telegram, powered by a **Hybrid Local-First Self-Learning Brain** + **Gemini 3.5 Flash-Lite**.
 
 ## Hybrid Self-Learning Brain (`local_brain.py`)
 To stay lightning-fast (< 2ms) and cut external AI API usage by **60%–80%** even at 100,000+ users:

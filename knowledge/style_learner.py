@@ -1,5 +1,5 @@
 import re
-from db import get_db
+from core.db import get_db
 from knowledge.text_utils import normalize_text
 
 _EGYPTIAN_MARKERS = {
@@ -11,9 +11,19 @@ _MSA_MARKERS = {
     "اريد", "الرجاء", "يرجي", "كيف", "ماذا", "متي", "اين", "لماذا", "سوف", "التي", "الذي", "هل",
 }
 _FORMAL_MARKERS = {"حضرتك", "لو سمحت", "من فضلك", "الرجاء", "يرجي", "please", "kindly"}
-_PAMPERED_MARKERS = {
-    "حبيبي", "قلبي", "روحي", "قمر", "عسل", "دلعني", "بدلع", "عسول", "بحبك", "حياتي", "دلوع", "غالي",
-}
+_PAMPERED_MARKERS = {"دلعني", "بدلع", "دلوع"}
+_NATURAL_OVERRIDE_PHRASES = (
+    "مش عايزك مصطنع",
+    "بلاش دلع",
+    "من غير دلع",
+    "اتكلم طبيعي",
+    "اتكلم عادي",
+    "خليك طبيعي",
+    "بلاش ايموجي",
+    "اتكلم جد",
+    "خليك جد",
+    "بلاش اوفر",
+)
 _DETAILED_MARKERS = {"بالتفصيل", "اشرحلي", "خطوه بخطوه", "تفصيل", "detailed", "explain in detail"}
 _ASCII_LETTERS_RE = re.compile(r"[a-zA-Z]")
 _ARABIC_LETTERS_RE = re.compile(r"[\u0600-\u06FF]")
@@ -43,11 +53,13 @@ async def observe_user_style(user_id: int, raw_text: str) -> dict:
     elif (words & _MSA_MARKERS) and not (words & _EGYPTIAN_MARKERS):
         dialect = "ar_msa"
 
-    if any(m in norm for m in _FORMAL_MARKERS):
+    if any(p in norm for p in _NATURAL_OVERRIDE_PHRASES):
+        tone = "natural"
+    elif any(m in norm for m in _FORMAL_MARKERS) or "اتكلم رسمي" in norm or "خليك رسمي" in norm:
         tone = "formal"
-    elif (words & _PAMPERED_MARKERS) or "يا قلبي" in norm or "يا قمر" in norm or "يا عسل" in norm:
+    elif (words & _PAMPERED_MARKERS) or "يا قلبي" in norm or "يا عسل" in norm:
         tone = "pampered"
-    elif words & {"باشا", "يسطا", "صاحبي", "عاش", "زعامه"} and tone != "pampered":
+    elif words & {"باشا", "يسطا", "صاحبي", "عاش", "زعامه"}:
         tone = "casual"
 
     if any(m in norm for m in _DETAILED_MARKERS):
@@ -95,10 +107,12 @@ def build_style_prompt_hint(style: dict) -> str:
     lang_desc = lang_map.get(style.get("dialect", "ar_eg"), "natural Egyptian Arabic")
     tone_val = style.get("tone", "casual")
     if tone_val == "formal":
-        tone_desc = "polite & formal"
+        tone_desc = "polite, respectful & formal (no slang, minimal or no emojis)"
+    elif tone_val == "natural":
+        tone_desc = "completely natural, grounded, honest & direct (ZERO pampering, ZERO fake flattery, 0-1 subtle emoji only when truly needed)"
     elif tone_val == "pampered":
-        tone_desc = "affectionate, playful, warm & pampering (دلع خفيف لطيف)"
+        tone_desc = "warm & lightly playful (never over-the-top or cringe, max 1 fitting emoji)"
     else:
-        tone_desc = "warm & friendly"
+        tone_desc = "friendly, natural & grounded (NO excessive pampering or fake flattery; use 0-1 fitting emoji only when appropriate)"
     len_desc = "structured & detailed" if style.get("verbosity") == "detailed" else "short & punchy"
-    return f"User Style Preference: Reply in {lang_desc}, {tone_desc}, {len_desc}."
+    return f"User Style Preference: Reply in {lang_desc}, {tone_desc}, {len_desc}. Adapt immediately if the user asks to change your tone."

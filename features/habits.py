@@ -1,0 +1,230 @@
+"""Modular Habit Tracker + Streak counter with Inline buttons and morning briefing integration."""
+import re
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from core.db import get_db, record_local_brain_hit
+
+DEFAULT_STARTER_HABITS = ("صلاة", "جيم", "مذاكرة", "شرب مية")
+
+
+async def init_habits_tables() -> None:
+    db = await get_db()
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS habits (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id, name)
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS habit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            habit_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            done_date TEXT NOT NULL,
+            UNIQUE(habit_id, done_date)
+        )
+        """
+    )
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_habits_user ON habits(user_id)")
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_habit_logs_lookup ON habit_logs(habit_id, done_date)")
+    await db.commit()
+
+
+async def add_habit(user_id: int, name: str) -> tuple[bool, str]:
+    clean = name.strip()[:45]
+    if not clean:
+        return False, "اكتب اسم العادة الأول."
+    db = await get_db()
+    try:
+        await db.execute("INSERT INTO habits (user_id, name) VALUES (?, ?)", (user_id, clean))
+        await db.commit()
+        return True, f"✅ ضفت عادة «{clean}» لمتابع العادات!"
+    except Exception:
+        return False, f"عادة «{clean}» موجودة عندك بالفعل."
+
+
+async def seed_starter_habits(user_id: int) -> None:
+    db = await get_db()
+    for name in DEFAULT_STARTER_HABITS:
+        await db.execute("INSERT OR IGNORE INTO habits (user_id, name) VALUES (?, ?)", (user_id, name))
+    await db.commit()
+
+
+async def delete_habit(user_id: int, habit_id: int) -> bool:
+    db = await get_db()
+    cur = await db.execute("DELETE FROM habits WHERE id = ? AND user_id = ?", (habit_id, user_id))
+    await db.execute("DELETE FROM habit_logs WHERE habit_id = ? AND user_id = ?", (habit_id, user_id))
+    await db.commit()
+    return cur.rowcount > 0
+
+
+async def toggle_habit_today(user_id: int, habit_id: int, today_str: str) -> tuple[bool, int]:
+    """Toggle today's completion for habit_id. Returns (is_now_done, new_streak)."""
+    db = await get_db()
+    row = await (
+        await db.execute(
+            "SELECT id FROM habit_logs WHERE habit_id = ? AND user_id = ? AND done_date = ?",
+            (habit_id, user_id, today_str),
+        )
+    ).fetchone()
+    if row:
+        await db.execute("DELETE FROM habit_logs WHERE id = ?", (row["id"],))
+        is_done = False
+    else:
+        await db.execute(
+            "INSERT OR IGNORE INTO habit_logs (habit_id, user_id, done_date) VALUES (?, ?, ?)",
+            (habit_id, user_id, today_str),
+        )
+        is_done = True
+    await db.commit()
+    streak = await _compute_streak(habit_id, today_str)
+    return is_done, streak
+
+
+async def _compute_streak(habit_id: int, today_str: str) -> int:
+    db = await get_db()
+    rows = await (
+        await db.execute(
+            "SELECT done_date FROM habit_logs WHERE habit_id = ? ORDER BY done_date DESC LIMIT 365",
+            (habit_id,),
+        )
+    ).fetchall()
+    dates = {r["done_date"] for r in rows}
+    if not dates:
+        return 0
+    cursor_dt = datetime.strptime(today_str, "%Y-%m-%d").date()
+    if today_str not in dates:
+        cursor_dt -= timedelta(days=1)
+    streak = 0
+    while cursor_dt.strftime("%Y-%m-%d") in dates:
+        streak += 1
+        cursor_dt -= timedelta(days=1)
+    return streak
+
+
+async def get_user_habits_with_streaks(user_id: int, today_str: str) -> list[dict]:
+    db = await get_db()
+    rows = await (
+        await db.execute("SELECT id, name FROM habits WHERE user_id = ? ORDER BY id ASC LIMIT 20", (user_id,))
+    ).fetchall()
+    result = []
+    for r in rows:
+        hid = r["id"]
+        done_row = await (
+            await db.execute(
+                "SELECT 1 FROM habit_logs WHERE habit_id = ? AND done_date = ?",
+                (hid, today_str),
+            )
+        ).fetchone()
+        streak = await _compute_streak(hid, today_str)
+        result.append({"id": hid, "name": r["name"], "done_today": bool(done_row), "streak": streak})
+    return result
+
+
+async def render_habits_view(user_id: int, tz: ZoneInfo) -> tuple[str, InlineKeyboardMarkup]:
+    today_str = datetime.now(tz).strftime("%Y-%m-%d")
+    habits = await get_user_habits_with_streaks(user_id, today_str)
+    if not habits:
+        text = (
+            "🔥 متابع العادات اليومية (Habit Tracker):\n\n"
+            "لسه مضفتش عادات يومية!\n"
+            "• تقدر تضيف العادات الجاهزة بضغطة واحدة تحت (صلاة، جيم، مذاكرة، شرب مية)\n"
+            "• أو اكتبلي مثلاً: «ضيف عادة قراءة 10 صفحات»"
+        )
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="✨ أضف العادات الجاهزة (صلاة/جيم/مذاكرة/مية)", callback_data="habit_seed")],
+            ]
+        )
+        return text, kb
+
+    done_cnt = sum(1 for h in habits if h["done_today"])
+    lines = [f"🔥 عاداتك اليومية ({done_cnt}/{len(habits)} مكتمل النهاردة):\n"]
+    buttons: list[list[InlineKeyboardButton]] = []
+    for h in habits:
+        icon = "✅" if h["done_today"] else "⬜"
+        streak_txt = f" — 🔥 {h['streak']} يوم" if h["streak"] > 0 else ""
+        lines.append(f"{icon} {h['name']}{streak_txt}")
+        btn_label = f"✅ عملتها: {h['name']}" if not h["done_today"] else f"↩️ إلغاء: {h['name']}"
+        buttons.append([InlineKeyboardButton(text=btn_label[:35], callback_data=f"habit_toggle:{h['id']}")])
+
+    lines.append("\n💡 لإضافة عادة جديدة اكتب: «ضيف عادة ...»")
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+async def build_habits_briefing_section(user_id: int, tz: ZoneInfo) -> str:
+    today_str = datetime.now(tz).strftime("%Y-%m-%d")
+    habits = await get_user_habits_with_streaks(user_id, today_str)
+    if not habits:
+        return ""
+    lines = [f"\n🔥 عاداتك اليومية ({len(habits)}):"]
+    for h in habits[:6]:
+        icon = "✅" if h["done_today"] else "⬜"
+        st = f" (سلسلة {h['streak']} يوم 🔥)" if h["streak"] > 0 else ""
+        lines.append(f"  {icon} {h['name']}{st}")
+    return "\n".join(lines)
+
+
+async def try_local_habit_command(
+    user_id: int, norm: str, clean_raw: str, today_str: str
+) -> str | None:
+    """Zero-API local NLU for habits."""
+    if norm in ("عاداتي", "وريني عاداتي", "متابع العادات", "العادات", "habits"):
+        await record_local_brain_hit(today_str)
+        return "__VIEW_HABITS__"
+
+    m_add = re.match(r"^(?:ضيف|اضف|سجل|اعمل)\s+عاده\s+(.+)$", norm)
+    if m_add:
+        parts = clean_raw.split(maxsplit=2)
+        name = parts[2].strip() if len(parts) >= 3 else m_add.group(1).strip()
+        _, msg = await add_habit(user_id, name)
+        await record_local_brain_hit(today_str)
+        return msg
+
+    m_done = re.match(r"^(?:عملت|خلصت|تم)\s+(?:عاده\s+)?(.+)$", norm)
+    if m_done:
+        target = m_done.group(1).strip()
+        habits = await get_user_habits_with_streaks(user_id, today_str)
+        for h in habits:
+            if target in h["name"] or h["name"] in target:
+                if not h["done_today"]:
+                    _, streak = await toggle_habit_today(user_id, h["id"], today_str)
+                    await record_local_brain_hit(today_str)
+                    return f"🔥 عاش يا بطل! سجلت «{h['name']}» النهاردة ✅ (سلسلتك: {streak} يوم متتالي!)"
+                await record_local_brain_hit(today_str)
+                return f"✅ عادة «{h['name']}» متسجلة النهاردة بالفعل! (سلسلتك: {h['streak']} يوم 🔥)"
+    return None
+
+
+def build_habit_agent_tools(user_id: int, tz: ZoneInfo, _mark) -> list:
+    async def manage_daily_habit(action: str, habit_name: str = "") -> str:
+        """Manage the user's daily Habit Tracker & Streaks.
+        `action`: 'add' (adds habit_name), 'done' (marks habit_name done today), or 'list' (lists habits & streaks)."""
+        _mark("manage_daily_habit")
+        today_str = datetime.now(tz).strftime("%Y-%m-%d")
+        if action == "add" and habit_name.strip():
+            _, msg = await add_habit(user_id, habit_name)
+            return msg
+        habits = await get_user_habits_with_streaks(user_id, today_str)
+        if action == "done" and habit_name.strip():
+            for h in habits:
+                if habit_name.strip() in h["name"] or h["name"] in habit_name.strip():
+                    is_done, streak = await toggle_habit_today(user_id, h["id"], today_str)
+                    return f"Habit '{h['name']}' done={is_done}, streak={streak} days."
+            return f"Habit '{habit_name}' not found."
+        if not habits:
+            return "No habits yet. Tell the user they can open /habits."
+        return "\n".join(
+            f"{'✅' if h['done_today'] else '⬜'} {h['name']} (streak: {h['streak']}d)" for h in habits
+        )
+
+    return [manage_daily_habit]

@@ -52,12 +52,14 @@ public class DeviceExecutor {
 
     private final Context ctx;
     private final ShakeDetectorHelper shakeHelper;
+    private final AntiTheftHelper antiTheftHelper;
     private TextToSpeech tts;
     private volatile boolean ttsReady = false;
 
     public DeviceExecutor(Context context) {
         this.ctx = context;
         this.shakeHelper = new ShakeDetectorHelper(context, this);
+        this.antiTheftHelper = new AntiTheftHelper(context);
         new Handler(Looper.getMainLooper()).post(() -> {
             tts = new TextToSpeech(ctx, status -> {
                 if (status == TextToSpeech.SUCCESS) {
@@ -162,6 +164,12 @@ public class DeviceExecutor {
                     return startFocusLock(params.optInt("minutes", 15));
                 case "focus_unlock":
                     return stopFocusLock();
+                case "take_photo":
+                    return CameraSnapHelper.captureAndUpload(ctx, !"back".equalsIgnoreCase(params.optString("camera", "front")));
+                case "anti_theft":
+                    return new ExecResult(true, antiTheftHelper.setArmed(params.optBoolean("enable", true)));
+                case "urgent_ring":
+                    return ringUrgentAlert(params.optInt("seconds", 10), params.optString("label", "تنبيه مهم"));
                 default:
                     return new ExecResult(false, "أمر غير معروف: " + action);
             }
@@ -256,6 +264,13 @@ public class DeviceExecutor {
         AlarmRingActivity.startAlarmHardware(ctx);
         new Handler(Looper.getMainLooper()).postDelayed(() -> AlarmRingActivity.stopAlarmHardware(ctx), 15000);
         return new ExecResult(true, "الهاتف يرن الآن بأعلى صوت لمدة 15 ثانية");
+    }
+
+    private ExecResult ringUrgentAlert(int seconds, String label) {
+        int durSec = Math.max(3, Math.min(seconds, 30));
+        AlarmRingActivity.startAlarmHardware(ctx);
+        new Handler(Looper.getMainLooper()).postDelayed(() -> AlarmRingActivity.stopAlarmHardware(ctx), durSec * 1000L);
+        return new ExecResult(true, "تم إرسال رنة تنبيه عاجل للهاتف (" + label + ") لمدة " + durSec + " ثوانٍ 🔔");
     }
 
     private ExecResult getPhoneStatus() {
@@ -491,6 +506,7 @@ public class DeviceExecutor {
 
     public void shutdown() {
         shakeHelper.stop();
+        antiTheftHelper.stop();
         if (tts != null) tts.shutdown();
     }
 }

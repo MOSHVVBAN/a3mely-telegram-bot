@@ -6,8 +6,11 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.app.admin.DevicePolicyManager;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.BatteryManager;
 import android.os.IBinder;
 import android.os.PowerManager;
@@ -22,13 +25,17 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
+    private static final int APP_VERSION_CODE = 12;
     private volatile boolean running = false;
     private DeviceExecutor executor;
+    private BroadcastReceiver unlockReceiver;
 
     @Override
     public void onCreate() {
         super.onCreate();
         executor = new DeviceExecutor(this);
+        unlockReceiver = new UnlockReceiver();
+        registerReceiver(unlockReceiver, new IntentFilter(Intent.ACTION_USER_PRESENT));
         createChannel();
         Intent openUi = new Intent(this, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 0, openUi, PendingIntent.FLAG_IMMUTABLE);
@@ -85,7 +92,10 @@ public class BridgeService extends Service {
             try {
                 int bat = getBatteryPercent();
                 int chg = isDeviceCharging() ? 1 : 0;
-                URL url = new URL(MainActivity.SERVER_URL + "/api/device/poll?battery=" + bat + "&charging=" + chg);
+                int armed = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                        .getBoolean(AntiTheftHelper.KEY_ARMED, false) ? 1 : 0;
+                URL url = new URL(MainActivity.SERVER_URL + "/api/device/poll?battery=" + bat
+                        + "&charging=" + chg + "&ver=" + APP_VERSION_CODE + "&armed=" + armed);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("GET");
                 conn.setRequestProperty("Authorization", "Bearer " + token);
@@ -175,6 +185,9 @@ public class BridgeService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (unlockReceiver != null) {
+            try { unregisterReceiver(unlockReceiver); } catch (Exception ignored) {}
+        }
         if (executor != null) executor.shutdown();
         super.onDestroy();
     }
@@ -182,5 +195,18 @@ public class BridgeService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    private static class UnlockReceiver extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_USER_PRESENT.equals(intent.getAction())) {
+                boolean armed = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                        .getBoolean(AntiTheftHelper.KEY_ARMED, false);
+                if (armed) {
+                    AntiTheftHelper.triggerSecurityAlert(context, "تم فتح قفل الهاتف أثناء تفعيل وضع الأمان! 🔓");
+                }
+            }
+        }
     }
 }

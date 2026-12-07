@@ -42,6 +42,7 @@ public class MainActivity extends Activity {
     private Button dndBtn;
     private Button batBtn;
     private Button locBtn;
+    private Button camBtn;
     private Button adminBtn;
 
     @Override
@@ -164,6 +165,16 @@ public class MainActivity extends Activity {
         });
         permCard.addView(locBtn);
 
+        camBtn = makeOutlineBtn("");
+        camBtn.setOnClickListener(v -> {
+            if (checkSelfPermission("android.permission.CAMERA") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.CAMERA"}, 103);
+            } else {
+                Toast.makeText(this, "صلاحية الكاميرا للتصوير عن بُعد مفعلة بالفعل ✓", Toast.LENGTH_SHORT).show();
+            }
+        });
+        permCard.addView(camBtn);
+
         adminBtn = makeOutlineBtn("");
         adminBtn.setOnClickListener(v -> {
             DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
@@ -220,6 +231,10 @@ public class MainActivity extends Activity {
                 || checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION") == PackageManager.PERMISSION_GRANTED;
         locBtn.setText(loc ? "ميزة العثور على الهاتف بالخريطة (مفعل ✓)" : "تفعيل العثور على هاتفي على الخريطة");
         locBtn.setTextColor(Color.parseColor(loc ? "#15803D" : "#374151"));
+
+        boolean cam = checkSelfPermission("android.permission.CAMERA") == PackageManager.PERMISSION_GRANTED;
+        camBtn.setText(cam ? "الكاميرا عن بُعد والحماية (مفعلة ✓)" : "تفعيل صلاحية الكاميرا (للتصوير والأمان)");
+        camBtn.setTextColor(Color.parseColor(cam ? "#15803D" : "#374151"));
 
         DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
         ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
