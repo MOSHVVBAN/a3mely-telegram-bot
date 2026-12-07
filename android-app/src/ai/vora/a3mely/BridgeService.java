@@ -1,5 +1,6 @@
 package ai.vora.a3mely;
 
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -27,7 +28,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 18;
+    private static final int APP_VERSION_CODE = 19;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
@@ -45,10 +46,7 @@ public class BridgeService extends Service {
         super.onCreate();
         executor = new DeviceExecutor(this);
         unlockReceiver = new UnlockReceiver();
-        IntentFilter uf = new IntentFilter();
-        uf.addAction(Intent.ACTION_USER_PRESENT);
-        uf.addAction(Intent.ACTION_SCREEN_ON);
-        registerReceiver(unlockReceiver, uf);
+        registerReceiver(unlockReceiver, new IntentFilter(Intent.ACTION_USER_PRESENT));
         createChannel();
         lastNotifLocked = isFocusLockActive(this);
         startForeground(1001, buildBridgeNotification(lastNotifLocked));
@@ -196,12 +194,16 @@ public class BridgeService extends Service {
     private void focusLockGuardLoop() {
         DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
         ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
         while (running) {
             boolean locked = isFocusLockActive(this);
             syncNotificationState(locked);
             if (locked) {
-                if (pm != null && pm.isInteractive() && dpm != null && dpm.isAdminActive(comp)) {
+                // Allow Lock Screen to stay visible (so user can see time & tap Emergency Peek),
+                // but slam-lock in 0ms the instant they actually unlock the phone!
+                boolean unlocked = (km == null || !km.isKeyguardLocked());
+                if (pm != null && pm.isInteractive() && unlocked && dpm != null && dpm.isAdminActive(comp)) {
                     dpm.lockNow();
                 }
                 sleepMs(300);
@@ -370,9 +372,8 @@ public class BridgeService extends Service {
         @Override
         public void onReceive(Context context, Intent intent) {
             String act = intent.getAction();
-            // Instant 0ms re-lock on screen-on or unlock during Focus Lock (offline & tamper-proof)
-            if ((Intent.ACTION_SCREEN_ON.equals(act) || Intent.ACTION_USER_PRESENT.equals(act))
-                    && BridgeService.isFocusLockActive(context)) {
+            // Instant 0ms re-lock on unlock during Focus Lock (while keeping Lock Screen usable for Emergency Peek!)
+            if (Intent.ACTION_USER_PRESENT.equals(act) && BridgeService.isFocusLockActive(context)) {
                 try {
                     DevicePolicyManager dpm = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
                     ComponentName comp = new ComponentName(context, A3melyDeviceAdminReceiver.class);
