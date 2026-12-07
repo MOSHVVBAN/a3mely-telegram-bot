@@ -81,11 +81,14 @@ async def handle_train_on(message: Message) -> None:
     _, web_ctx = await asyncio.to_thread(fetch_web_learning_context, topic, 5)
 
     prompt = (
-        f"Generate 8 high-quality, practical Egyptian Arabic training examples teaching A3MELY how to master:\n"
-        f"TOPIC: {topic}\n\n"
-        f"Use these fresh web insights:\n{web_ctx or 'استخدم أفضل الممارسات العملية والاحترافية الحديثة.'}\n\n"
-        "Include realistic user requests, accurate tool_calls when relevant (like generate_excel_or_pdf_file, "
-        "create_interactive_telegram_quiz, set_phone_native_alarm, generate_ats_cv_pdf, etc.), and clear Egyptian replies. "
+        f"Generate 8 high-quality, practical Egyptian Arabic EXECUTION training examples teaching A3MELY how to ACTUALLY DO:\n"
+        f"SKILL/TOPIC: {topic}\n\n"
+        "STRICT RULES:\n"
+        "- NEVER generate generic FAQ questions about third-party websites or SaaS tools (NO Jotform, Canva, iLovePDF, Smallpdf, Adobe, or 'اعملها أونلاين').\n"
+        "- A3MELY DOES THE WORK ITSELF! Every example MUST show a realistic user request asking A3MELY to CREATE/DESIGN/BUILD/EXECUTE something directly "
+        "(e.g., 'اعملي PDF منسق لمحاضرة قواعد البيانات', 'صممي جدول مقارنة شيك', 'اعمل CV احترافي'), "
+        "and `assistant_reply` MUST demonstrate the ACTUAL execution output (clean structured layout, RTL HTML/CSS/Markdown structure, concrete design rules, or exact A3MELY tool_calls like `generate_excel_or_pdf_file`, `generate_ats_cv_pdf`, `create_interactive_telegram_quiz`).\n\n"
+        f"Optional reference concepts:\n{web_ctx or 'استخدم أحدث أساليب التصميم والتنفيذ الاحترافي مباشرة.'}\n\n"
         "Return ONLY the JSON array."
     )
     raw = await asyncio.to_thread(groq_chat_sync, prompt, _TEACHER_SYSTEM, None, 0.45, 3500)
