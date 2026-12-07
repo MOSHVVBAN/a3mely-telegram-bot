@@ -526,22 +526,32 @@ async def _get_today_timings(code: str) -> dict:
         return {}
 
 
-async def _is_morning_azkar_time(code: str) -> bool:
-    """True during Morning Azkar window (from Islamic midnight until actual Dhuhr/Zawal for user's country)."""
+async def _get_azkar_time_button(code: str) -> InlineKeyboardButton:
+    """Return Morning or Evening Azkar button based on actual daily prayer times, highlighting the best window."""
     tz_name = COUNTRY_PRESETS[code][4]
     now = datetime.now(ZoneInfo(tz_name))
     now_min = now.hour * 60 + now.minute
     timings = await _get_today_timings(code)
     fajr_min = _hhmm_to_min(timings.get("Fajr", ""), 5 * 60)
+    sunrise_min = _hhmm_to_min(timings.get("Sunrise", ""), 6 * 60 + 30)
     dhuhr_min = _hhmm_to_min(timings.get("Dhuhr", ""), 12 * 60)
+    asr_min = _hhmm_to_min(timings.get("Asr", ""), 15 * 60 + 30)
     maghrib_min = _hhmm_to_min(timings.get("Maghrib", ""), 18 * 60)
+
     night_len = (24 * 60 - maghrib_min) + fajr_min
     islamic_midnight = (maghrib_min + night_len // 2) % (24 * 60)
-    # If Islamic midnight falls after 00:00 (e.g., 00:10), morning is [islamic_midnight, dhuhr_min)
-    # If Islamic midnight falls before 00:00 (e.g., 23:40), morning is >= islamic_midnight OR < dhuhr_min
-    if islamic_midnight < dhuhr_min:
-        return islamic_midnight <= now_min < dhuhr_min
-    return now_min >= islamic_midnight or now_min < dhuhr_min
+    is_morning = (
+        (islamic_midnight <= now_min < dhuhr_min)
+        if islamic_midnight < dhuhr_min
+        else (now_min >= islamic_midnight or now_min < dhuhr_min)
+    )
+    if is_morning:
+        in_best = fajr_min <= now_min <= sunrise_min
+        label = "☀️ أذكار الصباح (الوقت الأفضل ✨)" if in_best else "☀️ أذكار الصباح"
+        return InlineKeyboardButton(text=label, callback_data="islamic:azkar_morning")
+    in_best = asr_min <= now_min <= maghrib_min
+    label = "🌙 أذكار المساء (الوقت الأفضل ✨)" if in_best else "🌙 أذكار المساء"
+    return InlineKeyboardButton(text=label, callback_data="islamic:azkar_evening")
 
 
 async def render_islamic_hub_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
@@ -573,12 +583,7 @@ async def render_islamic_hub_view(user_id: int) -> tuple[str, InlineKeyboardMark
         text="🔕 إيقاف تنبيه الأذان" if prayer_on else "🕌 تفعيل تنبيه كل صلاة",
         callback_data="islamic:toggle_prayer",
     )
-    is_morning = await _is_morning_azkar_time(code)
-    azkar_time_btn = (
-        InlineKeyboardButton(text="☀️ أذكار الصباح", callback_data="islamic:azkar_morning")
-        if is_morning
-        else InlineKeyboardButton(text="🌙 أذكار المساء", callback_data="islamic:azkar_evening")
-    )
+    azkar_time_btn = await _get_azkar_time_button(code)
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
