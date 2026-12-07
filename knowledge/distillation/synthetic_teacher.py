@@ -35,13 +35,28 @@ def _extract_json_array(raw: str) -> list[dict]:
     if not raw:
         return []
     m = re.search(r"\[[\s\S]*\]", raw)
-    if not m:
-        return []
-    try:
-        data = json.loads(m.group(0))
-        return [x for x in data if isinstance(x, dict)]
-    except Exception:
-        return []
+    if m:
+        try:
+            data = json.loads(m.group(0))
+            return [x for x in data if isinstance(x, dict)]
+        except Exception:
+            pass
+    # Fallback: salvage complete JSON objects even if the outer array was truncated
+    dec = json.JSONDecoder()
+    items: list[dict] = []
+    idx = 0
+    while idx < len(raw):
+        pos = raw.find("{", idx)
+        if pos == -1:
+            break
+        try:
+            obj, end = dec.raw_decode(raw, pos)
+            if isinstance(obj, dict) and "user_prompt" in obj and "assistant_reply" in obj:
+                items.append(obj)
+            idx = end
+        except Exception:
+            idx = pos + 1
+    return items
 
 
 async def run_synthetic_teaching_batch(num_examples: int = 6) -> int:

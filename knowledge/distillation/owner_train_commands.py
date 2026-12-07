@@ -81,15 +81,15 @@ async def handle_train_on(message: Message) -> None:
     _, web_ctx = await asyncio.to_thread(fetch_web_learning_context, topic, 5)
 
     prompt = (
-        f"Generate 8 high-quality, practical Egyptian Arabic EXECUTION training examples teaching A3MELY how to ACTUALLY DO:\n"
+        f"Generate 5 high-quality, practical Egyptian Arabic EXECUTION training examples teaching A3MELY how to ACTUALLY DO:\n"
         f"SKILL/TOPIC: {topic}\n\n"
         "STRICT RULES:\n"
-        "- NEVER generate generic FAQ questions about third-party websites or SaaS tools (NO Jotform, Canva, iLovePDF, Smallpdf, Adobe, or 'اعملها أونلاين').\n"
-        "- A3MELY DOES THE WORK ITSELF! Every example MUST show a realistic user request asking A3MELY to CREATE/DESIGN/BUILD/EXECUTE something directly "
-        "(e.g., 'اعملي PDF منسق لمحاضرة قواعد البيانات', 'صممي جدول مقارنة شيك', 'اعمل CV احترافي'), "
-        "and `assistant_reply` MUST demonstrate the ACTUAL execution output (clean structured layout, RTL HTML/CSS/Markdown structure, concrete design rules, or exact A3MELY tool_calls like `generate_excel_or_pdf_file`, `generate_ats_cv_pdf`, `create_interactive_telegram_quiz`).\n\n"
-        f"Optional reference concepts:\n{web_ctx or 'استخدم أحدث أساليب التصميم والتنفيذ الاحترافي مباشرة.'}\n\n"
-        "Return ONLY the JSON array."
+        "- NEVER mention third-party websites or SaaS tools (NO Jotform, Canva, iLovePDF, Smallpdf, Adobe, or 'أونلاين').\n"
+        "- A3MELY DOES THE WORK ITSELF! Every example MUST show a realistic user request asking A3MELY to CREATE/DESIGN/BUILD/EXECUTE directly "
+        "(e.g., 'اعملي PDF منسق لمحاضرة قواعد البيانات', 'صممي جدول مقارنة شيك'), "
+        "and `assistant_reply` MUST be concise (under 100 words, plain text, no unescaped quotes) showing the actual structured output + accurate A3MELY `tool_calls` (`generate_excel_or_pdf_file`, `generate_ats_cv_pdf`, `create_interactive_telegram_quiz`, etc.).\n\n"
+        f"Reference concepts:\n{web_ctx or 'استخدم أحدث أساليب التصميم والتنفيذ الاحترافي مباشرة.'}\n\n"
+        "Return ONLY a valid JSON array."
     )
     raw = await asyncio.to_thread(groq_chat_sync, prompt, _TEACHER_SYSTEM, None, 0.45, 3500)
     items = _extract_json_array(raw or "")
@@ -112,7 +112,7 @@ async def handle_train_on(message: Message) -> None:
         )
         saved += 1
 
-    await asyncio.to_thread(backup_db_snapshot)
+    await backup_db_snapshot()
     await status_msg.edit_text(
         f"✅ تم! بحثت في الويب وسجّلت {saved} أمثلة تدريب عالية الجودة على:\n«{topic}»\n"
         "وتم رفعها فوراً لقاعدة التدريب عشان تدخل في دورة التدريب الجاية على Kaggle GPU! 🚀"
