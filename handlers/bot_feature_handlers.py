@@ -112,8 +112,8 @@ async def handle_islamic_cb(callback: CallbackQuery, bot: Bot) -> None:
     elif act == "surah_114":
         await callback.answer("سورة الناس 📗")
         await callback.message.answer(await get_quran_surah(114))
-    elif act in ("tasbeeh", "tasbeeh_inc", "tasbeeh_inc10", "tasbeeh_reset"):
-        delta = 10 if act == "tasbeeh_inc10" else (1 if act == "tasbeeh_inc" else 0)
+    elif act in ("tasbeeh", "tasbeeh_inc", "tasbeeh_reset"):
+        delta = 1 if act == "tasbeeh_inc" else 0
         reset = act == "tasbeeh_reset"
         # Answer callback IMMEDIATELY so button spinner never hangs on rapid taps
         try:

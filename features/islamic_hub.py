@@ -494,6 +494,56 @@ def register_prayer_alert_job(scheduler, bot) -> None:
     )
 
 
+def _hhmm_to_min(hhmm: str, default_min: int) -> int:
+    m = re.match(r"(\d{1,2}):(\d{2})", hhmm or "")
+    if not m:
+        return default_min
+    return int(m.group(1)) * 60 + int(m.group(2))
+
+
+async def _get_today_timings(code: str) -> dict:
+    city, country, _, method, tz_name = COUNTRY_PRESETS[code]
+    today = datetime.now(ZoneInfo(tz_name)).strftime("%Y-%m-%d")
+    cache_key = f"{code}:{today}"
+    db = await get_db()
+    row = await (
+        await db.execute("SELECT timings_json FROM islamic_prayer_cache WHERE cache_key = ?", (cache_key,))
+    ).fetchone()
+    if row:
+        return json.loads(row["timings_json"])
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            resp = await client.get(PRAYER_URL, params={"city": city, "country": country, "method": method})
+            resp.raise_for_status()
+            timings = resp.json()["data"]["timings"]
+        await db.execute(
+            "INSERT OR REPLACE INTO islamic_prayer_cache (cache_key, timings_json) VALUES (?, ?)",
+            (cache_key, json.dumps(timings)),
+        )
+        await db.commit()
+        return timings
+    except Exception:
+        return {}
+
+
+async def _is_morning_azkar_time(code: str) -> bool:
+    """True during Morning Azkar window (from Islamic midnight until actual Dhuhr/Zawal for user's country)."""
+    tz_name = COUNTRY_PRESETS[code][4]
+    now = datetime.now(ZoneInfo(tz_name))
+    now_min = now.hour * 60 + now.minute
+    timings = await _get_today_timings(code)
+    fajr_min = _hhmm_to_min(timings.get("Fajr", ""), 5 * 60)
+    dhuhr_min = _hhmm_to_min(timings.get("Dhuhr", ""), 12 * 60)
+    maghrib_min = _hhmm_to_min(timings.get("Maghrib", ""), 18 * 60)
+    night_len = (24 * 60 - maghrib_min) + fajr_min
+    islamic_midnight = (maghrib_min + night_len // 2) % (24 * 60)
+    # If Islamic midnight falls after 00:00 (e.g., 00:10), morning is [islamic_midnight, dhuhr_min)
+    # If Islamic midnight falls before 00:00 (e.g., 23:40), morning is >= islamic_midnight OR < dhuhr_min
+    if islamic_midnight < dhuhr_min:
+        return islamic_midnight <= now_min < dhuhr_min
+    return now_min >= islamic_midnight or now_min < dhuhr_min
+
+
 async def render_islamic_hub_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
     db = await get_db()
     row = await (
@@ -523,11 +573,10 @@ async def render_islamic_hub_view(user_id: int) -> tuple[str, InlineKeyboardMark
         text="🔕 إيقاف تنبيه الأذان" if prayer_on else "🕌 تفعيل تنبيه كل صلاة",
         callback_data="islamic:toggle_prayer",
     )
-    now_hr = datetime.now(ZoneInfo("Africa/Cairo")).hour
-    # Morning Azkar: midnight (00:00) until Dhuhr/Zawal (12:00); Evening Azkar: Zawal (12:00) until midnight
+    is_morning = await _is_morning_azkar_time(code)
     azkar_time_btn = (
         InlineKeyboardButton(text="☀️ أذكار الصباح", callback_data="islamic:azkar_morning")
-        if now_hr < 12
+        if is_morning
         else InlineKeyboardButton(text="🌙 أذكار المساء", callback_data="islamic:azkar_evening")
     )
     kb = InlineKeyboardMarkup(
@@ -600,12 +649,18 @@ async def update_and_render_tasbeeh(user_id: int, chat_id: int, delta: int = 0, 
     pos = count % 100
     if pos < 33:
         phrase, step = "سبحان الله", f"{pos} / 33"
+        btn_txt = f"📿 سبّح ({pos + 1} / 33)"
     elif pos < 66:
-        phrase, step = "الحمد لله", f"{pos - 33} / 33"
+        c = pos - 33
+        phrase, step = "الحمد لله", f"{c} / 33"
+        btn_txt = f"📿 سبّح ({c + 1} / 33)"
     elif pos < 99:
-        phrase, step = "الله أكبر", f"{pos - 66} / 33"
+        c = pos - 66
+        phrase, step = "الله أكبر", f"{c} / 33"
+        btn_txt = f"📿 سبّح ({c + 1} / 33)"
     else:
         phrase, step = "لا إله إلا الله وحده لا شريك له، له الملك وله الحمد وهو على كل شيء قدير", "100 / 100 ✨"
+        btn_txt = "📿 تمام المئة (100)"
 
     text = (
         "📿 السبحة الإلكترونية\n\n"
@@ -615,10 +670,7 @@ async def update_and_render_tasbeeh(user_id: int, chat_id: int, delta: int = 0, 
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [
-                InlineKeyboardButton(text=f"📿 سبّح ({pos + 1})", callback_data="islamic:tasbeeh_inc"),
-                InlineKeyboardButton(text="⚡ +10", callback_data="islamic:tasbeeh_inc10"),
-            ],
+            [InlineKeyboardButton(text=btn_txt, callback_data="islamic:tasbeeh_inc")],
             [
                 InlineKeyboardButton(text="🔄 تصفير اليوم", callback_data="islamic:tasbeeh_reset"),
                 InlineKeyboardButton(text="↩️ رجوع", callback_data="islamic:back"),
