@@ -28,7 +28,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 21;
+    private static final int APP_VERSION_CODE = 22;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
@@ -237,34 +237,37 @@ public class BridgeService extends Service {
                     lastHeartbeatMs = nowMs;
                 }
 
-                // Real-time Firebase SSE stream: receives commands in <100ms with ZERO polling waste!
+                // Short REST GET (closes in ~80ms): scales to 1,000+ phones on $0 Firebase Spark without hitting the 100-SSE cap!
                 URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/cmds.json");
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 activeConn = conn;
                 conn.setRequestMethod("GET");
-                conn.setRequestProperty("Accept", "text/event-stream");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(55000);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
 
                 int status = conn.getResponseCode();
                 if (status == 200) {
-                    java.io.BufferedReader br = new java.io.BufferedReader(
-                            new java.io.InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-                    String line;
-                    while (running && (line = br.readLine()) != null) {
-                        if (line.startsWith("data: ")) {
-                            String jsonStr = line.substring(6).trim();
-                            if (!jsonStr.isEmpty() && !"null".equals(jsonStr)) {
-                                handleFirebaseEvent(token, jsonStr);
+                    Scanner sc = new Scanner(conn.getInputStream(), "UTF-8").useDelimiter("\\A");
+                    String raw = sc.hasNext() ? sc.next().trim() : "null";
+                    if (!raw.isEmpty() && !"null".equals(raw)) {
+                        JSONObject obj = new JSONObject(raw);
+                        if (obj.has("cmd_id") && obj.has("action")) {
+                            executeAndReply(token, obj);
+                        } else {
+                            java.util.Iterator<String> keys = obj.keys();
+                            while (keys.hasNext()) {
+                                String k = keys.next();
+                                JSONObject cmd = obj.optJSONObject(k);
+                                if (cmd != null && cmd.has("action")) {
+                                    if (!cmd.has("cmd_id")) cmd.put("cmd_id", k);
+                                    executeAndReply(token, cmd);
+                                }
                             }
                         }
-                        if (System.currentTimeMillis() - lastHeartbeatMs > 45_000L) {
-                            sendHeartbeat(token);
-                            lastHeartbeatMs = System.currentTimeMillis();
-                        }
                     }
+                    sleepMs(2500);
                 } else {
-                    sleepMs(3000);
+                    sleepMs(3500);
                 }
             } catch (Exception e) {
                 sleepMs(2000);
