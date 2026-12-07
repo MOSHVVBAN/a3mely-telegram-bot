@@ -15,7 +15,7 @@
   - **Groq Fast Text/Markdown Engine:** `core/groq_client.py` (`GROQ_API_KEY` secret in `.env` & HF Space) using `openai/gpt-oss-120b` + `openai/gpt-oss-20b` (note: `llama-3.3-70b-versatile` is 404 on this key, and `qwen/qwen3.8-27b` has tiny output token limit).
 - **Local Voice STT:** `faster-whisper` (`base`, `device="cpu"`, `compute_type="int8"`, `cpu_threads=4`, `language="ar"`) in `voice/local_stt.py` (`transcribe_audio_bytes_local`).
 - **Python Environment:** Always use `/workspaces/portfolio/instinct-bot/.venv/bin/python` for running scripts like `deploy_hf.py`.
-- **Auto-Deploy Rule:** ALWAYS run `compileall` and then `.venv/bin/python deploy_hf.py` automatically after every edit — NEVER ask the user before deploying! Keep commands short and split so no command hangs in the background.
+- **Auto-Deploy Rule:** ALWAYS run `compileall`, then `.venv/bin/python deploy_hf.py` AND `env -u GITHUB_TOKEN git push origin main` (to `MOSHVVBAN/a3mely-telegram-bot`) automatically after every edit so Hugging Face and GitHub stay 100% identical — NEVER ask the user before deploying! Keep commands short and split so no command hangs in the background.
 
 ---
 
