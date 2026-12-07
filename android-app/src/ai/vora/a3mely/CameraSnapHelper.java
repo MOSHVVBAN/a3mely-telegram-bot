@@ -150,19 +150,21 @@ public class CameraSnapHelper {
             return new DeviceExecutor.ExecResult(false, "الهاتف غير مربوط.");
         }
         try {
+            long ts = System.currentTimeMillis();
             String b64 = Base64.encodeToString(jpeg, Base64.NO_WRAP);
-            URL url = new URL(MainActivity.SERVER_URL + "/api/device/photo");
+            URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/inbox/photo_" + ts + ".json");
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setRequestProperty("Authorization", "Bearer " + token);
+            conn.setRequestMethod("PUT");
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setDoOutput(true);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
 
             JSONObject body = new JSONObject();
+            body.put("type", "photo");
             body.put("image_b64", b64);
             body.put("caption", frontCamera ? "📸 صورة فورية بالكاميرا الأمامية" : "📸 صورة فورية بالكاميرا الخلفية");
+            body.put("ts", ts / 1000L);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }

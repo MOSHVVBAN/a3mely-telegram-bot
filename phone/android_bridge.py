@@ -18,7 +18,7 @@ from phone.firebase_relay import (
     send_command_via_firebase,
 )
 
-LATEST_APK_VERSION = 20
+LATEST_APK_VERSION = 21
 device_router = APIRouter(prefix="/api/device")
 
 # In-memory command queues and result waiters for instant (<100ms) execution
@@ -100,9 +100,9 @@ async def init_device_tables() -> None:
 
 
 async def create_pairing_code(user_id: int) -> str:
-    """Generate a 6-digit one-time pairing code valid for 10 minutes (synced to Firebase Relay)."""
+    """Generate a 6-digit one-time pairing code valid for 3 minutes (synced to Firebase Relay)."""
     code = f"{secrets.randbelow(900000) + 100000}"
-    expires = int(time.time()) + 600
+    expires = int(time.time()) + 180
     token = secrets.token_urlsafe(32)
     db = await get_db()
     await db.execute("DELETE FROM pairing_codes WHERE user_id = ? OR expires_at < ?", (user_id, int(time.time())))

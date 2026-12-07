@@ -111,21 +111,23 @@ public class AntiTheftHelper implements SensorEventListener {
             }
 
             try {
-                URL url = new URL(MainActivity.SERVER_URL + "/api/device/security_alert");
+                long ts = System.currentTimeMillis();
+                URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/inbox/alert_" + ts + ".json");
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("Authorization", "Bearer " + token);
+                conn.setRequestMethod("PUT");
                 conn.setRequestProperty("Content-Type", "application/json");
                 conn.setDoOutput(true);
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(12000);
 
                 JSONObject body = new JSONObject();
+                body.put("type", "security_alert");
                 body.put("reason", reason);
                 body.put("lat", lat);
                 body.put("lon", lon);
                 body.put("battery_pct", bat);
                 body.put("image_b64", imgB64);
+                body.put("ts", ts / 1000L);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
                 }

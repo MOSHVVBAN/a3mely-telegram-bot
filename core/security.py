@@ -2,8 +2,6 @@ import re
 import time
 from collections import OrderedDict, deque
 
-from knowledge.text_utils import normalize_text
-
 # Prompt-injection & secret-exfiltration patterns blocked BEFORE hitting Gemini API
 _INJECTION_PATTERNS = (
     r"ignore (?:all )?(?:previous|prior|above) instructions",
@@ -41,6 +39,8 @@ def is_prompt_injection_or_exploit(text: str) -> bool:
     """Detect prompt injection, SQLi/XSS probes, or secret-extraction attempts locally."""
     if not text:
         return False
+    from knowledge.text_utils import normalize_text
+
     norm = normalize_text(text)
     return bool(_INJECTION_RE.search(text) or _INJECTION_RE.search(norm))
 

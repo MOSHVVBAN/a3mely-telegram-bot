@@ -35,6 +35,7 @@ from features.video_montage import (
     remember_user_video,
 )
 from core.limiter import authorize_ai_request, mark_inflight
+from core.file_guard import validate_downloaded_file_bytes, validate_incoming_document_meta
 from core.local_brain import try_local_brain
 from voice.local_stt import transcribe_audio_bytes_local
 from core.moderation import check_content_safety
@@ -262,33 +263,39 @@ async def handle_document(message: Message, bot: Bot) -> None:
         return
 
     doc = message.document
-    if doc.file_size and doc.file_size > MAX_DOC_BYTES:
-        await message.answer("حجم الملف أكبر من 5 ميجا، ابعت ملف أصغر شوية 🙏")
+    ok_meta, meta_err = validate_incoming_document_meta(
+        doc.file_name, doc.mime_type, doc.file_size, max_bytes=MAX_DOC_BYTES
+    )
+    if not ok_meta:
+        await message.answer(meta_err)
         return
 
-    mime = doc.mime_type or "application/pdf"
+    mime = (doc.mime_type or "").lower().strip()
+    doc_bytes = await _download_telegram_file(bot, doc.file_id)
+    ok_bytes, bytes_err = validate_downloaded_file_bytes(doc_bytes, doc.file_name, mime)
+    if not ok_bytes:
+        await message.answer(bytes_err)
+        return
+
     if mime == "application/pdf" and is_compress_request(message.caption or ""):
-        pdf_bytes = await _download_telegram_file(bot, doc.file_id)
-        await compress_and_send_pdf(bot, chat_id, pdf_bytes, doc.file_name or "file.pdf")
+        await compress_and_send_pdf(bot, chat_id, doc_bytes, doc.file_name or "file.pdf")
         return
     if mime == "application/pdf" and is_flashcards_request(message.caption or ""):
-        pdf_bytes = await _download_telegram_file(bot, doc.file_id)
-        await start_flashcards_from_pdf(bot, user_id, chat_id, pdf_bytes)
+        await start_flashcards_from_pdf(bot, user_id, chat_id, doc_bytes)
         return
     fname_low = (doc.file_name or "").lower()
     if mime.startswith("text/") or fname_low.endswith((".txt", ".md")):
         remember_user_text_doc(user_id, doc.file_id, doc.file_name or "notes.txt")
         cap_low = (message.caption or "").lower()
         if is_collecting_text_pdf(user_id):
-            raw_txt = (await _download_telegram_file(bot, doc.file_id)).decode("utf-8", errors="ignore")
+            raw_txt = doc_bytes.decode("utf-8", errors="ignore")
             txt, kb = add_text_to_pdf_session(user_id, raw_txt)
             await message.answer(txt, reply_markup=kb)
             return
         if "pdf" in cap_low or "بي دي اف" in cap_low:
             wait = await message.answer("📄 جاري تنسيق وتحويل الملف بالكامل لـ PDF منظم...")
             try:
-                raw_bytes = await _download_telegram_file(bot, doc.file_id)
-                pdf_doc = await convert_text_bytes_to_pdf_file(raw_bytes, doc.file_name or "notes.txt")
+                pdf_doc = await convert_text_bytes_to_pdf_file(doc_bytes, doc.file_name or "notes.txt")
                 await message.answer_document(pdf_doc, caption="📄 تم تحويل الملف بالكامل لـ PDF منظم بنجاح ✅✨")
                 await wait.delete()
             except Exception:
@@ -296,20 +303,15 @@ async def handle_document(message: Message, bot: Bot) -> None:
                 await wait.edit_text("⚠️ حصلت مشكلة أثناء تحويل الملف لـ PDF، جرب تبعته تاني.")
             return
     if mime == "application/pdf" and is_merging_pdf(user_id):
-        pdf_bytes = await _download_telegram_file(bot, doc.file_id)
-        txt, kb = add_pdf_to_merge(user_id, pdf_bytes)
+        txt, kb = add_pdf_to_merge(user_id, doc_bytes)
         await message.answer(txt, reply_markup=kb)
         return
     if mime.startswith("image/"):
         remember_user_photo(user_id, doc.file_id)
         conv_fmt = detect_image_convert_fmt(message.caption or "")
         if conv_fmt:
-            img_bytes = await _download_telegram_file(bot, doc.file_id)
-            await convert_and_send_photo_bytes(message, img_bytes, conv_fmt)
+            await convert_and_send_photo_bytes(message, doc_bytes, conv_fmt)
             return
-    if not mime.startswith(("application/pdf", "image/", "text/")):
-        await message.answer(f"نوع الملف ({mime}) غير مدعوم حالياً. ابعت PDF أو صورة أو ملف نصي.")
-        return
 
     allowed, block_msg = await authorize_ai_request(user_id)
     if not allowed:
@@ -319,7 +321,6 @@ async def handle_document(message: Message, bot: Bot) -> None:
     mark_inflight(user_id, True)
     try:
         await bot.send_chat_action(chat_id=chat_id, action="typing")
-        doc_bytes = await _download_telegram_file(bot, doc.file_id)
         caption = message.caption or f"افحص الملف ده ({doc.file_name}) ولخص أهم اللي فيه أو نفذ المطلوب."
         reply, _ = await run_agent(
             bot, user_id, chat_id, user_message=caption, user_first_name=message.from_user.first_name or "",
