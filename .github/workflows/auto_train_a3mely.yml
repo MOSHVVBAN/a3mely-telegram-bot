@@ -19,7 +19,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install Kaggle & HF Hub CLI
-        run: pip install -q kaggle huggingface_hub
+        run: pip install -q kaggle six huggingface_hub
 
       - name: Check if enough training traces exist in a3mely.db
         id: check_traces
