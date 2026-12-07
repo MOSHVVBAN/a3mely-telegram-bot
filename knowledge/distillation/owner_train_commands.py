@@ -2,13 +2,14 @@
 import asyncio
 from aiogram import Router
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.types import BufferedInputFile, Message
 
 from core.brain_backup import backup_db_snapshot
 from core.db import get_db
 from core.groq_client import groq_chat_sync
 from core.student_model import LORA_REPO, ask_student_model
 from features.owner_bridge import is_verified_owner_async
+from features.rich_pdf_maker import render_rich_markdown_pdf_bytes
 from knowledge.distillation.synthetic_teacher import _TEACHER_SYSTEM, _extract_json_array
 from knowledge.distillation.trace_store import (
     get_trace_stats,
@@ -29,6 +30,24 @@ async def handle_test_model(message: Message) -> None:
         await message.answer("اكتب سؤالك بعد الأمر، مثال:\n/test_model اعملي خطة مذاكرة سريعة")
         return
     wait_msg = await message.answer("🧠 جاري تشغيل موديلك المتدرب على ZeroGPU... (أول مرة ممكن تاخد ~30 ثانية)")
+    wants_pdf = any(k in prompt.lower() for k in ("pdf", "بي دي اف", "بى دى اف", "ملف"))
+    if wants_pdf:
+        rich_prompt = (
+            f"{prompt}\n\n"
+            "اكتب محتوى منظم ومفصل بالعربي باستخدام عناوين (# و ##) ونقاط واضحة وخاتمة مفيدة ليتم تحويله لملف PDF احترافي."
+        )
+        reply = await ask_student_model(rich_prompt)
+        if reply.startswith("⚠️"):
+            await wait_msg.edit_text(reply)
+            return
+        pdf_bytes = await asyncio.to_thread(render_rich_markdown_pdf_bytes, reply, prompt[:60])
+        await wait_msg.delete()
+        await message.answer_document(
+            BufferedInputFile(pdf_bytes, filename="A3MELY_Trained_Model.pdf"),
+            caption=f"📄 تم إنشاء الـ PDF بالكامل من موديلك المتدرب ({LORA_REPO}) ✅",
+        )
+        return
+
     reply = await ask_student_model(prompt)
     await wait_msg.edit_text(f"🤖 رد موديلك المتدرب ({LORA_REPO}):\n\n{reply[:3600]}")
 
