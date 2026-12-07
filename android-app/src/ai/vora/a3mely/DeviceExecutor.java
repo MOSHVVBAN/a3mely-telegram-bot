@@ -460,7 +460,7 @@ public class DeviceExecutor {
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         if (am != null) am.setRingerMode(AudioManager.RINGER_MODE_SILENT);
         dpm.lockNow();
-        return new ExecResult(true, "تم تفعيل القفل الصارم لمدة " + mins + " دقيقة 🔒 — للطوارئ اضغط زر الباور 5 مرات سريعة (أو زر الإشعار 3 مرات) لمهلة دقيقتين!");
+        return new ExecResult(true, "تم تفعيل القفل الصارم لمدة " + mins + " دقيقة 🔒 — للطوارئ اضغط زر الصوت 5 مرات سريعة (أو زر الإشعار 3 مرات) لمهلة دقيقتين!");
     }
 
     private ExecResult stopFocusLock() {

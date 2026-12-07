@@ -28,12 +28,12 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 23;
+    private static final int APP_VERSION_CODE = 24;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
-    private static int powerPeekCount = 0;
-    private static long powerPeekFirstMs = 0L;
+    private static int volPeekCount = 0;
+    private static long volPeekFirstMs = 0L;
     private boolean lastNotifLocked = false;
     private volatile boolean running = false;
     private volatile HttpURLConnection activeConn;
@@ -50,7 +50,7 @@ public class BridgeService extends Service {
         unlockReceiver = new UnlockReceiver();
         IntentFilter uf = new IntentFilter();
         uf.addAction(Intent.ACTION_USER_PRESENT);
-        uf.addAction(Intent.ACTION_SCREEN_ON);
+        uf.addAction("android.media.VOLUME_CHANGED_ACTION");
         registerReceiver(unlockReceiver, uf);
         createChannel();
         lastNotifLocked = isFocusLockActive(this);
@@ -459,19 +459,19 @@ public class BridgeService extends Service {
         @Override
         public void onReceive(Context context, Intent intent) {
             String act = intent.getAction();
-            // 5 rapid screen-on toggles (Power button) within 8s triggers 2-min Emergency Peek
-            // — works even when Lock Screen notifications are completely disabled!
-            if (Intent.ACTION_SCREEN_ON.equals(act) && BridgeService.isFocusLockActive(context)) {
+            // 5 rapid Volume button presses within 4s triggers 2-min Emergency Peek
+            // — works even when lock-screen notifications are OFF & NEVER triggers Android SOS!
+            if ("android.media.VOLUME_CHANGED_ACTION".equals(act) && BridgeService.isFocusLockActive(context)) {
                 long now = android.os.SystemClock.elapsedRealtime();
-                if (powerPeekFirstMs == 0L || (now - powerPeekFirstMs) > 8000L) {
-                    powerPeekFirstMs = now;
-                    powerPeekCount = 1;
+                if (volPeekFirstMs == 0L || (now - volPeekFirstMs) > 4000L) {
+                    volPeekFirstMs = now;
+                    volPeekCount = 1;
                 } else {
-                    powerPeekCount++;
+                    volPeekCount++;
                 }
-                if (powerPeekCount >= 5) {
-                    powerPeekCount = 0;
-                    powerPeekFirstMs = 0L;
+                if (volPeekCount >= 5) {
+                    volPeekCount = 0;
+                    volPeekFirstMs = 0L;
                     BridgeService.activateEmergencyPeek(context);
                 }
                 return;
