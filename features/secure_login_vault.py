@@ -20,7 +20,7 @@ from phone.firebase_relay import _fb_delete, _fb_get
 
 SECURE_LOGIN_WEB_URL = os.getenv(
     "SECURE_LOGIN_WEB_URL",
-    "https://a3mely-secure-login.vercel.app",
+    "https://a3mely-telegram-bot-web-secure-logi.vercel.app",
 ).rstrip("/")
 
 # In-memory pending sessions: {session_id: {"key": bytes, "expires": float, "user_id": int}}
