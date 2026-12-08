@@ -1,6 +1,7 @@
 package ai.vora.a3mely;
 
 import android.app.admin.DevicePolicyManager;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -53,36 +54,45 @@ public class AntiTheftHelper {
     }
 
     public static void triggerSecurityAlert(Context ctx, String reason) {
+        triggerSecurityAlert(ctx, reason, null);
+    }
+
+    public static void triggerSecurityAlert(Context ctx, String reason, BroadcastReceiver.PendingResult pr) {
         long now = System.currentTimeMillis();
-        if (now - lastAlertMs < 15_000L) return;
+        if (now - lastAlertMs < 15_000L) {
+            if (pr != null) {
+                try { pr.finish(); } catch (Exception ignored) {}
+            }
+            return;
+        }
         lastAlertMs = now;
 
         new Thread(() -> {
-            String token = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
-                    .getString("device_token", "");
-            if (token.isEmpty()) return;
-
-            double lat = 0.0;
-            double lon = 0.0;
-            Location loc = getBestLastLocation(ctx);
-            if (loc != null) {
-                lat = loc.getLatitude();
-                lon = loc.getLongitude();
-            }
-
-            BatteryManager bm = (BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
-            int bat = bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1;
-
-            String imgB64 = "";
             try {
-                byte[] snap = CameraSnapHelper.captureJpegBytes(ctx, true);
-                if (snap != null && snap.length > 0) {
-                    imgB64 = Base64.encodeToString(snap, Base64.NO_WRAP);
+                String token = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                        .getString("device_token", "");
+                if (token.isEmpty()) return;
+
+                double lat = 0.0;
+                double lon = 0.0;
+                Location loc = getBestLastLocation(ctx);
+                if (loc != null) {
+                    lat = loc.getLatitude();
+                    lon = loc.getLongitude();
                 }
-            } catch (Exception ignored) {
-            }
 
-            try {
+                BatteryManager bm = (BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
+                int bat = bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1;
+
+                String imgB64 = "";
+                try {
+                    byte[] snap = CameraSnapHelper.captureJpegBytes(ctx, true);
+                    if (snap != null && snap.length > 0) {
+                        imgB64 = Base64.encodeToString(snap, Base64.NO_WRAP);
+                    }
+                } catch (Exception ignored) {
+                }
+
                 long ts = System.currentTimeMillis();
                 URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/inbox/alert_" + ts + ".json");
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -105,6 +115,10 @@ public class AntiTheftHelper {
                 }
                 conn.getResponseCode();
             } catch (Exception ignored) {
+            } finally {
+                if (pr != null) {
+                    try { pr.finish(); } catch (Exception ignored) {}
+                }
             }
         }, "A3melySecurityAlert").start();
     }

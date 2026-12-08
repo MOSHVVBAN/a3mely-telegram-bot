@@ -3,7 +3,7 @@ Keeps `bot.py` small and modular."""
 from datetime import datetime
 from aiogram import Bot, F, Router
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from phone.android_bridge import LATEST_APK_VERSION, send_command_to_phone, set_anti_theft_state
 from features.avatar_maker import send_avatar_photo
