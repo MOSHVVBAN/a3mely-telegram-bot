@@ -1,6 +1,10 @@
 import re
 from phone.android_bridge import get_paired_device, send_command_to_phone
-from phone.intent_filters import extract_whatsapp_phone_from_chat_cmd, is_non_app_open_target
+from phone.intent_filters import (
+    extract_whatsapp_phone_from_chat_cmd,
+    has_explicit_app_cue,
+    is_non_app_open_target,
+)
 from core.db import get_db, record_local_brain_hit
 from knowledge.text_utils import normalize_text
 
@@ -230,7 +234,7 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
             return f"آخر قراءة لبطارية ({dev['device_name']}): {dev['battery_pct']}%"
         return msg
 
-    # 4. Update or Install App/Game via Google Play + Auto-Tap Update/Install!
+    # 4. Update or Install App/Game via Google Play (ONLY if known app OR explicit app/store cue!)
     m_upd = re.match(
         r"^(?:عايزك\s+)?(?:تدخل\s+|ادخل\s+)?(?:حدث|حدثلي|تحديث|نزل|نزلي|ثبت|حمل)\s+(?:لعبه\s+|تطبيق\s+|برنامج\s+)?(.+?)(?:\s+علي الموبايل|\s+في الموبايل)?$",
         norm,
@@ -238,15 +242,16 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
     if m_upd:
         app_query = m_upd.group(1).strip()
         pkg = await resolve_app_package(app_query)
-        await record_local_brain_hit(today_str)
-        _, msg = await send_command_to_phone(
-            user_id,
-            "play_store_open",
-            {"package": pkg or "", "query": app_query},
-        )
-        return msg
+        if (pkg or has_explicit_app_cue(norm)) and not is_non_app_open_target(app_query):
+            await record_local_brain_hit(today_str)
+            _, msg = await send_command_to_phone(
+                user_id,
+                "play_store_open",
+                {"package": pkg or "", "query": app_query},
+            )
+            return msg
 
-    # 5. Open any app (uses learned DB package OR on-device fuzzy search across all installed apps!)
+    # 5. Open any app (ONLY if known/learned app OR explicit app cue — never hijack contextual phrases!)
     wa_phone = extract_whatsapp_phone_from_chat_cmd(clean_raw)
     if wa_phone:
         await record_local_brain_hit(today_str)
@@ -262,13 +267,12 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
     if m_open:
         app_key = m_open.group(1).strip()
         pkg = await resolve_app_package(app_key)
-        if pkg or (len(app_key.split()) <= 3 and not is_non_app_open_target(app_key)):
-            if not is_non_app_open_target(app_key):
-                await record_local_brain_hit(today_str)
-                _, msg = await send_command_to_phone(
-                    user_id, "open_app", {"package": pkg or "", "label": app_key}
-                )
-                return msg
+        if not is_non_app_open_target(app_key) and (pkg or (has_explicit_app_cue(norm) and len(app_key.split()) <= 3)):
+            await record_local_brain_hit(today_str)
+            _, msg = await send_command_to_phone(
+                user_id, "open_app", {"package": pkg or "", "label": app_key}
+            )
+            return msg
 
     # 6. Instant Clipboard Sync ("انسخ في الموبايل: كذا" / "انسخ ده في الموبايل كذا")
     m_clip = re.match(

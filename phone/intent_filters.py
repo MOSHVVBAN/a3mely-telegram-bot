@@ -52,6 +52,26 @@ _CHAT_PHONE_RE = re.compile(
     r"(?:شات|محادث[هة]|واتس(?:اب)?)\s+(?:رقم\s+)?(\+?\d{10,15})"
 )
 
+_EXPLICIT_APP_CUES = (
+    "تطبيق ",
+    "برنامج ",
+    "لعبه ",
+    "لعبة ",
+    "علي الموبايل",
+    "على الموبايل",
+    "في الموبايل",
+    "جوجل بلاي",
+    "بلاي ستور",
+    "google play",
+    "play store",
+)
+
+
+def has_explicit_app_cue(norm_text: str) -> bool:
+    """Return True only when the user explicitly mentioned an app/game/Play Store/phone."""
+    low = (norm_text or "").strip().lower()
+    return any(cue in low for cue in _EXPLICIT_APP_CUES)
+
 
 def is_non_app_open_target(app_key: str) -> bool:
     """Return True if the phrase refers to an in-app item (chat/profile/post) or phone state, NOT an app."""

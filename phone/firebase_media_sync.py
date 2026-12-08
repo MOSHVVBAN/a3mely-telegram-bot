@@ -26,7 +26,7 @@ async def _deliver_inbox_item(bot: Bot, user_id: int, item: dict) -> None:
         url_str = str(item.get("url") or "")[:140]
         await bot.send_message(
             chat_id=user_id,
-            text=f"✅ تم تسجيل دخولك بنجاح وحفظ الجلسة بأمان!\n🌐 {url_str}\n\nقولي دلوقتي عايزني أشوفلك أو أعملك إيه على الموقع في الخلفية! 🚀",
+            text=f"✅ تم تسجيل دخولك بنجاح وحفظ الجلسة بأمان!\n🔗 {url_str}\n\nقولي دلوقتي عايزني أشوفلك أو أعملك إيه على الموقع في الخلفية! 🚀",
             disable_web_page_preview=True,
         )
         return
