@@ -130,35 +130,64 @@ async def handle_profile_prompt_chat_cb(callback: CallbackQuery) -> None:
 
 @callbacks_router.callback_query(F.data.in_({"send_apk", "send_apk_update"}))
 async def handle_send_apk_callback(callback: CallbackQuery) -> None:
-    from phone.android_bridge import LATEST_APK_VERSION, get_paired_device
+    from phone.android_bridge import (
+        get_available_apk_info,
+        get_effective_latest_apk_version,
+        get_paired_device,
+    )
+    from phone.update_notifier import cleanup_old_apk_chat_messages, record_apk_chat_message
 
+    uid = callback.from_user.id
     msg_text = (callback.message.text or "") if callback.message else ""
     is_update_notice = callback.data == "send_apk_update" or "نزل تحديث جديد" in msg_text
+    effective_latest = get_effective_latest_apk_version()
 
-    if is_update_notice:
+    dev = await get_paired_device(uid)
+    if dev and int(dev.get("app_version") or 0) >= effective_latest:
+        await cleanup_old_apk_chat_messages(callback.bot, uid, msg_types=("update_notice",))
+        if is_update_notice and callback.message:
+            try:
+                await callback.message.delete()
+            except Exception:
+                pass
+        await callback.answer("✅ تطبيقك محدّث بالفعل على أحدث نسخة!", show_alert=True)
+        return
+
+    apk_info = get_available_apk_info()
+    apk_file = apk_info["path"]
+    if not apk_info["exists"] or not apk_info["is_valid_binary"]:
+        await callback.answer("⏳ جاري تجهيز وبناء النسخة الجديدة من التطبيق، جرب بعد دقيقة!", show_alert=True)
+        return
+
+    await callback.answer("جاري إرسال أحدث نسخة وتنظيف النسخ القديمة 📲")
+
+    # Automatically remove ALL previous APK files & old update notices from this user's chat!
+    await cleanup_old_apk_chat_messages(callback.bot, uid, msg_types=("update_notice", "apk_file"))
+    if is_update_notice and callback.message:
         try:
-            await callback.message.edit_reply_markup(reply_markup=None)
+            await callback.message.delete()
         except Exception:
             pass
-        dev = await get_paired_device(callback.from_user.id)
-        if dev and int(dev.get("app_version") or 0) >= LATEST_APK_VERSION:
-            await callback.answer("✅ تطبيقك محدّث بالفعل لآخر نسخة!", show_alert=True)
-            return
 
-    apk_file = Path(__file__).resolve().parent.parent / "static" / "a3mely-companion.apk"
-    if not apk_file.exists():
-        await callback.answer("جاري تجهيز ملف التطبيق...", show_alert=True)
-        return
-    await callback.answer("جاري إرسال التطبيق 📲")
     caption = (
-        "📲 ثبت التحديث الجديد فوق النسخة الحالية مباشرة بدون إعادة ربط!"
+        "📲 ثبت التحديث الجديد فوق النسخة الحالية مباشرة بدون إعادة ربط!\n"
+        "(تم تنظيف النسخة القديمة من الشات تلقائياً ✨)"
         if is_update_notice
         else "📲 ثبت تطبيق A3MELY على موبايلك الأندرويد، افتحه واكتب كود الربط المكون من 6 أرقام!"
     )
-    await callback.message.answer_document(
+    sent_doc = await callback.bot.send_document(
+        chat_id=callback.message.chat.id if callback.message else uid,
         document=FSInputFile(apk_file, filename="A3MELY-Companion.apk"),
         caption=caption,
     )
+    if sent_doc:
+        await record_apk_chat_message(
+            uid,
+            sent_doc.chat.id,
+            sent_doc.message_id,
+            "apk_file",
+            effective_latest,
+        )
 
 
 @callbacks_router.callback_query(F.data.startswith("ics_dl:"))

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_desc">يسمح لمساعد اعملي (A3MELY) بقراءة عناصر الشاشة وتنفيذ أوامرك بالكامل داخل التطبيقات (كتابة، ضغط، وحفظ تلقائي) فقط عندما تطلب ذلك — لا يقرأ كلمات المرور أبداً.</string>
+</resources>

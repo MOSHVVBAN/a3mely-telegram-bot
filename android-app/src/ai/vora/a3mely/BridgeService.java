@@ -30,7 +30,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 39;
+    private static final int APP_VERSION_CODE = 40;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
@@ -91,6 +91,12 @@ public class BridgeService extends Service {
             pollThread = new Thread(this::pollLoop, "A3melyPollThread");
             pollThread.start();
             new Thread(this::focusLockGuardLoop, "A3melyFocusGuard").start();
+        } else {
+            // Immediately push updated version/battery heartbeat on app reopen or upgrade
+            new Thread(() -> {
+                String tok = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString("device_token", "");
+                if (!tok.isEmpty()) sendHeartbeat(tok);
+            }, "A3melyQuickBeat").start();
         }
         return START_STICKY;
     }

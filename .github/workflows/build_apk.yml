@@ -110,7 +110,25 @@ jobs:
 
           "$BT/apksigner" verify --verbose static/a3mely-companion.apk
           rm -f "$BUILD/a3mely.keystore"
-          ls -lh static/a3mely-companion.apk
+          python3 - <<'PY'
+          import hashlib, json, time, xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          root = ET.parse("android-app/AndroidManifest.xml").getroot()
+          ns = "{http://schemas.android.com/apk/res/android}"
+          apk = Path("static/a3mely-companion.apk")
+          data = apk.read_bytes()
+          meta = {
+              "version_code": int(root.attrib.get(f"{ns}versionCode", "0")),
+              "version_name": root.attrib.get(f"{ns}versionName", "0.0"),
+              "size_bytes": len(data),
+              "sha256": hashlib.sha256(data).hexdigest(),
+              "built_at": int(time.time()),
+          }
+          Path("static/apk_meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+          print("Wrote static/apk_meta.json:", meta)
+          PY
+          ls -lh static/a3mely-companion.apk static/apk_meta.json
 
       - name: Upload Signed APK Artifact
         uses: actions/upload-artifact@v4
@@ -125,7 +143,7 @@ jobs:
           VER_NAME=$(python3 -c "import xml.etree.ElementTree as ET; r=ET.parse('android-app/AndroidManifest.xml').getroot(); print(r.attrib.get('{http://schemas.android.com/apk/res/android}versionName','latest'))")
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add static/a3mely-companion.apk
+          git add static/a3mely-companion.apk static/apk_meta.json
           if git diff --cached --quiet; then
             echo "No APK binary changes to commit."
             exit 0

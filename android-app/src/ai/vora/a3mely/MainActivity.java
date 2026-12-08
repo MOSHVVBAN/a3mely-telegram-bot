@@ -61,6 +61,7 @@ public class MainActivity extends Activity {
     private Button camBtn;
     private Button micBtn;
     private Button voiceBubbleBtn;
+    private Button screenAgentBtn;
     private Button adminBtn;
     private TextView logHeader;
     private TextView logBody;
@@ -241,6 +242,12 @@ public class MainActivity extends Activity {
         voiceBubbleBtn = makeOutlineBtn("");
         voiceBubbleBtn.setOnClickListener(v -> toggleFloatingVoiceBubble());
         permCard.addView(voiceBubbleBtn);
+
+        screenAgentBtn = makeOutlineBtn("");
+        screenAgentBtn.setOnClickListener(v -> {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        });
+        permCard.addView(screenAgentBtn);
 
         adminBtn = makeOutlineBtn("");
         adminBtn.setOnClickListener(v -> {
@@ -476,6 +483,11 @@ public class MainActivity extends Activity {
                 : t("إظهار زر عائم للأوامر الصوتية السريعة 🎙️", "Show Floating Quick-Voice Bubble 🎙️"));
         voiceBubbleBtn.setTextColor(Color.parseColor(bubbleOn ? "#4ADE80" : "#CBD5E1"));
 
+        boolean accOn = A3melyScreenAgentService.isConnected();
+        screenAgentBtn.setText(accOn ? t("التحكم الذكي الكامل في التطبيقات مفعل ✓ (اضغط للإيقاف)", "Smart Full-App Control ON ✓ (Tap to disable)")
+                : t("لتنفيذ المهام والكتابة والحفظ داخل أي تطبيق ← فعّل التحكم الذكي", "Auto-complete tasks inside any app → Enable Smart Control"));
+        screenAgentBtn.setTextColor(Color.parseColor(accOn ? "#4ADE80" : "#38BDF8"));
+
         DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
         ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
         boolean adm = dpm != null && dpm.isAdminActive(comp);
@@ -544,7 +556,7 @@ public class MainActivity extends Activity {
                     JSONObject info = new JSONObject();
                     info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
                     info.put("last_seen", System.currentTimeMillis() / 1000L);
-                    info.put("ver", 39);
+                    info.put("ver", 40);
                     info.put("paired", true);
                     URL infoUrl = new URL(SERVER_URL + "/devices/" + token + "/info.json");
                     HttpURLConnection ic = (HttpURLConnection) infoUrl.openConnection();

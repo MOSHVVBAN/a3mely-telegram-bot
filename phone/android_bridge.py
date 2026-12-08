@@ -18,8 +18,45 @@ from phone.firebase_relay import (
     send_command_via_firebase,
 )
 
-LATEST_APK_VERSION = 39
+import json
+from pathlib import Path
+
+LATEST_APK_VERSION = 40
 device_router = APIRouter(prefix="/api/device")
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+
+def get_available_apk_info() -> dict:
+    """Inspect the actual built APK binary & static/apk_meta.json on disk."""
+    apk_path = _STATIC_DIR / "a3mely-companion.apk"
+    meta_path = _STATIC_DIR / "apk_meta.json"
+    size_bytes = apk_path.stat().st_size if apk_path.exists() else 0
+    is_valid_binary = size_bytes >= 20_000
+    meta_ver = 0
+    ver_name = ""
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta_ver = int(meta.get("version_code") or 0)
+            ver_name = str(meta.get("version_name") or "")
+        except Exception:
+            pass
+    return {
+        "path": apk_path,
+        "exists": apk_path.exists(),
+        "size_bytes": size_bytes,
+        "is_valid_binary": is_valid_binary,
+        "meta_version": meta_ver,
+        "version_name": ver_name,
+    }
+
+
+def get_effective_latest_apk_version() -> int:
+    """Return the actual deployable APK version so users are NEVER nagged before the new APK binary is built."""
+    info = get_available_apk_info()
+    if info["meta_version"] > 0:
+        return min(LATEST_APK_VERSION, info["meta_version"])
+    return LATEST_APK_VERSION
 
 # In-memory command queues and result waiters for instant (<100ms) execution
 _cmd_queues: dict[int, deque[dict]] = {}
@@ -178,7 +215,8 @@ async def get_paired_device(user_id: int) -> dict | None:
     app_ver = int(row["app_version"] or 0)
     armed = bool(row["anti_theft_armed"])
     now = int(time.time())
-    if ((now - last_seen) > 25 or app_ver < LATEST_APK_VERSION) and row["device_token"]:
+    effective_latest = get_effective_latest_apk_version()
+    if ((now - last_seen) > 25 or app_ver < effective_latest) and row["device_token"]:
         fb_info = await fetch_firebase_device_info(row["device_token"])
         if fb_info:
             dev_name = str(fb_info.get("device_name") or dev_name)

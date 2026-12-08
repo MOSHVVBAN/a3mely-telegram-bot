@@ -1,5 +1,9 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-from phone.android_bridge import LATEST_APK_VERSION, create_pairing_code, get_paired_device
+from phone.android_bridge import (
+    create_pairing_code,
+    get_effective_latest_apk_version,
+    get_paired_device,
+)
 from core.calendar_ics import build_gmail_compose_url
 from core.db import get_expenses_summary, get_tasks, get_user_active_reminders
 from core.google_workspace import build_google_oauth_url, get_connected_google_email
@@ -74,7 +78,8 @@ async def render_phone_hub_view(
         )
     is_armed = bool(dev and dev.get("anti_theft_armed"))
     app_ver = int(dev.get("app_version", 0)) if dev else 0
-    is_latest = bool(is_connected and app_ver >= LATEST_APK_VERSION)
+    effective_latest = get_effective_latest_apk_version()
+    is_latest = bool(is_connected and app_ver >= effective_latest)
 
     apk_btn = (
         InlineKeyboardButton(text="✅ التطبيق على أحدث إصدار", callback_data="apk_up_to_date")

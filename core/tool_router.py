@@ -19,6 +19,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "complete_user_task",
         "delete_user_task",
         "manage_phone_notes",
+        "control_phone_app_ui",
     },
     "finance": {
         "log_expense",
@@ -46,6 +47,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "set_phone_native_alarm",
         "set_phone_native_timer",
         "manage_phone_notes",
+        "control_phone_app_ui",
     },
     "phone_security": {
         "take_remote_phone_photo",
