@@ -63,13 +63,17 @@ from features.pomodoro import try_local_pomodoro_command
 from features.price_hunter import try_local_price_hunt
 from features.price_watchdog import try_local_watchdog_command
 from features.qr_maker import try_local_qr_command
+from phone.context_triggers import try_local_context_trigger_command
 from phone.security_camera_tools import try_local_security_camera_command
+from phone.smart_fallback import set_alarm_with_smart_fallback
 from phone.smart_routines import try_local_routine
+from core.disambiguation import try_smart_disambiguation
 from handlers.ui_views import kb_feedback_keyboard, main_menu_keyboard
 from features.vault import try_local_vault_command
 from features.video_downloader import try_local_video_download
 from features.video_montage import try_local_video_trim
 from features.weather_service import try_local_weather_command
+from features.web_workflows import try_local_web_workflow_command
 
 _CAPABILITIES_REPLY = (
     "أقدر أساعدك في كل ده بضغطة أو رسالة سريعة 👇\n\n"
@@ -222,6 +226,10 @@ async def try_local_brain(
     vault_reply = await try_local_vault_command(user_id, norm, clean_raw, today_str)
     if vault_reply is not None:
         return vault_reply, None
+
+    web_wf_reply = await try_local_web_workflow_command(user_id, chat_id, norm, clean_raw, today_str)
+    if web_wf_reply is not None:
+        return web_wf_reply, None
 
     watch_reply = await try_local_watchdog_command(user_id, chat_id, norm, clean_raw, today_str)
     if watch_reply is not None:
@@ -395,6 +403,10 @@ async def try_local_brain(
         return bills_reply, None
 
     if not _is_question:
+        ctx_trig_reply = await try_local_context_trigger_command(user_id, norm, clean_raw, today_str)
+        if ctx_trig_reply is not None:
+            return ctx_trig_reply, None
+
         sec_cam_reply = await try_local_security_camera_command(user_id, norm, today_str)
         if sec_cam_reply is not None:
             return sec_cam_reply, None
@@ -410,6 +422,11 @@ async def try_local_brain(
         android_reply = await try_local_android_command(user_id, norm, clean_raw, today_str)
         if android_reply is not None:
             return android_reply, None
+
+        disamb_res = await try_smart_disambiguation(user_id, norm, clean_raw)
+        if disamb_res is not None:
+            await record_local_brain_hit(today_str)
+            return disamb_res
 
     # 2. Local Zero-API Google Meet, Gmail & OAuth Link Requests
     if any(kw in norm for kw in ("اربطك ب جيميل", "اربطك بجيميل", "ربط جيميل", "ربط جوجل", "اربط جوجل", "طلب الربط", "لينك الربط")):
@@ -498,31 +515,38 @@ async def try_local_brain(
         await record_local_brain_hit(today_str)
         return "__VIEW_BRIEFING__", None
 
-    # 5. Direct Phone-Only Alarms (NO chat alarm, NO .ics — straight to phone Clock!)
+    # 5. Direct Phone Alarms with Automatic Offline Smart Fallback (Telegram Nag + .ics + Deferred Queue)
     if not _is_question:
         rel_rem = parse_relative_minutes(norm)
         if rel_rem and 1 <= rel_rem[0] <= 525_600 and rel_rem[1]:
             await record_local_brain_hit(today_str)
-            if not await get_paired_device(user_id):
-                return "__NEED_PHONE_APP__", None
             run_at = now + timedelta(minutes=rel_rem[0])
-            _, ph_msg = await send_command_to_phone(
-                user_id,
-                "set_alarm",
-                {"hour": run_at.hour, "minute": run_at.minute, "message": rel_rem[1]},
+            _, ph_msg = await set_alarm_with_smart_fallback(
+                bot=bot,
+                user_id=user_id,
+                chat_id=chat_id,
+                tz=tz,
+                hour=run_at.hour,
+                minute=run_at.minute,
+                message=rel_rem[1],
+                daily=False,
+                run_at=run_at,
             )
             return ph_msg, None
 
         daily_rem = parse_daily_reminder(norm)
         if daily_rem:
             await record_local_brain_hit(today_str)
-            if not await get_paired_device(user_id):
-                return "__NEED_PHONE_APP__", None
             hour, minute, rem_text = daily_rem
-            _, ph_msg = await send_command_to_phone(
-                user_id,
-                "set_alarm",
-                {"hour": hour, "minute": minute, "message": rem_text, "daily": True},
+            _, ph_msg = await set_alarm_with_smart_fallback(
+                bot=bot,
+                user_id=user_id,
+                chat_id=chat_id,
+                tz=tz,
+                hour=hour,
+                minute=minute,
+                message=rem_text,
+                daily=True,
             )
             return ph_msg, None
 
@@ -531,12 +555,16 @@ async def try_local_brain(
             run_at, rem_text = sched_alarm
             if run_at > now:
                 await record_local_brain_hit(today_str)
-                if not await get_paired_device(user_id):
-                    return "__NEED_PHONE_APP__", None
-                _, ph_msg = await send_command_to_phone(
-                    user_id,
-                    "set_alarm",
-                    {"hour": run_at.hour, "minute": run_at.minute, "message": rem_text},
+                _, ph_msg = await set_alarm_with_smart_fallback(
+                    bot=bot,
+                    user_id=user_id,
+                    chat_id=chat_id,
+                    tz=tz,
+                    hour=run_at.hour,
+                    minute=run_at.minute,
+                    message=rem_text,
+                    daily=False,
+                    run_at=run_at,
                 )
                 return ph_msg, None
 

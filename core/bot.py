@@ -69,9 +69,15 @@ from core.moderation import check_content_safety
 from core.nag_alarm import acknowledge_all_chat_nags
 from features.pomodoro import init_pomodoro_tables, render_pomodoro_view, restore_active_pomodoro_sessions
 from features.price_watchdog import init_watchdog_table, list_watch_items, register_watchdog_job
+from core.action_confirm import init_action_confirmations_table
 from core.scheduler import build_briefing_text, get_tz, load_pending_reminders, scheduler
 from core.security import check_user_flood
+from core.session_store import init_user_sessions_table
 from core.wait_indicator import smart_wait_indicator
+from features.daily_negotiator import register_daily_negotiator_job
+from features.web_workflows import init_web_workflows_table, register_web_workflows_job
+from phone.context_triggers import init_context_triggers_table
+from phone.smart_fallback import init_deferred_commands_table
 from phone.smart_routines import init_routines_table, try_local_routine
 from handlers.ui_views import (
     kb_feedback_keyboard,
@@ -483,6 +489,11 @@ async def main() -> None:
     await init_med_tracker_table()
     await init_summary_cache_table()
     await init_owner_bridge_tables()
+    await init_action_confirmations_table()
+    await init_deferred_commands_table()
+    await init_web_workflows_table()
+    await init_context_triggers_table()
+    await init_user_sessions_table()
     await seed_starter_knowledge()
     scheduler.start()
     register_watchdog_job(scheduler, bot)
@@ -494,6 +505,8 @@ async def main() -> None:
     register_bills_reminder_job(scheduler, bot)
     register_freelance_radar_job(scheduler, bot)
     register_med_tracker_job(scheduler, bot)
+    register_daily_negotiator_job(scheduler, bot)
+    register_web_workflows_job(scheduler, bot)
     register_auto_teacher_job(scheduler)
     await _register_commands(bot)
     asyncio.create_task(notify_users_of_new_apk_update(bot))

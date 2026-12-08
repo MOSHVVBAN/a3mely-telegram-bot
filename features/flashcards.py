@@ -10,13 +10,35 @@ import re
 from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from core.session_store import delete_session_sync, load_session_sync, save_session_sync
 from features.format_converter import get_user_photo
 from features.smart_summarizer import extract_pdf_text_sync
 
 _FC_KEYWORDS = ("كروت مذاكرة", "كروت مذاكره", "فلاش كارد", "فلاش كاردز", "flashcard", "flashcards", "كروت مراجعة", "كروت مراجعه")
 
-# In-memory active flashcard decks per user: {user_id: {"queue": [{"q":..,"a":..}], "total": N, "done": M}}
+# Cache backed by SQLite (`user_sessions` table) so decks survive server restarts
 _DECKS: dict[int, dict] = {}
+
+
+def _get_deck(user_id: int) -> dict | None:
+    deck = _DECKS.get(user_id)
+    if deck is not None:
+        return deck
+    restored = load_session_sync(user_id, "flashcards")
+    if isinstance(restored, dict) and "queue" in restored:
+        _DECKS[user_id] = restored
+        return restored
+    return None
+
+
+def _save_deck(user_id: int, deck: dict) -> None:
+    _DECKS[user_id] = deck
+    save_session_sync(user_id, "flashcards", deck)
+
+
+def _clear_deck(user_id: int) -> None:
+    _DECKS.pop(user_id, None)
+    delete_session_sync(user_id, "flashcards")
 
 
 def is_flashcards_request(text: str) -> bool:
@@ -69,10 +91,10 @@ def _generate_cards_sync(
 
 
 def _render_card(user_id: int, reveal: bool = False) -> tuple[str, InlineKeyboardMarkup | None]:
-    deck = _DECKS.get(user_id)
+    deck = _get_deck(user_id)
     if not deck or not deck["queue"]:
         total = deck["total"] if deck else 0
-        _DECKS.pop(user_id, None)
+        _clear_deck(user_id)
         return f"🎉 عاش يا بطل! خلّصت وحفظت كل الـ {total} كروت مذاكرة بنجاح! 🔥", None
 
     card = deck["queue"][0]
@@ -107,7 +129,7 @@ def _render_card(user_id: int, reveal: bool = False) -> tuple[str, InlineKeyboar
 
 
 def handle_flashcard_action(user_id: int, action: str) -> tuple[str, InlineKeyboardMarkup | None]:
-    deck = _DECKS.get(user_id)
+    deck = _get_deck(user_id)
     if not deck or not deck["queue"]:
         return "🃏 مفيش جلسة كروت مذاكرة شغالة حالياً. ابعت صورة أو PDF واكتب «كروت مذاكرة»!", None
     if action == "show":
@@ -115,10 +137,12 @@ def handle_flashcard_action(user_id: int, action: str) -> tuple[str, InlineKeybo
     if action == "ok":
         deck["queue"].pop(0)
         deck["done"] += 1
+        _save_deck(user_id, deck)
         return _render_card(user_id, reveal=False)
     if action == "again":
         card = deck["queue"].pop(0)
         deck["queue"].append(card)
+        _save_deck(user_id, deck)
         return _render_card(user_id, reveal=False)
     return _render_card(user_id, reveal=False)
 
@@ -129,7 +153,7 @@ async def start_flashcards_from_photo(bot: Bot, user_id: int, chat_id: int, imag
     if not cards:
         await wait.edit_text("⚠️ مقدرتش أستخرج كروت مذاكرة واضحة من الصورة دي، جرب صورة أوضح.")
         return
-    _DECKS[user_id] = {"queue": cards, "total": len(cards), "done": 0}
+    _save_deck(user_id, {"queue": cards, "total": len(cards), "done": 0})
     txt, kb = _render_card(user_id, reveal=False)
     await wait.edit_text(txt, reply_markup=kb)
 
@@ -144,7 +168,7 @@ async def start_flashcards_from_pdf(bot: Bot, user_id: int, chat_id: int, pdf_by
     if not cards:
         await wait.edit_text("⚠️ تعذر تجهيز كروت المذاكرة حالياً، جرب تاني.")
         return
-    _DECKS[user_id] = {"queue": cards, "total": len(cards), "done": 0}
+    _save_deck(user_id, {"queue": cards, "total": len(cards), "done": 0})
     txt, kb = _render_card(user_id, reveal=False)
     await wait.edit_text(txt, reply_markup=kb)
 
@@ -160,7 +184,7 @@ async def try_local_flashcards_command(bot: Bot | None, user_id: int, chat_id: i
         cards = await asyncio.to_thread(_generate_cards_sync, text_content=f"موضوع المذاكرة: {topic}")
         if not cards:
             return "⚠️ تعذر تجهيز كروت المذاكرة حالياً، جرب تاني."
-        _DECKS[user_id] = {"queue": cards, "total": len(cards), "done": 0}
+        _save_deck(user_id, {"queue": cards, "total": len(cards), "done": 0})
         txt, kb = _render_card(user_id, reveal=False)
         await bot.send_message(chat_id=chat_id, text=txt, reply_markup=kb)
         return "__QR_SENT__"

@@ -14,7 +14,9 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 
@@ -28,7 +30,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 36;
+    private static final int APP_VERSION_CODE = 37;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
@@ -36,26 +38,45 @@ public class BridgeService extends Service {
     private static long volPeekFirstMs = 0L;
     private boolean lastNotifLocked = false;
     private volatile boolean running = false;
+    private volatile long lastActivityMs = 0L;
     private volatile HttpURLConnection activeConn;
     private Thread pollThread;
     private PowerManager.WakeLock wakeLock;
     private ConnectivityManager.NetworkCallback networkCallback;
     private DeviceExecutor executor;
     private BroadcastReceiver unlockReceiver;
+    private ContextTriggerReceiver contextReceiver;
 
     @Override
     public void onCreate() {
         super.onCreate();
+        lastActivityMs = System.currentTimeMillis();
         executor = new DeviceExecutor(this);
-        unlockReceiver = new UnlockReceiver();
+        unlockReceiver = new UnlockReceiver(this);
         IntentFilter uf = new IntentFilter();
         uf.addAction(Intent.ACTION_USER_PRESENT);
+        uf.addAction(Intent.ACTION_SCREEN_ON);
         uf.addAction("android.media.VOLUME_CHANGED_ACTION");
-        registerReceiver(unlockReceiver, uf);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(unlockReceiver, uf, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(unlockReceiver, uf);
+        }
+
+        contextReceiver = new ContextTriggerReceiver();
+        IntentFilter cf = new IntentFilter();
+        cf.addAction(Intent.ACTION_BATTERY_CHANGED);
+        cf.addAction(Intent.ACTION_POWER_CONNECTED);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(contextReceiver, cf, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(contextReceiver, cf);
+        }
+
         createChannel();
         lastNotifLocked = isFocusLockActive(this);
         startForeground(1001, buildBridgeNotification(lastNotifLocked));
-        acquireWakeLockSafe();
+        initWakeLockSafe();
         registerNetworkCallbackSafe();
         BridgeKeepAliveReceiver.scheduleNextWatchdog(this, 180_000L);
     }
@@ -115,16 +136,44 @@ public class BridgeService extends Service {
         super.onTaskRemoved(rootIntent);
     }
 
-    private void acquireWakeLockSafe() {
+    private void initWakeLockSafe() {
         try {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
             if (pm != null && wakeLock == null) {
-                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "A3mely:BridgeKeepAlive");
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "A3mely:BridgeCommand");
                 wakeLock.setReferenceCounted(false);
-                wakeLock.acquire();
             }
         } catch (Exception ignored) {
         }
+    }
+
+    private void pulseWakeLock(long timeoutMs) {
+        try {
+            if (wakeLock != null) {
+                wakeLock.acquire(timeoutMs);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private long computeAdaptivePollIntervalMs() {
+        long now = System.currentTimeMillis();
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        boolean screenOn = (pm == null || pm.isInteractive());
+        boolean recentlyActive = (now - lastActivityMs) < 90_000L;
+        if (screenOn || recentlyActive || isFocusLockActive(this)) {
+            return 2200L;
+        }
+        long idleMs = now - lastActivityMs;
+        if (idleMs < 600_000L) {
+            return 10_000L;
+        }
+        return 20_000L;
+    }
+
+    void markUserActiveAndWake() {
+        lastActivityMs = System.currentTimeMillis();
+        triggerImmediateReconnect();
     }
 
     private void registerNetworkCallbackSafe() {
@@ -263,6 +312,8 @@ public class BridgeService extends Service {
                     Scanner sc = new Scanner(conn.getInputStream(), "UTF-8").useDelimiter("\\A");
                     String raw = sc.hasNext() ? sc.next().trim() : "null";
                     if (!raw.isEmpty() && !"null".equals(raw)) {
+                        lastActivityMs = System.currentTimeMillis();
+                        pulseWakeLock(25_000L);
                         JSONObject obj = new JSONObject(raw);
                         if (obj.has("cmd_id") && obj.has("action")) {
                             executeAndReply(token, obj);
@@ -278,12 +329,12 @@ public class BridgeService extends Service {
                             }
                         }
                     }
-                    sleepMs(2500);
+                    sleepMs(computeAdaptivePollIntervalMs());
                 } else {
-                    sleepMs(3500);
+                    sleepMs(Math.max(4000L, computeAdaptivePollIntervalMs()));
                 }
             } catch (Exception e) {
-                sleepMs(2000);
+                sleepMs(3000);
             } finally {
                 activeConn = null;
             }
@@ -432,6 +483,9 @@ public class BridgeService extends Service {
         if (unlockReceiver != null) {
             try { unregisterReceiver(unlockReceiver); } catch (Exception ignored) {}
         }
+        if (contextReceiver != null) {
+            try { unregisterReceiver(contextReceiver); } catch (Exception ignored) {}
+        }
         if (executor != null) executor.shutdown();
         BridgeKeepAliveReceiver.scheduleNextWatchdog(this, 3000L);
         super.onDestroy();
@@ -446,7 +500,17 @@ public class BridgeService extends Service {
 
         @Override
         public void onAvailable(Network network) {
-            svc.triggerImmediateReconnect();
+            svc.markUserActiveAndWake();
+            try {
+                ConnectivityManager cm = (ConnectivityManager) svc.getSystemService(CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        ContextTriggerReceiver.notifyWifiConnected(svc);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -456,9 +520,19 @@ public class BridgeService extends Service {
     }
 
     private static class UnlockReceiver extends BroadcastReceiver {
+        private final BridgeService svc;
+
+        UnlockReceiver(BridgeService svc) {
+            this.svc = svc;
+        }
+
         @Override
         public void onReceive(Context context, Intent intent) {
             String act = intent.getAction();
+            if (Intent.ACTION_SCREEN_ON.equals(act)) {
+                svc.markUserActiveAndWake();
+                return;
+            }
             // 5 rapid Volume button presses within 4s triggers 2-min Emergency Peek
             // — works even when lock-screen notifications are OFF & NEVER triggers Android SOS!
             if ("android.media.VOLUME_CHANGED_ACTION".equals(act) && BridgeService.isFocusLockActive(context)) {

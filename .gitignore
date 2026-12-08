@@ -8,3 +8,5 @@ __pycache__/
 bot.log
 deploy_hf.py
 *.keystore
+node_modules/
+

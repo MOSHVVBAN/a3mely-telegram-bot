@@ -309,7 +309,7 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
     return None
 
 
-def build_android_agent_tools(user_id: int, _mark) -> list:
+def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, tz=None) -> list:
     """Gemini tools to control the user's paired Android phone AND self-learn new app mappings."""
 
     async def set_phone_native_alarm(
@@ -317,6 +317,20 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
     ) -> str:
         """Set a REAL native Clock alarm directly on the user's Android phone (`hour` 0-23, `minute` 0-59)."""
         _mark("set_phone_native_alarm")
+        if bot is not None and tz is not None:
+            from phone.smart_fallback import set_alarm_with_smart_fallback
+
+            _, msg = await set_alarm_with_smart_fallback(
+                bot=bot,
+                user_id=user_id,
+                chat_id=chat_id or user_id,
+                tz=tz,
+                hour=hour,
+                minute=minute,
+                message=label,
+                daily=daily,
+            )
+            return msg
         _, msg = await send_command_to_phone(
             user_id, "set_alarm", {"hour": hour, "minute": minute, "message": label, "daily": daily}
         )
@@ -349,9 +363,39 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
         'focus_unlock', 'status', 'tts' (value=spoken text), or 'list_installed_apps'."""
         _mark("control_phone_screen_or_hardware")
         if action == "focus_lock":
-            mins = int(value) if value.strip().isdigit() else 15
-            _, msg = await send_command_to_phone(user_id, "focus_lock", {"minutes": max(1, min(mins, 240))})
+            mins = max(1, min(int(value) if value.strip().isdigit() else 15, 240))
+            if bot is not None:
+                from core.action_confirm import create_pending_confirmation
+
+                preview = (
+                    f"🔒 <b>قفل شاشة الموبايل (وضع التركيز الصارم)</b>\n"
+                    f"• المدة: {mins} دقيقة (مع تحويل الصوت لصامت)\n"
+                    "• تقدر تفتحه للطوارئ بـ 5 ضغطات على زر الصوت."
+                )
+                _, status_msg = await create_pending_confirmation(
+                    bot,
+                    user_id,
+                    chat_id or user_id,
+                    action_type="focus_lock",
+                    payload={"minutes": mins},
+                    preview_text=preview,
+                )
+                return status_msg
+            _, msg = await send_command_to_phone(user_id, "focus_lock", {"minutes": mins})
             return msg
+        if action == "lock_phone" and bot is not None:
+            from core.action_confirm import create_pending_confirmation
+
+            preview = "🔒 <b>قفل شاشة موبايلك فوراً</b>\nسيتم إغلاق الشاشة الآن."
+            _, status_msg = await create_pending_confirmation(
+                bot,
+                user_id,
+                chat_id or user_id,
+                action_type="lock_phone",
+                payload={},
+                preview_text=preview,
+            )
+            return status_msg
         if action == "focus_unlock":
             _, msg = await send_command_to_phone(user_id, "focus_unlock", {})
             return msg
@@ -419,8 +463,8 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
         return msg
 
     async def toggle_smart_secretary_mode(enable: bool) -> str:
-        """Enable or disable Smart Secretary Focus Mode on the user's Android phone.
-        When enabled: silences phone, breaks through ONLY for urgent emergencies/repeated calls, and summarizes missed counts when disabled!"""
+        """Enable or disable Focus/Secretary Silent Mode on the user's Android phone.
+        Silences phone ringer for uninterrupted focus when enabled and restores normal ringer when disabled (does NOT read private notifications)."""
         _mark("toggle_smart_secretary_mode")
         _, msg = await send_command_to_phone(user_id, "secretary", {"enable": enable})
         return msg
@@ -434,9 +478,9 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
         """Browse, read, EDIT/SUBMIT forms & freelance proposals, log into, or log out of ANY website (including Mostaql, Khamsat, LinkedIn, job portals)
         DIRECTLY from the user's paired Android phone using their real local IP & saved Cookies — 100% silently in the background!
         - `mode='read'`: SILENTLY reads the URL and returns `TEXT:`, `FORM_FIELDS:` (with exact `[selector]` + current values like bio, period, cost, details!), `BUTTONS:`, and real clickable `LINKS:`.
-        - `mode='edit'`: SILENTLY fills form fields & clicks Save/Submit (including `"أضف عرضك"` / `"أضف عرض"` / `"حفظ"` / `"إرسال"`) on the page in the background!
+        - `mode='edit'`: Shows an interactive Preview Confirmation Card to the user before submitting/saving any form or proposal on the site!
           Pass `fields_json` as a JSON array of objects, e.g. `[{"target": "input[name=\"period\"]", "value": "10"}, {"target": "input[name=\"cost\"]", "value": "150"}, {"target": "textarea[name=\"details\"]", "value": "تفاصيل العرض"}]` (use the exact `[selector]` from `FORM_FIELDS:`!), and `submit_button_text` (exact text from `BUTTONS:`).
-          STRICT EXECUTION RULE: When the user asks you to apply/submit a proposal/offer (e.g. on Mostaql/Khamsat) or edit/save a form, ALWAYS call `mode='read'` on the exact project/form URL FIRST to inspect `FORM_FIELDS:` & `BUTTONS:`. If a required field (like budget/cost or delivery days) is missing from the user's message, ask ONLY for that missing value; once you have all fields, IMMEDIATELY call `mode='edit'` to submit it! NEVER refuse or invent fake excuses like "requires security interaction on mobile" — only tell the user to do it manually if `mode='edit'` actually ran and returned a real CAPTCHA/error!
+          STRICT EXECUTION RULE: When the user asks you to apply/submit a proposal/offer (e.g. on Mostaql/Khamsat) or edit/save a form, ALWAYS call `mode='read'` on the exact project/form URL FIRST to inspect `FORM_FIELDS:` & `BUTTONS:`. If a required field (like budget/cost or delivery days) is missing from the user's message, ask ONLY for that missing value; once you have all fields, IMMEDIATELY call `mode='edit'` to present the confirmation card!
         - `mode='login'`: opens the site visibly on the user's phone so they sign in once privately.
         - `mode='logout'`: IMMEDIATELY logs out by clearing all saved web cookies & sessions on the phone.
         CRITICAL ANTI-404 RULE: NEVER guess sub-URLs! First `mode='read'` the homepage/projects list, follow the exact real URL from `LINKS:`, inspect `FORM_FIELDS:` + `BUTTONS:`, then call `mode='edit'` on that exact URL!"""
@@ -445,13 +489,52 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
             _, msg = await send_command_to_phone(user_id, "web_logout", {}, timeout_sec=15.0)
             return msg
         if mode == "edit":
+            clean_url = url.strip()
+            clean_fields = fields_json.strip() or "[]"
+            clean_btn = submit_button_text.strip()
+            if bot is not None:
+                import html as _html
+                import json as _json
+                from core.action_confirm import create_pending_confirmation
+
+                fields_lines: list[str] = []
+                try:
+                    parsed_f = _json.loads(clean_fields)
+                    if isinstance(parsed_f, list):
+                        for item in parsed_f[:6]:
+                            if isinstance(item, dict):
+                                t = _html.escape(str(item.get("target") or ""))
+                                v = _html.escape(str(item.get("value") or "")[:180])
+                                fields_lines.append(f"  • {t}: {v}")
+                except Exception:
+                    fields_lines.append(f"  • {_html.escape(clean_fields[:220])}")
+
+                preview = (
+                    "🌐 <b>تعديل/إرسال نموذج على موقع عبر موبايلك</b>\n"
+                    f"• الرابط: <code>{_html.escape(clean_url[:140])}</code>\n"
+                    f"• الزر: <b>{_html.escape(clean_btn or 'حفظ/إرسال')}</b>\n"
+                    "• البيانات:\n" + ("\n".join(fields_lines) if fields_lines else "  • (بدون حقول نصية)")
+                )
+                _, status_msg = await create_pending_confirmation(
+                    bot,
+                    user_id,
+                    chat_id or user_id,
+                    action_type="web_interact",
+                    payload={
+                        "url": clean_url,
+                        "fields_json": clean_fields,
+                        "click_text": clean_btn,
+                    },
+                    preview_text=preview,
+                )
+                return status_msg
             _, msg = await send_command_to_phone(
                 user_id,
                 "web_interact",
                 {
-                    "url": url.strip(),
-                    "fields_json": fields_json.strip() or "[]",
-                    "click_text": submit_button_text.strip(),
+                    "url": clean_url,
+                    "fields_json": clean_fields,
+                    "click_text": clean_btn,
                 },
                 timeout_sec=28.0,
             )

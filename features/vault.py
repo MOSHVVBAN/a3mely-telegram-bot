@@ -123,3 +123,15 @@ async def try_local_vault_command(
                 await record_local_brain_hit(today_str)
                 return f"🔐 {item['title']}:\n\n{item['content']}"
     return None
+
+
+def build_vault_agent_tools(user_id: int, _mark) -> list:
+    """Expose Personal Vault saving to Gemini Agent (e.g. saving prescriptions/cards from photos)."""
+
+    async def save_to_personal_vault(title: str, content: str) -> str:
+        """Save an important note, prescription summary, contact, or link into the user's Personal Vault."""
+        _mark("save_to_personal_vault", title=title)
+        return await save_vault_item(user_id, title, content)
+
+    return [save_to_personal_vault]
+

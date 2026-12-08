@@ -4,17 +4,36 @@ import io
 from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 
 from core.db import record_local_brain_hit
+from core.session_store import (
+    decode_bytes_list,
+    delete_session_sync,
+    encode_bytes_list,
+    load_session_sync,
+    save_session_sync,
+)
 
 _merge_sessions: dict[int, list[bytes]] = {}
 MAX_PDF_FILES = 15
 
 
+def _load_merge_session(user_id: int) -> list[bytes] | None:
+    if user_id in _merge_sessions:
+        return _merge_sessions[user_id]
+    data = load_session_sync(user_id, "pdf_merge")
+    if isinstance(data, dict) and isinstance(data.get("items"), list):
+        decoded = decode_bytes_list(data["items"])
+        _merge_sessions[user_id] = decoded
+        return decoded
+    return None
+
+
 def is_merging_pdf(user_id: int) -> bool:
-    return user_id in _merge_sessions
+    return _load_merge_session(user_id) is not None
 
 
 def start_pdf_merge(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
     _merge_sessions[user_id] = []
+    save_session_sync(user_id, "pdf_merge", {"items": []})
     kb = InlineKeyboardMarkup(
         inline_keyboard=[[InlineKeyboardButton(text="❌ إلغاء", callback_data="pdfm_cancel")]]
     )
@@ -26,10 +45,14 @@ def start_pdf_merge(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
 
 
 def add_pdf_to_merge(user_id: int, pdf_bytes: bytes) -> tuple[str, InlineKeyboardMarkup]:
-    files = _merge_sessions.setdefault(user_id, [])
+    files = _load_merge_session(user_id)
+    if files is None:
+        files = []
+        _merge_sessions[user_id] = files
     if len(files) >= MAX_PDF_FILES:
         return f"⚠️ وصلت للحد الأقصى ({MAX_PDF_FILES} ملف).", build_merge_kb(len(files))
     files.append(pdf_bytes)
+    save_session_sync(user_id, "pdf_merge", {"items": encode_bytes_list(files)})
     return f"✅ استلمت ملف PDF رقم {len(files)}! ابعت الباقي أو اضغط للدمج:", build_merge_kb(len(files))
 
 
@@ -43,6 +66,7 @@ def build_merge_kb(count: int) -> InlineKeyboardMarkup:
 
 def cancel_pdf_merge(user_id: int) -> None:
     _merge_sessions.pop(user_id, None)
+    delete_session_sync(user_id, "pdf_merge")
 
 
 def _merge_sync(raw_pdfs: list[bytes]) -> bytes:
@@ -58,7 +82,9 @@ def _merge_sync(raw_pdfs: list[bytes]) -> bytes:
 
 
 async def build_and_pop_merged_pdf(user_id: int) -> BufferedInputFile | None:
-    raw_pdfs = _merge_sessions.pop(user_id, None)
+    raw_pdfs = _load_merge_session(user_id)
+    _merge_sessions.pop(user_id, None)
+    delete_session_sync(user_id, "pdf_merge")
     if not raw_pdfs or len(raw_pdfs) < 2:
         return None
     merged = await asyncio.to_thread(_merge_sync, raw_pdfs)

@@ -39,7 +39,13 @@ from features.islamic_hub import (
 from knowledge import init_knowledge_tables, seed_starter_knowledge
 from features.pomodoro import init_pomodoro_tables, restore_active_pomodoro_sessions
 from features.price_watchdog import init_watchdog_table, register_watchdog_job
+from core.action_confirm import init_action_confirmations_table
 from core.scheduler import get_tz, load_pending_reminders, scheduler
+from core.session_store import init_user_sessions_table
+from features.daily_negotiator import register_daily_negotiator_job
+from features.web_workflows import init_web_workflows_table, register_web_workflows_job
+from phone.context_triggers import init_context_triggers_table
+from phone.smart_fallback import init_deferred_commands_table
 from phone.smart_routines import init_routines_table
 from features.vault import init_vault_table
 
@@ -83,6 +89,11 @@ async def _run_bot() -> None:
     await init_owner_bridge_tables()
     await init_feedback_trainer_table()
     await init_training_traces_table()
+    await init_action_confirmations_table()
+    await init_deferred_commands_table()
+    await init_web_workflows_table()
+    await init_context_triggers_table()
+    await init_user_sessions_table()
     asyncio.create_task(ensure_azkar_cached())
     asyncio.create_task(ensure_hadith_cached())
     await seed_starter_knowledge()
@@ -97,6 +108,8 @@ async def _run_bot() -> None:
     register_bills_reminder_job(scheduler, tg_bot)
     register_freelance_radar_job(scheduler, tg_bot)
     register_med_tracker_job(scheduler, tg_bot)
+    register_daily_negotiator_job(scheduler, tg_bot)
+    register_web_workflows_job(scheduler, tg_bot)
     register_auto_teacher_job(scheduler)
     await bot_module._register_commands(tg_bot)
     asyncio.create_task(notify_users_of_new_apk_update(tg_bot))

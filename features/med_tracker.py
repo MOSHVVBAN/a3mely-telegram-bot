@@ -152,3 +152,16 @@ async def try_local_med_command(user_id: int, chat_id: int, norm: str, clean_raw
             f"🔔 هفكرك في ميعاد كل جرعة بزرار «أخدت الجرعة ✅» (ألف سلامة!)."
         )
     return None
+
+
+def build_med_agent_tools(user_id: int, chat_id: int, tz, _mark) -> list:
+    """Expose medication tracking to Gemini Agent for prescription Photo-to-Workflow pipelines."""
+
+    async def add_user_medication(med_name: str, interval_hours: int = 8) -> str:
+        """Register a medication in the user's recurring dose tracker (`interval_hours`: 1..72)."""
+        _mark("add_user_medication", med_name=med_name, interval_hours=interval_hours)
+        med_id = await add_medication(user_id, chat_id, med_name, interval_hours, tz)
+        return f"Registered medication #{med_id}: {med_name} every {interval_hours}h with Telegram dose reminders."
+
+    return [add_user_medication]
+

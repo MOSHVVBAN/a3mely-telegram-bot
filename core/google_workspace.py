@@ -179,6 +179,11 @@ async def _get_valid_access_token(user_id: int) -> str | None:
         return None
 
 
+async def get_valid_google_access_token(user_id: int) -> str | None:
+    """Public check for whether the user has a valid connected Google OAuth access token."""
+    return await _get_valid_access_token(user_id)
+
+
 async def create_google_calendar_or_meet_event(
     user_id: int,
     title: str,

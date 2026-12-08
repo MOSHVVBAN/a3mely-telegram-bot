@@ -5,17 +5,36 @@ from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboar
 from PIL import Image
 
 from core.db import record_local_brain_hit
+from core.session_store import (
+    decode_bytes_list,
+    delete_session_sync,
+    encode_bytes_list,
+    load_session_sync,
+    save_session_sync,
+)
 
 _pdf_sessions: dict[int, list[bytes]] = {}
 MAX_PDF_IMAGES = 25
 
 
+def _load_pdf_session(user_id: int) -> list[bytes] | None:
+    if user_id in _pdf_sessions:
+        return _pdf_sessions[user_id]
+    data = load_session_sync(user_id, "img_pdf")
+    if isinstance(data, dict) and isinstance(data.get("items"), list):
+        decoded = decode_bytes_list(data["items"])
+        _pdf_sessions[user_id] = decoded
+        return decoded
+    return None
+
+
 def is_collecting_pdf(user_id: int) -> bool:
-    return user_id in _pdf_sessions
+    return _load_pdf_session(user_id) is not None
 
 
 def start_pdf_session(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
     _pdf_sessions[user_id] = []
+    save_session_sync(user_id, "img_pdf", {"items": []})
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="❌ إلغاء", callback_data="pdf_cancel")],
@@ -30,13 +49,17 @@ def start_pdf_session(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
 
 
 def add_image_to_pdf_session(user_id: int, img_bytes: bytes) -> tuple[str, InlineKeyboardMarkup]:
-    imgs = _pdf_sessions.setdefault(user_id, [])
+    imgs = _load_pdf_session(user_id)
+    if imgs is None:
+        imgs = []
+        _pdf_sessions[user_id] = imgs
     if len(imgs) >= MAX_PDF_IMAGES:
         return (
             f"⚠️ وصلت للحد الأقصى ({MAX_PDF_IMAGES} صورة). اضغط تحت لتحويلهم لـ PDF الآن:",
             build_pdf_action_kb(len(imgs)),
         )
     imgs.append(img_bytes)
+    save_session_sync(user_id, "img_pdf", {"items": encode_bytes_list(imgs)})
     return (
         f"✅ استلمت الصورة رقم {len(imgs)}! ابعت باقي الصور أو اضغط تحت للتحويل:",
         build_pdf_action_kb(len(imgs)),
@@ -54,6 +77,7 @@ def build_pdf_action_kb(count: int) -> InlineKeyboardMarkup:
 
 def cancel_pdf_session(user_id: int) -> None:
     _pdf_sessions.pop(user_id, None)
+    delete_session_sync(user_id, "img_pdf")
 
 
 def _render_pdf_bytes_sync(raw_images: list[bytes]) -> bytes:
@@ -69,7 +93,9 @@ def _render_pdf_bytes_sync(raw_images: list[bytes]) -> bytes:
 
 
 async def build_and_pop_pdf(user_id: int) -> BufferedInputFile | None:
-    raw_images = _pdf_sessions.pop(user_id, None)
+    raw_images = _load_pdf_session(user_id)
+    _pdf_sessions.pop(user_id, None)
+    delete_session_sync(user_id, "img_pdf")
     if not raw_images:
         return None
     pdf_bytes = await asyncio.to_thread(_render_pdf_bytes_sync, raw_images)

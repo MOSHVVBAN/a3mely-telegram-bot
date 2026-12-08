@@ -18,8 +18,10 @@ from knowledge import (
 )
 from knowledge.feedback_trainer import build_lessons_prompt_section
 from knowledge.distillation import record_training_trace
+from core.progress_tracker import LiveProgressTracker
 from core.security import redact_sensitive_output
 from core.tools import build_user_tools
+from features.photo_workflows import PHOTO_WORKFLOW_PIPELINE_PROMPT, build_photo_workflow_prompt
 
 BASE_SYSTEM_PROMPT = """You are A3MELY (اعملي), an action-first OS & Smartphone Controller AI Agent on Telegram developed by VORA (company founded by Mohamed; Portfolio: https://vora-portfolio.vercel.app ; WhatsApp: https://wa.me/201098290657). NEVER invent any other developer name or portfolio link!
 Rules:
@@ -95,8 +97,27 @@ def _clean_telegram_text(text: str) -> str:
     return "\n".join(out_lines)
 
 
+def _is_compound_request(text: str) -> bool:
+    """Detect multi-step user requests that benefit from explicit plan-and-execute ordering."""
+    t = (text or "").strip().lower()
+    if len(t) < 25:
+        return False
+    action_cues = (
+        "ابحث", "دور", "راقب", "قارن", "سجل", "ضيف", "اضف", "فكرني", "ذكرني",
+        "منبه", "افتح", "اقفل", "ابعت", "ارسل", "احفظ", "لخص", "اعمل", "حول",
+        "search", "watch", "compare", "add", "remind", "alarm", "send", "save",
+    )
+    hits = sum(1 for kw in action_cues if kw in t)
+    has_connector = any(c in t for c in (" و", "،", ",", " وبعدها ", " ثم ", " وبعدين ", " and ", " then "))
+    return hits >= 2 and has_connector
+
+
 async def _build_dynamic_system_prompt(
-    user_id: int, tz: ZoneInfo, user_first_name: str = "", user_query: str = ""
+    user_id: int,
+    tz: ZoneInfo,
+    user_first_name: str = "",
+    user_query: str = "",
+    has_image: bool = False,
 ) -> str:
     now_str = datetime.now(tz).strftime("%Y-%m-%d %H:%M (%A) %Z")
     style = await get_user_style(user_id)
@@ -130,6 +151,18 @@ async def _build_dynamic_system_prompt(
     lessons_sec = await build_lessons_prompt_section(user_id)
     if lessons_sec:
         sections.append(lessons_sec)
+    if has_image:
+        sections.append(PHOTO_WORKFLOW_PIPELINE_PROMPT)
+    if _is_compound_request(user_query):
+        sections.append(
+            "EXPLICIT PLAN-AND-EXECUTE DIRECTIVE:\n"
+            "This user request contains MULTIPLE steps. Internally plan the exact sequence "
+            "(Step 1 -> Step 2 -> Step 3), execute each tool in order passing concrete outputs "
+            "(such as found URLs, prices, or times) from earlier steps into later steps, and "
+            "report a concise status summary of every completed step at the end. If any step "
+            "requires user confirmation (`PENDING_USER_CONFIRMATION`), execute safe steps first "
+            "and clearly tell the user which final step awaits their confirmation button."
+        )
     return "\n".join(sections)
 
 
@@ -150,11 +183,26 @@ async def run_agent(
     max_output_tokens = int(os.getenv("MAX_OUTPUT_TOKENS", "600"))
 
     trimmed_msg = user_message.strip()[:max_input_chars]
+    is_image = bool(media_bytes and media_mime_type and media_mime_type.startswith("image/"))
     system_instruction = await _build_dynamic_system_prompt(
-        user_id, tz, user_first_name=user_first_name, user_query=trimmed_msg
+        user_id,
+        tz,
+        user_first_name=user_first_name,
+        user_query=trimmed_msg,
+        has_image=is_image,
     )
     tool_tracker: dict = {"called": False, "calls": []}
-    tools = build_user_tools(bot, user_id, chat_id, tz, tool_tracker)
+    progress = LiveProgressTracker(bot, chat_id)
+    tools = build_user_tools(
+        bot,
+        user_id,
+        chat_id,
+        tz,
+        tool_tracker,
+        user_message=trimmed_msg,
+        has_media=bool(media_bytes),
+        progress_tracker=progress,
+    )
 
     history = await get_recent_messages(user_id, limit=14)
     chat_history = [
@@ -174,53 +222,58 @@ async def run_agent(
     message_parts: list = []
     if media_bytes and media_mime_type:
         message_parts.append(types.Part.from_bytes(data=media_bytes, mime_type=media_mime_type))
-    if trimmed_msg:
+    if is_image:
+        message_parts.append(types.Part.from_text(text=build_photo_workflow_prompt(trimmed_msg)))
+    elif trimmed_msg:
         message_parts.append(types.Part.from_text(text=trimmed_msg))
     elif media_bytes:
         prompt_hint = (
             "اسمع الرسالة الصوتية دي كويس ورد عليها بشكل طبيعي ومختصر، ولو فيها طلب نفذه فوراً."
             if (media_mime_type and media_mime_type.startswith("audio/"))
-            else "حلل الصورة دي ونفذ المطلوب عملياً على الموبايل فوراً: لو روشتة دواء أو جدول مواعيد اضبط منبهات الساعة على الموبايل، ولو فاتورة سجل المصروف، ولو كارت به رقم أو عنوان انسخه أو افتحه على الموبايل."
+            else build_photo_workflow_prompt("")
         )
         message_parts.append(types.Part.from_text(text=prompt_hint))
 
     sem = get_ai_semaphore()
     clean_reply = "__SILENT__"
-    async with sem:
-        chat = client.aio.chats.create(
-            model=model_name,
-            history=chat_history,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                tools=tools,
-                temperature=0.5,
-                max_output_tokens=max_output_tokens,
-            ),
-        )
-        for attempt in range(2):
-            try:
-                response = await chat.send_message(message_parts)
-                clean_reply = _clean_telegram_text(response.text or "تم التنفيذ ✅")
-                break
-            except Exception as exc:
-                err_str = str(exc)
-                if attempt == 0 and ("429" in err_str or "503" in err_str):
-                    await asyncio.sleep(1.5)
-                    continue
-                raise
+    try:
+        async with sem:
+            chat = client.aio.chats.create(
+                model=model_name,
+                history=chat_history,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    tools=tools,
+                    temperature=0.5,
+                    max_output_tokens=max_output_tokens,
+                ),
+            )
+            for attempt in range(2):
+                try:
+                    response = await chat.send_message(message_parts)
+                    clean_reply = _clean_telegram_text(response.text or "تم التنفيذ ✅")
+                    break
+                except Exception as exc:
+                    err_str = str(exc)
+                    if attempt == 0 and ("429" in err_str or "503" in err_str):
+                        await asyncio.sleep(1.5)
+                        continue
+                    raise
 
-        # Anti-hallucination guard: if model claimed a phone action without calling ANY tool, force a real tool call!
-        _CLAIM_KWS = ("ظبطت", "ضبطت", "عدلت", "منبهك", "المنبه", "الكشاف", "صامت", "قفلت الشاشه", "قفلت الموبايل")
-        if not tool_tracker["calls"] and any(k in clean_reply for k in _CLAIM_KWS):
-            try:
-                retry_resp = await chat.send_message(
-                    "SYSTEM: You claimed a phone action in text WITHOUT calling any tool! "
-                    "Call the real tool (`set_phone_native_alarm`, `control_phone_screen_or_hardware`, etc.) RIGHT NOW, "
-                    "or honestly tell the user it was not executed."
-                )
-                clean_reply = _clean_telegram_text(retry_resp.text or clean_reply)
-            except Exception:
-                pass
+            # Anti-hallucination guard: if model claimed a phone action without calling ANY tool, force a real tool call!
+            _CLAIM_KWS = ("ظبطت", "ضبطت", "عدلت", "منبهك", "المنبه", "الكشاف", "صامت", "قفلت الشاشه", "قفلت الموبايل")
+            if not tool_tracker["calls"] and any(k in clean_reply for k in _CLAIM_KWS):
+                try:
+                    retry_resp = await chat.send_message(
+                        "SYSTEM: You claimed a phone action in text WITHOUT calling any tool! "
+                        "Call the real tool (`set_phone_native_alarm`, `control_phone_screen_or_hardware`, etc.) RIGHT NOW, "
+                        "or honestly tell the user it was not executed."
+                    )
+                    clean_reply = _clean_telegram_text(retry_resp.text or clean_reply)
+                except Exception:
+                    pass
+    finally:
+        await progress.finish_all(delete_message=True)
 
     learned_cache_id: int | None = None
     if not media_bytes and trimmed_msg:

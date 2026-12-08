@@ -254,3 +254,76 @@ async def handle_rem_snooze_callback(callback: CallbackQuery, bot: Bot) -> None:
         f"{callback.message.text}\n\n💤 اتأجل {mins} دقايق (للساعة {run_at.strftime('%H:%M')})",
         reply_markup=None,
     )
+
+
+@callbacks_router.callback_query(F.data.startswith("act_ok:"))
+async def handle_action_confirm_ok(callback: CallbackQuery, bot: Bot) -> None:
+    from core.action_confirm import execute_confirmed_action
+
+    token = callback.data.split(":", 1)[1]
+    await callback.answer("جاري التنفيذ... ⚡")
+    try:
+        await callback.message.edit_text("⏳ جاري تنفيذ الأمر المؤكّد...", reply_markup=None)
+    except Exception:
+        pass
+    _, result_msg = await execute_confirmed_action(bot, callback.from_user.id, token)
+    try:
+        await callback.message.edit_text(result_msg, reply_markup=None)
+    except Exception:
+        await callback.message.answer(result_msg)
+
+
+@callbacks_router.callback_query(F.data.startswith("act_no:"))
+async def handle_action_confirm_cancel(callback: CallbackQuery) -> None:
+    from core.action_confirm import cancel_confirmed_action
+
+    token = callback.data.split(":", 1)[1]
+    msg = await cancel_confirmed_action(callback.from_user.id, token)
+    await callback.answer("تم الإلغاء ❌")
+    try:
+        await callback.message.edit_text(msg, reply_markup=None)
+    except Exception:
+        pass
+
+
+@callbacks_router.callback_query(F.data.startswith("neg:"))
+async def handle_daily_negotiator_cb(callback: CallbackQuery, bot: Bot) -> None:
+    from features.daily_negotiator import handle_negotiator_action
+
+    action = callback.data.split(":", 1)[1]
+    await callback.answer("تمام! ⚡")
+    msg = await handle_negotiator_action(
+        bot, callback.from_user.id, callback.message.chat.id, action
+    )
+    try:
+        await callback.message.edit_text(msg, reply_markup=None)
+    except Exception:
+        await callback.message.answer(msg)
+
+
+@callbacks_router.callback_query(F.data.startswith("disamb:"))
+async def handle_disambiguation_cb(callback: CallbackQuery) -> None:
+    from core.calendar_ics import build_gmail_keyboard
+    from phone.android_bridge import send_command_to_phone
+
+    parts = callback.data.split(":", 2)
+    if len(parts) != 3:
+        await callback.answer("طلب غير صالح")
+        return
+    kind, value = parts[1], parts[2]
+    uid = callback.from_user.id
+    if kind == "wa":
+        await callback.answer("جاري فتح واتساب 💬")
+        _, msg = await send_command_to_phone(uid, "intent_action", {"type": "whatsapp", "target": value, "text": ""})
+        await callback.message.edit_text(f"💬 {msg}", reply_markup=None)
+    elif kind == "open":
+        await callback.answer("جاري فتح التطبيق 📱")
+        _, msg = await send_command_to_phone(uid, "open_app", {"package": value, "label": value})
+        await callback.message.edit_text(f"📱 {msg}", reply_markup=None)
+    elif kind == "gmail":
+        await callback.answer("جهزتلك Gmail 📧")
+        await callback.message.edit_text(
+            f"📧 اضغط تحت لفتح مسودة Gmail مباشرة إلى {value}:",
+            reply_markup=build_gmail_keyboard(to=value),
+        )
+

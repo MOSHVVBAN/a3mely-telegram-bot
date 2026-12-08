@@ -34,14 +34,18 @@ from core.db import (
     save_user_shortcut,
     update_briefing_settings,
 )
+from core.action_confirm import create_pending_confirmation
 from core.google_workspace import (
     create_google_calendar_or_meet_event,
     fetch_unread_gmail_summary,
+    get_valid_google_access_token,
     send_gmail_direct,
 )
 from knowledge.text_utils import normalize_text
 from core.moderation import contains_profanity
 from core.scheduler import schedule_daily_reminder, schedule_reminder, unschedule_reminder
+from core.tool_router import filter_tools_for_message
+from phone.smart_fallback import set_alarm_with_smart_fallback
 
 _WEB_SEMAPHORE = asyncio.Semaphore(20)
 
@@ -105,16 +109,30 @@ def _sync_read_webpage(url: str) -> str:
     return content[:4000] if content else "Page loaded, but no readable text was found."
 
 
-def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tracker: dict) -> list:
-    """Create user-scoped async tools and record whether any tool was called."""
+def build_user_tools(
+    bot: Bot,
+    user_id: int,
+    chat_id: int,
+    tz: ZoneInfo,
+    tool_tracker: dict,
+    user_message: str = "",
+    has_media: bool = False,
+    progress_tracker=None,
+) -> list:
+    """Create user-scoped async tools, emit live progress updates, and dynamically route relevant tools."""
 
     def _mark(name: str = "other", **kwargs) -> None:
         tool_tracker["called"] = True
         tool_tracker.setdefault("calls", []).append({"name": name, "args": kwargs})
+        if progress_tracker is not None:
+            try:
+                asyncio.create_task(progress_tracker.start_step(name))
+            except RuntimeError:
+                pass
 
     async def web_search(query: str) -> str:
         """Search the live internet for news, prices, facts, or current events."""
-        _mark()
+        _mark("web_search", query=query[:80])
         if contains_profanity(query):
             return "Blocked: unsafe search query."
         async with _WEB_SEMAPHORE:
@@ -125,7 +143,7 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
 
     async def read_webpage(url: str) -> str:
         """Fetch and read the text content of any public HTTP/HTTPS webpage or article URL."""
-        _mark()
+        _mark("read_webpage", url=url[:100])
         if contains_profanity(url):
             return "Blocked: unsafe URL."
         async with _WEB_SEMAPHORE:
@@ -241,10 +259,16 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         else:
             return "Error: Provide minutes_from_now > 0 or exact_datetime ('YYYY-MM-DD HH:MM')."
 
-        _, msg = await send_command_to_phone(
-            user_id,
-            "set_alarm",
-            {"hour": run_at.hour, "minute": run_at.minute, "message": text},
+        _, msg = await set_alarm_with_smart_fallback(
+            bot=bot,
+            user_id=user_id,
+            chat_id=chat_id,
+            tz=tz,
+            hour=run_at.hour,
+            minute=run_at.minute,
+            message=text,
+            daily=False,
+            run_at=run_at,
         )
         return msg
 
@@ -253,10 +277,15 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         _mark("create_daily_reminder")
         if not (0 <= hour <= 23 and 0 <= minute <= 59):
             return "Error: hour must be 0-23 and minute 0-59."
-        _, msg = await send_command_to_phone(
-            user_id,
-            "set_alarm",
-            {"hour": hour, "minute": minute, "message": text, "daily": True},
+        _, msg = await set_alarm_with_smart_fallback(
+            bot=bot,
+            user_id=user_id,
+            chat_id=chat_id,
+            tz=tz,
+            hour=hour,
+            minute=minute,
+            message=text,
+            daily=True,
         )
         return msg
 
@@ -312,10 +341,26 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         return "Sent instant Google Meet creation & Google Calendar buttons to user."
 
     async def send_or_draft_gmail(to_email: str = "", subject: str = "", body: str = "") -> str:
-        """Send an email via Gmail (if OAuth connected) or send a 1-tap pre-filled Gmail compose button."""
+        """Send an email via Gmail (shows a Preview Confirmation Card first if OAuth is connected) or send a 1-tap pre-filled Gmail compose button."""
         _mark("send_or_draft_gmail")
-        if to_email and subject and await send_gmail_direct(user_id, to_email, subject, body):
-            return f"Email sent directly via Gmail to {to_email}!"
+        if to_email and subject and await get_valid_google_access_token(user_id):
+            import html as _html
+
+            preview = (
+                "📧 <b>إرسال بريد إلكتروني عبر Gmail</b>\n"
+                f"• إلى: <code>{_html.escape(to_email)}</code>\n"
+                f"• الموضوع: {_html.escape(subject)}\n"
+                f"• المحتوى:\n{_html.escape(body[:500])}"
+            )
+            _, status_msg = await create_pending_confirmation(
+                bot,
+                user_id,
+                chat_id,
+                action_type="send_gmail",
+                payload={"to_email": to_email, "subject": subject, "body": body},
+                preview_text=preview,
+            )
+            return status_msg
         if bot is not None:
             await bot.send_message(
                 chat_id=chat_id,
@@ -418,7 +463,7 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
             await bot.send_document(chat_id=chat_id, document=doc, caption=f"📄 {title}")
         return "PDF (.pdf) file generated and sent!"
 
-    return [
+    all_tools = [
         save_personal_memory,
         remove_personal_memory,
         learn_personal_shortcut,
@@ -442,7 +487,7 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         generate_excel_or_pdf_file,
         web_search,
         read_webpage,
-        *build_android_agent_tools(user_id, _mark),
+        *build_android_agent_tools(user_id, _mark, bot=bot, chat_id=chat_id, tz=tz),
         *__import__("features.habits", fromlist=["*"]).build_habit_agent_tools(user_id, tz, _mark),
         *__import__("features.pomodoro", fromlist=["*"]).build_pomodoro_agent_tools(bot, user_id, chat_id, tz, _mark),
         *__import__("features.islamic_hub", fromlist=["*"]).build_islamic_agent_tools(bot, user_id, chat_id, _mark),
@@ -450,8 +495,12 @@ def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tr
         *__import__("features.cv_builder", fromlist=["*"]).build_cv_agent_tools(bot, chat_id, _mark),
         *__import__("features.formal_letters", fromlist=["*"]).build_formal_letter_agent_tools(bot, chat_id, _mark),
         *__import__("features.exam_coach", fromlist=["*"]).build_exam_agent_tools(user_id, chat_id, tz, _mark),
+        *__import__("features.med_tracker", fromlist=["*"]).build_med_agent_tools(user_id, chat_id, tz, _mark),
+        *__import__("features.vault", fromlist=["*"]).build_vault_agent_tools(user_id, _mark),
+        *__import__("features.web_workflows", fromlist=["*"]).build_web_workflow_agent_tools(user_id, chat_id, _mark),
         *__import__("phone.security_camera_tools", fromlist=["*"]).build_security_camera_agent_tools(user_id, _mark),
         *__import__("features.owner_bridge", fromlist=["*"]).build_owner_bridge_agent_tools(bot, user_id, chat_id, _mark),
         *__import__("features.browser_agent", fromlist=["*"]).build_browser_agent_tools(bot, user_id, chat_id, _mark),
         *__import__("features.smart_profile", fromlist=["*"]).build_smart_profile_agent_tools(user_id, _mark),
     ]
+    return filter_tools_for_message(all_tools, user_message=user_message, has_media=has_media)

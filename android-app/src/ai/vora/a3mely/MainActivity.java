@@ -59,6 +59,8 @@ public class MainActivity extends Activity {
     private Button batBtn;
     private Button locBtn;
     private Button camBtn;
+    private Button micBtn;
+    private Button voiceBubbleBtn;
     private Button adminBtn;
     private TextView logHeader;
     private TextView logBody;
@@ -225,6 +227,20 @@ public class MainActivity extends Activity {
             }
         });
         permCard.addView(camBtn);
+
+        micBtn = makeOutlineBtn("");
+        micBtn.setOnClickListener(v -> {
+            if (checkSelfPermission("android.permission.RECORD_AUDIO") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 104);
+            } else {
+                openAppPermissionsSettings();
+            }
+        });
+        permCard.addView(micBtn);
+
+        voiceBubbleBtn = makeOutlineBtn("");
+        voiceBubbleBtn.setOnClickListener(v -> toggleFloatingVoiceBubble());
+        permCard.addView(voiceBubbleBtn);
 
         adminBtn = makeOutlineBtn("");
         adminBtn.setOnClickListener(v -> {
@@ -450,12 +466,41 @@ public class MainActivity extends Activity {
                 : t("لو عايز سيلفي الأمان وضد السرقة ← فعّل الكاميرا", "For Safety Selfie & Anti-Theft → Enable Camera"));
         camBtn.setTextColor(Color.parseColor(cam ? "#4ADE80" : "#CBD5E1"));
 
+        boolean mic = checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED;
+        micBtn.setText(mic ? t("الأوامر الصوتية السريعة مفعلة ✓ (اضغط للإيقاف)", "Quick Voice Commands ✓ (Tap to disable)")
+                : t("لو عايز أوامر صوتية من أي شاشة ← فعّل الميكروفون", "For Quick Voice Commands → Enable Mic"));
+        micBtn.setTextColor(Color.parseColor(mic ? "#4ADE80" : "#CBD5E1"));
+
+        boolean bubbleOn = sp.getBoolean(FloatingVoiceService.KEY_BUBBLE_ENABLED, false) && ov;
+        voiceBubbleBtn.setText(bubbleOn ? t("الزر العائم للأوامر الصوتية مفعل ✓ (اضغط للإخفاء)", "Floating Voice Bubble ON ✓ (Tap to hide)")
+                : t("إظهار زر عائم للأوامر الصوتية السريعة 🎙️", "Show Floating Quick-Voice Bubble 🎙️"));
+        voiceBubbleBtn.setTextColor(Color.parseColor(bubbleOn ? "#4ADE80" : "#CBD5E1"));
+
         DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
         ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
         boolean adm = dpm != null && dpm.isAdminActive(comp);
         adminBtn.setText(adm ? t("قفل الشاشة والأمان مفعل ✓ (اضغط للإيقاف)", "Screen Lock Admin ✓ (Tap to disable)")
                 : t("لو عايز قفل الشاشة للمذاكرة وضد السرقة ← فعّل قفل الشاشة", "For Focus Lock & Anti-Theft → Enable Screen Lock"));
         adminBtn.setTextColor(Color.parseColor(adm ? "#4ADE80" : "#CBD5E1"));
+    }
+
+    private void toggleFloatingVoiceBubble() {
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        boolean currentlyOn = sp.getBoolean(FloatingVoiceService.KEY_BUBBLE_ENABLED, false);
+        if (currentlyOn) {
+            sp.edit().putBoolean(FloatingVoiceService.KEY_BUBBLE_ENABLED, false).apply();
+            stopService(new Intent(this, FloatingVoiceService.class));
+            refreshUiState();
+            return;
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, t("فعّل صلاحية الظهور فوق التطبيقات أولاً", "Enable Display Over Apps first"), Toast.LENGTH_SHORT).show();
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        sp.edit().putBoolean(FloatingVoiceService.KEY_BUBBLE_ENABLED, true).apply();
+        startService(new Intent(this, FloatingVoiceService.class));
+        refreshUiState();
     }
 
     private void pairWithServer() {
@@ -499,7 +544,7 @@ public class MainActivity extends Activity {
                     JSONObject info = new JSONObject();
                     info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
                     info.put("last_seen", System.currentTimeMillis() / 1000L);
-                    info.put("ver", 36);
+                    info.put("ver", 37);
                     info.put("paired", true);
                     URL infoUrl = new URL(SERVER_URL + "/devices/" + token + "/info.json");
                     HttpURLConnection ic = (HttpURLConnection) infoUrl.openConnection();
@@ -627,10 +672,12 @@ public class MainActivity extends Activity {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .remove("device_token")
                 .putBoolean(AntiTheftHelper.KEY_ARMED, false)
+                .putBoolean(FloatingVoiceService.KEY_BUBBLE_ENABLED, false)
                 .putLong("focus_lock_until", 0L)
                 .putLong("focus_lock_elapsed_until", 0L)
                 .apply();
         ActivityLogHelper.clear(this);
+        stopService(new Intent(this, FloatingVoiceService.class));
         stopService(new Intent(this, BridgeService.class));
 
         // 1. Remove Device Admin immediately
@@ -648,6 +695,7 @@ public class MainActivity extends Activity {
             try {
                 revokeSelfPermissionsOnKill(java.util.Arrays.asList(
                         "android.permission.CAMERA",
+                        "android.permission.RECORD_AUDIO",
                         "android.permission.ACCESS_FINE_LOCATION",
                         "android.permission.ACCESS_COARSE_LOCATION",
                         "android.permission.POST_NOTIFICATIONS"

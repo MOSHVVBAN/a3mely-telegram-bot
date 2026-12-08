@@ -1,0 +1,230 @@
+"""Lightweight zero-API Dynamic Tool Router for A3MELY.
+Selects only the relevant subset of tools (typically 6-14 instead of 35+)
+based on the user's message intent, reducing Gemini token usage and latency
+while improving tool-calling accuracy.
+"""
+from __future__ import annotations
+
+import re
+from typing import Callable, Iterable
+
+# Tool name -> domain group mapping
+TOOL_DOMAINS: dict[str, set[str]] = {
+    "core": {
+        "save_personal_memory",
+        "remove_personal_memory",
+        "learn_personal_shortcut",
+        "add_user_task",
+        "list_user_tasks",
+        "complete_user_task",
+        "delete_user_task",
+    },
+    "finance": {
+        "log_expense",
+        "get_expense_report",
+        "compare_product_prices_egypt",
+        "monitor_webpage_or_price",
+    },
+    "alarms": {
+        "create_reminder",
+        "create_daily_reminder",
+        "list_active_reminders",
+        "cancel_user_reminder",
+        "configure_daily_briefing",
+        "set_phone_native_alarm",
+        "set_phone_native_timer",
+    },
+    "phone_hw": {
+        "update_or_install_phone_app",
+        "control_phone_screen_or_hardware",
+        "launch_phone_app_or_action",
+        "copy_to_phone_clipboard",
+        "configure_phone_shake_or_find_gps",
+        "toggle_smart_secretary_mode",
+        "set_phone_native_alarm",
+        "set_phone_native_timer",
+    },
+    "phone_security": {
+        "take_remote_phone_photo",
+        "toggle_phone_anti_theft",
+        "control_phone_screen_or_hardware",
+        "configure_phone_shake_or_find_gps",
+    },
+    "google": {
+        "schedule_google_meet",
+        "send_or_draft_gmail",
+        "check_unread_gmail",
+    },
+    "web": {
+        "web_search",
+        "read_webpage",
+        "browse_website_via_phone",
+        "monitor_webpage_or_price",
+        "compare_product_prices_egypt",
+        "manage_scheduled_web_workflow",
+        "browse_website_securely",
+        "login_to_website_securely",
+    },
+    "study": {
+        "create_interactive_telegram_quiz",
+        "save_exam_schedule",
+        "list_user_exams",
+        "start_pomodoro_timer",
+        "stop_pomodoro_timer",
+        "manage_user_habits",
+        "add_user_habit",
+    },
+    "documents": {
+        "generate_excel_or_pdf_file",
+        "generate_ats_cv_pdf",
+        "generate_formal_letter_pdf",
+        "create_qr_code",
+    },
+    "health_vault": {
+        "add_user_medication",
+        "save_to_personal_vault",
+        "set_phone_native_alarm",
+    },
+    "islamic": {
+        "get_islamic_prayer_times",
+        "get_islamic_azkar",
+        "get_islamic_hadith",
+        "get_quran_surah_text",
+        "configure_islamic_chat_azkar",
+    },
+    "profile_meta": {
+        "update_smart_profile",
+        "get_smart_profile_summary",
+        "escalate_request_to_team",
+    },
+}
+
+# Keyword triggers per domain (Arabic normalized + English lowercase)
+_DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "finance": (
+        "مصروف", "مصاريف", "صرفت", "دفعت", "اشتريت", "سعر", "اسعار", "ارخص",
+        "فاتور", "حساب", "ميزاني", "فلوس", "جنيه", "دولار", "ريال", "شراء",
+        "راقب", "عروض", "امازون", "نون", "جوميا", "بي تك", "expense", "price", "budget", "buy",
+    ),
+    "alarms": (
+        "منبه", "فكرن", "ذكرن", "تذكير", "مؤقت", "تايمر", "اصح", "صحي",
+        "ميعاد", "موعد", "الساعه", "ساعه", "دقيقه", "بكره", "يوميا", "ملخص الصبح",
+        "alarm", "timer", "remind", "wake", "briefing",
+    ),
+    "phone_hw": (
+        "موبايل", "فون", "تليفون", "هاتف", "شاشه", "كشاف", "فلاش", "صامت",
+        "هزاز", "صوت", "تطبيق", "برنامج", "لعبه", "بلاي", "واتس", "خرائط",
+        "مابس", "يوتيوب", "اتصل", "رن", "انسخ", "حافظه", "هزه", "بطاريه",
+        "شحن", "اقفل", "افتح", "قفل", "تركيز", "سكرتير", "انطق", "قول",
+        "phone", "app", "open", "flash", "silent", "lock", "unlock", "battery", "whatsapp", "maps",
+    ),
+    "phone_security": (
+        "كاميرا", "صورني", "سيلفي", "سرقه", "حمايه", "امان", "لوكيشن", "مكان موبايلي",
+        "موقع موبايلي", "ضاع", "مسروق", "camera", "selfie", "photo", "anti", "theft", "gps", "locate",
+    ),
+    "google": (
+        "جيميل", "ايميل", "بريد", "رسائل", "جوجل ميت", "ميت", "اجتماع", "ميتنج",
+        "تقويم", "كالندر", "gmail", "email", "mail", "meet", "calendar", "meeting",
+    ),
+    "web": (
+        "http://", "https://", "www.", "موقع", "لينك", "رابط", "ابحث", "بحث", "دور",
+        "مستقل", "خمسات", "لينكدان", "قدم", "عرض", "سجل دخول", "دخول", "خروج",
+        "بوابه", "صفحه", "مقال", "اخبار", "خبر", "جوجل", "شوفلي", "تابع", "راقب",
+        "جدول يومي", "كل يوم ادخل", "search", "web", "site", "url", "login", "logout", "mostaql", "apply",
+    ),
+    "study": (
+        "امتحان", "امتحانات", "مذاكر", "محاضر", "جدول", "كويز", "اختبار", "اسئله",
+        "بومودورو", "عاده", "عادات", "ستريك", "طالب", "كليه", "جامعه", "ماده",
+        "quiz", "exam", "study", "pomodoro", "habit", "streak", "lecture",
+    ),
+    "documents": (
+        "pdf", "excel", "xlsx", "cv", "resume", "سيره ذاتيه", "سي في", "اكسيل",
+        "شيت", "ملف", "تقرير", "خطاب", "ورقه", "مستند", "qr", "كيو ار", "باركود",
+        "تصدير", "صمم", "letter", "report", "spreadsheet",
+    ),
+    "health_vault": (
+        "دوا", "دواء", "ادويه", "روشت", "جرع", "حبوب", "مضاد", "علاج", "طبيب",
+        "دكتور", "صيدلي", "خزن", "احفظ", "محفظه", "ملاحظه", "medicine", "pill", "prescription", "vault",
+    ),
+    "islamic": (
+        "صلاه", "الصلاه", "اذان", "مواقيت", "اذكار", "ذكر", "حديث", "قران", "سوره",
+        "فجر", "ظهر", "عصر", "مغرب", "عشاء", "سبحه", "تسبيح", "prayer", "quran", "azkar", "hadith",
+    ),
+    "profile_meta": (
+        "فيديو", "لوجو", "تصميم", "صمم", "فوتوشوب", "خلفيه", "ارسم", "صوره",
+        "ملفي", "بروفايل", "شخصي", "عن نفسي", "بحب", "شغال", "بشتغل",
+        "design", "logo", "photoshop", "background", "profile", "video",
+    ),
+}
+
+
+def _normalize_for_routing(text: str) -> str:
+    s = (text or "").lower().strip()
+    s = (
+        s.replace("أ", "ا")
+        .replace("إ", "ا")
+        .replace("آ", "ا")
+        .replace("ة", "ه")
+        .replace("ى", "ي")
+        .replace("ؤ", "و")
+        .replace("ئ", "ي")
+    )
+    s = re.sub(r"[\u064b-\u065f\u0670]", "", s)
+    return s
+
+
+def detect_tool_domains(user_message: str, has_media: bool = False) -> set[str]:
+    """Return the minimal relevant set of tool domains for the given user request."""
+    selected: set[str] = {"core", "profile_meta"}
+    if has_media:
+        # Vision / audio / document requests often chain alarms, expenses, study, health, vault, and documents
+        selected.update({"alarms", "finance", "study", "documents", "health_vault", "phone_hw"})
+
+    norm = _normalize_for_routing(user_message)
+    if not norm:
+        return selected | {"web", "alarms"}
+
+    matched_any = False
+    for domain, keywords in _DOMAIN_KEYWORDS.items():
+        if any(kw in norm for kw in keywords):
+            selected.add(domain)
+            matched_any = True
+
+    # If the user asked a general question or short follow-up with no explicit domain match,
+    # include lightweight web search + alarms + phone_hw basics so follow-ups still work seamlessly.
+    if not matched_any:
+        selected.update({"web", "alarms", "phone_hw"})
+
+    # URLs always activate web + finance watchdog
+    if "http://" in norm or "https://" in norm:
+        selected.update({"web", "finance"})
+
+    return selected
+
+
+def filter_tools_for_message(
+    all_tools: Iterable[Callable],
+    user_message: str = "",
+    has_media: bool = False,
+) -> list[Callable]:
+    """Filter full tool list down to only relevant domains (fallback to all if message is empty)."""
+    tools_list = list(all_tools)
+    if not user_message.strip() and not has_media:
+        return tools_list
+
+    domains = detect_tool_domains(user_message, has_media=has_media)
+    allowed_names: set[str] = set()
+    known_names: set[str] = set()
+    for d_name, names in TOOL_DOMAINS.items():
+        known_names.update(names)
+        if d_name in domains:
+            allowed_names.update(names)
+
+    # Always keep any newly registered unknown tools so nothing is ever silently dropped
+    filtered = [
+        fn
+        for fn in tools_list
+        if getattr(fn, "__name__", "") in allowed_names
+        or getattr(fn, "__name__", "") not in known_names
+    ]
+    return filtered or tools_list
