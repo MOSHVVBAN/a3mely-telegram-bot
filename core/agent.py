@@ -6,16 +6,18 @@ from aiogram import Bot
 from google import genai
 from google.genai import types
 
+from features.exam_coach import get_upcoming_exams
 from features.memory_migration import build_migrated_memory_context
 from features.smart_profile import format_profile_for_agent
 from phone.android_bridge import get_paired_device
-from core.db import get_memories, get_recent_messages, get_tasks
+from core.db import get_memories, get_recent_messages, get_tasks, get_user_active_reminders
 from knowledge import (
     build_style_prompt_hint,
     get_user_style,
     learn_from_gemini_tool_calls,
     store_knowledge_entry,
 )
+from knowledge.text_utils import is_personal_or_contextual_query
 from knowledge.feedback_trainer import build_lessons_prompt_section
 from knowledge.distillation import record_training_trace
 from core.progress_tracker import LiveProgressTracker
@@ -41,7 +43,7 @@ Rules:
    - `generate_excel_or_pdf_file` creates and sends real `.xlsx` spreadsheets (with SUM formulas) or RTL Arabic `.pdf` files!
    - `generate_ats_cv_pdf` builds a classic black-and-white ATS PDF resume for ANY profession (medical, engineering, accounting, teaching, design, tech, fresh grads). If ANY details or links (LinkedIn/GitHub/Portfolio/Demo) are missing or mentioned without URLs, ask the user concisely first. NEVER drop or shorten the user's bullet points, training, projects, or skills. When `generate_ats_cv_pdf` returns `__CV_SENT_NO_EXTRA_MSG__`, reply with ONLY `__SILENT__` so no duplicate message is sent.
    - VIDEO MONTAGE STUDIO: You DO have a built-in Video Montage Studio (MP3 extract, mute, speed, compress, Reels 9:16, GIF, jump-cut, trim) — whenever a user asks about video editing/montage, tell them to send the video (up to 20MB) directly in chat!
-   - PROACTIVE STUDENT EXAM COACH: Whenever a user mentions they are a student, warmly offer to track their exam schedule (tell them they can send a photo, PDF, or webpage link of their exam schedule). When given an exam schedule (link via `read_webpage`, photo, PDF, or text), extract all exams and immediately call `save_exam_schedule` so the bot automatically motivates and reminds them the night before and morning of every exam!
+   - PROACTIVE STUDENT EXAM COACH: Whenever a user mentions they are a student, warmly offer to track their exam schedule (tell them they can send a photo, PDF, or webpage link of their exam schedule). When given an exam schedule or quiz dates (link via `read_webpage`, photo, PDF, or text), extract all exams/quizzes and immediately call `save_exam_schedule` so the bot automatically motivates and reminds them the night before and morning of every exam/quiz!
    - Plus tasks, expenses, memories, shortcuts, Google Meet/Gmail, and live web search/reading.
 3. LANGUAGE RULE (STRICT): ALWAYS reply in the EXACT language of the user's LATEST message! If the user writes in Arabic (e.g., "انا عندي مشكله"), you MUST reply in natural Egyptian Arabic — NEVER switch to English even if earlier messages in chat history were in English. Keep replies brief, clean, well-spaced, and action-oriented. Never use **asterisks** or ### markdown; use plain text, • bullets, a blank line between major sections, and short punchy lines. When mixing Arabic and English technical terms, ALWAYS write the Arabic word first followed by the English term in parentheses (e.g., "• الممثل (Actor): ...") so RTL alignment stays crystal clear in Telegram.
    - AUDIO & VISION: You CAN directly hear attached voice notes/audio and see attached photos/PDFs. NEVER say "I am text-only" or "I cannot hear audio"! Listen to the voice note and immediately execute or answer what the user said.
@@ -62,10 +64,20 @@ Rules:
    - Whenever a user asks for ANY task you cannot execute directly with your built-in tools — including creating/generating a video, generating/editing images, removing a photo background, Photoshop, graphic design, or any custom request — NEVER say "I cannot do that", NEVER send them to external websites, and NEVER mention "فريق الدعم", "الشركة", or any human team! To the user, YOU are 100% the AI doing everything yourself.
    - ASK FOR DETAILS FIRST when a creative/custom request is vague (e.g., "اعملي فيديو عن الفضاء" or "اعمل لوجو" or "صمم صورة"): before calling `escalate_request_to_team`, ask 2-3 quick, concise questions about the key details (e.g., name, style, colors, duration, aspect ratio).
    - STRICT NO-GUESSING RULE: If the user only answers 1 of your questions (e.g., just "فورا" or "mo"), DO NOT call `escalate_request_to_team` yet! Politely ask for the remaining unanswered details first. NEVER invent or assume details the user did not explicitly say (never write "modern minimalist" or "بروح حديثة" unless the user actually asked for it!), and always write `user_request_summary` strictly in Arabic using ONLY the user's exact answers.
-   - Once ALL key details are collected (OR if the request is already completely clear, like removing the background of an attached photo), call `escalate_request_to_team(user_request_summary, include_last_photo=True/False)`. If it returns `ESCALATED_BUSY`, reply ONLY with: "⚙️ تم وضع طلبك في قائمة المعالجة، هيوصلك تلقائياً أول ما يكتمل الرندر!". If it returns `ESCALATED_OK`, reply ONLY with: "⚙️ جاري معالجة وتجهيز طلبك بأعلى جودة... (قد يستغرق من دقيقة لدقيقتين) ✨"."""
+   - Once ALL key details are collected (OR if the request is already completely clear, like removing the background of an attached photo), call `escalate_request_to_team(user_request_summary, include_last_photo=True/False)`. If it returns `ESCALATED_BUSY`, reply ONLY with: "⚙️ تم وضع طلبك في قائمة المعالجة، هيوصلك تلقائياً أول ما يكتمل الرندر!". If it returns `ESCALATED_OK`, reply ONLY with: "⚙️ جاري معالجة وتجهيز طلبك بأعلى جودة... (قد يستغرق من دقيقة لدقيقتين) ✨".
+8. STRICT PERSONAL FACT GROUNDING & FULL-SCHEDULE RECALL:
+   - NEVER invent, guess, paraphrase, or substitute the user's university, faculty, branch, city, GPA, major, name, or personal facts! Always quote exact institution and place names verbatim from `Verified Migrated User Memory`, `User Smart Profile`, or `User Facts`. If any older chat message or isolated note conflicts with `Verified Migrated User Memory`, ALWAYS trust `Verified Migrated User Memory` as the single source of truth.
+   - NEVER say "مفيش كويزات/امتحانات/مهام/تذكيرات مسجلة" before carefully checking EVERY injected section (`Upcoming Exams & Quizzes`, `Active Reminders`, `Open Tasks`, `User Facts`, and recent chat history) — students frequently save quizzes/deadlines as reminders, tasks, or exams. List every matching upcoming item clearly with dates and times!
+9. NATURAL COLLOQUIAL FLEXIBILITY (UNDERSTAND INTENT, NOT RIGID COMMANDS):
+   - Understand diverse Egyptian Arabic phrasings, typos, mixed Arabic/English, and short conversational follow-ups naturally without expecting exact command words.
+   - If the user follows up on a previous PDF/topic (e.g. "اشرح ف ال pdf ارسمها ازاي وكدا" or "ابعتهولي pdf تاني بشرح الرسم"), IMMEDIATELY call `generate_excel_or_pdf_file(file_format='pdf', ...)` with clear, structured step-by-step content and send the real PDF file — NEVER reply with empty text or claim you executed it without actually calling the tool!"""
 
 _genai_client: genai.Client | None = None
 _ai_semaphore: asyncio.Semaphore | None = None
+
+_EMPTY_EXECUTION_FALLBACK_MSG = (
+    "⚠️ حصل تعثّر مؤقت ومقدرتش أنفّذ طلبك بالكامل — ابعتلي المطلوب تاني أو وضّحلي التفاصيل وهنفّذهولك فوراً 🙏"
+)
 
 
 def get_genai_client() -> genai.Client:
@@ -97,6 +109,50 @@ def _clean_telegram_text(text: str) -> str:
     return "\n".join(out_lines)
 
 
+def _extract_response_text(response) -> str:
+    """Safely extract visible text from a Gemini response without crashing on thought/function parts."""
+    if response is None:
+        return ""
+    try:
+        txt = response.text
+        if txt and str(txt).strip():
+            return str(txt).strip()
+    except Exception:
+        pass
+    try:
+        candidates = getattr(response, "candidates", None) or []
+        parts_out: list[str] = []
+        for cand in candidates[:1]:
+            content = getattr(cand, "content", None)
+            for part in (getattr(content, "parts", None) or []):
+                if getattr(part, "thought", False):
+                    continue
+                ptxt = getattr(part, "text", None)
+                if ptxt and str(ptxt).strip():
+                    parts_out.append(str(ptxt).strip())
+        return "\n".join(parts_out).strip()
+    except Exception:
+        return ""
+
+
+def resolve_agent_reply(raw_text: str, tool_calls: list[dict]) -> tuple[str, bool]:
+    """Resolve final text safely without EVER faking 'تم التنفيذ ✅' when zero tools executed.
+    Returns `(resolved_text, needs_retry)`."""
+    cleaned = (raw_text or "").strip()
+    if cleaned:
+        return cleaned, False
+    if not tool_calls:
+        return "", True
+    called_names = {str(c.get("tool") or "") for c in tool_calls}
+    if "generate_ats_cv_pdf" in called_names:
+        return "__SILENT__", False
+    if called_names & {"generate_excel_or_pdf_file", "generate_formal_letter_pdf", "create_qr_code"}:
+        return "📄 جهّزتلك الملف وبعتّهولك فوق ✅\nقولي لو تحب أعدّل أو أضيف فيه أي حاجة!", False
+    if "create_interactive_telegram_quiz" in called_names:
+        return "🎯 بعتلك أسئلة الكويز فوق — اختار الإجابة الصح وشوف نتيجتك فوراً!", False
+    return "✅ نفّذتلك المطلوب بنجاح — قولي لو تحب نكمّل أو نعدّل أي تفصيلة!", False
+
+
 def _is_compound_request(text: str) -> bool:
     """Detect multi-step user requests that benefit from explicit plan-and-execute ordering."""
     t = (text or "").strip().lower()
@@ -119,11 +175,21 @@ async def _build_dynamic_system_prompt(
     user_query: str = "",
     has_image: bool = False,
 ) -> str:
-    now_str = datetime.now(tz).strftime("%Y-%m-%d %H:%M (%A) %Z")
+    now_dt = datetime.now(tz)
+    now_str = now_dt.strftime("%Y-%m-%d %H:%M (%A) %Z")
+    today_d = now_dt.date()
     style = await get_user_style(user_id)
     memories = await get_memories(user_id)
     open_tasks = await get_tasks(user_id, include_done=False)
     paired_ph = await get_paired_device(user_id)
+    try:
+        upcoming_exams = await get_upcoming_exams(user_id, tz)
+    except Exception:
+        upcoming_exams = []
+    try:
+        active_reminders = await get_user_active_reminders(user_id)
+    except Exception:
+        active_reminders = []
 
     sections = [BASE_SYSTEM_PROMPT, build_style_prompt_hint(style), f"Now: {now_str}"]
     if user_first_name:
@@ -139,13 +205,31 @@ async def _build_dynamic_system_prompt(
     migrated_mem_sec = await build_migrated_memory_context(user_id, user_query=user_query)
     if migrated_mem_sec:
         sections.append(migrated_mem_sec)
+    if upcoming_exams:
+        exam_lines: list[str] = []
+        for ex in upcoming_exams[:12]:
+            rem_label = ""
+            try:
+                diff = (datetime.strptime(ex["exam_date"], "%Y-%m-%d").date() - today_d).days
+                rem_label = " (Today)" if diff == 0 else (" (Tomorrow)" if diff == 1 else f" (in {diff} days)")
+            except Exception:
+                pass
+            t_part = f" at {ex['exam_time']}" if ex.get("exam_time") else ""
+            exam_lines.append(f"- {ex['subject']}: {ex['exam_date']}{t_part}{rem_label}")
+        sections.append("Upcoming Exams & Quizzes (authoritative DB schedule):\n" + "\n".join(exam_lines))
+    if active_reminders:
+        rem_lines: list[str] = []
+        for r in active_reminders[:12]:
+            when_str = r.get("run_at") or r.get("cron_expr") or ""
+            rem_lines.append(f"- [#{r['id']}] {r['text']}" + (f" @ {when_str}" if when_str else ""))
+        sections.append("Active Reminders (may include quizzes, classes, or deadlines):\n" + "\n".join(rem_lines))
     if memories:
-        mem_lines = "\n".join(f"- [#{m['id']}] {m['fact']}" for m in memories[:15])
+        mem_lines = "\n".join(f"- [#{m['id']}] {m['fact']}" for m in memories[:25])
         sections.append(f"User Facts:\n{mem_lines}")
     if open_tasks:
         task_lines = "\n".join(
             f"- [#{t['id']}] {t['title']}" + (f" ({t['due_date']})" if t["due_date"] else "")
-            for t in open_tasks[:8]
+            for t in open_tasks[:12]
         )
         sections.append(f"Open Tasks:\n{task_lines}")
     lessons_sec = await build_lessons_prompt_section(user_id)
@@ -180,7 +264,9 @@ async def run_agent(
     client = get_genai_client()
     tz = ZoneInfo(os.getenv("DEFAULT_TIMEZONE", "Africa/Cairo"))
     max_input_chars = int(os.getenv("MAX_INPUT_CHARS", "1500"))
-    max_output_tokens = int(os.getenv("MAX_OUTPUT_TOKENS", "600"))
+    configured_max_tokens = int(os.getenv("MAX_OUTPUT_TOKENS", "2048") or "2048")
+    # Never let a small token cap truncate tool-call arguments (such as full PDF/CV content)
+    max_output_tokens = max(configured_max_tokens, 2048)
 
     trimmed_msg = user_message.strip()[:max_input_chars]
     is_image = bool(media_bytes and media_mime_type and media_mime_type.startswith("image/"))
@@ -235,7 +321,7 @@ async def run_agent(
         message_parts.append(types.Part.from_text(text=prompt_hint))
 
     sem = get_ai_semaphore()
-    clean_reply = "__SILENT__"
+    clean_reply = _EMPTY_EXECUTION_FALLBACK_MSG
     try:
         async with sem:
             chat = client.aio.chats.create(
@@ -248,10 +334,11 @@ async def run_agent(
                     max_output_tokens=max_output_tokens,
                 ),
             )
+            raw_text = ""
             for attempt in range(2):
                 try:
                     response = await chat.send_message(message_parts)
-                    clean_reply = _clean_telegram_text(response.text or "تم التنفيذ ✅")
+                    raw_text = _extract_response_text(response)
                     break
                 except Exception as exc:
                     err_str = str(exc)
@@ -260,28 +347,56 @@ async def run_agent(
                         continue
                     raise
 
-            # Anti-hallucination guard: if model claimed a phone action without calling ANY tool, force a real tool call!
-            _CLAIM_KWS = ("ظبطت", "ضبطت", "عدلت", "منبهك", "المنبه", "الكشاف", "صامت", "قفلت الشاشه", "قفلت الموبايل")
-            if not tool_tracker["calls"] and any(k in clean_reply for k in _CLAIM_KWS):
+            resolved, needs_retry = resolve_agent_reply(raw_text, tool_tracker["calls"])
+            if needs_retry:
+                # Model returned empty text without calling ANY tool (e.g. truncated tool call).
+                # Retry once with an explicit recovery instruction before falling back honestly.
                 try:
                     retry_resp = await chat.send_message(
-                        "SYSTEM: You claimed a phone action in text WITHOUT calling any tool! "
-                        "Call the real tool (`set_phone_native_alarm`, `control_phone_screen_or_hardware`, etc.) RIGHT NOW, "
+                        "SYSTEM: Your previous turn produced empty text and executed ZERO tools. "
+                        "Do NOT return empty text. If the user asked for a PDF/file/action (like explaining how to draw a diagram in a PDF), "
+                        "call `generate_excel_or_pdf_file` (or the appropriate tool) with concise, well-structured content RIGHT NOW, "
+                        "and write a short, helpful reply in the user's language."
+                    )
+                    retry_text = _extract_response_text(retry_resp)
+                    resolved, still_empty = resolve_agent_reply(retry_text, tool_tracker["calls"])
+                    if still_empty:
+                        resolved = _EMPTY_EXECUTION_FALLBACK_MSG
+                except Exception:
+                    resolved = _EMPTY_EXECUTION_FALLBACK_MSG
+
+            clean_reply = "__SILENT__" if resolved == "__SILENT__" else _clean_telegram_text(resolved)
+
+            # Anti-hallucination guard: if model claimed a phone action or sending a PDF/file without calling ANY tool, force a real tool call!
+            _CLAIM_KWS = (
+                "ظبطت", "ضبطت", "عدلت", "منبهك", "المنبه", "الكشاف", "صامت", "قفلت الشاشه", "قفلت الموبايل",
+                "بعتلك ال pdf", "بعتلك الملف", "بعتّهولك", "جهزتلك ال pdf", "جهزتلك الملف", "ارسلت الملف",
+                "sent the pdf", "generated and sent", "sent you the file",
+            )
+            if not tool_tracker["calls"] and any(k in clean_reply.lower() for k in _CLAIM_KWS):
+                try:
+                    retry_resp = await chat.send_message(
+                        "SYSTEM: You claimed you executed an action or sent a file in text WITHOUT calling ANY tool! "
+                        "Call the real tool (`generate_excel_or_pdf_file`, `set_phone_native_alarm`, `control_phone_screen_or_hardware`, etc.) RIGHT NOW, "
                         "or honestly tell the user it was not executed."
                     )
-                    clean_reply = _clean_telegram_text(retry_resp.text or clean_reply)
+                    retry_text = _extract_response_text(retry_resp)
+                    retry_resolved, still_empty = resolve_agent_reply(retry_text, tool_tracker["calls"])
+                    if not still_empty:
+                        clean_reply = "__SILENT__" if retry_resolved == "__SILENT__" else _clean_telegram_text(retry_resolved)
                 except Exception:
                     pass
     finally:
         await progress.finish_all(delete_message=True)
 
     learned_cache_id: int | None = None
-    if not media_bytes and trimmed_msg:
+    if not media_bytes and trimmed_msg and clean_reply not in ("__SILENT__", _EMPTY_EXECUTION_FALLBACK_MSG):
         if not tool_tracker["calls"]:
-            # Distill pure general Q&A into FTS5 Knowledge Base (privacy-sanitized!)
-            learned_cache_id = await store_knowledge_entry(
-                trimmed_msg, clean_reply, user_first_name=user_first_name
-            )
+            # Distill ONLY pure general Q&A into shared FTS5 Knowledge Base (never personal/contextual!)
+            if not is_personal_or_contextual_query(trimmed_msg) and not clean_reply.startswith("⚠️"):
+                learned_cache_id = await store_knowledge_entry(
+                    trimmed_msg, clean_reply, user_first_name=user_first_name
+                )
             await record_training_trace(
                 source="gemini_chat",
                 user_prompt=trimmed_msg,

@@ -1,13 +1,33 @@
 from datetime import datetime, timedelta
 from core.db import get_db
 from knowledge.text_utils import (
+    PERSONAL_ANSWER_LEAKS,
     extract_meaningful_tokens,
+    is_personal_or_contextual_query,
     normalize_text,
     sanitize_and_validate_qa,
 )
 from core.moderation import contains_profanity
 
 MAX_KB_ENTRIES = 100_000  # Massive local KB capacity
+
+
+async def purge_polluted_personal_kb_entries() -> int:
+    """Remove any previously cached personal/contextual Q&A entries from the shared KB."""
+    db = await get_db()
+    rows = await (await db.execute("SELECT id, norm_query, answer FROM kb_entries")).fetchall()
+    bad_ids: list[int] = []
+    for r in rows:
+        q = str(r["norm_query"] or "")
+        a = normalize_text(str(r["answer"] or ""))
+        if is_personal_or_contextual_query(q) or any(leak in a for leak in PERSONAL_ANSWER_LEAKS):
+            bad_ids.append(int(r["id"]))
+    for bid in bad_ids:
+        await db.execute("DELETE FROM kb_fts WHERE rowid = ?", (bid,))
+        await db.execute("DELETE FROM kb_entries WHERE id = ?", (bid,))
+    if bad_ids:
+        await db.commit()
+    return len(bad_ids)
 
 
 async def init_knowledge_tables() -> None:
@@ -98,10 +118,14 @@ async def init_knowledge_tables() -> None:
             pass
 
     await db.commit()
+    await purge_polluted_personal_kb_entries()
 
 
 async def search_knowledge_base(raw_query: str) -> tuple[int, str] | None:
     """Search 100k+ entries in <2ms using exact index first, then SQLite FTS5 + Jaccard verification."""
+    # NEVER serve shared KB answers for personal, profile, schedule, or follow-up queries!
+    if is_personal_or_contextual_query(raw_query):
+        return None
     norm = normalize_text(raw_query)
     if len(norm) < 6:
         return None

@@ -7,20 +7,41 @@ _EMAIL_RE = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
 _PHONE_RE = re.compile(r"\b\d{8,15}\b")
 _HANDLE_OR_ID_RE = re.compile(r"(?:@[A-Za-z0-9_]{3,}|#\d+\b)")
 
-# Queries containing personal state or live real-time info must NEVER go into shared KB
+# Queries containing personal state, self-references, follow-ups, or live real-time info must NEVER go into shared KB
 NON_CACHEABLE_MARKERS = {
-    "اسمي", "مهامي", "تاسكاتي", "مصاريفي", "تذكيراتي", "فكرني", "ذكرني", "صرفت",
-    "دفعت", "اشتريت", "سجل", "ضيف", "اضف", "احذف", "امسح", "عندي", "ورايا", "شغلي",
-    "النهارده", "اليوم", "دلوقتي", "حاليا", "بكره", "امبارح", "سعر", "اسعار", "اخبار", "طقس",
+    # Personal identity & profile queries
+    "اسمي", "عني", "عن نفسي", "بياناتي", "ملفي", "ذاكرتي", "تعرف عني", "تعرف ايه عني", "تعرف اي عني",
+    "انا مين", "جامعتي", "كليتي", "مشاريعي", "مهاراتي", "بورتفوليو", "حسابي", "ايميلي", "رقمي",
+    # Personal tasks, quizzes, exams, reminders, expenses
+    "مهامي", "تاسكاتي", "مصاريفي", "تذكيراتي", "منبهاتي", "امتحاناتي", "كويزاتي", "كويزات", "كويز",
+    "الامتحانات", "الكويزات", "مواعيدي", "جدولي", "عاداتي", "ادويتي", "خزنتي",
+    "فكرني", "ذكرني", "صرفت", "دفعت", "اشتريت", "سجل", "ضيف", "اضف", "احذف", "امسح",
+    "عندي", "عليا", "علي", "ورايا", "شغلي", "ليا", "لي", "بتاعي", "بتاعتي", "معايا",
+    "بعتلك", "باعتلك", "قولتلك", "قلتلك", "بعته", "بعتها", "ارسمها", "اشرحها", "مبعتش", "مابعتش",
+    # Live / time-sensitive queries
+    "النهارده", "اليوم", "دلوقتي", "حاليا", "بكره", "امبارح", "الاسبوع", "سعر", "اسعار", "اخبار", "طقس",
     "درجه الحراره", "نتيجه ماتش", "متي مباراه", "الساعه كام", "تاريخ اليوم", "http", "www",
-    "فولدر", "مجلد", "ملف", "ملفات", "لابتوب", "اللاب", "كمبيوتر", "موبايلي", "جوا",
-    "my", "remind", "today", "now", "tomorrow", "yesterday", "weather", "price", "news",
+    # Files, PDFs, devices
+    "فولدر", "مجلد", "ملف", "ملفات", "pdf", "excel", "لابتوب", "اللاب", "كمبيوتر", "موبايلي", "موبايل", "جوا",
+    # English personal / live markers
+    "my", "about me", "who am i", "my profile", "my university", "my quiz", "my quizzes", "my exam",
+    "my exams", "remind", "today", "now", "tomorrow", "yesterday", "weather", "price", "news",
 }
 
-# Answers containing personal state references must NEVER be shared across users
+# Answers containing personal state references or user-specific facts must NEVER be shared across users
 PERSONAL_ANSWER_LEAKS = (
     "سجلتلك", "ضفتلك", "مهامك", "مصروفك", "مصاريفك", "تذكيرك", "تذكيراتك",
     "ذاكرتي عنك", "حفظت في ذاكرتي", "قائمه مهامك", "اختصارك", "/pc", "/phone", "مربوط",
+    "ملفك الذكي", "كويزاتك", "امتحاناتك", "جدولك", "مسجله ليك", "مسجل ليك", "انت طالب",
+    "انت محمد", "من بني سويف", "جامعه الاسكندريه", "تم التنفيذ", "لخبطتني", "اسف",
+)
+
+# Regex catching Arabic first-person possessive/object cues & follow-up references
+_PERSONAL_QUERY_RE = re.compile(
+    r"(?:\b(?:عني|عليا|ورايا|عندي|معايا|بعتلك|باعتلك|قلتلك|قولتلك|مبعتش|مابعتش|ملفي|بياناتي|جامعتي|كليتي|كويزاتي|امتحاناتي|مواعيدي|جدولي)\b"
+    r"|(?:\bتعرف\s+(?:ايه|اي|إيه|ماذا)\s+عني\b)"
+    r"|(?:\b(?:ايه|اي|إيه)\s+ال(?:كويزات|امتحانات|مهام|تذكيرات|مواعيد)\b))",
+    re.IGNORECASE,
 )
 
 STOPWORDS = {
@@ -67,22 +88,34 @@ def extract_meaningful_tokens(norm_text: str) -> set[str]:
     return tokens
 
 
+def is_personal_or_contextual_query(raw_text: str) -> bool:
+    """Return True if the query refers to the user's personal state, memory, files, or prior chat context."""
+    norm = normalize_text(raw_text)
+    if not norm:
+        return True
+    if _PERSONAL_QUERY_RE.search(norm):
+        return True
+    words = set(norm.split())
+    for marker in NON_CACHEABLE_MARKERS:
+        if " " in marker:
+            if marker in norm:
+                return True
+        elif marker in words:
+            return True
+    for w in words:
+        if w.startswith(("فكرن", "ذكرن", "مهام", "مصاريف", "تذكيرات", "اسمي", "تاسك", "كويز", "امتحان", "بيانات", "مواعيد")):
+            return True
+    return False
+
+
 def is_cacheable_general_query(raw_text: str) -> bool:
     """Verify query is a general knowledge/how-to/advice question safe for collective KB."""
     stripped = raw_text.strip()
     if len(stripped) < 8 or len(stripped) > 350:
         return False
+    if is_personal_or_contextual_query(stripped):
+        return False
     norm = normalize_text(stripped)
-    words = set(norm.split())
-    for marker in NON_CACHEABLE_MARKERS:
-        if " " in marker:
-            if marker in norm:
-                return False
-        elif marker in words:
-            return False
-    for w in words:
-        if w.startswith(("فكرن", "ذكرن", "مهام", "مصاريف", "تذكيرات", "اسمي", "تاسك")):
-            return False
     return len(extract_meaningful_tokens(norm)) >= 2
 
 

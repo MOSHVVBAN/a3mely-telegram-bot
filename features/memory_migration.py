@@ -55,13 +55,43 @@ _MEMORY_SECTION_HINTS = (
 
 _TOPIC_KEYWORDS: dict[str, tuple[str, ...]] = {
     "projects": ("مشروع", "مشاريع", "شغل", "بزنس", "تطبيق", "بوت", "موقع", "فكره", "project", "app", "business", "startup"),
-    "career": ("مهارات", "خبره", "سي في", "cv", "وظيفه", "مستقل", "خمسات", "عرض", "مهنه", "كليه", "جامعه", "دراسه", "عمل"),
+    "career": (
+        "مهارات", "خبره", "سي في", "cv", "وظيفه", "مستقل", "خمسات", "عرض", "مهنه",
+        "كليه", "كليتي", "جامعه", "جامعتي", "دراسه", "دراستي", "عمل", "تخصص", "تخصصي",
+        "تقدير", "معدل", "gpa", "طالب", "تخرج", "university", "college", "faculty", "education", "eelu",
+    ),
     "relationships": ("صاحبي", "اخويا", "اختي", "اهلي", "شريكي", "عميل", "مدير", "علاقه", "ناس", "مين", "اسمه", "اسمها"),
     "goals": ("هدف", "اهداف", "خطه", "مستقبل", "عايز اوصل", "طموح", "ميعاد", "تارجت", "goal", "plan"),
-    "tech": ("كود", "برمجه", "لغه", "ادوات", "جهاز", "موبايل", "لابتوب", "سيرفر", "نظام", "لينكس", "ويندوز", "بايثون"),
+    "tech": ("كود", "برمجه", "لغه", "ادوات", "جهاز", "موبايل", "لابتوب", "سيرفر", "نظام", "لينكس", "ويندوز", "بايثون", "python", "ai", "ml"),
     "lifestyle": ("عادات", "روتين", "هوايه", "بحب", "بكره", "رياضه", "نوم", "اكل", "يوم", "اسلوب"),
     "history": ("زمان", "قبل كده", "فات", "اتعلمت", "غلطه", "تاريخ", "قديم", "سابق"),
 }
+
+_SELF_INQUIRY_CUES = (
+    "عني", "بياناتي", "ملفي", "معلوماتي", "جامعتي", "كليتي", "تخصصي", "دراستي",
+    "انا مين", "تعرف ايه", "تعرف اي", "فاكرني", "فاكر عني", "بروفايلي", "شخصيتي",
+    "about me", "who am i", "my profile", "my info", "my university", "my college",
+    "what do you know about me",
+)
+
+_IDENTITY_EDU_HINTS = (
+    "identity", "background", "education", "university", "faculty", "professional",
+    "profile", "overview", "الهويه", "الخلفيه", "التعليم", "الجامع", "المهني", "نظره عامه",
+)
+
+
+def _normalize_ar_query(text: str) -> str:
+    s = (text or "").lower().strip()
+    s = (
+        s.replace("أ", "ا")
+        .replace("إ", "ا")
+        .replace("آ", "ا")
+        .replace("ة", "ه")
+        .replace("ى", "ي")
+        .replace("ؤ", "و")
+        .replace("ئ", "ي")
+    )
+    return re.sub(r"[\u064b-\u065f\u0670]", "", s)
 
 
 async def init_migrated_memory_table() -> None:
@@ -131,7 +161,7 @@ def parse_markdown_sections(raw_md: str) -> tuple[dict[str, str], int]:
             continue
         m_head = re.match(r"^#{1,4}\s+(.+)$", s)
         if m_head:
-            title = m_head.group(1).strip(" :#-")
+            title = m_head.group(1).strip(" :#-*")
             if title and not title.lower().startswith("a3mely"):
                 current_title = title[:90]
             continue
@@ -149,10 +179,10 @@ def _build_fallback_digest(sections: dict[str, str]) -> str:
     total = 0
     for title, body in sections.items():
         chunk_lines = [f"[{title}]"]
-        for b in body.splitlines()[:6]:
-            chunk_lines.append(b[:200])
+        for b in body.splitlines()[:10]:
+            chunk_lines.append(b[:220])
         block = "\n".join(chunk_lines)
-        if total + len(block) > 1750:
+        if total + len(block) > 2200:
             break
         lines.append(block)
         total += len(block)
@@ -162,14 +192,16 @@ def _build_fallback_digest(sections: dict[str, str]) -> str:
 def _distill_with_groq_sync(clean_md: str) -> dict:
     """Use fast Groq JSON extraction to build an accurate `core_digest` + Smart Profile fields."""
     sys_prompt = (
-        "You extract structured personal memory for A3MELY without inventing ANY detail. "
+        "You extract structured personal memory for A3MELY without inventing or substituting ANY detail. "
+        "CRITICAL: Copy exact verbatim names for Full Name, University/Institution (NEVER substitute another university!), "
+        "Branch/City, Faculty/Major, GPA, Graduation Year, and Active Projects. "
         "Preserve '(inferred)' tags where uncertain. Keep the user's preferred language (Arabic if Arabic). "
         "Return ONLY valid JSON with keys: "
         '{"full_name":"","role_title":"","skills":"","portfolio_url":"","proposal_style":"","bio_summary":"","core_digest":""}. '
-        "`core_digest` (max 1500 chars) must be dense bullet points covering: Identity, Profession/Skills, "
-        "Communication Rules/Dislikes, Active Projects (with exact names/details), and Key Constraints."
+        "`core_digest` (max 1800 chars) must be dense bullet points covering: Identity, Exact University/Faculty/Branch/GPA, "
+        "Profession/Skills, Communication Rules/Dislikes, Active Projects (with exact names/details), and Key Constraints."
     )
-    raw = groq_chat_sync(sys_prompt, clean_md[:14000], max_tokens=900, temperature=0.1)
+    raw = groq_chat_sync(sys_prompt, clean_md[:14000], max_tokens=1000, temperature=0.1)
     if not raw:
         return {}
     m = re.search(r"\{[\s\S]*\}", raw)
@@ -191,7 +223,7 @@ async def ingest_migrated_memory(user_id: int, raw_markdown: str) -> tuple[int, 
     sections, fact_count = parse_markdown_sections(clean_md)
 
     extracted = await asyncio.to_thread(_distill_with_groq_sync, clean_md)
-    core_digest = str(extracted.get("core_digest") or "").strip()[:1800]
+    core_digest = str(extracted.get("core_digest") or "").strip()[:2000]
     if len(core_digest) < 120:
         core_digest = _build_fallback_digest(sections)
 
@@ -258,7 +290,7 @@ async def get_migrated_memory_stats(user_id: int) -> tuple[int, int]:
 
 
 async def build_migrated_memory_context(user_id: int, user_query: str = "") -> str:
-    """Return always-on `core_digest` + top query-relevant verbatim sections for zero-hallucination recall."""
+    """Return always-on `core_digest` + verbatim Identity/Education & query-relevant sections for zero-hallucination recall."""
     await init_migrated_memory_table()
     db = await get_db()
     row = await (
@@ -276,50 +308,73 @@ async def build_migrated_memory_context(user_id: int, user_query: str = "") -> s
     except Exception:
         sections = {}
 
-    q_low = (user_query or "").lower()
-    q_words = {w for w in re.findall(r"\w{3,}", q_low)}
+    q_norm = _normalize_ar_query(user_query)
+    q_words = {w for w in re.findall(r"\w{3,}", q_norm)}
+    is_self_query = any(cue in q_norm for cue in _SELF_INQUIRY_CUES)
 
-    # Score sections by direct word overlap + semantic topic triggers
+    # Score sections by direct word overlap + bilingual semantic topic triggers + self-inquiry priority
     scored: list[tuple[int, str, str]] = []
     for title, body in sections.items():
-        combined_low = f"{title} {body}".lower()
-        score = sum(2 for w in q_words if w in combined_low)
+        title_norm = _normalize_ar_query(title)
+        combined_norm = f"{title_norm} {_normalize_ar_query(body)}"
+        score = sum(2 for w in q_words if w in combined_norm)
+
+        if is_self_query:
+            if any(h in title_norm for h in _IDENTITY_EDU_HINTS):
+                score += 12
+            elif any(h in combined_norm for h in ("university", "faculty", "gpa", "branch", "جامع", "كلي")):
+                score += 10
+            elif any(h in title_norm for h in ("project", "skill", "goal", "tech", "مشاريع", "مهار", "اهداف")):
+                score += 6
+
         for topic, kws in _TOPIC_KEYWORDS.items():
-            if any(k in q_low for k in kws):
-                if topic == "projects" and any(x in title.lower() for x in ("project", "business", "مشاريع", "مشروع")):
+            if any(k in q_norm for k in kws):
+                if topic == "projects" and any(x in combined_norm for x in ("project", "business", "مشاريع", "مشروع")):
+                    score += 6 if any(x in title_norm for x in ("project", "business", "مشاريع", "مشروع")) else 3
+                elif topic == "career" and any(x in combined_norm for x in ("professional", "education", "university", "faculty", "مهني", "تعليم", "جامع", "كلي")):
+                    score += 8 if any(x in title_norm for x in ("professional", "education", "university", "مهني", "تعليم")) else 4
+                elif topic == "relationships" and any(x in title_norm for x in ("relationship", "social", "علاقات")):
                     score += 5
-                elif topic == "career" and any(x in title.lower() for x in ("professional", "education", "مهني", "تعليم")):
+                elif topic == "goals" and any(x in title_norm for x in ("goal", "plan", "اهداف", "خطط")):
                     score += 5
-                elif topic == "relationships" and any(x in title.lower() for x in ("relationship", "social", "علاقات")):
+                elif topic == "tech" and any(x in combined_norm for x in ("technical", "tool", "python", "تقني", "ادوات")):
                     score += 5
-                elif topic == "goals" and any(x in title.lower() for x in ("goal", "plan", "أهداف", "خطط")):
-                    score += 5
-                elif topic == "tech" and any(x in title.lower() for x in ("technical", "tool", "تقني", "أدوات")):
-                    score += 5
-                elif topic == "lifestyle" and any(x in title.lower() for x in ("personality", "lifestyle", "working", "شخصي", "أسلوب")):
+                elif topic == "lifestyle" and any(x in title_norm for x in ("personality", "lifestyle", "working", "شخصي", "اسلوب")):
                     score += 4
-                elif topic == "history" and any(x in title.lower() for x in ("historical", "تاريخ", "سابق")):
+                elif topic == "history" and any(x in title_norm for x in ("historical", "تاريخ", "سابق")):
                     score += 4
+
         if score > 0:
             scored.append((score, title, body))
 
+    # Ground-truth anchor: even on general turns, include verbatim Identity/Education if nothing else scored
+    if not scored and sections:
+        for title, body in sections.items():
+            title_norm = _normalize_ar_query(title)
+            if any(h in title_norm for h in ("identity", "education", "university", "professional", "الهويه", "التعليم")):
+                scored.append((1, title, body))
+
     scored.sort(key=lambda x: x[0], reverse=True)
+    max_sections = 5 if is_self_query else 3
+    max_extra_chars = 3600 if is_self_query else 2400
     extra_blocks: list[str] = []
     extra_chars = 0
-    for _, title, body in scored[:3]:
-        snippet = f"### {title}\n{body[:950]}"
-        if extra_chars + len(snippet) > 2400:
+    for _, title, body in scored[:max_sections]:
+        snippet = f"### {title}\n{body[:1100]}"
+        if extra_chars + len(snippet) > max_extra_chars:
             break
         extra_blocks.append(snippet)
         extra_chars += len(snippet)
 
     out = [
-        "Verified Migrated User Memory (PERSISTENT — STRICT RULES: never invent facts not listed here; "
-        "treat '(inferred)' items as tentative; always follow Communication Preferences & dislikes):",
+        "Verified Migrated User Memory (PERSISTENT AUTHORITATIVE SOURCE — STRICT RULES: "
+        "quote exact university/institution/city/faculty/project names verbatim from here; "
+        "NEVER invent or substitute facts not listed here; treat '(inferred)' items as tentative; "
+        "always follow Communication Preferences & dislikes):",
         core_digest,
     ]
     if extra_blocks:
-        out.append("Relevant Detailed Memory Sections:\n" + "\n\n".join(extra_blocks))
+        out.append("Relevant Verbatim Memory Sections:\n" + "\n\n".join(extra_blocks))
     return "\n".join(out)
 
 

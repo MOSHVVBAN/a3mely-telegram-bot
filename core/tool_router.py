@@ -68,7 +68,8 @@ TOOL_DOMAINS: dict[str, set[str]] = {
     "study": {
         "create_interactive_telegram_quiz",
         "save_exam_schedule",
-        "list_user_exams",
+        "list_upcoming_exams",
+        "submit_web_form_and_read",
         "start_pomodoro_timer",
         "stop_pomodoro_timer",
         "manage_user_habits",
@@ -93,7 +94,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "configure_islamic_chat_azkar",
     },
     "profile_meta": {
-        "update_smart_profile",
+        "save_my_smart_profile",
         "get_smart_profile_summary",
         "escalate_request_to_team",
     },
@@ -108,8 +109,9 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     ),
     "alarms": (
         "منبه", "فكرن", "ذكرن", "تذكير", "مؤقت", "تايمر", "اصح", "صحي",
-        "ميعاد", "موعد", "الساعه", "ساعه", "دقيقه", "بكره", "يوميا", "ملخص الصبح",
-        "alarm", "timer", "remind", "wake", "briefing",
+        "ميعاد", "موعد", "مواعيد", "الساعه", "ساعه", "دقيقه", "بكره", "يوميا", "ملخص الصبح",
+        "كويز", "كويزات", "امتحان", "امتحانات", "عليا", "ورايا",
+        "alarm", "timer", "remind", "wake", "briefing", "deadline", "schedule",
     ),
     "phone_hw": (
         "موبايل", "فون", "تليفون", "هاتف", "شاشه", "كشاف", "فلاش", "صامت",
@@ -133,14 +135,16 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "جدول يومي", "كل يوم ادخل", "search", "web", "site", "url", "login", "logout", "mostaql", "apply",
     ),
     "study": (
-        "امتحان", "امتحانات", "مذاكر", "محاضر", "جدول", "كويز", "اختبار", "اسئله",
-        "بومودورو", "عاده", "عادات", "ستريك", "طالب", "كليه", "جامعه", "ماده",
-        "quiz", "exam", "study", "pomodoro", "habit", "streak", "lecture",
+        "امتحان", "امتحانات", "مذاكر", "محاضر", "جدول", "كويز", "كويزات", "كويزاتي",
+        "ميدترم", "فاينل", "اختبار", "اسئله", "مواعيد", "عليا", "ورايا",
+        "بومودورو", "عاده", "عادات", "ستريك", "طالب", "كليه", "جامعه", "ماده", "تخصص",
+        "quiz", "quizzes", "exam", "exams", "midterm", "final", "study", "pomodoro", "habit", "streak", "lecture",
     ),
     "documents": (
         "pdf", "excel", "xlsx", "cv", "resume", "سيره ذاتيه", "سي في", "اكسيل",
         "شيت", "ملف", "تقرير", "خطاب", "ورقه", "مستند", "qr", "كيو ار", "باركود",
-        "تصدير", "صمم", "letter", "report", "spreadsheet",
+        "تصدير", "صمم", "ارسم", "ارسمها", "رسم", "مخطط", "اشرح", "شرح", "ملخص", "لخص",
+        "letter", "report", "spreadsheet", "document", "schema", "diagram", "erd", "draw", "guide",
     ),
     "health_vault": (
         "دوا", "دواء", "ادويه", "روشت", "جرع", "حبوب", "مضاد", "علاج", "طبيب",
@@ -152,10 +156,16 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     ),
     "profile_meta": (
         "فيديو", "لوجو", "تصميم", "صمم", "فوتوشوب", "خلفيه", "ارسم", "صوره",
-        "ملفي", "بروفايل", "شخصي", "عن نفسي", "بحب", "شغال", "بشتغل",
-        "design", "logo", "photoshop", "background", "profile", "video",
+        "ملفي", "بروفايل", "شخصي", "عن نفسي", "عني", "بياناتي", "معلوماتي", "جامعتي", "كليتي",
+        "انا مين", "تعرف", "بحب", "شغال", "بشتغل",
+        "design", "logo", "photoshop", "background", "profile", "video", "about me", "who am i", "university",
     ),
 }
+
+_FOLLOWUP_CUES = (
+    "مبعتش", "مابعتش", "مرسلتش", "منفذتش", "بعتلك", "باعتلك",
+    "ارسمها", "اشرحها", "ابعتها", "اعملها", "تاني", "مره تانيه", "نفسه", "نفسها",
+)
 
 
 def _normalize_for_routing(text: str) -> str:
@@ -190,10 +200,15 @@ def detect_tool_domains(user_message: str, has_media: bool = False) -> set[str]:
             selected.add(domain)
             matched_any = True
 
+    # Conversational follow-ups/corrections (e.g. "انت مبعتش حاجه", "انا باعتلك مواعيد") need documents + alarms + study
+    if any(cue in norm for cue in _FOLLOWUP_CUES):
+        selected.update({"documents", "alarms", "study"})
+        matched_any = True
+
     # If the user asked a general question or short follow-up with no explicit domain match,
-    # include lightweight web search + alarms + phone_hw basics so follow-ups still work seamlessly.
+    # include lightweight web search + alarms + phone_hw + documents so follow-ups still work seamlessly.
     if not matched_any:
-        selected.update({"web", "alarms", "phone_hw"})
+        selected.update({"web", "alarms", "phone_hw", "documents"})
 
     # URLs always activate web + finance watchdog
     if "http://" in norm or "https://" in norm:

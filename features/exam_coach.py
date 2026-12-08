@@ -1,10 +1,25 @@
 """Modular Proactive Exam Coach: stores student exams and sends motivating alerts before every exam."""
 import json
 import random
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from core.db import get_db, record_local_brain_hit
+
+_EXAM_SCHEDULE_QUERY_RE = re.compile(
+    r"(?:"
+    r"^(?:امتحاناتي|كويزاتي|جدول امتحاناتي|جدول الامتحانات|جدول الكويزات|الامتحانات|الكويزات|مواعيد الامتحانات|مواعيد الكويزات)$"
+    r"|(?:امتحان|امتحانات|كويز|كويزات|ميدترم|فاينل|exam|exams|quiz|quizzes).{0,35}(?:عليا|عندي|جدول|مواعيد|امتي|الجاي|الجايه|القادم|القادمه|بتاعتي|الاسبوع|الشهر|ايه|اي|upcoming|schedule|when)"
+    r"|(?:اي|ايه|امتي|فين|وريني|قولي|عرض|جدول|مواعيد|عندي|عليا|ورايا|what|when|list|show|my).{0,30}(?:امتحان|امتحانات|كويز|كويزات|ميدترم|فاينل|exam|exams|quiz|quizzes)"
+    r")",
+    re.IGNORECASE,
+)
+
+_CREATE_PRACTICE_QUIZ_RE = re.compile(
+    r"(?:اعمل|اعملي|سوي|سويلي|جهز|انشئ|اختبرني|اسالني|اسئله\s+عن|كويز\s+عن|كويز\s+في|امتحان\s+تجريبي|make|create|generate|test\s+me)",
+    re.IGNORECASE,
+)
 
 _NIGHT_BEFORE_MSGS = (
     "🔥 ليلة امتحان «{subj}» يا بطل!\nراجع أهم النقط بهدوء، نام كويس، وقولي لو عايز نعمل كويز سريع تراجع بيه دلوقتي 💪📚",
@@ -78,11 +93,11 @@ async def render_exams_view(user_id: int, tz: ZoneInfo) -> str:
     exams = await get_upcoming_exams(user_id, tz)
     if not exams:
         return (
-            "🎓 مفيش امتحانات متسجلة عندك حالياً!\n"
-            "ابعتلي صورة جدول امتحاناتك أو اللينك بتاعه وهسجلهولك وأتابعك وأحمسك قبل كل امتحان تلقائياً 💪"
+            "🎓 مفيش امتحانات أو كويزات متسجلة في الجدول حالياً!\n"
+            "ابعتلي مواعيد امتحاناتك أو كويزاتك (نص أو صورة أو لينك) وهسجلها وأتابعك وأحمسك قبل كل ميعاد تلقائياً 💪"
         )
     today_d = datetime.now(tz).date()
-    lines = [f"🎓 جدول امتحاناتك القادمة ({len(exams)}):\n"]
+    lines = [f"🎓 جدول امتحاناتك وكويزاتك القادمة ({len(exams)}):\n"]
     for ex in exams:
         try:
             d = datetime.strptime(ex["exam_date"], "%Y-%m-%d").date()
@@ -159,10 +174,20 @@ def register_exam_coach_job(scheduler, bot) -> None:
 
 
 async def try_local_exam_command(user_id: int, norm: str, tz: ZoneInfo, today_str: str) -> str | None:
-    if norm in ("امتحاناتي", "جدول امتحاناتي", "جدول الامتحانات", "الامتحانات", "عندي امتحانات ايه"):
-        await record_local_brain_hit(today_str)
-        return await render_exams_view(user_id, tz)
-    return None
+    """Handle natural-language exam/quiz schedule queries locally ONLY when upcoming exams exist;
+    otherwise fall through to the AI Agent so quizzes saved in reminders/tasks/memories are found too."""
+    if not norm or len(norm) > 90:
+        return None
+    if _CREATE_PRACTICE_QUIZ_RE.search(norm):
+        return None
+    if not _EXAM_SCHEDULE_QUERY_RE.search(norm):
+        return None
+    exams = await get_upcoming_exams(user_id, tz)
+    if not exams:
+        # Fall through to AI Agent so it checks active reminders, tasks, memories, and chat history!
+        return None
+    await record_local_brain_hit(today_str)
+    return await render_exams_view(user_id, tz)
 
 
 def build_exam_agent_tools(user_id: int, chat_id: int, tz: ZoneInfo, _mark) -> list:

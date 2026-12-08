@@ -241,6 +241,34 @@ def _install_minimal_shims_if_needed() -> None:
         hx.Client = object
         sys.modules["httpx"] = hx
 
+    try:
+        from google import genai as _genai_chk  # noqa: F401
+    except ImportError:
+        g_pkg = types.ModuleType("google")
+        g_pkg.__path__ = []
+        genai_mod = types.ModuleType("google.genai")
+        genai_mod.Client = object
+        genai_types = types.ModuleType("google.genai.types")
+        genai_mod.types = genai_types
+        g_pkg.genai = genai_mod
+        sys.modules.setdefault("google", g_pkg)
+        sys.modules["google.genai"] = genai_mod
+        sys.modules["google.genai.types"] = genai_types
+
+    try:
+        import bs4  # noqa: F401
+    except ImportError:
+        bs4_mod = types.ModuleType("bs4")
+        bs4_mod.BeautifulSoup = object
+        sys.modules["bs4"] = bs4_mod
+
+    try:
+        import ddgs  # noqa: F401
+    except ImportError:
+        ddgs_mod = types.ModuleType("ddgs")
+        ddgs_mod.DDGS = object
+        sys.modules["ddgs"] = ddgs_mod
+
 
 _install_minimal_shims_if_needed()
 
@@ -560,6 +588,200 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         p_med = build_photo_workflow_prompt("دي روشتة الدكتور")
         self.assertIn("Photo-to-Workflow", p_med)
         self.assertIn("روشتة", p_med)
+
+    # 11. Regression: Personal/contextual queries never pollute shared KB + auto-purge existing polluted rows
+    async def test_personal_queries_blocked_from_shared_kb_and_polluted_entries_purged(self):
+        from core.db import get_db
+        from knowledge.text_utils import is_personal_or_contextual_query, is_cacheable_general_query
+        from knowledge.fts_store import (
+            init_knowledge_tables,
+            purge_polluted_personal_kb_entries,
+            search_knowledge_base,
+            store_knowledge_entry,
+        )
+
+        await init_knowledge_tables()
+
+        # Personal/contextual queries MUST be rejected from KB caching
+        for q in (
+            "تعرف اي عني",
+            "اي الكويزات اللي عليا",
+            "اشرح ف ال pdf ارسمها ازاي وكدا",
+            "انت مبعتش حاجه",
+            "انا باعتلك مواعيد كويزات",
+            "جامعتي ايه",
+        ):
+            self.assertTrue(is_personal_or_contextual_query(q), f"Expected personal/contextual: {q}")
+            self.assertFalse(is_cacheable_general_query(q))
+
+        # Simulate pre-existing polluted rows in production DB (like the Alexandria University & empty quiz cache)
+        db = await get_db()
+        await db.execute(
+            "INSERT INTO kb_entries (norm_query, tokens_str, answer, score, hits, expires_at) VALUES (?, ?, ?, 1, 3, ?)",
+            (
+                "تعرف اي عني",
+                "تعرف عني",
+                "أنت محمد شعبان، طالب في جامعة الإسكندرية التكنولوجية، تحب أضيفها لملفك الذكي؟",
+                "2027-12-31T00:00:00",
+            ),
+        )
+        await db.execute(
+            "INSERT INTO kb_entries (norm_query, tokens_str, answer, score, hits, expires_at) VALUES (?, ?, ?, 1, 2, ?)",
+            (
+                "اي الكويزات اللي عليا",
+                "الكويزات عليا",
+                "مافيش كويزات مسجلة ليك حالياً، تحب أعملك كويز؟",
+                "2027-12-31T00:00:00",
+            ),
+        )
+        await db.commit()
+
+        # Store a valid general knowledge entry
+        clean_id = await store_knowledge_entry(
+            "ما هي عاصمة جمهورية مصر العربية وتاريخ تأسيسها؟",
+            "القاهرة هي عاصمة جمهورية مصر العربية وأكبر مدنها وتأسست عام 969 ميلادياً.",
+        )
+        self.assertIsNotNone(clean_id)
+
+        purged = await purge_polluted_personal_kb_entries()
+        self.assertGreaterEqual(purged, 2)
+
+        # Personal queries NEVER hit shared KB even if searched directly
+        self.assertIsNone(await search_knowledge_base("تعرف اي عني"))
+        self.assertIsNone(await search_knowledge_base("اي الكويزات اللي عليا"))
+
+        # General knowledge entry remains intact
+        row = await (await db.execute("SELECT COUNT(*) AS c FROM kb_entries WHERE id = ?", (clean_id,))).fetchone()
+        self.assertEqual(int(row["c"]), 1)
+
+    # 12. Regression: Arabic self-inquiry retrieves verbatim English University/Education facts (no hallucination)
+    async def test_migrated_memory_arabic_self_query_returns_exact_english_university(self):
+        import json
+        from core.db import get_db
+        from features.memory_migration import (
+            init_migrated_memory_table,
+            parse_markdown_sections,
+            build_migrated_memory_context,
+        )
+
+        await init_migrated_memory_table()
+        raw_md = """
+## 1. Identity & Background
+- Full Name: Mohamed Shaaban Abdel-Qader
+- Location: Beni Suef, Egypt
+
+## 2. Professional Life & Education
+### University education
+- The user studies at **Egyptian E-Learning University (EELU)**.
+- The university is the Beni Suef branch.
+- The faculty is Computer and Information Technology.
+- Expected graduation year: 2029.
+- Reported GPA: 3.65/4.00.
+"""
+        sections, fact_count = parse_markdown_sections(raw_md)
+        db = await get_db()
+        # Intentionally store a minimal core_digest missing the university name to verify verbatim section recall!
+        await db.execute(
+            """
+            INSERT INTO user_migrated_memories
+                (user_id, raw_markdown, sections_json, core_digest, section_count, fact_count)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (901, raw_md, json.dumps(sections, ensure_ascii=False), "Name: Mohamed Shaaban", len(sections), fact_count),
+        )
+        await db.commit()
+
+        ctx = await build_migrated_memory_context(901, user_query="تعرف اي عني")
+        self.assertIn("Egyptian E-Learning University (EELU)", ctx)
+        self.assertIn("Beni Suef branch", ctx)
+        self.assertIn("Computer and Information Technology", ctx)
+        self.assertIn("3.65/4.00", ctx)
+
+    # 13. Regression: Natural Egyptian Arabic quiz queries + empty fallthrough to AI Agent
+    async def test_exam_coach_natural_quiz_queries_and_empty_fallthrough(self):
+        from features.exam_coach import init_exams_table, save_exams_batch, try_local_exam_command
+
+        await init_exams_table()
+        tz = ZoneInfo("Africa/Cairo")
+        today_str = datetime.now(tz).strftime("%Y-%m-%d")
+
+        # When user_exams is empty, return None so AI Agent checks reminders/tasks/memories!
+        res_empty = await try_local_exam_command(909, "اي الكويزات اللي عليا", tz, today_str)
+        self.assertIsNone(res_empty)
+
+        # Save future quizzes -> local handler responds accurately for natural colloquial phrasings
+        await save_exams_batch(
+            909,
+            909,
+            [
+                {"subject": "Software Engineering (Quiz 2)", "exam_date": "2027-12-13", "exam_time": "12:00 PM"},
+                {"subject": "Probability and Statistics 2 (Quiz 2)", "exam_date": "2027-12-14", "exam_time": "03:00 PM"},
+                {"subject": "Database System (Quiz 2)", "exam_date": "2027-12-16", "exam_time": "10:00 AM"},
+            ],
+        )
+        res_found = await try_local_exam_command(909, "اي الكويزات اللي عليا", tz, today_str)
+        self.assertIsNotNone(res_found)
+        self.assertIn("Software Engineering (Quiz 2)", res_found)
+        self.assertIn("Database System (Quiz 2)", res_found)
+
+        # Practice quiz creation request MUST NOT be hijacked by schedule viewer
+        res_create = await try_local_exam_command(909, "اعملي كويز عن قواعد البيانات", tz, today_str)
+        self.assertIsNone(res_create)
+
+    # 14. Regression: Colloquial PDF follow-ups, quiz queries, and accurate tool names in tool router
+    def test_tool_router_colloquial_pdf_quiz_and_followup_routing(self):
+        from core.tool_router import detect_tool_domains, filter_tools_for_message
+
+        def _mk(name: str):
+            def _f():
+                return name
+            _f.__name__ = name
+            return _f
+
+        sample_tools = [
+            _mk("generate_excel_or_pdf_file"),
+            _mk("list_upcoming_exams"),
+            _mk("list_active_reminders"),
+            _mk("save_my_smart_profile"),
+            _mk("get_islamic_prayer_times"),
+        ]
+
+        # PDF drawing follow-up
+        pdf_domains = detect_tool_domains("اشرح ف ال pdf ارسمها ازاي وكدا")
+        self.assertIn("documents", pdf_domains)
+        pdf_routed = {f.__name__ for f in filter_tools_for_message(sample_tools, "اشرح ف ال pdf ارسمها ازاي وكدا")}
+        self.assertIn("generate_excel_or_pdf_file", pdf_routed)
+
+        # Follow-up complaint "انت مبعتش حاجه" must keep document tools available
+        complaint_routed = {f.__name__ for f in filter_tools_for_message(sample_tools, "انت مبعتش حاجه")}
+        self.assertIn("generate_excel_or_pdf_file", complaint_routed)
+
+        # Natural quiz inquiry activates BOTH study & alarms (exams + reminders)
+        quiz_routed = {f.__name__ for f in filter_tools_for_message(sample_tools, "اي الكويزات اللي عليا")}
+        self.assertIn("list_upcoming_exams", quiz_routed)
+        self.assertIn("list_active_reminders", quiz_routed)
+        self.assertNotIn("get_islamic_prayer_times", quiz_routed)
+
+        # Profile tool name is accurately mapped
+        prof_routed = {f.__name__ for f in filter_tools_for_message(sample_tools, "تعرف اي عني")}
+        self.assertIn("save_my_smart_profile", prof_routed)
+
+    # 15. Regression: Agent never outputs fake 'تم التنفيذ ✅' when empty reply & zero tools ran
+    def test_agent_resolve_reply_never_fakes_execution_when_empty(self):
+        from core.agent import resolve_agent_reply
+
+        txt_empty, needs_retry = resolve_agent_reply("", [])
+        self.assertEqual(txt_empty, "")
+        self.assertTrue(needs_retry)
+
+        txt_pdf, retry_pdf = resolve_agent_reply("", [{"tool": "generate_excel_or_pdf_file"}])
+        self.assertFalse(retry_pdf)
+        self.assertIn("الملف", txt_pdf)
+        self.assertNotEqual(txt_pdf, "تم التنفيذ ✅")
+
+        txt_ok, retry_ok = resolve_agent_reply("دي خطوات رسم الـ ER Diagram بالتفصيل", [])
+        self.assertFalse(retry_ok)
+        self.assertEqual(txt_ok, "دي خطوات رسم الـ ER Diagram بالتفصيل")
 
 
 if __name__ == "__main__":
