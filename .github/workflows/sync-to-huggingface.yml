@@ -1,4 +1,3 @@
-
 name: Sync A3MELY to Hugging Face
 
 on:
@@ -10,28 +9,74 @@ on:
     types: [completed]
   workflow_dispatch:
 
+concurrency:
+  group: sync-a3mely-hf
+  cancel-in-progress: false
+
 jobs:
   sync:
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout latest main (with LFS)
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          ref: main
+          lfs: true
 
-      - name: Sync to Hugging Face Space
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Upload to Hugging Face Space via HfApi
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          git config user.name "GitHub Actions"
-          git config user.email "actions@github.com"
+          set -euo pipefail
+          if [ -z "${HF_TOKEN:-}" ]; then
+            echo "::error::Missing GitHub Secret HF_TOKEN. Add your Hugging Face write token in Repo Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          pip install -q --upgrade huggingface_hub
+          python3 - <<'PY'
+          import os
+          from huggingface_hub import HfApi
 
-          git remote add hf https://moshvvban:$HF_TOKEN@huggingface.co/spaces/moshvvban/a3mely-bot
-
-          git fetch hf main
-
-          git merge hf/main --no-edit --allow-unrelated-histories -X theirs
-
-          git push hf HEAD:main
+          api = HfApi(token=os.environ["HF_TOKEN"].strip())
+          api.upload_folder(
+              folder_path=".",
+              repo_id="moshvvban/a3mely-bot",
+              repo_type="space",
+              commit_message="Sync A3MELY from GitHub Actions",
+              ignore_patterns=[
+                  ".git/**",
+                  ".github/**",
+                  ".venv/**",
+                  "__pycache__/**",
+                  "**/__pycache__/**",
+                  "*.pyc",
+                  "*.db",
+                  "*.db-wal",
+                  "*.db-shm",
+                  "*.keystore",
+                  ".env",
+                  "bot.log",
+                  "deploy_hf.py",
+                  "node_modules/**",
+                  "android-app/**",
+                  "web-secure-login/**",
+                  "training/**",
+                  "tests/**",
+                  "proxy/**",
+                  "server.ts",
+                  "package.json",
+                  "package-lock.json",
+                  "bun.lock",
+                  "tsconfig.json",
+                  "metadata.json",
+              ],
+          )
+          print("Successfully synced A3MELY to Hugging Face Space!")
+          PY

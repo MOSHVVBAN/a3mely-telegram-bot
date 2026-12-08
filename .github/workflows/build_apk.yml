@@ -24,6 +24,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          lfs: true
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -58,11 +59,6 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           set -euo pipefail
-          if [ -z "${KEYSTORE_B64:-}" ]; then
-            echo "::error::Missing GitHub Secret KEYSTORE_B64. Add base64-encoded a3mely.keystore in Repo Settings -> Secrets and variables -> Actions."
-            exit 1
-          fi
-
           BT="$ANDROID_SDK_DIR/build-tools/34.0.0"
           PLAT="$ANDROID_SDK_DIR/platforms/android-34/android.jar"
           BUILD="/tmp/a3mely_build"
@@ -72,7 +68,19 @@ jobs:
 
           rm -rf "$BUILD"
           mkdir -p "$BUILD/gen" "$BUILD/obj" "$BUILD/dex" static
-          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$BUILD/a3mely.keystore"
+
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$BUILD/a3mely.keystore"
+            echo "Using permanent signing keystore from KEYSTORE_B64 secret."
+          else
+            echo "::warning::KEYSTORE_B64 secret not set — generating a fallback release keystore with keytool so the APK builds cleanly. Add KEYSTORE_B64 in Repo Secrets to keep the same signing key across future updates."
+            keytool -genkeypair -noprompt \
+              -keystore "$BUILD/a3mely.keystore" \
+              -alias "$KS_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PASS" -keypass "$K_PASS" \
+              -dname "CN=A3MELY, OU=VORA, O=VORA, L=Cairo, ST=Cairo, C=EG"
+          fi
 
           "$BT/aapt2" compile --dir android-app/res -o "$BUILD/res.zip"
           "$BT/aapt2" link -o "$BUILD/unaligned.apk" \
