@@ -72,10 +72,10 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
         }
-        getWindow().setStatusBarColor(Color.parseColor("#222B3A"));
+        getWindow().setStatusBarColor(Color.parseColor("#1D2533"));
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.parseColor("#222B3A"));
+        scroll.setBackgroundColor(Color.parseColor("#1D2533"));
 
         rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
@@ -275,7 +275,7 @@ public class MainActivity extends Activity {
         privCard.setLayoutParams(privLp);
 
         privacyHeader = new TextView(this);
-        privacyHeader.setTextColor(Color.parseColor("#1CC8A0"));
+        privacyHeader.setTextColor(Color.parseColor("#F1F5F9"));
         privacyHeader.setTypeface(Typeface.DEFAULT_BOLD);
         privacyHeader.setTextSize(15);
         privacyHeader.setPadding(0, 0, 0, dp(6));
@@ -324,10 +324,10 @@ public class MainActivity extends Activity {
         socialRow.setOrientation(LinearLayout.HORIZONTAL);
         socialRow.setGravity(Gravity.CENTER);
         socialRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        socialRow.addView(makeSocialPill("Facebook", "#60A5FA", "https://facebook.com/voracoded"));
-        socialRow.addView(makeSocialPill("TikTok", "#F8FAFC", "https://tiktok.com/@voracoded"));
-        socialRow.addView(makeSocialPill("Instagram", "#F472B6", "https://instagram.com/voracoded"));
-        socialRow.addView(makeSocialPill("WhatsApp", "#34D399", "https://wa.me/201098290657"));
+        socialRow.addView(makeSocialPill("Facebook", "#94A3B8", "https://facebook.com/voracoded"));
+        socialRow.addView(makeSocialPill("TikTok", "#94A3B8", "https://tiktok.com/@voracoded"));
+        socialRow.addView(makeSocialPill("Instagram", "#94A3B8", "https://instagram.com/voracoded"));
+        socialRow.addView(makeSocialPill("WhatsApp", "#94A3B8", "https://wa.me/201098290657"));
         footerBox.addView(socialRow);
 
         rootLayout.addView(footerBox);
@@ -381,25 +381,25 @@ public class MainActivity extends Activity {
         langBtn.setText(en ? "عربي" : "EN");
         subLabel.setText("A3MELY — say it, done.");
         codeInput.setHint(t("أدخل كود الربط (6 أرقام)", "Enter 6-digit pairing code"));
-        pastePairBtn.setText(t("📋 لصق الكود والربط فوراً", "📋 Paste Code & Pair Instantly"));
-        pairBtn.setText(t("ربط الهاتف الآن", "Pair Phone Now"));
-        permHeader.setText(t("الصلاحيات الاختيارية (بتحكمك الكامل)", "Optional Permissions (Full Control)"));
+        pastePairBtn.setText(t("لصق الكود والربط فوراً", "Paste Code & Pair"));
+        pairBtn.setText(t("ربط الهاتف", "Pair Phone"));
+        permHeader.setText(t("الصلاحيات الاختيارية", "Optional Permissions"));
         permSubHeader.setText(t(
-                "فعّل بس اللي محتاجه — واضغط على أي صلاحية مفعّلة لإيقافها في أي وقت.",
-                "Enable only what you need — tap any enabled permission to turn it off anytime."
+                "فعّل بس اللي محتاجه — واضغط على أي صلاحية مفعّلة لإيقافها.",
+                "Enable only what you need — tap any enabled permission to turn it off."
         ));
-        logHeader.setText(t("سجل آخر 5 أوامر (شفافية كاملة)", "Last 5 Commands (Full Transparency)"));
+        logHeader.setText(t("آخر 5 أوامر منفّذة", "Last 5 Commands"));
         logBody.setText(ActivityLogHelper.formatLog(this, en));
-        privacyHeader.setText(t("🛡️ الخصوصية والأمان", "🛡️ Privacy & Security"));
+        privacyHeader.setText(t("الخصوصية والأمان", "Privacy & Security"));
         privacyBody.setText(t(
-                "✓ لا نطلب أبداً قراءة رسائلك (SMS)، جهات اتصالك، إشعاراتك، أو صور ومعرض موبايلك.\n"
-                        + "✓ كل صلاحية اختيارية تماماً وتقدر توقفها في أي لحظة.\n"
-                        + "✓ أي أمر بيتنفذ بيظهر فوق في السجل بوقته.",
-                "✓ We NEVER ask for SMS, Contacts, Notifications, or Photos/Gallery.\n"
-                        + "✓ Every permission is 100% optional and revocable anytime.\n"
-                        + "✓ Every executed command appears in the Activity Log above."
+                "• لا نطلب أبداً قراءة رسائلك (SMS)، جهات اتصالك، إشعاراتك، أو صور ومعرض موبايلك.\n"
+                        + "• كل صلاحية اختيارية تماماً وتقدر توقفها في أي لحظة.\n"
+                        + "• أي أمر بيتنفذ بيظهر فوق في السجل بوقته.",
+                "• We never ask for SMS, Contacts, Notifications, or Photos/Gallery.\n"
+                        + "• Every permission is optional and revocable anytime.\n"
+                        + "• Every executed command appears in the log above."
         ));
-        disconnectBtn.setText(t("فصل الموبايل ومسح كل الجلسات", "Disconnect Phone & Wipe Sessions"));
+        disconnectBtn.setText(t("فصل الموبايل وإلغاء الصلاحيات", "Disconnect & Revoke Permissions"));
 
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         String tok = sp.getString("device_token", "");
@@ -425,37 +425,37 @@ public class MainActivity extends Activity {
         boolean ov = Settings.canDrawOverlays(this);
         overlayBtn.setText(ov ? t("الظهور فوق التطبيقات مفعلة ✓ (اضغط للإيقاف)", "Display Over Apps ✓ (Tap to disable)")
                 : t("لو عايز منبهات ومؤقتات ← فعّل الظهور فوق التطبيقات", "For Alarms & Timers → Enable Display Over Apps"));
-        overlayBtn.setTextColor(Color.parseColor(ov ? "#1CC8A0" : "#60A5FA"));
+        overlayBtn.setTextColor(Color.parseColor(ov ? "#4ADE80" : "#CBD5E1"));
 
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         boolean dnd = nm != null && nm.isNotificationPolicyAccessGranted();
         dndBtn.setText(dnd ? t("التحكم في الصامت مفعل ✓ (اضغط للإيقاف)", "Silent / DND Control ✓ (Tap to disable)")
                 : t("لو عايز تحويل الموبايل لصامت ← فعّل التحكم في الصوت", "For Silent Mode → Enable DND Control"));
-        dndBtn.setTextColor(Color.parseColor(dnd ? "#1CC8A0" : "#E2E8F0"));
+        dndBtn.setTextColor(Color.parseColor(dnd ? "#4ADE80" : "#CBD5E1"));
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         boolean bat = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
         batBtn.setText(bat ? t("العمل بالخلفية مفعل ✓ (اضغط للإيقاف)", "Background Keep-Alive ✓ (Tap to disable)")
                 : t("لو عايز استجابة فورية دايماً ← فعّل العمل في الخلفية", "For Instant Response → Allow Background"));
-        batBtn.setTextColor(Color.parseColor(bat ? "#1CC8A0" : "#F59E0B"));
+        batBtn.setTextColor(Color.parseColor(bat ? "#4ADE80" : "#CBD5E1"));
 
         boolean loc = checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED
                 || checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION") == PackageManager.PERMISSION_GRANTED;
         locBtn.setText(loc ? t("العثور على الهاتف مفعل ✓ (اضغط للإيقاف)", "Find My Phone (GPS) ✓ (Tap to disable)")
                 : t("لو عايز العثور على موبايلك ← فعّل صلاحية الموقع", "For Find My Phone → Enable Location"));
-        locBtn.setTextColor(Color.parseColor(loc ? "#1CC8A0" : "#E2E8F0"));
+        locBtn.setTextColor(Color.parseColor(loc ? "#4ADE80" : "#CBD5E1"));
 
         boolean cam = checkSelfPermission("android.permission.CAMERA") == PackageManager.PERMISSION_GRANTED;
         camBtn.setText(cam ? t("الكاميرا والحماية مفعلة ✓ (اضغط للإيقاف)", "Camera & Safety Snap ✓ (Tap to disable)")
                 : t("لو عايز سيلفي الأمان وضد السرقة ← فعّل الكاميرا", "For Safety Selfie & Anti-Theft → Enable Camera"));
-        camBtn.setTextColor(Color.parseColor(cam ? "#1CC8A0" : "#E2E8F0"));
+        camBtn.setTextColor(Color.parseColor(cam ? "#4ADE80" : "#CBD5E1"));
 
         DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
         ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
         boolean adm = dpm != null && dpm.isAdminActive(comp);
         adminBtn.setText(adm ? t("قفل الشاشة والأمان مفعل ✓ (اضغط للإيقاف)", "Screen Lock Admin ✓ (Tap to disable)")
                 : t("لو عايز قفل الشاشة للمذاكرة وضد السرقة ← فعّل قفل الشاشة", "For Focus Lock & Anti-Theft → Enable Screen Lock"));
-        adminBtn.setTextColor(Color.parseColor(adm ? "#1CC8A0" : "#60A5FA"));
+        adminBtn.setTextColor(Color.parseColor(adm ? "#4ADE80" : "#CBD5E1"));
     }
 
     private void pairWithServer() {
@@ -499,7 +499,7 @@ public class MainActivity extends Activity {
                     JSONObject info = new JSONObject();
                     info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
                     info.put("last_seen", System.currentTimeMillis() / 1000L);
-                    info.put("ver", 34);
+                    info.put("ver", 35);
                     info.put("paired", true);
                     URL infoUrl = new URL(SERVER_URL + "/devices/" + token + "/info.json");
                     HttpURLConnection ic = (HttpURLConnection) infoUrl.openConnection();
@@ -543,8 +543,8 @@ public class MainActivity extends Activity {
     private LinearLayout makeCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(borderedBox("#2B3648", "#39475E", 16));
-        int p = dp(18);
+        card.setBackground(borderedBox("#222B3A", "#2E3A4E", 14));
+        int p = dp(16);
         card.setPadding(p, p, p, p);
         return card;
     }
@@ -553,14 +553,14 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextColor(Color.WHITE);
-        b.setTextSize(15);
+        b.setTextColor(Color.parseColor("#0F172A"));
+        b.setTextSize(14);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         GradientDrawable gd = new GradientDrawable();
-        gd.setColor(Color.parseColor("#0A84FF"));
-        gd.setCornerRadius(dp(12));
+        gd.setColor(Color.parseColor("#F8FAFC"));
+        gd.setCornerRadius(dp(10));
         b.setBackground(gd);
-        b.setPadding(dp(12), dp(14), dp(12), dp(14));
+        b.setPadding(dp(12), dp(13), dp(12), dp(13));
         return b;
     }
 
@@ -568,13 +568,10 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextColor(Color.parseColor("#0F172A"));
+        b.setTextColor(Color.parseColor("#F8FAFC"));
         b.setTextSize(14);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(Color.parseColor("#1CC8A0"));
-        gd.setCornerRadius(dp(12));
-        b.setBackground(gd);
+        b.setBackground(borderedBox("#2B3648", "#3B4A62", 10));
         b.setPadding(dp(12), dp(12), dp(12), dp(12));
         return b;
     }
@@ -583,12 +580,12 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextSize(14);
-        b.setBackground(borderedBox("#1E2736", "#39475E", 12));
+        b.setTextSize(13.5f);
+        b.setBackground(borderedBox("#18202C", "#2D384B", 10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(0, dp(6), 0, dp(4));
         b.setLayoutParams(lp);
-        b.setPadding(dp(14), dp(13), dp(14), dp(13));
+        b.setPadding(dp(14), dp(12), dp(14), dp(12));
         return b;
     }
 
@@ -635,7 +632,30 @@ public class MainActivity extends Activity {
         ActivityLogHelper.clear(this);
         stopService(new Intent(this, BridgeService.class));
         new Thread(() -> BackgroundWebReader.clearAllSessions(this)).start();
-        Toast.makeText(this, t("تم فصل الموبايل ومسح كل الجلسات والبيانات ✓", "Phone disconnected & all sessions wiped ✓"), Toast.LENGTH_LONG).show();
+
+        // Remove Device Admin immediately
+        try {
+            DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+            ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
+            if (dpm != null && dpm.isAdminActive(comp)) {
+                dpm.removeActiveAdmin(comp);
+            }
+        } catch (Exception ignored) {
+        }
+
+        // Revoke runtime permissions programmatically on Android 13+ (API 33+)
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                revokeSelfPermissionsOnKill(java.util.Arrays.asList(
+                        "android.permission.CAMERA",
+                        "android.permission.ACCESS_FINE_LOCATION",
+                        "android.permission.ACCESS_COARSE_LOCATION"
+                ));
+            } catch (Exception ignored) {
+            }
+        }
+
+        Toast.makeText(this, t("تم فصل الموبايل وإلغاء الصلاحيات ومسح الجلسات ✓", "Disconnected, permissions revoked & sessions wiped ✓"), Toast.LENGTH_LONG).show();
         refreshUiState();
     }
 
