@@ -18,6 +18,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "list_user_tasks",
         "complete_user_task",
         "delete_user_task",
+        "manage_phone_notes",
     },
     "finance": {
         "log_expense",
@@ -44,6 +45,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "toggle_smart_secretary_mode",
         "set_phone_native_alarm",
         "set_phone_native_timer",
+        "manage_phone_notes",
     },
     "phone_security": {
         "take_remote_phone_photo",
@@ -88,6 +90,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
     "health_vault": {
         "add_user_medication",
         "save_to_personal_vault",
+        "manage_phone_notes",
         "set_phone_native_alarm",
     },
     "islamic": {
@@ -122,7 +125,8 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "هزاز", "صوت", "تطبيق", "برنامج", "لعبه", "بلاي", "واتس", "خرائط",
         "مابس", "يوتيوب", "اتصل", "رن", "انسخ", "حافظه", "هزه", "بطاريه",
         "شحن", "اقفل", "افتح", "قفل", "تركيز", "سكرتير", "انطق", "قول",
-        "phone", "app", "open", "flash", "silent", "lock", "unlock", "battery", "whatsapp", "maps",
+        "ملاحظه", "ملاحظات", "نوت", "نوته", "نوتس", "قائمه", "ليست", "اكتب", "دون",
+        "phone", "app", "open", "flash", "silent", "lock", "unlock", "battery", "whatsapp", "maps", "note", "notes", "notepad", "keep", "list",
     ),
     "phone_security": (
         "كاميرا", "صورني", "سيلفي", "سرقه", "حمايه", "امان", "لوكيشن", "مكان موبايلي",
@@ -155,7 +159,8 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     ),
     "health_vault": (
         "دوا", "دواء", "ادويه", "روشت", "جرع", "حبوب", "مضاد", "علاج", "طبيب",
-        "دكتور", "صيدلي", "خزن", "احفظ", "محفظه", "ملاحظه", "medicine", "pill", "prescription", "vault",
+        "دكتور", "صيدلي", "خزن", "احفظ", "محفظه", "ملاحظه", "ملاحظات", "نوت", "نوته", "نوتس", "قائمه", "ليست", "اكتب", "دون",
+        "medicine", "pill", "prescription", "vault", "note", "notes", "notepad", "list",
     ),
     "islamic": (
         "صلاه", "الصلاه", "اذان", "مواقيت", "اذكار", "ذكر", "حديث", "قران", "سوره",

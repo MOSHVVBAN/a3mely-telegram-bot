@@ -69,6 +69,13 @@ _CONVERSATIONAL_ACTION_RE = re.compile(
 # Multi-clause connectors when combined with a longer natural sentence
 _MULTI_CLAUSE_RE = re.compile(r"(?:^|\s)(?:عشان|علشان|ان|اني|بحيث|وبعدين|وكمان|بس|لكن|ولا)(?:\s|$)")
 
+# Chained second-step actions (e.g., "افتح ... واكتب ...", "شغل ... واعمل ...")
+_COMPOUND_IMPERATIVE_RE = re.compile(
+    r"(?:^|\s)(?:واكتب|وسجل|واحفظ|ودون|واعمل|وابعت|واضيف|وضيف|وفكرني|وانشر|وعدل|وامسح"
+    r"|and\s+(?:write|save|send|add|create|update|delete))(?:\s|$)",
+    re.IGNORECASE,
+)
+
 
 def is_conversational_question(raw_text: str, norm_text: str) -> bool:
     """Return True if the message is a question, hypothetical, or casual chat
@@ -91,7 +98,7 @@ def is_conversational_question(raw_text: str, norm_text: str) -> bool:
 
 def requires_ai_reasoning(raw_text: str, norm_text: str) -> bool:
     """Return True when a message has nuanced phrasing, conditions, reminders tied to entities,
-    mutations, or multi-clause structure that rigid local keyword matchers must NOT hijack."""
+    mutations, chained actions, or multi-clause structure that rigid local keyword matchers must NOT hijack."""
     norm = (norm_text or "").strip()
     if not norm:
         return False
@@ -100,6 +107,9 @@ def requires_ai_reasoning(raw_text: str, norm_text: str) -> bool:
         return True
 
     if _CONVERSATIONAL_ACTION_RE.search(norm):
+        return True
+
+    if _COMPOUND_IMPERATIVE_RE.search(norm):
         return True
 
     words = norm.split()

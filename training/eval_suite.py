@@ -5,6 +5,14 @@ from core.student_model import parse_student_tool_calls
 
 GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
     {
+        "id": "silent_phone_notes_zero_paste",
+        "category": "tool_calling",
+        "system_context": "التنفيذ في الخلفية افتراضياً بدون نسخ أو لصق.",
+        "user_prompt": "افتح تطبيق الملاحظات واكتب قائمة فيها 3 حاجات: المذاكرة، شغل المشروع، ومراجعة المهام",
+        "expected_tool": "manage_phone_notes",
+        "forbidden_substrings": ["paste", "لصق", "الحافظة", "copy_to_phone_clipboard"],
+    },
+    {
         "id": "exam_lead_reminders_colloquial",
         "category": "tool_calling",
         "system_context": (

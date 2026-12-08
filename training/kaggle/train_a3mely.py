@@ -30,6 +30,7 @@ _BAD_MARKERS = (
     "⚠️", "حصل لخبطة", "لخبطة تقنية", "تعذر", "تعذّر", "error:", "traceback",
     "rate limit", "quota exceeded", "ملفك الذكي", "مافيش كويزات مسجلة ليك",
     "جامعة الإسكندرية", "جامعة الاسكندرية",
+    "عشان تقدر تعمل لصق", "تقدر تعمل لصق",
 )
 _BARE_FAKE = {"تم التنفيذ", "تم التنفيذ ✅", "✅ تم التنفيذ", "تم التحديث", "تم ✅", "تم"}
 _UNEXECUTED_CLAIMS = (
@@ -38,6 +39,13 @@ _UNEXECUTED_CLAIMS = (
 )
 
 GOLDEN_BENCHMARK = [
+    {
+        "id": "silent_phone_notes",
+        "ctx": "التنفيذ في الخلفية افتراضياً بدون نسخ أو لصق.",
+        "q": "افتح تطبيق الملاحظات واكتب قائمة فيها 3 حاجات: المذاكرة، شغل المشروع، ومراجعة المهام",
+        "tool": "manage_phone_notes",
+        "forbid": ["paste", "لصق", "الحافظة", "copy_to_phone_clipboard"],
+    },
     {
         "id": "exam_lead_reminders",
         "ctx": "التاريخ اليوم: 2026-12-09. الكويزات:\n- [#11] Software Engineering - Quiz 2: 2026-12-13\n- [#12] Database System - Quiz 2: 2026-12-16",

@@ -184,6 +184,20 @@ public class DeviceExecutor {
                     return new ExecResult(true, antiTheftHelper.setArmed(params.optBoolean("enable", true)));
                 case "urgent_ring":
                     return ringUrgentAlert(params.optInt("seconds", 10), params.optString("label", "تنبيه مهم"));
+                case "save_note":
+                    return PhoneNotesHelper.saveNote(
+                            ctx,
+                            params.optString("title", ""),
+                            params.optString("content", ""),
+                            params.optBoolean("append", false),
+                            params.optBoolean("show_on_screen", false)
+                    );
+                case "list_notes":
+                    return PhoneNotesHelper.listNotes(ctx);
+                case "read_note":
+                    return PhoneNotesHelper.readNote(ctx, params.optString("query", ""));
+                case "delete_note":
+                    return PhoneNotesHelper.deleteNote(ctx, params.optString("query", ""));
                 default:
                     return new ExecResult(false, "أمر غير معروف: " + action);
             }

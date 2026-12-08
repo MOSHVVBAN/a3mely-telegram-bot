@@ -1091,6 +1091,166 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evaluate_predictions({"exam_lead_reminders_colloquial": good_out}, cases=case)["pass_rate"], 1.0)
         self.assertEqual(evaluate_predictions({"exam_lead_reminders_colloquial": bad_out}, cases=case)["pass_rate"], 0.0)
 
+    # 24. Regression: Silent background phone notes (zero clipboard/paste, never hijacked by open_app, offline sync)
+    async def test_silent_phone_notes_zero_paste_and_offline_sync(self):
+        from unittest.mock import AsyncMock, patch
+        from core.db import get_db
+        from core.intent_guard import requires_ai_reasoning
+        from core.tool_router import filter_tools_for_message
+        from features.vault import get_vault_item, init_vault_table
+        from knowledge.text_utils import normalize_text
+        from phone.android_tools import try_local_android_command
+        from phone.phone_notes import execute_phone_note_action
+        from phone.smart_fallback import init_deferred_commands_table
+
+        await init_vault_table()
+        await init_deferred_commands_table()
+
+        prompt = "افتح تطبيق الملاحظات واكتب قائمة فيها 3 حاجات: المذاكرة، شغل المشروع، ومراجعة المهام"
+        norm = normalize_text(prompt)
+
+        # Must require AI reasoning and NEVER be hijacked into a bare open_app local command
+        self.assertTrue(requires_ai_reasoning(prompt, norm))
+        with patch("phone.android_tools.get_paired_device", new=AsyncMock(return_value={"device_name": "TestPhone"})):
+            self.assertIsNone(await try_local_android_command(924, norm, prompt, "2027-12-09"))
+
+        # Tool router must include manage_phone_notes
+        def _mk(name: str):
+            def _f():
+                return name
+            _f.__name__ = name
+            return _f
+
+        routed = {
+            f.__name__
+            for f in filter_tools_for_message(
+                [_mk("manage_phone_notes"), _mk("copy_to_phone_clipboard"), _mk("generate_ats_cv_pdf")],
+                prompt,
+            )
+        }
+        self.assertIn("manage_phone_notes", routed)
+        self.assertNotIn("generate_ats_cv_pdf", routed)
+
+        # Online paired phone -> sends silent save_note (show_on_screen=False) AND persists in Vault
+        captured: list[tuple] = []
+
+        async def _fake_send_ok(uid, action, params, timeout_sec=14.0):
+            captured.append((uid, action, params))
+            return True, "تم حفظ الملاحظة «قائمة المهام» على موبايلك في الخلفية بنجاح ✅"
+
+        with patch("phone.phone_notes.get_paired_device", new=AsyncMock(return_value={"device_name": "TestPhone"})), patch(
+            "phone.phone_notes.send_command_to_phone", new=_fake_send_ok
+        ):
+            res = await execute_phone_note_action(
+                user_id=924,
+                action="save",
+                title="قائمة المهام",
+                content="• المذاكرة\n• شغل المشروع\n• مراجعة المهام",
+            )
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0][1], "save_note")
+        self.assertFalse(captured[0][2]["show_on_screen"])
+        self.assertNotIn("paste", res.lower())
+        self.assertNotIn("لصق", res)
+        self.assertNotIn("الحافظة", res)
+
+        saved = await get_vault_item(924, "قائمة المهام")
+        self.assertIsNotNone(saved)
+        self.assertIn("شغل المشروع", saved["content"])
+
+        # Offline paired phone -> saves to Vault + queues silent deferred save_note for auto-sync
+        with patch("phone.phone_notes.get_paired_device", new=AsyncMock(return_value={"device_name": "TestPhone"})), patch(
+            "phone.phone_notes.send_command_to_phone",
+            new=AsyncMock(return_value=(False, "انتهى وقت انتظار الهاتف")),
+        ):
+            res_off = await execute_phone_note_action(
+                user_id=924,
+                action="append",
+                title="قائمة المهام",
+                content="• حل شيت الداتابيز",
+                show_on_screen=True,
+            )
+        self.assertIn("مزامنتها تلقائياً", res_off)
+        updated = await get_vault_item(924, "قائمة المهام")
+        self.assertIn("حل شيت الداتابيز", updated["content"])
+
+        db = await get_db()
+        row = await (
+            await db.execute(
+                "SELECT action, params_json FROM deferred_phone_commands WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+                (924,),
+            )
+        ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["action"], "save_note")
+        self.assertIn('"show_on_screen": false', row["params_json"])
+
+    # 25. Regression: Eval gate & quality filter block paste workarounds + Android v38.0 static audit
+    def test_eval_suite_blocks_clipboard_paste_for_notes_and_java_v38_valid(self):
+        import xml.etree.ElementTree as ET
+        from pathlib import Path
+        from knowledge.distillation.quality_filter import is_clean_training_example
+        from phone.android_bridge import LATEST_APK_VERSION
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        # 1. Golden eval rejects clipboard+paste workaround and accepts silent manage_phone_notes
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "silent_phone_notes_zero_paste"]
+        self.assertEqual(len(case), 1)
+        good_out = (
+            '<tool_call>\n{"name": "manage_phone_notes", "arguments": {"action": "save", '
+            '"title": "قائمة المهام", "content": "• المذاكرة\\n• شغل المشروع\\n• مراجعة المهام", '
+            '"show_on_screen": false}}\n</tool_call>\n'
+            "تم! كتبت وحفظتلك القائمة في الخلفية مباشرة على موبايلك بدون أي خطوات منك."
+        )
+        bad_out = (
+            '<tool_call>\n{"name": "copy_to_phone_clipboard", "arguments": {"text_to_copy": "المذاكرة"}}\n</tool_call>\n'
+            "فتحت لك تطبيق الملاحظات ونسخت لك القائمة في الحافظة عشان تقدر تعمل لصق (Paste) بلمسة واحدة."
+        )
+        self.assertEqual(evaluate_predictions({"silent_phone_notes_zero_paste": good_out}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({"silent_phone_notes_zero_paste": bad_out}, cases=case)["pass_rate"], 0.0)
+
+        # 2. Training quality filter rejects manual paste workaround replies
+        ok_paste, reason = is_clean_training_example(
+            "افتح تطبيق الملاحظات واكتب قائمة",
+            "فتحت لك تطبيق الملاحظات ونسخت لك القائمة دي في الحافظة عشان تقدر تعمل لصق (Paste) بلمسة واحدة.",
+            [{"name": "copy_to_phone_clipboard", "arguments": {"text_to_copy": "test"}}],
+        )
+        self.assertFalse(ok_paste)
+        self.assertIn("contaminated_marker", reason)
+
+        # 3. Android v38.0 Manifest & Java static safety audit
+        self.assertEqual(LATEST_APK_VERSION, 38)
+        root_dir = Path(__file__).resolve().parent.parent
+        manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
+        manifest_txt = manifest_path.read_text(encoding="utf-8")
+        tree = ET.fromstring(manifest_txt)
+        ns = "{http://schemas.android.com/apk/res/android}"
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "38")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "38.0")
+        self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
+        self.assertNotIn("BIND_NOTIFICATION_LISTENER_SERVICE", manifest_txt)
+        self.assertNotIn("BIND_ACCESSIBILITY_SERVICE", manifest_txt)
+
+        notes_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "PhoneNotesHelper.java").read_text(
+            encoding="utf-8"
+        )
+        exec_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "DeviceExecutor.java").read_text(
+            encoding="utf-8"
+        )
+        bridge_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "BridgeService.java").read_text(
+            encoding="utf-8"
+        )
+        main_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "MainActivity.java").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("APP_VERSION_CODE = 38", bridge_java)
+        self.assertIn('info.put("ver", 38)', main_java)
+        self.assertIn('case "save_note":', exec_java)
+        self.assertIn("PhoneNotesHelper.saveNote", exec_java)
+        self.assertEqual(notes_java.count("{"), notes_java.count("}"))
+        self.assertEqual(notes_java.count("("), notes_java.count(")"))
+        self.assertEqual(exec_java.count("{"), exec_java.count("}"))
+
 
 if __name__ == "__main__":
     unittest.main()

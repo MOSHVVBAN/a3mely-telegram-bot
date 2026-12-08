@@ -266,6 +266,8 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
     )
     if m_open:
         app_key = m_open.group(1).strip()
+        if any(w in app_key for w in ("واكتب", "اكتب", "وسجل", "سجل", "واحفظ", "ودون", "قائمه", "نوت")):
+            return None
         pkg = await resolve_app_package(app_key)
         if not is_non_app_open_target(app_key) and (pkg or (has_explicit_app_cue(norm) and len(app_key.split()) <= 3)):
             await record_local_brain_hit(today_str)
@@ -423,7 +425,9 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
     async def launch_phone_app_or_action(
         intent_type: str, target: str, extra_text: str = "", android_package_id: str = ""
     ) -> str:
-        """Open any app, game, YouTube video, Google Maps navigation, phone call, or WhatsApp chat on the phone.
+        """Open a visible app, game, YouTube video, Google Maps navigation, phone call, or WhatsApp chat on the phone.
+        ONLY use this when the user explicitly wants to OPEN an app visibly on screen.
+        NEVER use this to open a Notes app and tell the user to paste text — ALWAYS use `manage_phone_notes` instead!
         `intent_type`: 'app' (target=app name, pass `android_package_id` if known so the bot learns it permanently!),
         'youtube' (target=search query), 'maps' (target=place), 'dial' (target=phone), 'whatsapp' (target=phone, extra_text=msg),
         or 'url' (target=https URL)."""
@@ -440,7 +444,8 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
         return msg
 
     async def copy_to_phone_clipboard(text_to_copy: str) -> str:
-        """Copy any text, link, code, or phone number directly into the user's Android phone Clipboard for instant Paste!"""
+        """ONLY call when the user EXPLICITLY asks to copy text into the phone clipboard ('انسخ' / 'copy to clipboard').
+        NEVER use this as a workaround to write notes, lists, or tasks (NEVER tell the user to Paste)! Use `manage_phone_notes` instead."""
         _mark("copy_to_phone_clipboard")
         _, msg = await send_command_to_phone(user_id, "clipboard", {"text": text_to_copy})
         return msg
