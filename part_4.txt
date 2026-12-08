@@ -1,0 +1,2915 @@
+﻿
+===== FILE: E:\سيستمات\a3mely-telegram-bot\core\local_brain.py =====
+import json
+import re
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from aiogram import Bot
+from aiogram.types import InlineKeyboardMarkup
+
+from core.alarm_parser import (
+    parse_daily_reminder,
+    parse_relative_minutes,
+    parse_scheduled_alarm,
+)
+from phone.android_bridge import get_paired_device, send_command_to_phone
+from phone.android_tools import try_local_android_command
+from core.calendar_ics import (
+    build_alarm_created_keyboard,
+    build_gmail_keyboard,
+    build_ics_file,
+    build_meet_keyboard,
+)
+from core.db import (
+    add_expense,
+    add_reminder,
+    add_task,
+    get_user_shortcut,
+    record_local_brain_hit,
+    save_user_shortcut,
+)
+from features.avatar_maker import try_local_avatar_command
+from features.bills_splitter import try_local_bills_command
+from features.smart_summarizer import extract_youtube_url, summarize_youtube
+from features.egypt_directory import try_local_egypt_directory
+from features.exam_coach import try_local_exam_command
+from core.google_workspace import build_google_oauth_url, create_google_calendar_or_meet_event
+from core.humanizer import humanize_kb_answer, pick_natural_greeting
+from core.intent_guard import is_conversational_question
+from knowledge.feedback_trainer import try_local_feedback_command
+from knowledge import (
+    match_learned_pattern,
+    normalize_text,
+    observe_user_style,
+    search_knowledge_base,
+)
+from core.scheduler import schedule_daily_reminder, schedule_reminder
+from features.format_converter import try_local_convert_last_photo
+from features.doc_scanner import try_local_doc_scan
+from features.file_compressor import try_local_compress_command
+from features.flashcards import try_local_flashcards_command
+from features.fridge_chef import try_local_fridge_chef
+from features.gold_currency import try_local_gold_currency
+from features.image_ocr import try_local_ocr_command
+from features.med_tracker import try_local_med_command
+from features.reply_coach import try_local_reply_coach
+from features.study_planner import try_local_study_planner
+from features.habits import try_local_habit_command
+from features.images_to_pdf import try_local_pdf_command
+from features.islamic_hub import try_local_islamic_command
+from features.password_tools import try_local_password_command
+from features.pdf_merger import try_local_pdf_merge_cmd
+from features.rich_pdf_maker import convert_text_bytes_to_pdf_file, get_user_text_doc
+from features.translator import try_local_translate_command
+from features.pomodoro import try_local_pomodoro_command
+from features.price_hunter import try_local_price_hunt
+from features.price_watchdog import try_local_watchdog_command
+from features.qr_maker import try_local_qr_command
+from phone.security_camera_tools import try_local_security_camera_command
+from phone.smart_routines import try_local_routine
+from handlers.ui_views import kb_feedback_keyboard, main_menu_keyboard
+from features.vault import try_local_vault_command
+from features.video_downloader import try_local_video_download
+from features.video_montage import try_local_video_trim
+from features.weather_service import try_local_weather_command
+
+_CAPABILITIES_REPLY = (
+    "Ø£Ù‚Ø¯Ø± Ø£Ø³Ø§Ø¹Ø¯Ùƒ ÙÙŠ ÙƒÙ„ Ø¯Ù‡ Ø¨Ø¶ØºØ·Ø© Ø£Ùˆ Ø±Ø³Ø§Ù„Ø© Ø³Ø±ÙŠØ¹Ø© ðŸ‘‡\n\n"
+    "ðŸ“± Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„: Ù…Ù†Ø¨Ù‡Ø§ØªØŒ ÙƒØ´Ø§ÙØŒ Ù‚ÙÙ„ Ø´Ø§Ø´Ø©ØŒ ÙƒØ§Ù…ÙŠØ±Ø§ØŒ ÙˆØ­Ù…Ø§ÙŠØ© Ø¶Ø¯ Ø§Ù„Ø³Ø±Ù‚Ø©\n"
+    "ðŸŽ¬ Ø§Ù„ÙÙŠØ¯ÙŠÙˆ: ØªØ­Ù…ÙŠÙ„ ØªÙŠÙƒØªÙˆÙƒ ÙˆØ±ÙŠÙ„Ø² Ø¨Ø¯ÙˆÙ† Ø¹Ù„Ø§Ù…Ø© Ù…Ø§Ø¦ÙŠØ© + Ù…ÙˆÙ†ØªØ§Ø¬ ÙˆÙ‚Øµ Ø³ÙƒØªØ§Øª ÙÙˆØ±ÙŠ\n"
+    "ðŸ“„ Ø§Ù„Ø´ØºÙ„ ÙˆØ§Ù„Ø¯Ø±Ø§Ø³Ø©: ØµØ§Ù†Ø¹ CV Ø¨ØµÙŠØºØ© ATSØŒ Ø¯Ù…Ø¬ ØµÙˆØ± PDFØŒ Ø¨ÙˆÙ…ÙˆØ¯ÙˆØ±ÙˆØŒ ÙˆØ¹Ø§Ø¯Ø§Øª (Streak)\n"
+    "ðŸ•Œ Ø§Ù„Ù…Ø±ÙƒØ² Ø§Ù„Ø¥Ø³Ù„Ø§Ù…ÙŠ: Ù…ÙˆØ§Ù‚ÙŠØª Ø§Ù„ØµÙ„Ø§Ø©ØŒ Ø£Ø°ÙƒØ§Ø± Ø§Ù„Ø´Ø§ØªØŒ Ø³Ø¨Ø­Ø©ØŒ ÙˆØ£Ø­Ø§Ø¯ÙŠØ«\n"
+    "âš¡ Ø£Ø¯ÙˆØ§Øª ÙŠÙˆÙ…ÙŠØ©: Ø§Ù„Ø·Ù‚Ø³ØŒ QR ÙÙˆØ±ÙŠØŒ Ø®Ø²Ù†Ø© Ù…Ù„Ø§Ø­Ø¸Ø§ØªØŒ ÙˆØ¯Ù„ÙŠÙ„ Ø£Ø±Ù‚Ø§Ù… Ù…ØµØ±\n\n"
+    "Ø§Ø®ØªØ§Ø± Ù…Ù† ØªØ­Øª Ø£Ùˆ Ø§Ø¨Ø¹ØªÙ„ÙŠ Ø§Ù„Ù„ÙŠ Ø¹Ø§ÙŠØ²Ù‡ ÙÙˆØ±Ø§Ù‹ ðŸš€"
+)
+
+_DEV_INFO_REPLY = (
+    "Ø§Ù„Ù…Ø·ÙˆØ± Ø¨ØªØ§Ø¹ÙŠ Ù‡ÙŠ Ø´Ø±ÙƒØ© VORA ðŸš€\n"
+    "ðŸŒ Ø§Ù„Ø¨ÙˆØ±ØªÙÙˆÙ„ÙŠÙˆ: https://vora-portfolio.vercel.app\n"
+    "ðŸ’¬ Ù„Ù„ØªÙˆØ§ØµÙ„ ÙˆØ§ØªØ³Ø§Ø¨ Ù…Ø¨Ø§Ø´Ø±Ø©: https://wa.me/201098290657"
+)
+
+_CONVERSATIONAL_FAST_REPLIES: dict[str, str] = {
+    "Ø§Ù„Ø³Ù„Ø§Ù… Ø¹Ù„ÙŠÙƒÙ…": "ÙˆØ¹Ù„ÙŠÙƒÙ… Ø§Ù„Ø³Ù„Ø§Ù… ÙˆØ±Ø­Ù…Ø© Ø§Ù„Ù„Ù‡ ÙˆØ¨Ø±ÙƒØ§ØªÙ‡! Ø£Ù‡Ù„Ø§Ù‹ Ø¨ÙŠÙƒØŒ Ø£Ù‚Ø¯Ø± Ø£Ø³Ø§Ø¹Ø¯Ùƒ ÙÙŠ Ø¥ÙŠÙ‡ Ø§Ù„Ù†Ù‡Ø§Ø±Ø¯Ø©ØŸ ðŸ™Œ",
+    "Ø³Ù„Ø§Ù… Ø¹Ù„ÙŠÙƒÙ…": "ÙˆØ¹Ù„ÙŠÙƒÙ… Ø§Ù„Ø³Ù„Ø§Ù…! Ù…Ù†ÙˆØ±Ù†ÙŠØŒ Ù‚ÙˆÙ„ÙŠ Ù†Ù†Ø¬Ø² Ø¥ÙŠÙ‡ Ø§Ù„Ù†Ù‡Ø§Ø±Ø¯Ø©ØŸ ðŸš€",
+    "ØµØ¨Ø§Ø­ Ø§Ù„Ø®ÙŠØ±": "ØµØ¨Ø§Ø­ Ø§Ù„ÙÙ„ ÙˆØ§Ù„Ù†Ø´Ø§Ø·! â˜€ï¸ Ø¬Ø§Ù‡Ø² Ù†Ø±ØªØ¨ ÙŠÙˆÙ…Ùƒ Ø£Ùˆ Ù†Ø¶ÙŠÙ Ù…Ù‡Ø§Ù… Ø¬Ø¯ÙŠØ¯Ø©ØŸ",
+    "Ù…Ø³Ø§Ø¡ Ø§Ù„Ø®ÙŠØ±": "Ù…Ø³Ø§Ø¡ Ø§Ù„Ù†ÙˆØ±! âœ¨ Ù‚ÙˆÙ„ÙŠ Ù„Ùˆ Ø­Ø§Ø¨Ø¨ Ù†Ø±Ø§Ø¬Ø¹ Ø§Ù„Ù„ÙŠ ÙˆØ±Ø§Ùƒ Ø£Ùˆ Ù†Ø³Ø¬Ù„ Ø£ÙŠ Ø­Ø§Ø¬Ø©.",
+    "Ø§Ù‡Ù„Ø§": "Ø£Ù‡Ù„Ø§Ù‹ Ø¨ÙŠÙƒ! ðŸ‘‹ Ù…Ø¹Ø§Ùƒ Ø§Ø¹Ù…Ù„ÙŠ | A3MELYØŒ Ø£Ø³Ø§Ø¹Ø¯Ùƒ Ø¨Ø¥ÙŠÙ‡ØŸ",
+    "Ø§Ø²ÙŠÙƒ": "Ø§Ù„Ø­Ù…Ø¯ Ù„Ù„Ù‡ ØªÙ…Ø§Ù… ÙˆØ¬Ø§Ù‡Ø² Ù„Ù„Ø´ØºÙ„! ðŸ’ª Ø¥Ù†Øª Ø¹Ø§Ù…Ù„ Ø¥ÙŠÙ‡ØŸ",
+    "Ù‡Ø§ÙŠ": "Ø£Ù‡Ù„Ø§Ù‹! ðŸ‘‹ Ù‚ÙˆÙ„ÙŠ Ù…Ø­ØªØ§Ø¬ ØªÙ†Ø¬Ø² Ø¥ÙŠÙ‡ØŸ",
+    "hello": "Hello! ðŸ‘‹ Ready to organize your tasks, reminders, or expenses!",
+    "hi": "Hi there! ðŸ‘‹ How can I help you today?",
+    "Ø¹Ø§Ù…Ù„ Ø§ÙŠÙ‡": "Ø§Ù„Ø­Ù…Ø¯ Ù„Ù„Ù‡ ØªÙ…Ø§Ù… ÙˆØ¬Ø§Ù‡Ø² Ù„Ù„Ø´ØºÙ„! ðŸ’ª Ø¥Ù†Øª Ø¹Ø§Ù…Ù„ Ø¥ÙŠÙ‡ØŸ Ù‚ÙˆÙ„ÙŠ ÙˆØ±Ø§Ùƒ Ø¥ÙŠÙ‡ Ù†Ø¸Ø¨Ø·Ù‡ Ø³ÙˆØ§.",
+    "Ø¹Ø§Ù…Ù„ Ø§ÙŠ": "Ø§Ù„Ø­Ù…Ø¯ Ù„Ù„Ù‡ Ø²ÙŠ Ø§Ù„ÙÙ„! ðŸ’ª Ø¥Ù†Øª Ø£Ø®Ø¨Ø§Ø±Ùƒ Ø¥ÙŠÙ‡ØŸ Ø¬Ø§Ù‡Ø² Ù„Ø£ÙŠ Ù…Ù‡Ù…Ø© Ø£Ùˆ ØªØ°ÙƒÙŠØ±.",
+    "Ø§Ø®Ø¨Ø§Ø±Ùƒ Ø§ÙŠÙ‡": "ÙƒÙ„Ù‡ ØªÙ…Ø§Ù… Ø§Ù„Ø­Ù…Ø¯ Ù„Ù„Ù‡! ðŸš€ Ù‚ÙˆÙ„ÙŠ Ù…Ø­ØªØ§Ø¬ Ù†Ø¹Ù…Ù„ Ø¥ÙŠÙ‡ Ø§Ù„Ù†Ù‡Ø§Ø±Ø¯Ø©ØŸ",
+    "Ø§Ù†Øª Ù…ÙŠÙ†": "Ø£Ù†Ø§ Ø§Ø¹Ù…Ù„ÙŠ (A3MELY) ðŸ¤– â€” Ù…Ø³Ø§Ø¹Ø¯Ùƒ Ø§Ù„Ø´Ø®ØµÙŠ Ø§Ù„Ø°ÙƒÙŠ Ø¹Ù„Ù‰ ØªÙ„ÙŠØ¬Ø±Ø§Ù…! Ø¨Ù†Ø¸Ù… Ù…Ù‡Ø§Ù…Ùƒ ÙˆÙ…ØµØ§Ø±ÙŠÙÙƒ ÙˆØªØ°ÙƒÙŠØ±Ø§ØªÙƒØŒ ÙˆØ¨ØªØ¹Ù„Ù… Ù…Ù†Ùƒ ÙƒÙ„ ÙŠÙˆÙ….",
+    "Ø§Ø³Ù…Ùƒ Ø§ÙŠÙ‡": "Ø§Ø³Ù…ÙŠ Ø§Ø¹Ù…Ù„ÙŠ (A3MELY) ðŸ¤– â€” Ù…Ø³Ø§Ø¹Ø¯Ùƒ Ø§Ù„Ø´Ø®ØµÙŠ Ø§Ù„Ø°ÙƒÙŠ!",
+    "Ø§Ø³Ù…Ùƒ Ø§ÙŠ": "Ø§Ø³Ù…ÙŠ Ø§Ø¹Ù…Ù„ÙŠ (A3MELY) ðŸ¤– â€” Ù…Ø³Ø§Ø¹Ø¯Ùƒ Ø§Ù„Ø´Ø®ØµÙŠ Ø§Ù„Ø°ÙƒÙŠ!",
+    "Ù…ÙŠÙ† Ø§Ù„Ù…Ø·ÙˆØ± Ø¨ØªØ§Ø¹Ùƒ": _DEV_INFO_REPLY,
+    "Ù…ÙŠÙ† Ù…Ø·ÙˆØ±Ùƒ": _DEV_INFO_REPLY,
+    "Ù…ÙŠÙ† Ø§Ù„Ù„ÙŠ Ø¹Ù…Ù„Ùƒ": _DEV_INFO_REPLY,
+    "Ù…ÙŠÙ† Ø¨Ø±Ù…Ø¬Ùƒ": _DEV_INFO_REPLY,
+    "Ø±Ù‚Ù… Ø§Ù„Ù…Ø·ÙˆØ±": _DEV_INFO_REPLY,
+    "Ø§Ù„ØªÙˆØ§ØµÙ„ Ù…Ø¹ Ø§Ù„Ù…Ø·ÙˆØ±": _DEV_INFO_REPLY,
+    "Ø§ØªÙˆØ§ØµÙ„ Ù…Ø¹ Ø§Ù„Ù…Ø·ÙˆØ± Ø§Ø²Ø§ÙŠ": _DEV_INFO_REPLY,
+    "who is your developer": _DEV_INFO_REPLY,
+    "who made you": _DEV_INFO_REPLY,
+    "Ø´ÙƒØ±Ø§": "Ø§Ù„Ø¹ÙÙˆ ÙŠØ§ Ø¨Ø·Ù„! ØªØ­Øª Ø£Ù…Ø±Ùƒ ÙÙŠ Ø£ÙŠ ÙˆÙ‚Øª ðŸ™Œ",
+    "Ø§Ù„Ù Ø´ÙƒØ±": "Ø§Ù„Ø¹ÙÙˆ Ø¹Ù„Ù‰ Ø¥ÙŠÙ‡! Ù…ÙˆØ¬ÙˆØ¯ Ø¯Ø§ÙŠÙ…Ø§Ù‹ Ù„Ùˆ Ø§Ø­ØªØ¬Øª Ø­Ø§Ø¬Ø© âœ¨",
+    "ØªØ³Ù„Ù…": "Ø­Ø¨ÙŠØ¨ÙŠ Ø§Ù„Ù„Ù‡ ÙŠØ³Ù„Ù…Ùƒ! ðŸš€",
+    "ØªØ³Ù„Ù… Ø§ÙŠØ¯Ùƒ": "ØªØ³Ù„Ù…Ù„ÙŠ! Ù„Ùˆ Ù…Ø­ØªØ§Ø¬ Ù†Ø±ØªØ¨ Ø£ÙŠ Ø­Ø§Ø¬Ø© ØªØ§Ù†ÙŠØ© Ù‚ÙˆÙ„ÙŠ âœ¨",
+    "ØªÙ…Ø§Ù…": "Ø²ÙŠ Ø§Ù„ÙÙ„! ðŸ‘ Ù„Ùˆ Ø§Ø­ØªØ¬Øª Ø£ÙŠ Ø­Ø§Ø¬Ø© ØªØ§Ù†ÙŠØ© Ø§Ø¨Ø¹ØªÙ„ÙŠ.",
+    "ØªÙ…Ø§Ù… Ø´ÙƒØ±Ø§": "Ø§Ù„Ø¹ÙÙˆ! ÙŠÙˆÙ…Ùƒ Ø¬Ù…ÙŠÙ„ âœ¨",
+    "Ø­Ø¨ÙŠØ¨ÙŠ": "Ø­Ø¨ÙŠØ¨ÙŠ ØªØ³Ù„Ù…! ðŸ™Œ Ù…Ø¹Ø§Ùƒ ÙÙŠ Ø£ÙŠ ÙˆÙ‚Øª.",
+    "Ø¹Ø§Ø´": "Ø­Ø¨ÙŠØ¨ÙŠ ØªØ³Ù„Ù…! Ù…ÙƒÙ…Ù„ÙŠÙ† ðŸ’ªðŸš€",
+    "ok": "Got it! ðŸ‘",
+    "thanks": "You're welcome! Anytime ðŸ™Œ",
+    "thank you": "Happy to help! ðŸš€",
+}
+
+
+def _has_compound_intents(norm: str) -> bool:
+    action_roots = ("ÙÙƒØ±Ù†", "Ø°ÙƒØ±Ù†", "ØµØ±ÙØª", "Ø¯ÙØ¹Øª", "Ø§Ø´ØªØ±ÙŠØª", "Ø¶ÙŠÙ Ù…Ù‡Ù…Ù‡", "Ø³Ø¬Ù„ Ù…Ù‡Ù…Ù‡", "Ø§Ø¶Ù Ù…Ù‡Ù…Ù‡")
+    return sum(1 for root in action_roots if root in norm) >= 2
+
+
+def _parse_currency(norm_fragment: str) -> str:
+    if any(w in norm_fragment for w in ("Ø¯ÙˆÙ„Ø§Ø±", "usd", "$")):
+        return "USD"
+    if any(w in norm_fragment for w in ("Ø±ÙŠØ§Ù„", "sar")):
+        return "SAR"
+    if any(w in norm_fragment for w in ("ÙŠÙˆØ±Ùˆ", "eur")):
+        return "EUR"
+    return "EGP"
+
+
+async def _attach_calendar_sync(
+    bot: Bot | None, user_id: int, chat_id: int, rem_id: int, rem_text: str, run_at: datetime
+) -> str:
+    """Push directly to Android Native Clock if phone is paired, sync Google Calendar, or send .ics fallback."""
+    notes: list[str] = []
+    paired = await get_paired_device(user_id)
+    if paired:
+        ok_ph, ph_msg = await send_command_to_phone(
+            user_id,
+            "set_alarm",
+            {"hour": run_at.hour, "minute": run_at.minute, "message": rem_text},
+            timeout_sec=8.0,
+        )
+        if ok_ph:
+            notes.append(f"ðŸ“± {ph_msg}")
+
+    g_ev = await create_google_calendar_or_meet_event(user_id, rem_text, run_at, with_meet=False)
+    if g_ev and g_ev.get("htmlLink"):
+        notes.append("âœ… Ø§ØªØ³Ø¬Ù„ ØªÙ„Ù‚Ø§Ø¦ÙŠØ§Ù‹ ÙÙŠ ØªÙ‚ÙˆÙŠÙ… Ø¬ÙˆØ¬Ù„ Ø¨ØªØ§Ø¹Ùƒ!")
+
+    if bot is not None and not paired:
+        try:
+            ics_doc = build_ics_file(rem_id, rem_text, run_at)
+            await bot.send_document(
+                chat_id=chat_id,
+                document=ics_doc,
+                caption="ðŸ“… Ø§Ø¶ØºØ· Ø¶ØºØ·Ø© ÙˆØ§Ø­Ø¯Ø© Ø¹Ù„Ù‰ Ø§Ù„Ù…Ù„Ù Ø¯Ù‡ Ø¹Ø´Ø§Ù† ÙŠØ±Ù† Ø¨Ø±Ù†Ø© Ø§Ù„Ù…Ù†Ø¨Ù‡ Ø§Ù„Ø±Ø³Ù…ÙŠØ© Ø¨ØªØ§Ø¹Ø© Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ!",
+            )
+        except Exception:
+            pass
+    return ("\n" + "\n".join(notes)) if notes else ""
+
+
+async def try_local_brain(
+    bot: Bot | None,
+    user_id: int,
+    chat_id: int,
+    raw_text: str,
+    tz: ZoneInfo,
+) -> tuple[str, InlineKeyboardMarkup | None] | None:
+    """Execute user request 100% locally ($0 API cost) via NLU, alarms, Google shortcuts, or FTS5 KB."""
+    clean_raw = raw_text.strip()
+    if not clean_raw:
+        return None
+
+    await observe_user_style(user_id, clean_raw)
+
+    norm = normalize_text(clean_raw)
+    now = datetime.now(tz)
+    today_str = now.strftime("%Y-%m-%d")
+
+    # 0. Self-Learning Reward & Penalty Trainer ($0 API)
+    fb_reply = await try_local_feedback_command(user_id, norm, clean_raw)
+    if fb_reply is not None:
+        await record_local_brain_hit(today_str)
+        return fb_reply, None
+
+    # 0. Smart YouTube Summarizer (must run BEFORE video downloader & URL guard)
+    if any(kw in norm for kw in ("Ù„Ø®Øµ", "Ù…Ù„Ø®Øµ", "ØªÙ„Ø®ÙŠØµ", "summarize")):
+        yt_url = extract_youtube_url(clean_raw)
+        if yt_url:
+            await record_local_brain_hit(today_str)
+            if bot:
+                try:
+                    await bot.send_chat_action(chat_id=chat_id, action="typing")
+                except Exception:
+                    pass
+            return await summarize_youtube(yt_url), None
+
+    # 0a. Social Video Downloader, QR Maker, Saved Vault & Price Watchdog ($0 API â€” runs even when URLs are present!)
+    dl_reply = await try_local_video_download(bot, user_id, chat_id, clean_raw, today_str)
+    if dl_reply is not None:
+        return dl_reply, None
+
+    qr_reply = await try_local_qr_command(bot, chat_id, norm, clean_raw, today_str)
+    if qr_reply is not None:
+        return qr_reply, None
+
+    vault_reply = await try_local_vault_command(user_id, norm, clean_raw, today_str)
+    if vault_reply is not None:
+        return vault_reply, None
+
+    watch_reply = await try_local_watchdog_command(user_id, chat_id, norm, clean_raw, today_str)
+    if watch_reply is not None:
+        return watch_reply, None
+
+    # 0b. Smart Egypt Price Hunter & Instant Expense Excel/PDF Export ($0 API!)
+    hunt_reply = await try_local_price_hunt(norm, clean_raw, today_str)
+    if hunt_reply is not None:
+        return hunt_reply, None
+
+    if any(k in norm for k in ("Ø´ÙŠØª Ø§ÙƒØ³ÙŠÙ„", "Ù…Ù„Ù Ø§ÙƒØ³ÙŠÙ„", "excel", "xlsx")) and any(w in norm for w in ("Ù…ØµØ§Ø±ÙŠÙ", "ÙƒØ´Ù Ø­Ø³Ø§Ø¨", "ØªÙ‚Ø±ÙŠØ±")):
+        await record_local_brain_hit(today_str)
+        return "__EXPORT_EXPENSES_XLSX__", None
+
+    if "pdf" in norm and any(w in norm for w in ("Ù…ØµØ§Ø±ÙŠÙ", "ÙƒØ´Ù Ø­Ø³Ø§Ø¨")):
+        await record_local_brain_hit(today_str)
+        return "__EXPORT_EXPENSES_PDF__", None
+
+    if "http://" in clean_raw or "https://" in clean_raw:
+        return None
+
+    # 1. Social, identity & developer fast-path (dynamic human-like variation, 0 API)
+    dyn_greet = pick_natural_greeting(norm)
+    if dyn_greet:
+        await record_local_brain_hit(today_str)
+        return dyn_greet, None
+    if norm in _CONVERSATIONAL_FAST_REPLIES:
+        await record_local_brain_hit(today_str)
+        return _CONVERSATIONAL_FAST_REPLIES[norm], None
+
+    if any(kw in norm for kw in ("ØªÙ‚Ø¯Ø± ØªØ¹Ù…Ù„ Ø§ÙŠÙ‡", "ØªÙ‚Ø¯Ø± ØªØ¹Ù…Ù„ Ø§ÙŠ", "Ø¨ØªØ¹Ù…Ù„ Ø§ÙŠÙ‡", "Ø¨ØªØ¹Ù…Ù„ Ø§ÙŠ", "Ø§Ù…ÙƒØ§Ù†ÙŠØ§ØªÙƒ", "Ø§ÙŠÙ‡ Ø®Ø¯Ù…Ø§ØªÙƒ", "Ø®Ø¯Ù…Ø§ØªÙƒ Ø§ÙŠÙ‡", "what can you do")):
+        await record_local_brain_hit(today_str)
+        return _CAPABILITIES_REPLY, main_menu_keyboard()
+
+    if not norm.startswith("Ø§Ù†Ø§ ") and any(
+        kw in norm
+        for kw in (
+            "Ø§Ù„Ù…Ø·ÙˆØ± Ø¨ØªØ§Ø¹Ùƒ",
+            "Ù…Ø·ÙˆØ± Ø§Ù„Ø¨ÙˆØª",
+            "ØµØ§Ø­Ø¨ Ø§Ù„Ø¨ÙˆØª",
+            "Ø§ØªÙˆØ§ØµÙ„ Ù…Ø¹ Ø§Ù„Ù…Ø·ÙˆØ±",
+            "Ø±Ù‚Ù… Ø§Ù„Ù…Ø·ÙˆØ±",
+            "Ø§Ù„Ø¨ÙˆØ±ØªÙÙˆÙ„ÙŠÙˆ",
+            "Ø§Ù„Ø¨Ø±ÙˆØªÙÙˆÙ„ÙŠÙˆ",
+            "Ø¨ÙˆØ±ØªÙÙˆÙ„ÙŠÙˆ",
+            "Ø¨Ø±ÙˆØªÙÙˆÙ„ÙŠÙˆ",
+            "Ù„ÙŠÙ†Ùƒ ÙÙˆØ±Ø§",
+            "Ù…ÙˆÙ‚Ø¹ ÙÙˆØ±Ø§",
+        )
+    ):
+        await record_local_brain_hit(today_str)
+        return _DEV_INFO_REPLY, None
+
+    # 1b. Smart Multi-Step Phone Routines + Direct Android Control + Habits/Pomodoro/Security ($0 API)
+    _is_question = is_conversational_question(clean_raw, norm)
+
+    if not _is_question:
+        habit_reply = await try_local_habit_command(user_id, norm, clean_raw, today_str)
+        if habit_reply is not None:
+            return habit_reply, None
+
+        pomo_reply = await try_local_pomodoro_command(bot, user_id, chat_id, norm, tz, today_str)
+        if pomo_reply is not None:
+            return pomo_reply, None
+
+    pdf_reply = await try_local_pdf_command(user_id, norm, today_str)
+    if pdf_reply is not None:
+        return pdf_reply, None
+
+    pdfm_reply = await try_local_pdf_merge_cmd(norm, today_str)
+    if pdfm_reply is not None:
+        return pdfm_reply, None
+
+    if bot is not None and len(clean_raw) > 250 and any(k in norm for k in ("Ø§Ø¹Ù…Ù„ÙŠ pdf", "Ø§Ø¹Ù…Ù„Ù‡ pdf", "Ø­ÙˆÙ„Ù‡ pdf", "Ø§Ø¹Ù…Ù„ pdf", "Ø­ÙˆÙ„Ù‡ Ù„ pdf")):
+        await record_local_brain_hit(today_str)
+        pdf_doc = await convert_text_bytes_to_pdf_file(clean_raw.encode("utf-8"), "A3MELY_Lecture.txt")
+        await bot.send_document(chat_id=chat_id, document=pdf_doc, caption="ðŸ“„ ØªÙ… ØªØ­ÙˆÙŠÙ„ Ø§Ù„Ù…Ø­Ø§Ø¶Ø±Ø© Ù„Ù€ PDF Ù…Ù†Ø¸Ù… Ø¨Ù†Ø¬Ø§Ø­ âœ…âœ¨")
+        return "__QR_SENT__", None
+
+    if any(k in norm for k in ("Ø§Ø¹Ù…Ù„ pdf Ù…Ù† Ø§Ù„ÙƒÙ„Ø§Ù…", "Ø­ÙˆÙ„ Ø§Ù„ÙƒÙ„Ø§Ù… Ù„ pdf", "Ø­ÙˆÙ„ Ø§Ù„Ù†Øµ Ù„ pdf", "Ø¬Ù‡Ø² pdf", "Ø¬Ù…Ø¹ Ø§Ù„ÙƒÙ„Ø§Ù… pdf", "Ø¹Ø§ÙŠØ² Ø§Ø¹Ù…Ù„ pdf")):
+        await record_local_brain_hit(today_str)
+        return "__START_TEXT_PDF__", None
+
+    if bot is not None and any(k in norm for k in ("Ø§Ø¹Ù…Ù„Ù‡ pdf", "Ø­ÙˆÙ„Ù‡ pdf", "Ø§Ø¹Ù…Ù„Ù‡ Ù…Ù„Ù pdf", "Ø­ÙˆÙ„Ù‡ Ù„ pdf", "Ø­ÙˆÙ„Ù‡ Ù„Ù€ pdf")):
+        last_doc = get_user_text_doc(user_id)
+        if last_doc:
+            import io
+            await record_local_brain_hit(today_str)
+            file_id, fname = last_doc
+            buf = io.BytesIO()
+            await bot.download(file_id, destination=buf)
+            pdf_doc = await convert_text_bytes_to_pdf_file(buf.getvalue(), fname)
+            await bot.send_document(chat_id=chat_id, document=pdf_doc, caption="ðŸ“„ ØªÙ… ØªØ­ÙˆÙŠÙ„ Ø§Ù„Ù…Ù„Ù Ø¨Ø§Ù„ÙƒØ§Ù…Ù„ Ù„Ù€ PDF Ù…Ù†Ø¸Ù… Ø¨Ù†Ø¬Ø§Ø­ âœ…âœ¨")
+            return "__QR_SENT__", None
+
+    pw_reply = await try_local_password_command(norm, clean_raw, today_str)
+    if pw_reply is not None:
+        return pw_reply
+
+    tr_reply = await try_local_translate_command(norm, clean_raw, today_str)
+    if tr_reply is not None:
+        return tr_reply, None
+
+    av_reply = await try_local_avatar_command(bot, chat_id, norm, clean_raw, today_str)
+    if av_reply is not None:
+        return av_reply, None
+
+    trim_reply = await try_local_video_trim(bot, user_id, chat_id, norm, today_str)
+    if trim_reply is not None:
+        return trim_reply, None
+
+    conv_reply = await try_local_convert_last_photo(bot, user_id, chat_id, norm, today_str)
+    if conv_reply is not None:
+        return conv_reply, None
+
+    scan_reply = await try_local_doc_scan(bot, user_id, chat_id, norm, today_str)
+    if scan_reply is not None:
+        return scan_reply, None
+
+    comp_reply = await try_local_compress_command(bot, user_id, chat_id, norm, today_str)
+    if comp_reply is not None:
+        return comp_reply, None
+
+    med_reply = await try_local_med_command(user_id, chat_id, norm, clean_raw, tz, today_str)
+    if med_reply is not None:
+        return med_reply, None
+
+    fx_reply = await try_local_gold_currency(norm, clean_raw, today_str)
+    if fx_reply is not None:
+        return fx_reply, None
+
+    chef_reply = await try_local_fridge_chef(norm, clean_raw, today_str)
+    if chef_reply is not None:
+        return chef_reply, None
+
+    coach_reply = await try_local_reply_coach(norm, clean_raw, today_str)
+    if coach_reply is not None:
+        return coach_reply, None
+
+    fc_reply = await try_local_flashcards_command(bot, user_id, chat_id, norm, clean_raw)
+    if fc_reply is not None:
+        return fc_reply, None
+
+    ocr_reply = await try_local_ocr_command(bot, user_id, chat_id, norm)
+    if ocr_reply is not None:
+        return ocr_reply, None
+
+    plan_reply = await try_local_study_planner(norm, clean_raw)
+    if plan_reply is not None:
+        return plan_reply, None
+
+    islamic_reply = await try_local_islamic_command(bot, user_id, chat_id, norm, tz, today_str)
+    if islamic_reply is not None:
+        return islamic_reply, None
+
+    weather_reply = await try_local_weather_command(user_id, norm, today_str)
+    if weather_reply is not None:
+        return weather_reply, None
+
+    dir_reply = await try_local_egypt_directory(norm, today_str)
+    if dir_reply is not None:
+        return dir_reply, None
+
+    exam_reply = await try_local_exam_command(user_id, norm, tz, today_str)
+    if exam_reply is not None:
+        return exam_reply, None
+
+    bills_reply = await try_local_bills_command(user_id, chat_id, clean_raw)
+    if bills_reply is not None:
+        await record_local_brain_hit(today_str)
+        return bills_reply, None
+
+    if not _is_question:
+        sec_cam_reply = await try_local_security_camera_command(user_id, norm, today_str)
+        if sec_cam_reply is not None:
+            return sec_cam_reply, None
+
+        routine_reply = await try_local_routine(user_id, norm, clean_raw, today_str)
+        if routine_reply is not None:
+            return routine_reply, None
+
+        if norm in ("Ø§Ø±Ø¨Ø· Ù…ÙˆØ¨Ø§ÙŠÙ„ÙŠ", "Ø±Ø¨Ø· Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„", "ØªØ­ÙƒÙ… ÙÙŠ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„", "ØªØ·Ø¨ÙŠÙ‚ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„"):
+            await record_local_brain_hit(today_str)
+            return "__VIEW_PHONE__", None
+
+        android_reply = await try_local_android_command(user_id, norm, clean_raw, today_str)
+        if android_reply is not None:
+            return android_reply, None
+
+    # 2. Local Zero-API Google Meet, Gmail & OAuth Link Requests
+    if any(kw in norm for kw in ("Ø§Ø±Ø¨Ø·Ùƒ Ø¨ Ø¬ÙŠÙ…ÙŠÙ„", "Ø§Ø±Ø¨Ø·Ùƒ Ø¨Ø¬ÙŠÙ…ÙŠÙ„", "Ø±Ø¨Ø· Ø¬ÙŠÙ…ÙŠÙ„", "Ø±Ø¨Ø· Ø¬ÙˆØ¬Ù„", "Ø§Ø±Ø¨Ø· Ø¬ÙˆØ¬Ù„", "Ø·Ù„Ø¨ Ø§Ù„Ø±Ø¨Ø·", "Ù„ÙŠÙ†Ùƒ Ø§Ù„Ø±Ø¨Ø·")):
+        await record_local_brain_hit(today_str)
+        oauth_url = build_google_oauth_url(user_id)
+        if oauth_url:
+            from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+            return (
+                "ðŸ”— Ø§Ø¶ØºØ· Ø¹Ù„Ù‰ Ø§Ù„Ø²Ø±Ø§Ø± ØªØ­Øª Ù„Ø±Ø¨Ø· Ø­Ø³Ø§Ø¨ Google (Gmail + Calendar + Meet) Ø¨Ø£Ù…Ø§Ù†:",
+                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="ðŸ”— Ø±Ø¨Ø· Ø­Ø³Ø§Ø¨ Google Ø§Ù„Ø¢Ù†", url=oauth_url)]]),
+            )
+        return (
+            "âš™ï¸ Ø§Ù„Ø±Ø¨Ø· Ø§Ù„ØªÙ„Ù‚Ø§Ø¦ÙŠ Ø§Ù„ÙƒØ§Ù…Ù„ Ø¨Ø­Ø³Ø§Ø¨ Ø¬ÙˆØ¬Ù„ (OAuth2) Ù„Ø³Ù‡ Ù…Ø´ Ù…ØªÙØ¹Ù„ Ø¹Ù„Ù‰ Ø§Ù„Ø³ÙŠØ±ÙØ± Ø§Ù„Ø­Ø§Ù„ÙŠ (Ù…Ø­ØªØ§Ø¬ `GOOGLE_CLIENT_ID` Ùˆ`WEBHOOK_URL` ÙÙŠ `.env`).\n\n"
+            "âœ… Ù„ÙƒÙ† ØªÙ‚Ø¯Ø± ØªØ³ØªØ®Ø¯Ù… **Ø§Ù„ÙˆØ¶Ø¹ Ø§Ù„ÙÙˆØ±ÙŠ Ù…Ø¬Ø§Ù†Ø§Ù‹** Ø¯Ù„ÙˆÙ‚ØªÙŠ Ø¨Ø¶ØºØ·Ø© ÙˆØ§Ø­Ø¯Ø© (ÙØªØ­ Gmail / Google Meet / Calendar + Ù…Ù„ÙØ§Øª `.ics` Ù„Ù„Ù…Ù†Ø¨Ù‡Ø§Øª):",
+            build_gmail_keyboard(),
+        )
+
+    if any(kw in norm for kw in ("Ø¬ÙˆØ¬Ù„ Ù…ÙŠØª", "Ù„ÙŠÙ†Ùƒ Ù…ÙŠØª", "Ø§Ø¬ØªÙ…Ø§Ø¹ Ù…ÙŠØª", "ØºØ±ÙÙ‡ Ù…ÙŠØª", "google meet")):
+        await record_local_brain_hit(today_str)
+        g_meet = await create_google_calendar_or_meet_event(
+            user_id, "Ø§Ø¬ØªÙ…Ø§Ø¹ Google Meet", now + timedelta(minutes=5), duration_minutes=45, with_meet=True
+        )
+        if g_meet and g_meet.get("hangoutLink"):
+            return f"ðŸ“¹ Ø¬Ù‡Ø²ØªÙ„Ùƒ ØºØ±ÙØ© Google Meet Ø±Ø³Ù…ÙŠØ© ÙÙˆØ±Ø§Ù‹:\n{g_meet['hangoutLink']}", None
+        return (
+            "ðŸ“¹ Ø¬Ø§Ù‡Ø²! Ø§Ø¶ØºØ· ØªØ­Øª Ù„ÙØªØ­ ØºØ±ÙØ© Google Meet Ø¬Ø¯ÙŠØ¯Ø© ÙÙˆØ±Ø§Ù‹ Ø£Ùˆ Ø¬Ø¯ÙˆÙ„ØªÙ‡Ø§ ÙÙŠ ØªÙ‚ÙˆÙŠÙ… Ø¬ÙˆØ¬Ù„:",
+            build_meet_keyboard("Ø§Ø¬ØªÙ…Ø§Ø¹ Google Meet", now + timedelta(minutes=15)),
+        )
+
+    m_gmail_verb = re.match(r"^(?:Ø§Ø¨Ø¹Øª|Ø§Ø±Ø³Ù„|Ø§ÙƒØªØ¨)\s+(?:Ø§ÙŠÙ…ÙŠÙ„|Ø¨Ø±ÙŠØ¯|Ø¬ÙŠÙ…ÙŠÙ„)\b", norm)
+    if m_gmail_verb or norm in ("Ø¬ÙŠÙ…ÙŠÙ„", "Ø§ÙØªØ­ Ø¬ÙŠÙ…ÙŠÙ„", "Ø¹Ø§ÙŠØ² Ø§Ø¨Ø¹Øª Ø§ÙŠÙ…ÙŠÙ„", "gmail"):
+        await record_local_brain_hit(today_str)
+        m_email_raw = re.search(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", clean_raw)
+        to_addr = m_email_raw.group(0) if m_email_raw else ""
+        m_subj = re.search(r"Ø¨Ø¹Ù†ÙˆØ§Ù†\s+(.+)$", clean_raw)
+        subj = m_subj.group(1).strip() if m_subj else ""
+        return "ðŸ“§ Ø¬Ù‡Ø²ØªÙ„Ùƒ Ù…Ø³ÙˆØ¯Ø© Ø§Ù„Ø¥ÙŠÙ…ÙŠÙ„ Ø¹Ù„Ù‰ Gmail Ø¨Ø¶ØºØ·Ø© ÙˆØ§Ø­Ø¯Ø©:", build_gmail_keyboard(to=to_addr, subject=subj)
+
+    # 3. Personal learned shortcut execution & teaching
+    shortcut = await get_user_shortcut(user_id, norm)
+    if shortcut:
+        payload = json.loads(shortcut["action_payload"])
+        if shortcut["action_type"] == "expense":
+            exp_id = await add_expense(
+                user_id, payload["amount"], payload["category"], payload.get("note", ""), payload["currency"], today_str
+            )
+            await record_local_brain_hit(today_str)
+            return f"âš¡ Ù†ÙØ°Øª Ø§Ø®ØªØµØ§Ø±Ùƒ Ø§Ù„Ø°ÙƒÙŠ (#{exp_id}): Ø³Ø¬Ù„Øª {payload['amount']:g} {payload['currency']} ({payload['category']}) âœ…", None
+        if shortcut["action_type"] == "task":
+            task_id = await add_task(user_id, payload["title"], "")
+            await record_local_brain_hit(today_str)
+            return f"âš¡ Ù†ÙØ°Øª Ø§Ø®ØªØµØ§Ø±Ùƒ Ø§Ù„Ø°ÙƒÙŠ: Ø¶ÙØª Ù…Ù‡Ù…Ø© [{task_id}] {payload['title']} âœ…", None
+
+    m_teach_exp = re.match(
+        r"^Ù„Ù…Ø§ Ø§Ù‚ÙˆÙ„(?:Ùƒ)?\s+(.+?)\s+Ø³Ø¬Ù„(?:\s+Ù…ØµØ±ÙˆÙ)?\s+(\d+(?:\.\d+)?)\s*(?:Ø¬Ù†ÙŠÙ‡|Ø¬|Ø¯ÙˆÙ„Ø§Ø±|Ø±ÙŠØ§Ù„)?\s+(.+)$",
+        norm,
+    )
+    if m_teach_exp:
+        trigger, amount, category = m_teach_exp.group(1).strip(), float(m_teach_exp.group(2)), m_teach_exp.group(3).strip()
+        curr = _parse_currency(norm)
+        await save_user_shortcut(user_id, trigger, "expense", json.dumps({"amount": amount, "currency": curr, "category": category}))
+        await record_local_brain_hit(today_str)
+        return f"ðŸ§  Ø§ØªØ¹Ù„Ù…ØªÙ‡Ø§ Ø®Ù„Ø§Øµ! Ø£ÙˆÙ„ Ù…Ø§ ØªÙ‚ÙˆÙ„ÙŠ Â«{trigger}Â» Ù‡Ø³Ø¬Ù„ ØªÙ„Ù‚Ø§Ø¦ÙŠØ§Ù‹ {amount:g} {curr} ÙÙŠ ({category}) ÙÙˆØ±Ø§Ù‹!", None
+
+    m_teach_task = re.match(r"^Ù„Ù…Ø§ Ø§Ù‚ÙˆÙ„(?:Ùƒ)?\s+(.+?)\s+(?:Ø¶ÙŠÙ|Ø³Ø¬Ù„|Ø§Ø¹Ù…Ù„)\s+(?:Ù…Ù‡Ù…Ù‡|ØªØ§Ø³Ùƒ)\s+(.+)$", norm)
+    if m_teach_task:
+        trigger, title = m_teach_task.group(1).strip(), m_teach_task.group(2).strip()
+        await save_user_shortcut(user_id, trigger, "task", json.dumps({"title": title}))
+        await record_local_brain_hit(today_str)
+        return f"ðŸ§  Ø§ØªØ¹Ù„Ù…ØªÙ‡Ø§! Ø£ÙˆÙ„ Ù…Ø§ ØªÙ‚ÙˆÙ„ÙŠ Â«{trigger}Â» Ù‡Ø¶ÙŠÙ Ù…Ù‡Ù…Ø© Â«{title}Â» ÙÙˆØ±Ø§Ù‹!", None
+
+    if _has_compound_intents(norm):
+        return None
+
+    # 4. Direct View Queries
+    if norm in ("Ù…Ù‡Ø§Ù…ÙŠ", "ÙˆØ±ÙŠÙ†ÙŠ Ù…Ù‡Ø§Ù…ÙŠ", "Ø§ÙŠÙ‡ Ø§Ù„Ù…Ù‡Ø§Ù… Ø§Ù„Ù„ÙŠ Ø¹Ù„ÙŠØ§", "Ø§Ù„ØªØ§Ø³ÙƒØ§Øª", "Ø¹Ù†Ø¯ÙŠ Ù…Ù‡Ø§Ù… Ø§ÙŠÙ‡"):
+        await record_local_brain_hit(today_str)
+        return "__VIEW_TASKS__", None
+    if norm in ("ØªØ°ÙƒÙŠØ±Ø§ØªÙŠ", "ÙˆØ±ÙŠÙ†ÙŠ ØªØ°ÙƒÙŠØ±Ø§ØªÙŠ", "Ø§Ù„ØªØ°ÙƒÙŠØ±Ø§Øª", "Ø§Ù„Ù…Ù†Ø¨Ù‡Ø§Øª", "Ù…Ù†Ø¨Ù‡Ø§ØªÙŠ", "Ø¹Ù†Ø¯ÙŠ ØªØ°ÙƒÙŠØ±Ø§Øª Ø§ÙŠÙ‡"):
+        await record_local_brain_hit(today_str)
+        return "__VIEW_REMINDERS__", None
+    if norm in ("Ù…ØµØ§Ø±ÙŠÙÙŠ", "ÙˆØ±ÙŠÙ†ÙŠ Ù…ØµØ§Ø±ÙŠÙÙŠ", "ØµØ±ÙØª ÙƒØ§Ù…", "ØªÙ‚Ø±ÙŠØ± Ø§Ù„Ù…ØµØ§Ø±ÙŠÙ", "Ù…ØµØ§Ø±ÙŠÙ Ø§Ù„Ø´Ù‡Ø±"):
+        await record_local_brain_hit(today_str)
+        return "__VIEW_EXPENSES__", None
+    if norm in ("Ø§ÙŠÙ‡ Ø§Ù„Ù„ÙŠ ÙˆØ±Ø§ÙŠØ§", "Ø§ÙŠÙ‡ Ø§Ù„Ù„ÙŠ ÙˆØ±Ø§ÙŠØ§ Ø§Ù„Ù†Ù‡Ø§Ø±Ø¯Ù‡", "Ù…Ù„Ø®Øµ ÙŠÙˆÙ…ÙŠ", "Ù…Ù„Ø®Øµ Ø§Ù„ÙŠÙˆÙ…", "ÙˆØ±Ø§ÙŠØ§ Ø§ÙŠÙ‡ Ø§Ù„Ù†Ù‡Ø§Ø±Ø¯Ù‡"):
+        await record_local_brain_hit(today_str)
+        return "__VIEW_BRIEFING__", None
+
+    # 5. Direct Phone-Only Alarms (NO chat alarm, NO .ics â€” straight to phone Clock!)
+    if not _is_question:
+        rel_rem = parse_relative_minutes(norm)
+        if rel_rem and 1 <= rel_rem[0] <= 525_600 and rel_rem[1]:
+            await record_local_brain_hit(today_str)
+            if not await get_paired_device(user_id):
+                return "__NEED_PHONE_APP__", None
+            run_at = now + timedelta(minutes=rel_rem[0])
+            _, ph_msg = await send_command_to_phone(
+                user_id,
+                "set_alarm",
+                {"hour": run_at.hour, "minute": run_at.minute, "message": rel_rem[1]},
+            )
+            return ph_msg, None
+
+        daily_rem = parse_daily_reminder(norm)
+        if daily_rem:
+            await record_local_brain_hit(today_str)
+            if not await get_paired_device(user_id):
+                return "__NEED_PHONE_APP__", None
+            hour, minute, rem_text = daily_rem
+            _, ph_msg = await send_command_to_phone(
+                user_id,
+                "set_alarm",
+                {"hour": hour, "minute": minute, "message": rem_text, "daily": True},
+            )
+            return ph_msg, None
+
+        sched_alarm = parse_scheduled_alarm(norm, now)
+        if sched_alarm:
+            run_at, rem_text = sched_alarm
+            if run_at > now:
+                await record_local_brain_hit(today_str)
+                if not await get_paired_device(user_id):
+                    return "__NEED_PHONE_APP__", None
+                _, ph_msg = await send_command_to_phone(
+                    user_id,
+                    "set_alarm",
+                    {"hour": run_at.hour, "minute": run_at.minute, "message": rem_text},
+                )
+                return ph_msg, None
+
+    # 6. Core Expense & Task NLU (skip if user is asking a question / hypothetical, not logging!)
+    m_exp1 = (
+        None
+        if _is_question
+        else re.match(
+            r"^(?:ØµØ±ÙØª|Ø¯ÙØ¹Øª|Ø³Ø¬Ù„ Ù…ØµØ±ÙˆÙ)\s+(\d+(?:\.\d+)?)\s*(?:Ø¬Ù†ÙŠÙ‡|Ø¬Ù†ÙŠÙ‡Ø§|Ø¬|egp|Ø¯ÙˆÙ„Ø§Ø±|usd|Ø±ÙŠØ§Ù„|sar|ÙŠÙˆØ±Ùˆ|eur)?\s*(?:Ø¹Ù„ÙŠ|ÙÙŠ|Ø¹Ø´Ø§Ù†|Ù„)?\s+(.+)$",
+            norm,
+        )
+    )
+    m_exp2 = (
+        None
+        if _is_question
+        else re.match(r"^Ø§Ø´ØªØ±ÙŠØª\s+(.+?)\s+Ø¨\s*(\d+(?:\.\d+)?)\s*(?:Ø¬Ù†ÙŠÙ‡|Ø¬|egp|Ø¯ÙˆÙ„Ø§Ø±|usd|Ø±ÙŠØ§Ù„|sar|ÙŠÙˆØ±Ùˆ|eur)?$", norm)
+    )
+    if m_exp1 or m_exp2:
+        amount = float(m_exp1.group(1)) if m_exp1 else float(m_exp2.group(2))
+        category = m_exp1.group(2).strip() if m_exp1 else m_exp2.group(1).strip()
+        if amount > 0 and len(category) <= 40:
+            curr = _parse_currency(norm)
+            exp_id = await add_expense(user_id, amount, category, "", curr, today_str)
+            await record_local_brain_hit(today_str)
+            return f"ðŸ’¸ Ø³Ø¬Ù„Øª Ù…ØµØ±ÙˆÙ (#{exp_id}): {amount:g} {curr} â€” {category} âœ…", None
+
+    m_task = None if _is_question else re.match(r"^(?:Ø¶ÙŠÙ|Ø§Ø¶Ù|Ø³Ø¬Ù„|Ø§Ø¹Ù…Ù„)\s+(?:Ù…Ù‡Ù…Ù‡|ØªØ§Ø³Ùƒ)\s+(.+)$", norm)
+    if m_task:
+        parts = clean_raw.split(maxsplit=2)
+        title = parts[2] if len(parts) >= 3 else m_task.group(1)
+        task_id = await add_task(user_id, title, "")
+        await record_local_brain_hit(today_str)
+        return f"ðŸ“‹ Ø¶ÙØª Ù„Ù‚Ø§Ø¦Ù…Ø© Ù…Ù‡Ø§Ù…Ùƒ (#{task_id}): {title} âœ…", None
+
+    # 7. Auto-Learned Slang & Intent Patterns
+    learned_intent = await match_learned_pattern(norm)
+    if learned_intent:
+        itype = learned_intent["intent_type"]
+        await record_local_brain_hit(today_str)
+        if itype == "view_tasks":
+            return "__VIEW_TASKS__", None
+        if itype == "view_expenses":
+            return "__VIEW_EXPENSES__", None
+        if itype == "view_reminders":
+            return "__VIEW_REMINDERS__", None
+        if itype == "task":
+            tid = await add_task(user_id, learned_intent["title"], "")
+            return f"ðŸ“‹ Ø¶ÙØª Ù„Ù‚Ø§Ø¦Ù…Ø© Ù…Ù‡Ø§Ù…Ùƒ (#{tid}): {learned_intent['title']} âœ…", None
+        if itype == "expense":
+            curr = _parse_currency(norm)
+            eid = await add_expense(user_id, learned_intent["amount"], learned_intent["category"], "", curr, today_str)
+            return f"ðŸ’¸ Ø³Ø¬Ù„Øª Ù…ØµØ±ÙˆÙ (#{eid}): {learned_intent['amount']:g} {curr} â€” {learned_intent['category']} âœ…", None
+
+    # 8. Massive FTS5 Self-Learning Knowledge Base Lookup (skip for contextual action follow-ups!)
+    from phone.intent_filters import is_contextual_action_followup
+
+    if not is_contextual_action_followup(norm):
+        kb_hit = await search_knowledge_base(clean_raw)
+        if kb_hit:
+            cache_id, answer = kb_hit
+            await record_local_brain_hit(today_str)
+            return answer, kb_feedback_keyboard(cache_id)
+
+    return None
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\core\db.py =====
+import aiosqlite
+from datetime import datetime, timedelta
+from pathlib import Path
+
+DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
+
+_db_conn: aiosqlite.Connection | None = None
+
+
+async def get_db() -> aiosqlite.Connection:
+    """Return a shared, WAL-optimized SQLite connection for high concurrency."""
+    global _db_conn
+    if _db_conn is None:
+        _db_conn = await aiosqlite.connect(DB_PATH, timeout=15.0)
+        _db_conn.row_factory = aiosqlite.Row
+        await _db_conn.execute("PRAGMA journal_mode=WAL")
+        await _db_conn.execute("PRAGMA synchronous=NORMAL")
+        await _db_conn.execute("PRAGMA busy_timeout=10000")
+        await _db_conn.execute("PRAGMA temp_store=MEMORY")
+        await _db_conn.execute("PRAGMA cache_size=-64000")
+    return _db_conn
+
+
+async def close_db() -> None:
+    """Close the shared SQLite connection cleanly on shutdown."""
+    global _db_conn
+    if _db_conn is not None:
+        await _db_conn.close()
+        _db_conn = None
+
+
+async def init_db() -> None:
+    """Initialize schema, self-learning tables, and high-concurrency indexes."""
+    db = await get_db()
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            user_id INTEGER PRIMARY KEY,
+            chat_id INTEGER NOT NULL,
+            first_name TEXT DEFAULT '',
+            briefing_enabled INTEGER DEFAULT 1,
+            briefing_hour INTEGER DEFAULT 9,
+            briefing_pinned INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS global_usage (
+            day TEXT PRIMARY KEY,
+            ai_calls INTEGER DEFAULT 0,
+            local_hits INTEGER DEFAULT 0
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS learned_cache (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            norm_query TEXT UNIQUE NOT NULL,
+            tokens_str TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            hits INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_shortcuts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            trigger_phrase TEXT NOT NULL,
+            action_type TEXT NOT NULL,
+            action_payload TEXT NOT NULL,
+            UNIQUE(user_id, trigger_phrase)
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS memories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            fact TEXT NOT NULL,
+            category TEXT DEFAULT 'general',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            due_date TEXT DEFAULT '',
+            done INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS expenses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            amount REAL NOT NULL,
+            currency TEXT DEFAULT 'EGP',
+            category TEXT NOT NULL,
+            note TEXT DEFAULT '',
+            spent_at TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS reminders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            chat_id INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            run_at TEXT NOT NULL,
+            sent INTEGER DEFAULT 0,
+            cron_expr TEXT DEFAULT NULL
+        )
+        """
+    )
+
+    migrations = [
+        "ALTER TABLE reminders ADD COLUMN cron_expr TEXT DEFAULT NULL",
+        "ALTER TABLE users ADD COLUMN briefing_pinned INTEGER DEFAULT 0",
+        "ALTER TABLE global_usage ADD COLUMN local_hits INTEGER DEFAULT 0",
+    ]
+    for sql in migrations:
+        try:
+            await db.execute(sql)
+        except aiosqlite.OperationalError:
+            pass
+
+    indexes = [
+        "CREATE INDEX IF NOT EXISTS idx_messages_user_id ON messages(user_id, id DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_memories_user_id ON memories(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_tasks_user_done ON tasks(user_id, done)",
+        "CREATE INDEX IF NOT EXISTS idx_expenses_user_date ON expenses(user_id, spent_at)",
+        "CREATE INDEX IF NOT EXISTS idx_reminders_user_sent ON reminders(user_id, sent)",
+        "CREATE INDEX IF NOT EXISTS idx_reminders_pending ON reminders(sent)",
+        "CREATE INDEX IF NOT EXISTS idx_users_briefing ON users(briefing_enabled, briefing_hour)",
+        "CREATE INDEX IF NOT EXISTS idx_learned_norm ON learned_cache(norm_query)",
+        "CREATE INDEX IF NOT EXISTS idx_shortcuts_user ON user_shortcuts(user_id, trigger_phrase)",
+    ]
+    for idx_sql in indexes:
+        await db.execute(idx_sql)
+
+    await db.commit()
+
+
+# --- Users & Adaptive Habit Learning ---
+
+async def upsert_user(user_id: int, chat_id: int, first_name: str = "", current_hour: int | None = None) -> None:
+    """Register/update user, and adaptively learn their morning wake-up hour (6..11 AM) unless pinned."""
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO users (user_id, chat_id, first_name)
+        VALUES (?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+            chat_id = excluded.chat_id,
+            first_name = CASE WHEN excluded.first_name != '' THEN excluded.first_name ELSE users.first_name END
+        """,
+        (user_id, chat_id, first_name or ""),
+    )
+    if current_hour is not None and 6 <= current_hour <= 11:
+        await db.execute(
+            "UPDATE users SET briefing_hour = ? WHERE user_id = ? AND briefing_pinned = 0",
+            (current_hour, user_id),
+        )
+    await db.commit()
+
+
+async def check_and_record_ai_call(today_str: str, global_daily_cap: int) -> tuple[bool, str]:
+    """Verify emergency global safety cap (no paywall for users) and record an AI call."""
+    db = await get_db()
+    cursor = await db.execute("SELECT ai_calls FROM global_usage WHERE day = ?", (today_str,))
+    row = await cursor.fetchone()
+    current_global = row["ai_calls"] if row else 0
+
+    if current_global >= global_daily_cap:
+        return (
+            False,
+            "âš ï¸ Ø§Ù„Ø³ÙŠØ±ÙØ± Ø¹Ù„ÙŠÙ‡ Ø¶ØºØ· Ù‚ÙŠØ§Ø³ÙŠ Ø­Ø§Ù„ÙŠØ§Ù‹! ØªÙ‚Ø¯Ø± ØªÙƒÙ…Ù„ Ø§Ø³ØªØ®Ø¯Ø§Ù… Ø§Ù„Ù…Ù‡Ø§Ù… ÙˆØ§Ù„ØªØ°ÙƒÙŠØ±Ø§Øª ÙˆØ§Ù„Ù…ØµØ§Ø±ÙŠÙ ÙÙˆØ±Ø§Ù‹ (Ø´ØºØ§Ù„Ø© Ù…Ø­Ù„ÙŠØ§Ù‹ Ø¨Ø°ÙƒØ§Ø¡ Ø°Ø§ØªÙŠ)ØŒ ÙˆØ¬Ø±Ø¨ Ø³Ø¤Ø§Ù„Ùƒ ØªØ§Ù†ÙŠ Ø¨Ø¹Ø¯ Ø´ÙˆÙŠØ©.",
+        )
+
+    await db.execute(
+        """
+        INSERT INTO global_usage (day, ai_calls, local_hits) VALUES (?, 1, 0)
+        ON CONFLICT(day) DO UPDATE SET ai_calls = ai_calls + 1
+        """,
+        (today_str,),
+    )
+    await db.commit()
+    return True, ""
+
+
+async def record_local_brain_hit(today_str: str) -> None:
+    """Increment counter of requests answered locally for $0 API cost."""
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO global_usage (day, ai_calls, local_hits) VALUES (?, 0, 1)
+        ON CONFLICT(day) DO UPDATE SET local_hits = local_hits + 1
+        """,
+        (today_str,),
+    )
+    await db.commit()
+
+
+# (Knowledge Base & FTS5 queries live in modular package `knowledge/fts_store.py`)
+
+
+# --- Personal Learned Shortcuts ---
+
+async def save_user_shortcut(user_id: int, trigger_phrase: str, action_type: str, action_payload: str) -> None:
+    """Save a custom personal rule/shortcut for a user."""
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO user_shortcuts (user_id, trigger_phrase, action_type, action_payload)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(user_id, trigger_phrase) DO UPDATE SET
+            action_type = excluded.action_type,
+            action_payload = excluded.action_payload
+        """,
+        (user_id, trigger_phrase, action_type, action_payload),
+    )
+    await db.commit()
+
+
+async def get_user_shortcut(user_id: int, trigger_phrase: str) -> dict | None:
+    db = await get_db()
+    cursor = await db.execute(
+        "SELECT action_type, action_payload FROM user_shortcuts WHERE user_id = ? AND trigger_phrase = ?",
+        (user_id, trigger_phrase),
+    )
+    row = await cursor.fetchone()
+    return dict(row) if row else None
+
+
+async def update_briefing_settings(user_id: int, enabled: bool, hour: int = 9, pinned: bool = True) -> None:
+    """Update proactive daily briefing preferences for a user."""
+    db = await get_db()
+    await db.execute(
+        "UPDATE users SET briefing_enabled = ?, briefing_hour = ?, briefing_pinned = ? WHERE user_id = ?",
+        (1 if enabled else 0, hour, 1 if pinned else 0, user_id),
+    )
+    await db.commit()
+
+
+async def get_users_for_briefing(hour: int) -> list[dict]:
+    """Return all users who have daily briefing enabled for the given hour."""
+    db = await get_db()
+    cursor = await db.execute(
+        "SELECT user_id, chat_id, first_name FROM users WHERE briefing_enabled = 1 AND briefing_hour = ?",
+        (hour,),
+    )
+    rows = await cursor.fetchall()
+    return [dict(row) for row in rows]
+
+
+# --- Conversation History ---
+
+async def save_message(user_id: int, role: str, content: str, keep_last: int = 10) -> None:
+    db = await get_db()
+    trimmed = content[:1500]
+    await db.execute(
+        "INSERT INTO messages (user_id, role, content) VALUES (?, ?, ?)",
+        (user_id, role, trimmed),
+    )
+    await db.execute(
+        """
+        DELETE FROM messages
+        WHERE user_id = ? AND id NOT IN (
+            SELECT id FROM messages WHERE user_id = ? ORDER BY id DESC LIMIT ?
+        )
+        """,
+        (user_id, user_id, keep_last),
+    )
+    await db.commit()
+
+
+async def get_recent_messages(user_id: int, limit: int = 8) -> list[dict]:
+    db = await get_db()
+    cursor = await db.execute(
+        """
+        SELECT role, content FROM messages
+        WHERE user_id = ?
+        ORDER BY id DESC
+        LIMIT ?
+        """,
+        (user_id, limit),
+    )
+    rows = await cursor.fetchall()
+    return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
+
+
+async def clear_messages(user_id: int) -> None:
+    db = await get_db()
+    await db.execute("DELETE FROM messages WHERE user_id = ?", (user_id,))
+    await db.commit()
+
+
+# --- Long-Term Memories ---
+
+async def add_memory(user_id: int, fact: str, category: str = "general") -> int:
+    db = await get_db()
+    cursor = await db.execute(
+        "INSERT INTO memories (user_id, fact, category) VALUES (?, ?, ?)",
+        (user_id, fact.strip()[:300], category.strip()[:30]),
+    )
+    last_id = cursor.lastrowid
+    await db.execute(
+        """
+        DELETE FROM memories
+        WHERE user_id = ? AND id NOT IN (
+            SELECT id FROM memories WHERE user_id = ? ORDER BY id DESC LIMIT 25
+        )
+        """,
+        (user_id, user_id),
+    )
+    await db.commit()
+    return last_id
+
+
+async def get_memories(user_id: int) -> list[dict]:
+    db = await get_db()
+    cursor = await db.execute(
+        "SELECT id, fact, category FROM memories WHERE user_id = ? ORDER BY id ASC LIMIT 25",
+        (user_id,),
+    )
+    rows = await cursor.fetchall()
+    return [dict(row) for row in rows]
+
+
+async def delete_memory(user_id: int, memory_id: int) -> bool:
+    db = await get_db()
+    cursor = await db.execute(
+        "DELETE FROM memories WHERE id = ? AND user_id = ?",
+        (memory_id, user_id),
+    )
+    await db.commit()
+    return cursor.rowcount > 0
+
+
+# --- Tasks ---
+
+async def add_task(user_id: int, title: str, due_date: str = "") -> int:
+    db = await get_db()
+    cursor = await db.execute(
+        "INSERT INTO tasks (user_id, title, due_date) VALUES (?, ?, ?)",
+        (user_id, title.strip()[:300], due_date.strip()[:50]),
+    )
+    await db.commit()
+    return cursor.lastrowid
+
+
+async def get_tasks(user_id: int, include_done: bool = False) -> list[dict]:
+    db = await get_db()
+    if include_done:
+        cursor = await db.execute(
+            "SELECT id, title, due_date, done FROM tasks WHERE user_id = ? ORDER BY done ASC, id DESC LIMIT 30",
+            (user_id,),
+        )
+    else:
+        cursor = await db.execute(
+            "SELECT id, title, due_date, done FROM tasks WHERE user_id = ? AND done = 0 ORDER BY id ASC LIMIT 30",
+            (user_id,),
+        )
+    rows = await cursor.fetchall()
+    return [dict(row) for row in rows]
+
+
+async def complete_task(user_id: int, task_id: int) -> bool:
+    db = await get_db()
+    cursor = await db.execute(
+        "UPDATE tasks SET done = 1 WHERE id = ? AND user_id = ?",
+        (task_id, user_id),
+    )
+    await db.commit()
+    return cursor.rowcount > 0
+
+
+async def delete_task(user_id: int, task_id: int) -> bool:
+    db = await get_db()
+    cursor = await db.execute(
+        "DELETE FROM tasks WHERE id = ? AND user_id = ?",
+        (task_id, user_id),
+    )
+    await db.commit()
+    return cursor.rowcount > 0
+
+
+# --- Expenses ---
+
+async def add_expense(
+    user_id: int, amount: float, category: str, note: str, currency: str, spent_at: str
+) -> int:
+    db = await get_db()
+    cursor = await db.execute(
+        """
+        INSERT INTO expenses (user_id, amount, currency, category, note, spent_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (user_id, amount, currency.upper().strip()[:10], category.strip()[:50], note.strip()[:200], spent_at),
+    )
+    await db.commit()
+    return cursor.lastrowid
+
+
+async def get_expenses_summary(user_id: int, days: int = 30) -> dict:
+    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    db = await get_db()
+    cursor = await db.execute(
+        """
+        SELECT currency, category, SUM(amount) as total, COUNT(*) as count
+        FROM expenses
+        WHERE user_id = ? AND spent_at >= ?
+        GROUP BY currency, category
+        ORDER BY total DESC
+        """,
+        (user_id, cutoff),
+    )
+    by_category = [dict(r) for r in await cursor.fetchall()]
+
+    cursor_recent = await db.execute(
+        """
+        SELECT id, amount, currency, category, note, spent_at
+        FROM expenses
+        WHERE user_id = ? AND spent_at >= ?
+        ORDER BY id DESC LIMIT 10
+        """,
+        (user_id, cutoff),
+    )
+    recent = [dict(r) for r in await cursor_recent.fetchall()]
+    return {"by_category": by_category, "recent": recent, "days": days}
+
+
+# --- Reminders ---
+
+async def add_reminder(
+    user_id: int, chat_id: int, text: str, run_at_iso: str, cron_expr: str | None = None
+) -> int:
+    db = await get_db()
+    cursor = await db.execute(
+        "INSERT INTO reminders (user_id, chat_id, text, run_at, cron_expr) VALUES (?, ?, ?, ?, ?)",
+        (user_id, chat_id, text.strip()[:400], run_at_iso, cron_expr),
+    )
+    await db.commit()
+    return cursor.lastrowid
+
+
+async def get_pending_reminders() -> list[dict]:
+    db = await get_db()
+    cursor = await db.execute(
+        "SELECT id, user_id, chat_id, text, run_at, cron_expr FROM reminders WHERE sent = 0"
+    )
+    rows = await cursor.fetchall()
+    return [dict(row) for row in rows]
+
+
+async def get_user_active_reminders(user_id: int) -> list[dict]:
+    db = await get_db()
+    cursor = await db.execute(
+        "SELECT id, text, run_at, cron_expr FROM reminders WHERE user_id = ? AND sent = 0 ORDER BY id ASC LIMIT 30",
+        (user_id,),
+    )
+    rows = await cursor.fetchall()
+    return [dict(row) for row in rows]
+
+
+async def get_reminder_by_id(user_id: int, reminder_id: int) -> dict | None:
+    db = await get_db()
+    cursor = await db.execute(
+        "SELECT id, user_id, chat_id, text, run_at, cron_expr FROM reminders WHERE id = ? AND user_id = ?",
+        (reminder_id, user_id),
+    )
+    row = await cursor.fetchone()
+    return dict(row) if row else None
+
+
+async def cancel_reminder(user_id: int, reminder_id: int) -> bool:
+    db = await get_db()
+    cursor = await db.execute(
+        "UPDATE reminders SET sent = 1 WHERE id = ? AND user_id = ? AND sent = 0",
+        (reminder_id, user_id),
+    )
+    await db.commit()
+    return cursor.rowcount > 0
+
+
+async def mark_reminder_sent(reminder_id: int) -> None:
+    db = await get_db()
+    await db.execute("UPDATE reminders SET sent = 1 WHERE id = ?", (reminder_id,))
+    await db.commit()
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\pomodoro.py =====
+"""Modular Pomodoro Study Timer linked with Android `focus_lock` and study hours tracking."""
+import asyncio
+import re
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from aiogram import Bot
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from phone.android_bridge import get_paired_device, send_command_to_phone
+from core.brain_backup import backup_db_snapshot
+from core.db import get_db, record_local_brain_hit
+
+_active_sessions: dict[int, dict] = {}
+
+
+async def init_pomodoro_tables() -> None:
+    db = await get_db()
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pomodoro_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            minutes INTEGER NOT NULL,
+            topic TEXT DEFAULT 'Ù…Ø°Ø§ÙƒØ±Ø©',
+            completed_date TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_pomo_user_date ON pomodoro_sessions(user_id, completed_date)")
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS active_pomodoro_sessions (
+            user_id INTEGER PRIMARY KEY,
+            chat_id INTEGER NOT NULL,
+            minutes INTEGER NOT NULL,
+            break_minutes INTEGER NOT NULL DEFAULT 5,
+            topic TEXT DEFAULT 'Ù…Ø°Ø§ÙƒØ±Ø©',
+            ends_at_ts REAL NOT NULL
+        )
+        """
+    )
+    await db.commit()
+
+
+async def _delete_active_pomo_row(user_id: int) -> None:
+    db = await get_db()
+    await db.execute("DELETE FROM active_pomodoro_sessions WHERE user_id = ?", (user_id,))
+    await db.commit()
+
+
+async def log_completed_pomodoro(user_id: int, minutes: int, topic: str, date_str: str) -> None:
+    db = await get_db()
+    await db.execute(
+        "INSERT INTO pomodoro_sessions (user_id, minutes, topic, completed_date) VALUES (?, ?, ?, ?)",
+        (user_id, minutes, topic[:60], date_str),
+    )
+    await db.commit()
+
+
+async def get_study_stats(user_id: int, tz: ZoneInfo) -> dict:
+    today = datetime.now(tz).date()
+    today_str = today.strftime("%Y-%m-%d")
+    week_ago = (today - timedelta(days=7)).strftime("%Y-%m-%d")
+    db = await get_db()
+
+    r_today = await (
+        await db.execute(
+            "SELECT COALESCE(SUM(minutes), 0) AS mins, COUNT(*) AS cnt FROM pomodoro_sessions WHERE user_id = ? AND completed_date = ?",
+            (user_id, today_str),
+        )
+    ).fetchone()
+    r_week = await (
+        await db.execute(
+            "SELECT COALESCE(SUM(minutes), 0) AS mins FROM pomodoro_sessions WHERE user_id = ? AND completed_date >= ?",
+            (user_id, week_ago),
+        )
+    ).fetchone()
+    r_all = await (
+        await db.execute(
+            "SELECT COALESCE(SUM(minutes), 0) AS mins, COUNT(*) AS cnt FROM pomodoro_sessions WHERE user_id = ?",
+            (user_id,),
+        )
+    ).fetchone()
+    return {
+        "today_mins": int(r_today["mins"]),
+        "today_sessions": int(r_today["cnt"]),
+        "week_mins": int(r_week["mins"]),
+        "total_mins": int(r_all["mins"]),
+        "total_sessions": int(r_all["cnt"]),
+    }
+
+
+def _fmt_duration(total_mins: int) -> str:
+    hrs, mins = divmod(total_mins, 60)
+    if hrs and mins:
+        return f"{hrs} Ø³Ø§Ø¹Ø© Ùˆ {mins} Ø¯Ù‚ÙŠÙ‚Ø©"
+    if hrs:
+        return f"{hrs} Ø³Ø§Ø¹Ø©"
+    return f"{mins} Ø¯Ù‚ÙŠÙ‚Ø©"
+
+
+async def start_pomodoro_session(
+    bot: Bot | None,
+    user_id: int,
+    chat_id: int,
+    tz: ZoneInfo,
+    minutes: int = 25,
+    break_minutes: int = 5,
+    topic: str = "Ù…Ø°Ø§ÙƒØ±Ø©",
+) -> str:
+    minutes = max(1, min(minutes, 180))
+    break_minutes = max(1, min(break_minutes, 30))
+
+    # Cancel any previous session for this user
+    prev = _active_sessions.pop(user_id, None)
+    if prev and prev.get("task") and not prev["task"].done():
+        prev["task"].cancel()
+
+    paired = await get_paired_device(user_id)
+    phone_note = ""
+    if paired:
+        ok, _ = await send_command_to_phone(user_id, "focus_lock", {"minutes": minutes}, timeout_sec=8.0)
+        phone_note = "\nðŸ”’ Ù‚ÙÙ„ØªÙ„Ùƒ Ø´Ø§Ø´Ø© Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ Ø¨Ù€ ÙˆØ¶Ø¹ Ø§Ù„ØªØ±ÙƒÙŠØ² Ø·ÙˆÙ„ Ø§Ù„Ø¬Ù„Ø³Ø©!" if ok else "\nâš ï¸ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ Ù…Ø´ Ù…ØªØµÙ„ Ø­Ø§Ù„ÙŠØ§Ù‹ â€” Ø§Ù„Ù…Ø¤Ù‚Øª Ø´ØºØ§Ù„ ÙÙŠ Ø§Ù„Ø¨ÙˆØª."
+
+    ends_at = datetime.now(tz) + timedelta(minutes=minutes)
+    await _spawn_pomo_timer(bot, user_id, chat_id, tz, minutes, break_minutes, topic, ends_at)
+
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO active_pomodoro_sessions (user_id, chat_id, minutes, break_minutes, topic, ends_at_ts)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+            chat_id=excluded.chat_id, minutes=excluded.minutes,
+            break_minutes=excluded.break_minutes, topic=excluded.topic, ends_at_ts=excluded.ends_at_ts
+        """,
+        (user_id, chat_id, minutes, break_minutes, topic[:60], ends_at.timestamp()),
+    )
+    await db.commit()
+    asyncio.create_task(backup_db_snapshot())
+
+    return (
+        f"ðŸ… Ø¨Ø¯Ø£Øª Ø¬Ù„Ø³Ø© Â«{topic}Â» Ù„Ù…Ø¯Ø© {minutes} Ø¯Ù‚ÙŠÙ‚Ø©!{phone_note}\n"
+        f"â° Ù‡ØªØ®Ù„Øµ Ø§Ù„Ø³Ø§Ø¹Ø© {ends_at.strftime('%H:%M')} ÙˆÙ‡Ø¨Ø¹ØªÙ„Ùƒ ØªØ§Ø®Ø¯ Ø±Ø§Ø­Ø© {break_minutes} Ø¯Ù‚Ø§ÙŠÙ‚.\n"
+        "ðŸ’¡ Ù„Ùˆ Ø­Ø¨ÙŠØª ØªÙˆÙ‚ÙÙ‡Ø§ Ø¨Ø¯Ø±ÙŠ Ø§ÙƒØªØ¨: Â«ÙˆÙ‚Ù Ø¬Ù„Ø³Ø© Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ø©Â»"
+    )
+
+
+async def _spawn_pomo_timer(
+    bot: Bot | None,
+    user_id: int,
+    chat_id: int,
+    tz: ZoneInfo,
+    minutes: int,
+    break_minutes: int,
+    topic: str,
+    ends_at: datetime,
+) -> None:
+    remaining_sec = max(1.0, (ends_at - datetime.now(tz)).total_seconds())
+
+    async def _finish_loop() -> None:
+        try:
+            await asyncio.sleep(remaining_sec)
+            _active_sessions.pop(user_id, None)
+            await _delete_active_pomo_row(user_id)
+            today_str = datetime.now(tz).strftime("%Y-%m-%d")
+            await log_completed_pomodoro(user_id, minutes, topic, today_str)
+            if await get_paired_device(user_id):
+                await send_command_to_phone(user_id, "focus_unlock", {}, timeout_sec=6.0)
+            stats = await get_study_stats(user_id, tz)
+            if bot is not None:
+                kb = InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [
+                            InlineKeyboardButton(text=f"ðŸ… Ø¬ÙˆÙ„Ø© Ø¬Ø¯ÙŠØ¯Ø© ({minutes} Ø¯)", callback_data=f"pomo_start:{minutes}"),
+                            InlineKeyboardButton(text="ðŸ“Š Ø¥Ø­ØµØ§Ø¦ÙŠØ§ØªÙŠ", callback_data="pomo_stats"),
+                        ]
+                    ]
+                )
+                await bot.send_message(
+                    chat_id=chat_id,
+                    text=(
+                        f"ðŸŽ‰ Ø¨Ø±Ø§ÙÙˆ ÙŠØ§ Ø¨Ø·Ù„! Ø®Ù„ØµØª Ø¬Ù„Ø³Ø© Â«{topic}Â» ({minutes} Ø¯Ù‚ÙŠÙ‚Ø©) ÙˆÙÙƒÙŠØª Ù‚ÙÙ„ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ âœ…\n"
+                        f"â˜• Ø®Ø¯ Ø±Ø§Ø­Ø© {break_minutes} Ø¯Ù‚Ø§ÙŠÙ‚ Ø¯Ù„ÙˆÙ‚ØªÙŠ.\n\n"
+                        f"ðŸ“š Ù…Ø°Ø§ÙƒØ±ØªÙƒ Ø§Ù„Ù†Ù‡Ø§Ø±Ø¯Ø©: {_fmt_duration(stats['today_mins'])}\n"
+                        f"ðŸ† Ø¥Ø¬Ù…Ø§Ù„ÙŠ Ù…Ø°Ø§ÙƒØ±ØªÙƒ: {_fmt_duration(stats['total_mins'])} ({stats['total_sessions']} Ø¬Ù„Ø³Ø©)"
+                    ),
+                    reply_markup=kb,
+                )
+        except asyncio.CancelledError:
+            pass
+
+    task = asyncio.create_task(_finish_loop())
+    _active_sessions[user_id] = {"task": task, "ends_at": ends_at, "minutes": minutes, "topic": topic}
+
+
+async def restore_active_pomodoro_sessions(bot: Bot, tz: ZoneInfo) -> None:
+    """Restore any running Pomodoro sessions from SQLite after a server restart."""
+    db = await get_db()
+    rows = await (await db.execute("SELECT * FROM active_pomodoro_sessions")).fetchall()
+    now_ts = datetime.now(tz).timestamp()
+    for r in rows:
+        uid = int(r["user_id"])
+        ends_ts = float(r["ends_at_ts"])
+        if ends_ts <= now_ts:
+            await _delete_active_pomo_row(uid)
+            continue
+        ends_dt = datetime.fromtimestamp(ends_ts, tz=tz)
+        await _spawn_pomo_timer(
+            bot, uid, int(r["chat_id"]), tz, int(r["minutes"]), int(r["break_minutes"]), str(r["topic"]), ends_dt
+        )
+
+
+async def stop_pomodoro_session(user_id: int) -> str:
+    prev = _active_sessions.pop(user_id, None)
+    await _delete_active_pomo_row(user_id)
+    if prev and prev.get("task") and not prev["task"].done():
+        prev["task"].cancel()
+        if await get_paired_device(user_id):
+            await send_command_to_phone(user_id, "focus_unlock", {}, timeout_sec=6.0)
+        return "ðŸ›‘ ÙˆÙ‚ÙØª Ø¬Ù„Ø³Ø© Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ø© ÙˆÙÙƒÙŠØª Ù‚ÙÙ„ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ âœ…"
+    return "Ù…ÙÙŠØ´ Ø¬Ù„Ø³Ø© Ø¨ÙˆÙ…ÙˆØ¯ÙˆØ±Ùˆ Ø´ØºØ§Ù„Ø© Ø­Ø§Ù„ÙŠØ§Ù‹."
+
+
+async def render_pomodoro_view(user_id: int, tz: ZoneInfo) -> tuple[str, InlineKeyboardMarkup]:
+    stats = await get_study_stats(user_id, tz)
+    active = _active_sessions.get(user_id)
+    active_line = (
+        f"ðŸŸ¢ Ø¬Ù„Ø³Ø© Ø´ØºØ§Ù„Ø© Ø§Ù„Ø¢Ù†: Â«{active['topic']}Â» (ØªÙ†ØªÙ‡ÙŠ {active['ends_at'].strftime('%H:%M')})\n\n"
+        if active
+        else "âšª Ù…ÙÙŠØ´ Ø¬Ù„Ø³Ø© Ø´ØºØ§Ù„Ø© Ø­Ø§Ù„ÙŠØ§Ù‹.\n\n"
+    )
+    text = (
+        "ðŸ… Ù…Ø¤Ù‚Øª Ø¨ÙˆÙ…ÙˆØ¯ÙˆØ±Ùˆ Ù„Ù„ØªØ±ÙƒÙŠØ² ÙˆØ§Ù„Ù…Ø°Ø§ÙƒØ±Ø©:\n\n"
+        f"{active_line}"
+        f"ðŸ“… Ù…Ø°Ø§ÙƒØ±Ø© Ø§Ù„Ù†Ù‡Ø§Ø±Ø¯Ø©: {_fmt_duration(stats['today_mins'])} ({stats['today_sessions']} Ø¬Ù„Ø³Ø©)\n"
+        f"ðŸ“† Ø¢Ø®Ø± 7 Ø£ÙŠØ§Ù…: {_fmt_duration(stats['week_mins'])}\n"
+        f"ðŸ† Ø§Ù„Ø¥Ø¬Ù…Ø§Ù„ÙŠ Ø§Ù„ÙƒÙ„ÙŠ: {_fmt_duration(stats['total_mins'])} ({stats['total_sessions']} Ø¬Ù„Ø³Ø©)\n\n"
+        "Ø§Ø®ØªØ§Ø± Ù…Ø¯Ø© Ø§Ù„Ø¬Ù„Ø³Ø© (Ø¨ØªÙ‚ÙÙ„ Ø´Ø§Ø´Ø© Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ Ø§Ù„Ù…Ø±Ø¨ÙˆØ· ØªÙ„Ù‚Ø§Ø¦ÙŠØ§Ù‹):"
+    )
+    rows = [
+        [
+            InlineKeyboardButton(text="ðŸ… 25 Ø¯Ù‚ÙŠÙ‚Ø©", callback_data="pomo_start:25"),
+            InlineKeyboardButton(text="ðŸ“š 45 Ø¯Ù‚ÙŠÙ‚Ø©", callback_data="pomo_start:45"),
+            InlineKeyboardButton(text="ðŸ”¥ 60 Ø¯Ù‚ÙŠÙ‚Ø©", callback_data="pomo_start:60"),
+        ]
+    ]
+    if active:
+        rows.append([InlineKeyboardButton(text="ðŸ›‘ Ø¥ÙŠÙ‚Ø§Ù Ø§Ù„Ø¬Ù„Ø³Ø© ÙˆÙÙƒ Ø§Ù„Ù‚ÙÙ„", callback_data="pomo_stop")])
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def try_local_pomodoro_command(
+    bot: Bot | None, user_id: int, chat_id: int, norm: str, tz: ZoneInfo, today_str: str
+) -> str | None:
+    if norm in ("Ø¨ÙˆÙ…ÙˆØ¯ÙˆØ±Ùˆ", "Ù…Ø°Ø§ÙƒØ±ØªÙŠ", "Ø³Ø§Ø¹Ø§Øª Ù…Ø°Ø§ÙƒØ±ØªÙŠ", "Ø§Ø­ØµØ§Ø¦ÙŠØ§Øª Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ù‡", "pomodoro"):
+        await record_local_brain_hit(today_str)
+        return "__VIEW_POMODORO__"
+
+    if norm in ("ÙˆÙ‚Ù Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ù‡", "ÙˆÙ‚Ù Ø¬Ù„Ø³Ù‡ Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ù‡", "Ø§Ù†Ù‡ÙŠ Ø¬Ù„Ø³Ù‡ Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ù‡", "Ø§Ù„ØºØ§Ø¡ Ø¨ÙˆÙ…ÙˆØ¯ÙˆØ±Ùˆ", "stop pomodoro"):
+        await record_local_brain_hit(today_str)
+        return await stop_pomodoro_session(user_id)
+
+    m_start = re.match(
+        r"^(?:Ø§Ø¨Ø¯Ø§|Ø´ØºÙ„|Ø§Ø¹Ù…Ù„)\s+(?:Ø¬Ù„Ø³Ù‡\s+)?(?:Ù…Ø°Ø§ÙƒØ±Ù‡|ØªØ±ÙƒÙŠØ²|Ø¨ÙˆÙ…ÙˆØ¯ÙˆØ±Ùˆ)(?:\s+(?:Ù„Ù…Ø¯Ù‡\s+)?(\d+)\s*(?:Ø¯Ù‚ÙŠÙ‚Ù‡|Ø¯Ù‚Ø§ÙŠÙ‚|Ø¯Ù‚Ø§Ø¦Ù‚|Ø¯)?)?$",
+        norm,
+    )
+    if m_start:
+        mins = int(m_start.group(1)) if m_start.group(1) else 25
+        await record_local_brain_hit(today_str)
+        return await start_pomodoro_session(bot, user_id, chat_id, tz, minutes=mins)
+    return None
+
+
+def build_pomodoro_agent_tools(bot: Bot | None, user_id: int, chat_id: int, tz: ZoneInfo, _mark) -> list:
+    async def control_pomodoro_study(action: str, minutes: int = 25, topic: str = "Ù…Ø°Ø§ÙƒØ±Ø©") -> str:
+        """Start, stop, or check stats for a Pomodoro study session (auto-locks paired phone with focus_lock).
+        `action`: 'start', 'stop', or 'stats'."""
+        _mark("control_pomodoro_study")
+        if action == "start":
+            return await start_pomodoro_session(bot, user_id, chat_id, tz, minutes=minutes, topic=topic)
+        if action == "stop":
+            return await stop_pomodoro_session(user_id)
+        st = await get_study_stats(user_id, tz)
+        return f"Today: {_fmt_duration(st['today_mins'])}, Week: {_fmt_duration(st['week_mins'])}, Total: {_fmt_duration(st['total_mins'])}."
+
+    return [control_pomodoro_study]
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\core\google_workspace.py =====
+import asyncio
+import base64
+import hashlib
+import hmac
+import os
+import time
+import uuid
+from datetime import datetime, timedelta
+from email.mime.text import MIMEText
+from urllib.parse import urlencode
+import requests
+
+from core.db import get_db
+
+GOOGLE_SCOPES = (
+    "https://www.googleapis.com/auth/calendar.events "
+    "https://www.googleapis.com/auth/gmail.readonly "
+    "https://www.googleapis.com/auth/gmail.send "
+    "https://www.googleapis.com/auth/userinfo.email"
+)
+
+
+async def init_google_tables() -> None:
+    db = await get_db()
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_google_tokens (
+            user_id INTEGER PRIMARY KEY,
+            email TEXT DEFAULT '',
+            access_token TEXT NOT NULL,
+            refresh_token TEXT DEFAULT '',
+            expires_at INTEGER NOT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.commit()
+
+
+def _public_base_url() -> str:
+    """Public URL used for the OAuth redirect (OAUTH_BASE_URL on HF Spaces, else WEBHOOK_URL)."""
+    return (os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")).strip().rstrip("/")
+
+
+def is_google_oauth_configured() -> bool:
+    return bool(
+        os.getenv("GOOGLE_CLIENT_ID", "").strip()
+        and os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+        and _public_base_url()
+    )
+
+
+def _sign_state(user_id: int, ts: int) -> str:
+    secret = os.getenv("WEBHOOK_SECRET", os.getenv("TELEGRAM_BOT_TOKEN", "a3mely-secret"))
+    msg = f"{user_id}:{ts}".encode()
+    sig = hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()[:20]
+    return f"{user_id}:{ts}:{sig}"
+
+
+def verify_oauth_state(state: str) -> int | None:
+    parts = state.split(":")
+    if len(parts) != 3 or not parts[0].isdigit() or not parts[1].isdigit():
+        return None
+    uid, ts = int(parts[0]), int(parts[1])
+    if abs(int(time.time()) - ts) > 1800:
+        return None
+    expected = _sign_state(uid, ts)
+    return uid if hmac.compare_digest(state, expected) else None
+
+
+def build_google_oauth_url(user_id: int) -> str | None:
+    if not is_google_oauth_configured():
+        return None
+    redirect_uri = f"{_public_base_url()}/oauth/google/callback"
+    params = {
+        "client_id": os.environ["GOOGLE_CLIENT_ID"].strip(),
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": GOOGLE_SCOPES,
+        "access_type": "offline",
+        "prompt": "consent",
+        "state": _sign_state(user_id, int(time.time())),
+    }
+    return f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}"
+
+
+async def exchange_google_code(user_id: int, code: str) -> str | None:
+    """Exchange OAuth2 authorization code for tokens and store securely per user."""
+    redirect_uri = f"{_public_base_url()}/oauth/google/callback"
+
+    def _sync_exchange():
+        r = requests.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": os.environ["GOOGLE_CLIENT_ID"].strip(),
+                "client_secret": os.environ["GOOGLE_CLIENT_SECRET"].strip(),
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+            },
+            timeout=10,
+        )
+        r.raise_for_status()
+        tokens = r.json()
+        info = requests.get(
+            "https://www.googleapis.com/oauth2/v2/userinfo",
+            headers={"Authorization": f"Bearer {tokens['access_token']}"},
+            timeout=8,
+        ).json()
+        return tokens, info.get("email", "")
+
+    tokens, email = await asyncio.to_thread(_sync_exchange)
+    expires_at = int(time.time()) + int(tokens.get("expires_in", 3500)) - 60
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO user_google_tokens (user_id, email, access_token, refresh_token, expires_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+            email = excluded.email,
+            access_token = excluded.access_token,
+            refresh_token = CASE WHEN excluded.refresh_token != '' THEN excluded.refresh_token ELSE user_google_tokens.refresh_token END,
+            expires_at = excluded.expires_at,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (user_id, email, tokens["access_token"], tokens.get("refresh_token", ""), expires_at),
+    )
+    await db.commit()
+    return email
+
+
+async def get_connected_google_email(user_id: int) -> str | None:
+    db = await get_db()
+    row = await (
+        await db.execute("SELECT email FROM user_google_tokens WHERE user_id = ?", (user_id,))
+    ).fetchone()
+    return (row["email"] or "Ù…ØªØµÙ„ âœ…") if row else None
+
+
+async def _get_valid_access_token(user_id: int) -> str | None:
+    db = await get_db()
+    row = await (
+        await db.execute(
+            "SELECT access_token, refresh_token, expires_at FROM user_google_tokens WHERE user_id = ?",
+            (user_id,),
+        )
+    ).fetchone()
+    if not row:
+        return None
+    if int(time.time()) < row["expires_at"]:
+        return row["access_token"]
+    if not row["refresh_token"] or not is_google_oauth_configured():
+        return None
+
+    def _sync_refresh():
+        r = requests.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "client_id": os.environ["GOOGLE_CLIENT_ID"].strip(),
+                "client_secret": os.environ["GOOGLE_CLIENT_SECRET"].strip(),
+                "refresh_token": row["refresh_token"],
+                "grant_type": "refresh_token",
+            },
+            timeout=10,
+        )
+        r.raise_for_status()
+        return r.json()
+
+    try:
+        refreshed = await asyncio.to_thread(_sync_refresh)
+        new_exp = int(time.time()) + int(refreshed.get("expires_in", 3500)) - 60
+        await db.execute(
+            "UPDATE user_google_tokens SET access_token = ?, expires_at = ? WHERE user_id = ?",
+            (refreshed["access_token"], new_exp, user_id),
+        )
+        await db.commit()
+        return refreshed["access_token"]
+    except Exception:
+        return None
+
+
+async def create_google_calendar_or_meet_event(
+    user_id: int,
+    title: str,
+    start_dt: datetime,
+    duration_minutes: int = 30,
+    with_meet: bool = False,
+) -> dict | None:
+    """Create an event (and optional live Google Meet link) directly in user's Google Calendar."""
+    token = await _get_valid_access_token(user_id)
+    if not token:
+        return None
+
+    end_dt = start_dt + timedelta(minutes=max(10, duration_minutes))
+    body: dict = {
+        "summary": title,
+        "start": {"dateTime": start_dt.isoformat()},
+        "end": {"dateTime": end_dt.isoformat()},
+        "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": 5}]},
+    }
+    params = {}
+    if with_meet:
+        body["conferenceData"] = {
+            "createRequest": {
+                "requestId": str(uuid.uuid4()),
+                "conferenceSolutionKey": {"type": "hangoutsMeet"},
+            }
+        }
+        params["conferenceDataVersion"] = 1
+
+    def _sync_create():
+        r = requests.post(
+            "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+            headers={"Authorization": f"Bearer {token}"},
+            params=params,
+            json=body,
+            timeout=10,
+        )
+        r.raise_for_status()
+        return r.json()
+
+    try:
+        data = await asyncio.to_thread(_sync_create)
+        return {
+            "htmlLink": data.get("htmlLink", ""),
+            "hangoutLink": data.get("hangoutLink", ""),
+        }
+    except Exception:
+        return None
+
+
+async def fetch_unread_gmail_summary(user_id: int, max_results: int = 5) -> list[dict] | None:
+    """Fetch recent unread Gmail message headers if user connected Google OAuth."""
+    token = await _get_valid_access_token(user_id)
+    if not token:
+        return None
+
+    def _sync_list():
+        r = requests.get(
+            "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+            headers={"Authorization": f"Bearer {token}"},
+            params={"q": "is:unread", "maxResults": max_results},
+            timeout=10,
+        )
+        r.raise_for_status()
+        msgs = r.json().get("messages", [])
+        summaries = []
+        for m in msgs:
+            mr = requests.get(
+                f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{m['id']}",
+                headers={"Authorization": f"Bearer {token}"},
+                params={"format": "metadata", "metadataHeaders": ["From", "Subject"]},
+                timeout=8,
+            ).json()
+            headers = {h["name"]: h["value"] for h in mr.get("payload", {}).get("headers", [])}
+            summaries.append(
+                {
+                    "from": headers.get("From", ""),
+                    "subject": headers.get("Subject", "(Ø¨Ø¯ÙˆÙ† Ø¹Ù†ÙˆØ§Ù†)"),
+                    "snippet": mr.get("snippet", "")[:120],
+                }
+            )
+        return summaries
+
+    try:
+        return await asyncio.to_thread(_sync_list)
+    except Exception:
+        return None
+
+
+async def send_gmail_direct(user_id: int, to_email: str, subject: str, body_text: str) -> bool:
+    """Send an email directly via Gmail API if user connected Google OAuth."""
+    token = await _get_valid_access_token(user_id)
+    if not token:
+        return False
+
+    mime_msg = MIMEText(body_text, _charset="utf-8")
+    mime_msg["to"] = to_email
+    mime_msg["subject"] = subject
+    raw_b64 = base64.urlsafe_b64encode(mime_msg.as_bytes()).decode("ascii")
+
+    def _sync_send():
+        r = requests.post(
+            "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"raw": raw_b64},
+            timeout=10,
+        )
+        r.raise_for_status()
+        return True
+
+    try:
+        return await asyncio.to_thread(_sync_send)
+    except Exception:
+        return False
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\smart_summarizer.py =====
+"""Smart Summarizer for YouTube videos, PDF files, and long text/voice transcripts.
+Extracts content locally (yt-dlp captions / pypdf) and produces clean Arabic bullet summaries."""
+import asyncio
+import io
+import logging
+import os
+import re
+import tempfile
+from pathlib import Path
+
+from google import genai
+from google.genai import types
+
+from features.summary_cache import (
+    extract_video_id,
+    get_cached_video_summary,
+    save_video_summary_and_learn,
+)
+
+_YT_URL_RE = re.compile(
+    r"(https?://(?:www\.|m\.)?(?:youtube\.com/watch\?v=[\w-]+[^\s]*|youtu\.be/[\w-]+[^\s]*|youtube\.com/shorts/[\w-]+[^\s]*))",
+    re.IGNORECASE,
+)
+
+_MAX_INPUT_CHARS = 18000
+
+
+def extract_youtube_url(text: str) -> str | None:
+    m = _YT_URL_RE.search(text or "")
+    return m.group(1) if m else None
+
+
+def _clean_vtt_text(raw: str) -> str:
+    """Strip WebVTT timestamps, tags, and duplicate consecutive lines."""
+    lines: list[str] = []
+    seen_last = ""
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s or s.startswith("WEBVTT") or s.startswith("Kind:") or s.startswith("Language:"):
+            continue
+        if "-->" in s or s.isdigit():
+            continue
+        s = re.sub(r"<[^>]+>", "", s).strip()
+        if s and s != seen_last:
+            lines.append(s)
+            seen_last = s
+    return " ".join(lines)
+
+
+def _fetch_youtube_transcript_sync(url: str) -> tuple[str, str]:
+    """Fetch YouTube title and transcript text using yt-dlp subtitles (no video download)."""
+    import yt_dlp
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        opts = {
+            "skip_download": True,
+            "writesubtitles": True,
+            "writeautomaticsub": True,
+            "subtitleslangs": ["ar", "ar-EG", "en", "en-US"],
+            "subtitlesformat": "vtt",
+            "outtmpl": str(Path(tmpdir) / "%(id)s.%(ext)s"),
+            "quiet": True,
+            "no_warnings": True,
+            "socket_timeout": 20,
+        }
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            title = (info or {}).get("title", "ÙÙŠØ¯ÙŠÙˆ ÙŠÙˆØªÙŠÙˆØ¨")
+            desc = (info or {}).get("description", "")
+
+        vtt_files = sorted(Path(tmpdir).glob("*.vtt"))
+        if vtt_files:
+            # Prefer Arabic captions if available
+            chosen = next((f for f in vtt_files if ".ar" in f.name), vtt_files[0])
+            transcript = _clean_vtt_text(chosen.read_text(encoding="utf-8", errors="ignore"))
+            if len(transcript) >= 60:
+                return title, transcript[:_MAX_INPUT_CHARS]
+
+        if desc and len(desc.strip()) >= 80:
+            return title, desc.strip()[:_MAX_INPUT_CHARS]
+        return title, ""
+
+
+def extract_pdf_text_sync(pdf_bytes: bytes, max_pages: int = 25) -> str:
+    """Extract readable text from a PDF file locally using pypdf."""
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    chunks: list[str] = []
+    total_len = 0
+    for page in reader.pages[:max_pages]:
+        txt = (page.extract_text() or "").strip()
+        if txt:
+            chunks.append(txt)
+            total_len += len(txt)
+            if total_len >= _MAX_INPUT_CHARS:
+                break
+    return "\n\n".join(chunks)[:_MAX_INPUT_CHARS]
+
+
+def _local_fallback_summary(title: str, content: str) -> str:
+    """Fast extractive fallback if smart model is temporarily unavailable."""
+    sentences = [s.strip() for s in re.split(r"(?<=[.!ØŸ\n])\s+", content) if len(s.strip()) > 25]
+    top = sentences[:6]
+    bullets = "\n".join(f"â€¢ {s[:220]}" for s in top) if top else content[:600]
+    return f"ðŸ“ Ù…Ù„Ø®Øµ Ø³Ø±ÙŠØ¹ â€” {title}\n\n{bullets}"
+
+
+def _summarize_with_model_sync(title: str, content: str, source_label: str) -> str:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return _local_fallback_summary(title, content)
+
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    prompt = (
+        f"Ø£Ù†Øª Ù…Ø³Ø§Ø¹Ø¯ Ø°ÙƒÙŠ Ø§Ø³Ù…Ùƒ 'Ø§Ø¹Ù…Ù„ÙŠ'. Ù„Ø®Ù‘Øµ Ø§Ù„Ù…Ø­ØªÙˆÙ‰ Ø§Ù„ØªØ§Ù„ÙŠ Ù…Ù† ({source_label}: {title}) Ø¨Ø§Ù„Ù„ØºØ© Ø§Ù„Ø¹Ø±Ø¨ÙŠØ© Ø§Ù„ÙˆØ§Ø¶Ø­Ø© ÙˆØ§Ù„Ù…Ù†Ø¸Ù…Ø©.\n"
+        "Ø§Ù„ØªØ²Ù… Ø¨Ø§Ù„ØªÙ†Ø³ÙŠÙ‚ Ø¯Ù‡ Ø¨Ø§Ù„Ø¸Ø¨Ø· ÙˆØ¨Ø¯ÙˆÙ† Ù…Ù‚Ø¯Ù…Ø§Øª Ø·ÙˆÙŠÙ„Ø©:\n"
+        "ðŸ“Œ Ø§Ù„ÙÙƒØ±Ø© Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©: (Ø³Ø·Ø± Ø£Ùˆ Ø³Ø·Ø±ÙŠÙ†)\n"
+        "ðŸ“ Ø£Ù‡Ù… Ø§Ù„Ù†Ù‚Ø·:\n"
+        "â€¢ (5 Ø¥Ù„Ù‰ 8 Ù†Ù‚Ø· Ù…Ø±ÙƒØ²Ø© ÙˆÙ…ÙÙŠØ¯Ø©)\n"
+        "âœ… Ø®Ø·ÙˆØ§Øª Ø¹Ù…Ù„ÙŠØ© Ø£Ùˆ ØªÙˆØ§Ø±ÙŠØ® Ù…Ù‡Ù…Ø©: (Ù„Ùˆ Ù…ÙˆØ¬ÙˆØ¯Ø©ØŒ ÙˆØ¥Ù„Ø§ Ø§Ø­Ø°Ù Ø§Ù„Ù‚Ø³Ù… Ø¯Ù‡)\n\n"
+        f"Ø§Ù„Ù…Ø­ØªÙˆÙ‰:\n{content[:_MAX_INPUT_CHARS]}"
+    )
+    try:
+        client = genai.Client(api_key=api_key)
+        resp = client.models.generate_content(model=model_name, contents=prompt)
+        out = (resp.text or "").strip()
+        if out:
+            return f"âœ¨ Ù…Ù„Ø®Øµ {source_label}: {title}\n\n{out}"
+    except Exception:
+        logging.exception("Smart summarizer model call failed")
+    return _local_fallback_summary(title, content)
+
+
+def _normalize_youtube_url(url: str) -> str:
+    """Convert youtu.be/shorts URLs to canonical https://www.youtube.com/watch?v=ID."""
+    m = re.search(r"(?:youtu\.be/|youtube\.com/(?:watch\?v=|shorts/))([\w-]{11})", url)
+    if m:
+        return f"https://www.youtube.com/watch?v={m.group(1)}"
+    return url
+
+
+def _summarize_youtube_native_sync(url: str) -> str | None:
+    """Summarize a public YouTube video directly via native video understanding (no datacenter IP block)."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    canonical = _normalize_youtube_url(url)
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    prompt = (
+        "Ø£Ù†Øª Ù…Ø³Ø§Ø¹Ø¯ Ø°ÙƒÙŠ Ø§Ø³Ù…Ùƒ 'Ø§Ø¹Ù…Ù„ÙŠ'. Ù„Ø®Ù‘Øµ ÙÙŠØ¯ÙŠÙˆ Ø§Ù„ÙŠÙˆØªÙŠÙˆØ¨ Ø¯Ù‡ Ø¨Ø§Ù„Ù„ØºØ© Ø§Ù„Ø¹Ø±Ø¨ÙŠØ© Ø§Ù„ÙˆØ§Ø¶Ø­Ø© ÙˆØ§Ù„Ù…Ù†Ø¸Ù…Ø©.\n"
+        "Ø§Ù„ØªØ²Ù… Ø¨Ø§Ù„ØªÙ†Ø³ÙŠÙ‚ Ø¯Ù‡ Ø¨Ø§Ù„Ø¸Ø¨Ø· ÙˆØ¨Ø¯ÙˆÙ† Ù…Ù‚Ø¯Ù…Ø§Øª Ø·ÙˆÙŠÙ„Ø©:\n"
+        "ðŸŽ¬ Ø¹Ù†ÙˆØ§Ù† ÙˆÙ…ÙˆØ¶ÙˆØ¹ Ø§Ù„ÙÙŠØ¯ÙŠÙˆ: (Ø³Ø·Ø± ÙˆØ§Ø­Ø¯)\n"
+        "ðŸ“Œ Ø§Ù„ÙÙƒØ±Ø© Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©: (Ø³Ø·Ø± Ø£Ùˆ Ø³Ø·Ø±ÙŠÙ†)\n"
+        "ðŸ“ Ø£Ù‡Ù… Ø§Ù„Ù†Ù‚Ø·:\n"
+        "â€¢ (5 Ø¥Ù„Ù‰ 8 Ù†Ù‚Ø· Ù…Ø±ÙƒØ²Ø© ÙˆÙ…ÙÙŠØ¯Ø© Ø¬Ø¯Ø§Ù‹)\n"
+        "âœ… Ø®Ø·ÙˆØ§Øª Ø¹Ù…Ù„ÙŠØ© Ø£Ùˆ Ø£Ù…Ø«Ù„Ø© Ù…Ù‡Ù…Ø©: (Ù„Ùˆ Ù…ÙˆØ¬ÙˆØ¯Ø© ÙÙŠ Ø§Ù„ÙÙŠØ¯ÙŠÙˆ)"
+    )
+    try:
+        client = genai.Client(api_key=api_key)
+        resp = client.models.generate_content(
+            model=model_name,
+            contents=[
+                types.Part.from_uri(file_uri=canonical, mime_type="video/mp4"),
+                prompt,
+            ],
+        )
+        out = (resp.text or "").strip()
+        if out:
+            return f"âœ¨ Ù…Ù„Ø®Øµ Ø§Ù„ÙÙŠØ¯ÙŠÙˆ:\n\n{out}"
+    except Exception:
+        logging.exception("Native YouTube summarization failed; trying transcript fallback")
+    return None
+
+
+async def summarize_youtube(url: str) -> str:
+    """Summarize a YouTube video (SQLite cache -> native -> yt-dlp fallback) & teach local brain."""
+    vid = extract_video_id(url)
+    if vid:
+        cached = await get_cached_video_summary(vid)
+        if cached:
+            return cached
+
+    native = await asyncio.to_thread(_summarize_youtube_native_sync, url)
+    if native:
+        if vid:
+            await save_video_summary_and_learn(vid, native)
+        return native
+    try:
+        title, transcript = await asyncio.to_thread(_fetch_youtube_transcript_sync, url)
+    except Exception:
+        logging.exception("YouTube transcript extraction failed")
+        return "âš ï¸ Ù…Ù‚Ø¯Ø±ØªØ´ Ø£ÙˆØµÙ„ Ù„ØªÙØ§ØµÙŠÙ„ Ø§Ù„ÙÙŠØ¯ÙŠÙˆ Ø¯Ù‡ Ø­Ø§Ù„ÙŠØ§Ù‹ØŒ Ø§ØªØ£ÙƒØ¯ Ø¥Ù† Ø§Ù„Ø±Ø§Ø¨Ø· Ø´ØºØ§Ù„ ÙˆØ¹Ø§Ù… ÙˆØ¬Ø±Ø¨ ØªØ§Ù†ÙŠ."
+    if not transcript:
+        return f"âš ï¸ Ø§Ù„ÙÙŠØ¯ÙŠÙˆ ({title}) Ù…ÙÙŠÙ‡ÙˆØ´ ØªØ±Ø¬Ù…Ø© Ø£Ùˆ Ù†Øµ Ù…ØªØ§Ø­ Ø£Ù‚Ø¯Ø± Ø£Ù„Ø®ØµÙ‡ Ø­Ø§Ù„ÙŠØ§Ù‹."
+    res = await asyncio.to_thread(_summarize_with_model_sync, title, transcript, "ÙÙŠØ¯ÙŠÙˆ ÙŠÙˆØªÙŠÙˆØ¨")
+    if vid:
+        await save_video_summary_and_learn(vid, res)
+    return res
+
+
+async def summarize_pdf_bytes(pdf_bytes: bytes, filename: str = "Ù…Ù„Ù PDF") -> str:
+    """Summarize a PDF document from raw bytes."""
+    try:
+        text = await asyncio.to_thread(extract_pdf_text_sync, pdf_bytes)
+    except Exception:
+        logging.exception("PDF extraction failed")
+        return "âš ï¸ Ù…Ù‚Ø¯Ø±ØªØ´ Ø£Ù‚Ø±Ø£ Ù…Ù„Ù Ø§Ù„Ù€ PDF Ø¯Ù‡ØŒ Ù…Ù…ÙƒÙ† ÙŠÙƒÙˆÙ† Ù…Ø­Ù…ÙŠ Ø¨ÙƒÙ„Ù…Ø© Ø³Ø± Ø£Ùˆ Ø¹Ø¨Ø§Ø±Ø© Ø¹Ù† ØµÙˆØ± ÙÙ‚Ø·."
+    if len(text.strip()) < 40:
+        return "âš ï¸ Ù…Ù„Ù Ø§Ù„Ù€ PDF Ø¯Ù‡ Ù…ÙÙŠÙ‡ÙˆØ´ Ù†Øµ Ù‚Ø§Ø¨Ù„ Ù„Ù„Ù‚Ø±Ø§Ø¡Ø© (Ù…Ù…ÙƒÙ† ÙŠÙƒÙˆÙ† Ù…ØµÙˆÙ‘Ø± ÙƒØµÙˆØ± ÙÙ‚Ø·)."
+    return await asyncio.to_thread(_summarize_with_model_sync, filename, text, "Ù…Ù„Ù PDF")
+
+
+async def summarize_text(content: str, title: str = "Ø§Ù„Ù†Øµ") -> str:
+    """Summarize any long text or voice transcript."""
+    cleaned = (content or "").strip()
+    if len(cleaned) < 40:
+        return "âš ï¸ Ø§Ù„Ù†Øµ Ù‚ØµÙŠØ± Ø¬Ø¯Ø§Ù‹ ÙˆÙ…Ø´ Ù…Ø­ØªØ§Ø¬ ØªÙ„Ø®ÙŠØµ."
+    return await asyncio.to_thread(_summarize_with_model_sync, title, cleaned, "Ø§Ù„Ù…Ø­ØªÙˆÙ‰")
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\knowledge\seed_data.py =====
+"""Pre-seeded Egyptian/Arabic slang patterns and high-value everyday Q&As for the local FTS5 brain ($0 API)."""
+from core.db import get_db
+from knowledge.fts_store import store_knowledge_entry
+from knowledge.intent_miner import invalidate_pattern_cache
+
+STARTER_PATTERNS = [
+    ("exp_amt:Ø·Ø§Ø± Ù…Ù†ÙŠ", r"^Ø·Ø§Ø± Ù…Ù†ÙŠ\s+(\d+(?:\.\d+)?)(?:\s*(?:Ø¬Ù†ÙŠÙ‡|Ø¬Ù†ÙŠÙ‡Ø§|Ø¬|egp|Ø¯ÙˆÙ„Ø§Ø±|usd|Ø±ÙŠØ§Ù„|sar|ÙŠÙˆØ±Ùˆ|eur))?(?:\s+(?:Ø¹Ù„ÙŠ|ÙÙŠ|Ø¹Ø´Ø§Ù†|Ù„|Ø¨))?\s+(.+)$", "expense", "amount_first"),
+    ("exp_amt:Ø§ØªØ³Ø­Ø¨ Ù…Ù†ÙŠ", r"^Ø§ØªØ³Ø­Ø¨ Ù…Ù†ÙŠ\s+(\d+(?:\.\d+)?)(?:\s*(?:Ø¬Ù†ÙŠÙ‡|Ø¬Ù†ÙŠÙ‡Ø§|Ø¬|egp|Ø¯ÙˆÙ„Ø§Ø±|usd|Ø±ÙŠØ§Ù„|sar|ÙŠÙˆØ±Ùˆ|eur))?(?:\s+(?:Ø¹Ù„ÙŠ|ÙÙŠ|Ø¹Ø´Ø§Ù†|Ù„|Ø¨))?\s+(.+)$", "expense", "amount_first"),
+    ("exp_amt:Ø¯Ø¨Ø³Øª ÙÙŠ", r"^Ø¯Ø¨Ø³Øª ÙÙŠ\s+(\d+(?:\.\d+)?)(?:\s*(?:Ø¬Ù†ÙŠÙ‡|Ø¬Ù†ÙŠÙ‡Ø§|Ø¬|egp|Ø¯ÙˆÙ„Ø§Ø±|usd|Ø±ÙŠØ§Ù„|sar|ÙŠÙˆØ±Ùˆ|eur))?(?:\s+(?:Ø¹Ù„ÙŠ|ÙÙŠ|Ø¹Ø´Ø§Ù†|Ù„|Ø¨))?\s+(.+)$", "expense", "amount_first"),
+    ("exp_amt:Ø¬Ø¨Øª Ø¨", r"^Ø¬Ø¨Øª Ø¨\s*(\d+(?:\.\d+)?)(?:\s*(?:Ø¬Ù†ÙŠÙ‡|Ø¬Ù†ÙŠÙ‡Ø§|Ø¬|egp|Ø¯ÙˆÙ„Ø§Ø±|usd|Ø±ÙŠØ§Ù„|sar|ÙŠÙˆØ±Ùˆ|eur))?\s+(.+)$", "expense", "amount_first"),
+    ("task:Ø²ÙˆØ¯ Ø¹Ù„ÙŠ Ø§Ù„Ù„ÙŠØ³ØªÙ‡", r"^Ø²ÙˆØ¯ Ø¹Ù„ÙŠ Ø§Ù„Ù„ÙŠØ³ØªÙ‡\s+(.+)$", "task", ""),
+    ("task:Ø­Ø·Ù„ÙŠ ØªØ§Ø³Ùƒ", r"^Ø­Ø·Ù„ÙŠ ØªØ§Ø³Ùƒ\s+(.+)$", "task", ""),
+    ("task:Ø­Ø· Ù…Ù‡Ù…Ù‡", r"^Ø­Ø· Ù…Ù‡Ù…Ù‡\s+(.+)$", "task", ""),
+    ("task:Ø¹Ù†Ø¯ÙŠ ØªØ§Ø³Ùƒ", r"^Ø¹Ù†Ø¯ÙŠ ØªØ§Ø³Ùƒ\s+(.+)$", "task", ""),
+    ("task:ÙˆØ±Ø§ÙŠØ§", r"^ÙˆØ±Ø§ÙŠØ§\s+(.+)$", "task", ""),
+    ("task:Ø¹Ø§ÙŠØ² Ø§Ø¹Ù…Ù„", r"^Ø¹Ø§ÙŠØ² Ø§Ø¹Ù…Ù„ Ù…Ù‡Ù…Ù‡\s+(.+)$", "task", ""),
+    ("view_expenses:ÙÙ„ÙˆØ³ÙŠ Ø±Ø§Ø­Øª ÙÙŠÙ†", r"^ÙÙ„ÙˆØ³ÙŠ Ø±Ø§Ø­Øª ÙÙŠÙ†$", "view_expenses", ""),
+    ("view_tasks:ÙˆØ±Ø§ÙŠØ§ ØªØ§Ø³ÙƒØ§Øª Ø§ÙŠÙ‡", r"^ÙˆØ±Ø§ÙŠØ§ ØªØ§Ø³ÙƒØ§Øª Ø§ÙŠÙ‡$", "view_tasks", ""),
+    ("view_tasks:Ø¹Ù†Ø¯ÙŠ Ø´ØºÙ„ Ø§ÙŠÙ‡", r"^Ø¹Ù†Ø¯ÙŠ Ø´ØºÙ„ Ø§ÙŠÙ‡$", "view_tasks", ""),
+    ("view_reminders:Ø¹Ù†Ø¯ÙŠ Ù…ÙˆØ§Ø¹ÙŠØ¯ Ø§ÙŠÙ‡", r"^Ø¹Ù†Ø¯ÙŠ Ù…ÙˆØ§Ø¹ÙŠØ¯ Ø§ÙŠÙ‡$", "view_reminders", ""),
+]
+
+STARTER_QA = [
+    (
+        "Ø§Ø²Ø§ÙŠ Ø§Ù†Ø¸Ù… ÙˆÙ‚ØªÙŠ ÙˆÙŠÙˆÙ…ÙŠ Ø¨Ø·Ø±ÙŠÙ‚Ù‡ ÙØ¹Ø§Ù„Ù‡",
+        "Ø£ÙØ¶Ù„ 4 Ø®Ø·ÙˆØ§Øª Ø¹Ù…Ù„ÙŠØ© Ù„ØªÙ†Ø¸ÙŠÙ… ÙŠÙˆÙ…Ùƒ Ø¨Ø¯ÙˆÙ† ØªØ´ØªØª:\n"
+        "â€¢ Ø­Ø¯Ø¯ Ø£Ù‡Ù… 3 Ù…Ù‡Ø§Ù… Ø¨Ø³ Ø§Ù„ØµØ¨Ø­ (Ù‚Ø§Ø¹Ø¯Ø© 3-3-3) ÙˆØ§Ø¨Ø¯Ø£ Ø¨Ø£ØµØ¹Ø¨ ÙˆØ§Ø­Ø¯Ø©.\n"
+        "â€¢ Ø§Ø´ØªØºÙ„ Ø¨Ù†Ø¸Ø§Ù… Ø¨ÙˆÙ…ÙˆØ¯ÙˆØ±Ùˆ (Ù‚ÙˆÙ„ÙŠ: Ø§Ø¨Ø¯Ø£ Ø¬Ù„Ø³Ø© Ù…Ø°Ø§ÙƒØ±Ø© 25 Ø¯Ù‚ÙŠÙ‚Ø©).\n"
+        "â€¢ Ø³Ø¬Ù„ Ø£ÙŠ ÙÙƒØ±Ø© Ø£Ùˆ Ù…Ø´ÙˆØ§Ø± ÙÙˆØ±Ø§Ù‹ Ù‡Ù†Ø§ ÙÙŠ Ø§Ù„Ù…Ù‡Ø§Ù… Ø¹Ø´Ø§Ù† Ù…ØªØ´ØºÙ„Ø´ Ø¯Ù…Ø§ØºÙƒ Ø¨ÙŠÙ‡Ø§.\n"
+        "â€¢ Ø§Ù‚ÙÙ„ Ø¥Ø´Ø¹Ø§Ø±Ø§Øª Ø§Ù„Ø³ÙˆØ´ÙŠØ§Ù„ Ù…ÙŠØ¯ÙŠØ§ ÙˆÙ‚Øª Ø§Ù„Ø´ØºÙ„ Ø§Ù„Ø¹Ù…ÙŠÙ‚.",
+    ),
+    (
+        "Ø§Ø²Ø§ÙŠ Ø§Ø¹Ù…Ù„ cv Ø§Ø­ØªØ±Ø§ÙÙŠ ats ÙŠÙ‚Ø¨Ù„ ÙÙŠ Ø§Ù„Ø´Ø±ÙƒØ§Øª",
+        "Ø£Ù‡Ù… Ù‚ÙˆØ§Ø¹Ø¯ Ø§Ù„Ù€ ATS CV Ø§Ù„Ø§Ø­ØªØ±Ø§ÙÙŠ:\n"
+        "â€¢ Ø¹Ù…ÙˆØ¯ ÙˆØ§Ø­Ø¯ ÙÙ‚Ø· (Ø¨Ø¯ÙˆÙ† Ø¬Ø¯Ø§ÙˆÙ„ Ø£Ùˆ ØµÙˆØ± Ø£Ùˆ Ø£Ù„ÙˆØ§Ù† ÙƒØªÙŠØ±).\n"
+        "â€¢ Ø®Ø· ÙˆØ§Ø¶Ø­ ÙˆØ¨Ø³ÙŠØ· (Times / Arial) ÙˆØ£Ø¨ÙŠØ¶ ÙˆØ£Ø³ÙˆØ¯.\n"
+        "â€¢ Ø§ÙƒØªØ¨ Ø¥Ù†Ø¬Ø§Ø²Ø§ØªÙƒ Ø¨Ø£Ø±Ù‚Ø§Ù… (Ù…Ø«Ù„Ø§Ù‹: Ø­Ø³Ù‘Ù†Øª Ø§Ù„Ø£Ø¯Ø§Ø¡ Ø¨Ù†Ø³Ø¨Ø© 30%).\n"
+        "â€¢ Ø§Ø¨Ø¹ØªÙ„ÙŠ Ø¨ÙŠØ§Ù†Ø§ØªÙƒ ÙˆÙ‚ÙˆÙ„ÙŠ Â«Ø§Ø¹Ù…Ù„ÙŠ CV Ø¨ØµÙŠØºØ© ATSÂ» ÙˆÙ‡Ø·Ù„Ø¹Ù„Ùƒ Ù…Ù„Ù PDF Ø¬Ø§Ù‡Ø² ÙÙˆØ±Ø§Ù‹!",
+    ),
+    (
+        "Ø§ÙƒÙˆØ§Ø¯ ÙÙˆØ¯Ø§ÙÙˆÙ† Ù…ØµØ± Ø§Ù„Ù…Ù‡Ù…Ù‡ Ø´Ø­Ù† Ø±ØµÙŠØ¯ Ø¨Ø§Ù‚Ù‡",
+        "ðŸ“± Ø£Ù‡Ù… Ø£ÙƒÙˆØ§Ø¯ ÙÙˆØ¯Ø§ÙÙˆÙ† Ù…ØµØ±:\n"
+        "â€¢ Ù…Ø¹Ø±ÙØ© Ø§Ù„Ø±ØµÙŠØ¯: *868*1#\n"
+        "â€¢ Ù…Ø¹Ø±ÙØ© Ø±Ù‚Ù…Ùƒ: *878#\n"
+        "â€¢ Ø´Ø­Ù† ÙƒØ§Ø±Øª: *858*Ø§Ù„ÙƒÙˆØ¯#\n"
+        "â€¢ ÙÙˆØ¯Ø§ÙÙˆÙ† ÙƒØ§Ø´: *9#\n"
+        "â€¢ Ø¨Ø§Ù‚Ø§Øª Ø§Ù„Ø¥Ù†ØªØ±Ù†Øª: *2000#\n"
+        "â€¢ Ø®Ø¯Ù…Ø© Ø§Ù„Ø¹Ù…Ù„Ø§Ø¡: 888",
+    ),
+    (
+        "Ø§ÙƒÙˆØ§Ø¯ Ø§ÙˆØ±Ù†Ø¬ Ù…ØµØ± Ø§Ù„Ù…Ù‡Ù…Ù‡ Ø±ØµÙŠØ¯ Ø´Ø­Ù† Ù†Øª",
+        "ðŸ“± Ø£Ù‡Ù… Ø£ÙƒÙˆØ§Ø¯ Ø£ÙˆØ±Ù†Ø¬ Ù…ØµØ±:\n"
+        "â€¢ Ù…Ø¹Ø±ÙØ© Ø§Ù„Ø±ØµÙŠØ¯: #100*3#\n"
+        "â€¢ Ù…Ø¹Ø±ÙØ© Ø±Ù‚Ù…Ùƒ: #119#\n"
+        "â€¢ Ø´Ø­Ù† ÙƒØ§Ø±Øª: #102*Ø§Ù„ÙƒÙˆØ¯#\n"
+        "â€¢ Ø£ÙˆØ±Ù†Ø¬ ÙƒØ§Ø´: #115#\n"
+        "â€¢ Ø¨Ø§Ù‚Ø§Øª Ø§Ù„Ù†Øª: #100*4#\n"
+        "â€¢ Ø®Ø¯Ù…Ø© Ø§Ù„Ø¹Ù…Ù„Ø§Ø¡: 110",
+    ),
+    (
+        "Ø§ÙƒÙˆØ§Ø¯ Ø§ØªØµØ§Ù„Ø§Øª Ù…ØµØ± Ø§Ù„Ù…Ù‡Ù…Ù‡ Ø±ØµÙŠØ¯ Ø´Ø­Ù† Ø¨Ø§Ù‚Ù‡",
+        "ðŸ“± Ø£Ù‡Ù… Ø£ÙƒÙˆØ§Ø¯ Ø§ØªØµØ§Ù„Ø§Øª (e&) Ù…ØµØ±:\n"
+        "â€¢ Ù…Ø¹Ø±ÙØ© Ø§Ù„Ø±ØµÙŠØ¯: *555#\n"
+        "â€¢ Ù…Ø¹Ø±ÙØ© Ø±Ù‚Ù…Ùƒ: *947#\n"
+        "â€¢ Ø´Ø­Ù† ÙƒØ§Ø±Øª: *556*Ø§Ù„ÙƒÙˆØ¯#\n"
+        "â€¢ Ø§ØªØµØ§Ù„Ø§Øª ÙƒØ§Ø´: *777#\n"
+        "â€¢ Ø¨Ø§Ù‚Ø§Øª Ø§Ù„Ø¥Ù†ØªØ±Ù†Øª: *566#\n"
+        "â€¢ Ø®Ø¯Ù…Ø© Ø§Ù„Ø¹Ù…Ù„Ø§Ø¡: 333",
+    ),
+    (
+        "Ø§ÙƒÙˆØ§Ø¯ ÙˆÙŠ we Ù…ØµØ± Ø§Ù„Ù…Ù‡Ù…Ù‡ Ø±ØµÙŠØ¯ Ù†Øª Ø§Ø±Ø¶ÙŠ",
+        "ðŸ“± Ø£Ù‡Ù… Ø£ÙƒÙˆØ§Ø¯ ÙˆÙŠ (WE) Ù…ØµØ±:\n"
+        "â€¢ Ù…Ø¹Ø±ÙØ© Ø§Ù„Ø±ØµÙŠØ¯: *322#\n"
+        "â€¢ Ù…Ø¹Ø±ÙØ© Ø±Ù‚Ù…Ùƒ: *688#\n"
+        "â€¢ Ø´Ø­Ù† ÙƒØ§Ø±Øª: *555*Ø§Ù„ÙƒÙˆØ¯#\n"
+        "â€¢ Ø¨Ø§Ù‚Ø§Øª Ø§Ù„Ù†Øª: *999#\n"
+        "â€¢ Ø®Ø¯Ù…Ø© Ø§Ù„Ø¹Ù…Ù„Ø§Ø¡: 111 Ø£Ùˆ 19777",
+    ),
+    (
+        "Ø§Ù‡Ù… Ø§Ø®ØªØµØ§Ø±Ø§Øª Ø§Ù„ÙƒÙŠØ¨ÙˆØ±Ø¯ ÙÙŠ ÙˆÙŠÙ†Ø¯ÙˆØ² Ù„Ù„Ø³Ø±Ø¹Ù‡",
+        "âŒ¨ï¸ Ø£Ù‡Ù… Ø§Ø®ØªØµØ§Ø±Ø§Øª ÙˆÙŠÙ†Ø¯ÙˆØ² Ø§Ù„Ù„ÙŠ Ø¨ØªÙˆÙØ± ÙˆÙ‚Øª:\n"
+        "â€¢ Ctrl + C / V / X: Ù†Ø³Ø® / Ù„ØµÙ‚ / Ù‚Øµ\n"
+        "â€¢ Ctrl + Z / Y: ØªØ±Ø§Ø¬Ø¹ / Ø¥Ø¹Ø§Ø¯Ø©\n"
+        "â€¢ Win + V: Ø³Ø¬Ù„ Ø§Ù„Ø­Ø§ÙØ¸Ø© (Clipboard History)\n"
+        "â€¢ Win + Shift + S: Ø£Ø®Ø° Ø³ÙƒØ±ÙŠÙ†Ø´ÙˆØª Ù„Ø¬Ø²Ø¡ Ù…Ù† Ø§Ù„Ø´Ø§Ø´Ø©\n"
+        "â€¢ Alt + Tab: Ø§Ù„ØªØ¨Ø¯ÙŠÙ„ Ø§Ù„Ø³Ø±ÙŠØ¹ Ø¨ÙŠÙ† Ø§Ù„Ø¨Ø±Ø§Ù…Ø¬\n"
+        "â€¢ Win + L: Ù‚ÙÙ„ Ø§Ù„Ø´Ø§Ø´Ø© ÙÙˆØ±Ø§Ù‹",
+    ),
+    (
+        "Ø§Ø²Ø§ÙŠ Ø§Ø°Ø§ÙƒØ± Ø¨ØªØ±ÙƒÙŠØ² ÙˆÙ…ÙƒØ³Ù„Ø´ Ø¹Ù† Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ù‡",
+        "ðŸ“š Ø®Ø·Ø© Ù…Ø°Ø§ÙƒØ±Ø© Ø¹Ù…Ù„ÙŠØ© Ø¶Ø¯ Ø§Ù„ÙƒØ³Ù„:\n"
+        "â€¢ Ø§Ø¨Ø¯Ø£ Ø¨Ù‚Ø§Ø¹Ø¯Ø© Ø§Ù„Ù€ 5 Ø¯Ù‚Ø§ÙŠÙ‚: Ø£Ù‚Ù†Ø¹ Ù†ÙØ³Ùƒ ØªØ°Ø§ÙƒØ± 5 Ø¯Ù‚Ø§ÙŠÙ‚ Ø¨Ø³ØŒ ÙˆÙ‡ØªÙ„Ø§Ù‚ÙŠ Ù†ÙØ³Ùƒ ÙƒÙ…Ù„Øª.\n"
+        "â€¢ Ø´ØºÙ„ Ø¬Ù„Ø³Ø© Ø¨ÙˆÙ…ÙˆØ¯ÙˆØ±Ùˆ Ù‡Ù†Ø§ (Ù‚ÙˆÙ„ÙŠ: Ø§Ø¨Ø¯Ø£ Ø¬Ù„Ø³Ø© Ù…Ø°Ø§ÙƒØ±Ø© 25 Ø¯Ù‚ÙŠÙ‚Ø©) Ø¹Ø´Ø§Ù† Ø£Ù‚ÙÙ„ Ø´Ø§Ø´Ø© Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„.\n"
+        "â€¢ Ø°Ø§ÙƒØ± Ø¨Ø§Ù„ÙˆØ±Ù‚Ø© ÙˆØ§Ù„Ù‚Ù„Ù… ÙˆÙ„Ø®Ù‘Øµ Ø¨Ø£Ø³Ù„ÙˆØ¨Ùƒ Ø¨Ø¯Ù„ Ø§Ù„Ù‚Ø±Ø§Ø¡Ø© Ø§Ù„Ø³Ù„Ø¨ÙŠØ©.\n"
+        "â€¢ Ø§Ø¨Ø¹ØªÙ„ÙŠ Ù…Ù„Ù Ø§Ù„Ù…Ø­Ø§Ø¶Ø±Ø© Ø£Ø¹Ù…Ù„Ùƒ Ù…Ù†Ù‡ ÙƒÙˆÙŠØ² ØªÙØ§Ø¹Ù„ÙŠ ØªØ®ØªØ¨Ø± Ø¨ÙŠÙ‡ Ù†ÙØ³Ùƒ!",
+    ),
+    (
+        "Ø§Ø´Ø±Ø¨ ÙƒØ§Ù… Ù„ØªØ± Ù…ÙŠÙ‡ ÙÙŠ Ø§Ù„ÙŠÙˆÙ…",
+        "ðŸ’§ Ø§Ù„Ø§Ø­ØªÙŠØ§Ø¬ Ø§Ù„ÙŠÙˆÙ…ÙŠ Ø§Ù„Ø·Ø¨ÙŠØ¹ÙŠ Ù„Ù„Ù…ÙŠØ© Ù‡Ùˆ Ø­ÙˆØ§Ù„ÙŠ 2 Ø¥Ù„Ù‰ 3 Ù„ØªØ± ÙŠÙˆÙ…ÙŠØ§Ù‹ (Ø­ÙˆØ§Ù„ÙŠ 8â€“10 ÙƒÙˆØ¨Ø§ÙŠØ§Øª)ØŒ ÙˆØ¨ÙŠØ²ÙŠØ¯ ÙÙŠ Ø§Ù„ØµÙŠÙ Ø£Ùˆ Ù…Ø¹ Ø§Ù„ØªÙ…Ø±ÙŠÙ†. ØªÙ‚Ø¯Ø± ØªØªØ§Ø¨Ø¹ Ø´Ø±Ø¨ Ø§Ù„Ù…ÙŠØ© ÙŠÙˆÙ…ÙŠØ§Ù‹ Ù…Ù† `/habits`!",
+    ),
+    (
+        "Ø§Ø²Ø§ÙŠ Ø§Ù†Ø§Ù… Ø¨Ø¯Ø±ÙŠ ÙˆØ§Ù†Ø¸Ù… Ù†ÙˆÙ…ÙŠ",
+        "ðŸŒ™ Ù„ØªÙ†Ø¸ÙŠÙ… Ù†ÙˆÙ…Ùƒ ÙÙŠ 3 Ø£ÙŠØ§Ù…:\n"
+        "â€¢ Ø«Ø¨Ù‘Øª Ù…ÙŠØ¹Ø§Ø¯ Ø§Ù„ØµØ­ÙŠØ§Ù† ÙƒÙ„ ÙŠÙˆÙ… Ø­ØªÙ‰ ÙÙŠ Ø§Ù„Ø¥Ø¬Ø§Ø²Ø©.\n"
+        "â€¢ Ø§Ø¨Ø¹Ø¯ Ø¹Ù† Ø§Ù„ÙƒØ§ÙÙŠÙŠÙ† Ù‚Ø¨Ù„ Ø§Ù„Ù†ÙˆÙ… Ø¨Ù€ 6 Ø³Ø§Ø¹Ø§Øª.\n"
+        "â€¢ Ù‚Ù„Ù„ Ø¥Ø¶Ø§Ø¡Ø© Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ Ù‚Ø¨Ù„ Ø§Ù„Ù†ÙˆÙ… Ø¨Ù†Øµ Ø³Ø§Ø¹Ø©.\n"
+        "â€¢ Ù‚ÙˆÙ„ÙŠ Â«ÙˆØ¶Ø¹ Ø§Ù„Ù†ÙˆÙ…Â» Ø¹Ø´Ø§Ù† Ø£Ø¸Ø¨Ø·Ù„Ùƒ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ ØªÙ„Ù‚Ø§Ø¦ÙŠØ§Ù‹ Ù‚Ø¨Ù„ Ù…Ø§ ØªÙ†Ø§Ù…!",
+    ),
+]
+
+
+async def seed_starter_knowledge() -> None:
+    """Idempotently populate starter slang patterns and foundational Q&As."""
+    db = await get_db()
+    for tkey, rgx, itype, order in STARTER_PATTERNS:
+        await db.execute(
+            """
+            INSERT OR IGNORE INTO learned_patterns (template_key, regex_pattern, intent_type, slot_order, confidence)
+            VALUES (?, ?, ?, ?, 5)
+            """,
+            (tkey, rgx, itype, order),
+        )
+    await db.commit()
+    invalidate_pattern_cache()
+
+    for q, a in STARTER_QA:
+        await store_knowledge_entry(q, a)
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\format_converter.py =====
+"""Modular Local Format Converter (Voice->MP3 via ffmpeg, Photo->PNG/JPG/WEBP/Compressed/Sticker via Pillow)."""
+import asyncio
+import io
+import tempfile
+from pathlib import Path
+
+from aiogram import Bot
+from aiogram.types import BufferedInputFile, Message
+from PIL import Image
+
+from core.db import record_local_brain_hit
+
+_last_photo: dict[int, str] = {}
+
+
+def remember_user_photo(user_id: int, file_id: str) -> None:
+    _last_photo[user_id] = file_id
+
+
+def get_user_photo(user_id: int) -> str | None:
+    return _last_photo.get(user_id)
+
+
+def _convert_image_sync(raw: bytes, fmt: str) -> tuple[bytes, str]:
+    img = Image.open(io.BytesIO(raw))
+    buf = io.BytesIO()
+    if fmt == "sticker":
+        img = img.convert("RGBA")
+        img.thumbnail((512, 512), Image.LANCZOS)
+        img.save(buf, format="WEBP", quality=90)
+        return buf.getvalue(), "sticker.webp"
+    if fmt == "png":
+        img.convert("RGBA").save(buf, format="PNG")
+        return buf.getvalue(), "a3mely_image.png"
+    if fmt == "webp":
+        img.convert("RGB").save(buf, format="WEBP", quality=88)
+        return buf.getvalue(), "a3mely_image.webp"
+    if fmt == "compress":
+        img.convert("RGB").save(buf, format="JPEG", quality=55, optimize=True)
+        return buf.getvalue(), "a3mely_compressed.jpg"
+    img.convert("RGB").save(buf, format="JPEG", quality=92)
+    return buf.getvalue(), "a3mely_image.jpg"
+
+
+async def _voice_to_mp3(raw_audio: bytes) -> bytes | None:
+    with tempfile.TemporaryDirectory(prefix="a3mely_v2m_") as tmp:
+        in_p = str(Path(tmp) / "in.ogg")
+        out_p = str(Path(tmp) / "out.mp3")
+        Path(in_p).write_bytes(raw_audio)
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", in_p, "-b:a", "192k", out_p,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        await asyncio.wait_for(proc.communicate(), timeout=30.0)
+        if proc.returncode == 0 and Path(out_p).exists():
+            return Path(out_p).read_bytes()
+    return None
+
+
+def detect_image_convert_fmt(text: str) -> str:
+    low = (text or "").strip().lower()
+    if any(k in low for k in ("Ø³ØªÙŠÙƒØ±", "Ù…Ù„ØµÙ‚", "sticker")):
+        return "sticker"
+    if "png" in low:
+        return "png"
+    if "webp" in low:
+        return "webp"
+    if any(k in low for k in ("jpg", "jpeg")):
+        return "jpg"
+    if any(k in low for k in ("Ø§Ø¶ØºØ·", "Ø¶ØºØ·", "ØµØºØ±")):
+        return "compress"
+    return ""
+
+
+async def convert_and_send_photo_bytes(message: Message, raw_bytes: bytes, fmt: str) -> None:
+    out_bytes, fname = await asyncio.to_thread(_convert_image_sync, raw_bytes, fmt)
+    if fmt == "sticker":
+        await message.answer_sticker(BufferedInputFile(out_bytes, filename=fname))
+    else:
+        await message.answer_document(BufferedInputFile(out_bytes, filename=fname), caption=f"âœ… ØªÙ… ØªØ­ÙˆÙŠÙ„ Ø§Ù„ØµÙˆØ±Ø© ({fname})")
+
+
+async def try_local_convert_last_photo(
+    bot: Bot | None, user_id: int, chat_id: int, norm: str, today_str: str
+) -> str | None:
+    """Convert the user's most recently sent photo when they say 'Ø­ÙˆÙ„Ù‡ png' / 'Ø³ØªÙŠÙƒØ±' without re-sending it."""
+    if bot is None:
+        return None
+    if not any(w in norm for w in ("Ø­ÙˆÙ„", "ØµÙˆØ±Ù‡", "Ø³ØªÙŠÙƒØ±", "Ù…Ù„ØµÙ‚", "Ø§Ø¶ØºØ·", "png", "jpg", "jpeg", "webp")):
+        return None
+    fmt = detect_image_convert_fmt(norm)
+    fid = get_user_photo(user_id)
+    if not fmt or not fid:
+        return None
+    await record_local_brain_hit(today_str)
+    fi = await bot.get_file(fid)
+    buf = io.BytesIO()
+    await bot.download_file(fi.file_path, destination=buf)
+    out_bytes, fname = await asyncio.to_thread(_convert_image_sync, buf.getvalue(), fmt)
+    if fmt == "sticker":
+        await bot.send_sticker(chat_id=chat_id, sticker=BufferedInputFile(out_bytes, filename=fname))
+    else:
+        await bot.send_document(chat_id=chat_id, document=BufferedInputFile(out_bytes, filename=fname), caption=f"âœ… ØªÙ… ØªØ­ÙˆÙŠÙ„ Ø§Ù„ØµÙˆØ±Ø© ({fname})")
+    return "__QR_SENT__"
+
+
+async def try_reply_format_convert(message: Message, bot: Bot) -> bool:
+    """Handle Reply-to-Voice (MP3) and Reply-to-Photo (PNG/JPG/WEBP/Compress/Sticker)."""
+    rep = message.reply_to_message
+    if not rep or not message.text:
+        return False
+    low = message.text.strip().lower()
+
+    # 1. Reply to Voice -> MP3
+    if (rep.voice or rep.audio) and any(k in low for k in ("mp3", "Ø§Ù… Ø¨ÙŠ Ø«Ø±ÙŠ", "Ø­ÙˆÙ„Ù‡ ØµÙˆØª", "Ø­ÙˆÙ„ ØµÙˆØª")):
+        media = rep.voice or rep.audio
+        fi = await bot.get_file(media.file_id)
+        buf = io.BytesIO()
+        await bot.download_file(fi.file_path, destination=buf)
+        mp3_bytes = await _voice_to_mp3(buf.getvalue())
+        if not mp3_bytes:
+            await message.answer("âš ï¸ ØªØ¹Ø°Ø± ØªØ­ÙˆÙŠÙ„ Ø§Ù„ØµÙˆØª Ù„Ù€ MP3.")
+            return True
+        await message.answer_audio(BufferedInputFile(mp3_bytes, filename="a3mely_voice.mp3"), caption="ðŸŽµ ØªÙ… Ø§Ù„ØªØ­ÙˆÙŠÙ„ Ù„Ù€ MP3 âœ…")
+        return True
+
+    # 2. Reply to Photo -> PNG / JPG / WEBP / Compress / Sticker
+    if rep.photo:
+        fmt = ""
+        if any(k in low for k in ("Ø³ØªÙŠÙƒØ±", "Ù…Ù„ØµÙ‚", "sticker")):
+            fmt = "sticker"
+        elif "png" in low:
+            fmt = "png"
+        elif "webp" in low:
+            fmt = "webp"
+        elif any(k in low for k in ("jpg", "jpeg")):
+            fmt = "jpg"
+        elif any(k in low for k in ("Ø§Ø¶ØºØ·", "Ø¶ØºØ·", "ØµØºØ±")):
+            fmt = "compress"
+        if fmt:
+            fi = await bot.get_file(rep.photo[-1].file_id)
+            buf = io.BytesIO()
+            await bot.download_file(fi.file_path, destination=buf)
+            out_bytes, fname = await asyncio.to_thread(_convert_image_sync, buf.getvalue(), fmt)
+            if fmt == "sticker":
+                await message.answer_sticker(BufferedInputFile(out_bytes, filename=fname))
+            else:
+                await message.answer_document(BufferedInputFile(out_bytes, filename=fname), caption=f"âœ… ØªÙ… ØªØ­ÙˆÙŠÙ„ Ø§Ù„ØµÙˆØ±Ø© ({fname})")
+            return True
+    return False
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\android-app\src\ai\vora\a3mely\ShakeDetectorHelper.java =====
+package ai.vora.a3mely;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.hardware.camera2.CameraManager;
+import android.media.AudioManager;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+
+import org.json.JSONObject;
+
+public class ShakeDetectorHelper implements SensorEventListener {
+    private final Context ctx;
+    private final DeviceExecutor executor;
+    private final SensorManager sensorManager;
+    private final Sensor accelerometer;
+
+    private boolean registered = false;
+    private boolean torchState = false;
+    private long firstShakeMs = 0;
+    private long lastActionMs = 0;
+
+    public ShakeDetectorHelper(Context context, DeviceExecutor deviceExecutor) {
+        this.ctx = context;
+        this.executor = deviceExecutor;
+        this.sensorManager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
+        this.accelerometer = sensorManager != null ? sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) : null;
+        applySavedConfig();
+    }
+
+    public synchronized String updateConfig(String mode, String pkg, String label) {
+        SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
+        sp.edit()
+                .putString("shake_mode", mode)
+                .putString("shake_pkg", pkg != null ? pkg : "")
+                .putString("shake_label", label != null ? label : "")
+                .apply();
+        applySavedConfig();
+
+        if ("off".equals(mode)) {
+            return "ØªÙ… Ø¥ÙŠÙ‚Ø§Ù Ù…ÙŠØ²Ø© Ù‡Ø²Ù‘Ø© Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„";
+        } else if ("flashlight".equals(mode)) {
+            return "ØªÙ… Ø¨Ø±Ù…Ø¬Ø© Ù‡Ø²Ù‘Ø© Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ Ù„ØªØ´ØºÙŠÙ„ ÙˆØ¥Ø·ÙØ§Ø¡ Ø§Ù„ÙƒØ´Ø§Ù ØªÙ„Ù‚Ø§Ø¦ÙŠØ§Ù‹ â€” Ø¬Ø±Ø¨ Ù‡Ø² Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ Ù…Ø±ØªÙŠÙ† Ø¯Ù„ÙˆÙ‚ØªÙŠ! âœ¨";
+        } else if ("silent_toggle".equals(mode)) {
+            return "ØªÙ… Ø¨Ø±Ù…Ø¬Ø© Ù‡Ø²Ù‘Ø© Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ Ù„Ù„ØªØ¨Ø¯ÙŠÙ„ Ø¨ÙŠÙ† Ø§Ù„ØµØ§Ù…Øª ÙˆØ§Ù„Ø¹Ø§Ù… â€” Ù‡Ø² Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ Ù…Ø±ØªÙŠÙ† Ù„Ù„ØªØ¬Ø±Ø¨Ø©! âœ¨";
+        } else {
+            return "ØªÙ… Ø¨Ø±Ù…Ø¬Ø© Ù‡Ø²Ù‘Ø© Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ Ù„ÙØªØ­ Â«" + (label == null || label.isEmpty() ? pkg : label) + "Â» â€” Ù‡Ø² Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ Ù…Ø±ØªÙŠÙ† Ù„Ù„ØªØ¬Ø±Ø¨Ø©! âœ¨";
+        }
+    }
+
+    public synchronized void applySavedConfig() {
+        if (sensorManager == null || accelerometer == null) return;
+        SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
+        String mode = sp.getString("shake_mode", "off");
+        if ("off".equals(mode) || mode.isEmpty()) {
+            if (registered) {
+                sensorManager.unregisterListener(this);
+                registered = false;
+            }
+        } else if (!registered) {
+            sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_UI);
+            registered = true;
+        }
+    }
+
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        float gx = event.values[0] / SensorManager.GRAVITY_EARTH;
+        float gy = event.values[1] / SensorManager.GRAVITY_EARTH;
+        float gz = event.values[2] / SensorManager.GRAVITY_EARTH;
+        double gForce = Math.sqrt(gx * gx + gy * gy + gz * gz);
+
+        if (gForce > 2.65) {
+            long now = System.currentTimeMillis();
+            if (now - lastActionMs < 1600) return;
+
+            if (now - firstShakeMs > 220 && now - firstShakeMs < 950) {
+                lastActionMs = now;
+                firstShakeMs = 0;
+                triggerConfiguredShakeAction();
+            } else if (now - firstShakeMs >= 950) {
+                firstShakeMs = now;
+            }
+        }
+    }
+
+    private void triggerConfiguredShakeAction() {
+        try {
+            Vibrator vib = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            if (vib != null) vib.vibrate(VibrationEffect.createOneShot(85, VibrationEffect.DEFAULT_AMPLITUDE));
+        } catch (Exception ignored) {
+        }
+
+        SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
+        String mode = sp.getString("shake_mode", "off");
+        try {
+            if ("flashlight".equals(mode)) {
+                torchState = !torchState;
+                CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
+                if (cm != null && cm.getCameraIdList().length > 0) {
+                    cm.setTorchMode(cm.getCameraIdList()[0], torchState);
+                }
+            } else if ("silent_toggle".equals(mode)) {
+                AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) {
+                    boolean isSilent = am.getRingerMode() != AudioManager.RINGER_MODE_NORMAL;
+                    am.setRingerMode(isSilent ? AudioManager.RINGER_MODE_NORMAL : AudioManager.RINGER_MODE_SILENT);
+                }
+            } else if ("app".equals(mode)) {
+                JSONObject p = new JSONObject();
+                p.put("package", sp.getString("shake_pkg", ""));
+                p.put("label", sp.getString("shake_label", ""));
+                executor.execute("open_app", p);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    public synchronized void stop() {
+        if (registered && sensorManager != null) {
+            sensorManager.unregisterListener(this);
+            registered = false;
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {
+    }
+}
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\knowledge\feedback_trainer.py =====
+"""Self-Learning Reward & Penalty Trainer (Ù†Ø¸Ø§Ù… Ø§Ù„Ø«ÙˆØ§Ø¨ ÙˆØ§Ù„Ø¹Ù‚Ø§Ø¨).
+Stores per-user 'avoid' (penalties/mistakes) and 'prefer' (rewards/good habits)
+in SQLite and injects them into the agent's live system prompt so it never repeats mistakes."""
+import re
+
+from core.db import get_db
+
+_PENALTY_RE = re.compile(
+    r"^(?:Ù„Ø§\s+ØºÙ„Ø·|ØºÙ„Ø·(?:\s+ÙŠØ§\s+Ø§Ø¹Ù…Ù„ÙŠ)?|Ù…ØªØ¹Ù…Ù„Ø´\s+ÙƒØ¯Ø§\s+ØªØ§Ù†ÙŠ|Ù…ØªÙƒØ±Ø±Ø´\s+(?:Ø§Ù„ØºÙ„Ø·\s+Ø¯Ù‡)?|Ø§ÙˆØ¹Ù‰\s+ØªØ§Ù†ÙŠ|Ø§ÙˆØ¹ÙŠ\s+ØªØ§Ù†ÙŠ|Ø¨Ù„Ø§Ø´\s+ØªØ§Ù†ÙŠ)\s*[:ØŒ,-]?\s*(.+)$",
+    re.IGNORECASE,
+)
+
+_REWARD_RE = re.compile(
+    r"^(?:Ø¹Ø§Ø´|Ø¨Ø±Ø§ÙÙˆ|Ø´Ø§Ø·Ø±|Ø­Ù„Ùˆ\s+Ø¬Ø¯Ø§|Ù…Ù…ØªØ§Ø²)\s*[,ØŒ:-]?\s*(?:Ø®Ù„ÙŠÙƒ\s+Ø¯Ø§ÙŠÙ…Ø§|Ø®Ù„ÙŠÙƒ\s+Ø¯Ø§ÙŠÙ…Ø§Ù‹|Ø¯Ø§ÙŠÙ…Ø§|Ø¯Ø§ÙŠÙ…Ø§Ù‹|Ø«Ø¨Øª\s+Ø§Ù„Ø·Ø±ÙŠÙ‚Ø©\s+Ø¯ÙŠ|Ø§Ø¹Ù…Ù„\s+ÙƒØ¯Ø§\s+Ø¯Ø§ÙŠÙ…Ø§)\s*[:ØŒ,-]?\s*(.+)$",
+    re.IGNORECASE,
+)
+
+
+async def init_feedback_trainer_table() -> None:
+    db = await get_db()
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_lessons (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            lesson_type TEXT NOT NULL,
+            rule_text TEXT NOT NULL,
+            weight INTEGER DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id, lesson_type, rule_text)
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_lessons_user ON user_lessons(user_id, weight DESC)"
+    )
+    await db.commit()
+
+
+async def record_user_lesson(user_id: int, lesson_type: str, rule_text: str) -> None:
+    clean = (rule_text or "").strip()[:240]
+    if len(clean) < 4:
+        return
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO user_lessons (user_id, lesson_type, rule_text, weight)
+        VALUES (?, ?, ?, 1)
+        ON CONFLICT(user_id, lesson_type, rule_text)
+        DO UPDATE SET weight = weight + 1
+        """,
+        (user_id, lesson_type, clean),
+    )
+    await db.commit()
+
+
+async def get_user_lessons(user_id: int, limit: int = 12) -> list[dict]:
+    db = await get_db()
+    cur = await db.execute(
+        "SELECT id, lesson_type, rule_text, weight FROM user_lessons WHERE user_id=? ORDER BY weight DESC, id DESC LIMIT ?",
+        (user_id, limit),
+    )
+    return [dict(r) for r in await cur.fetchall()]
+
+
+async def build_lessons_prompt_section(user_id: int) -> str:
+    """Build dynamic Reward/Penalty rules injected into the agent's prompt."""
+    lessons = await get_user_lessons(user_id, limit=10)
+    if not lessons:
+        return ""
+    avoids = [l["rule_text"] for l in lessons if l["lesson_type"] == "avoid"]
+    prefers = [l["rule_text"] for l in lessons if l["lesson_type"] == "prefer"]
+    lines = ["Learned User Feedback (STRICTLY OBEY):"]
+    for a in avoids:
+        lines.append(f"- âŒ PENALTY / NEVER REPEAT: {a}")
+    for p in prefers:
+        lines.append(f"- âœ… REWARD / ALWAYS DO: {p}")
+    return "\n".join(lines)
+
+
+async def try_local_feedback_command(user_id: int, norm: str, clean_raw: str) -> str | None:
+    """Zero-API NLU for teaching the bot via Reward & Penalty."""
+    if norm in ("Ø§ØªØ¹Ù„Ù…Øª Ø§ÙŠÙ‡", "Ø¯Ø±ÙˆØ³Ùƒ", "Ù‚ÙˆØ§Ø¹Ø¯Ùƒ", "Ø§ØªØ¹Ù„Ù…Øª Ø§ÙŠ"):
+        lessons = await get_user_lessons(user_id, limit=15)
+        if not lessons:
+            return (
+                "ðŸ§  Ù„Ø³Ù‡ Ù…ÙÙŠØ´ Ø¯Ø±ÙˆØ³ Ø«ÙˆØ§Ø¨ Ø£Ùˆ Ø¹Ù‚Ø§Ø¨ Ù…Ø³Ø¬Ù„Ø© Ù„ÙŠÙƒ.\n"
+                "ØªÙ‚Ø¯Ø± ØªØ¯Ø±Ø¨Ù†ÙŠ ÙÙŠ Ø£ÙŠ ÙˆÙ‚Øª:\n"
+                "â€¢ Ø¹Ù‚Ø§Ø¨/ØªØµØ­ÙŠØ­: Â«ØºÙ„Ø·: Ù…ØªØ³Ø¬Ù„Ø´ Ù…ØµØ±ÙˆÙ Ù„Ù…Ø§ Ø¨Ø³Ø£Ù„ Ø¹Ù† ØªÙ‚Ø³ÙŠÙ… Ø­Ø³Ø§Ø¨Â»\n"
+                "â€¢ Ø«ÙˆØ§Ø¨/ØªØ«Ø¨ÙŠØª: Â«Ø¹Ø§Ø´ØŒ Ø®Ù„ÙŠÙƒ Ø¯Ø§ÙŠÙ…Ø§Ù‹ ØªØ±Ø¯ Ø¹Ù„ÙŠØ§ Ø¨Ø§Ø®ØªØµØ§Ø±Â»"
+            )
+        lines = ["ðŸ§  Ø§Ù„Ø¯Ø±ÙˆØ³ Ø§Ù„Ù„ÙŠ Ø§ØªØ¹Ù„Ù…ØªÙ‡Ø§ Ù…Ù†Ùƒ (Ø«ÙˆØ§Ø¨ ÙˆØ¹Ù‚Ø§Ø¨):\n"]
+        for l in lessons:
+            icon = "âŒ ØªØ¬Ù†Ù‘Ø¨" if l["lesson_type"] == "avoid" else "âœ… Ø§Ù„ØªØ²Ù…"
+            lines.append(f"â€¢ {icon}: {l['rule_text']}")
+        return "\n".join(lines)
+
+    m_pen = _PENALTY_RE.match(clean_raw.strip())
+    if m_pen:
+        rule = m_pen.group(1).strip()
+        if len(rule) >= 4:
+            await record_user_lesson(user_id, "avoid", rule)
+            return f"ðŸ§  Ø­Ù‚Ùƒ Ø¹Ù„ÙŠØ§! Ø­ÙØ¸Øª Ø§Ù„Ø¯Ø±Ø³ Ø¯Ù‡ (Ø¹Ù‚Ø§Ø¨) ÙˆÙ…Ø´ Ù‡ÙƒØ±Ø± Ø§Ù„ØºÙ„Ø· Ø¯Ù‡ ØªØ§Ù†ÙŠ:\nâ€¢ âŒ {rule}"
+
+    m_rew = _REWARD_RE.match(clean_raw.strip())
+    if m_rew:
+        rule = m_rew.group(1).strip()
+        if len(rule) >= 4:
+            await record_user_lesson(user_id, "prefer", rule)
+            return f"ðŸŒŸ ØªØ³Ù„Ù…! Ø«Ø¨ØªÙ‘ Ø§Ù„Ø·Ø±ÙŠÙ‚Ø© Ø¯ÙŠ Ø¹Ù†Ø¯ÙŠ (Ø«ÙˆØ§Ø¨) ÙˆÙ‡Ù„ØªØ²Ù… Ø¨ÙŠÙ‡Ø§ Ø¯Ø§ÙŠÙ…Ø§Ù‹:\nâ€¢ âœ… {rule}"
+
+    return None
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\knowledge\distillation\trace_store.py =====
+"""Async + sync SQLite storage for API teacher trajectories (`training_traces`)."""
+import json
+import logging
+import re
+import sqlite3
+from pathlib import Path
+
+from core.db import get_db
+
+_DB_PATH = Path(__file__).resolve().parents[2] / "a3mely.db"
+
+_PII_PATTERNS = (
+    (re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"), "[EMAIL]"),
+    (re.compile(r"\b(?:\+?20|0)?1[0125]\d{8}\b"), "[PHONE]"),
+    (re.compile(r"\b(?:sk-|AIza|hf_|gsk_)[A-Za-z0-9_\-]{12,}\b"), "[SECRET]"),
+)
+
+
+def _sanitize_text(text: str, max_len: int = 3500) -> str:
+    s = (text or "").strip()[:max_len]
+    for pattern, repl in _PII_PATTERNS:
+        s = pattern.sub(repl, s)
+    return s
+
+
+async def init_training_traces_table() -> None:
+    db = await get_db()
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS training_traces (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source TEXT NOT NULL,
+            model_name TEXT NOT NULL DEFAULT '',
+            system_hint TEXT NOT NULL DEFAULT '',
+            user_prompt TEXT NOT NULL,
+            tool_calls_json TEXT NOT NULL DEFAULT '[]',
+            assistant_reply TEXT NOT NULL,
+            quality_score INTEGER NOT NULL DEFAULT 1,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_traces_source_created ON training_traces(source, created_at)"
+    )
+    await db.commit()
+
+
+async def record_training_trace(
+    source: str,
+    user_prompt: str,
+    assistant_reply: str,
+    tool_calls: list | None = None,
+    model_name: str = "",
+    system_hint: str = "",
+    quality_score: int = 1,
+) -> None:
+    """Safely record a successful teacher trajectory for future LoRA distillation."""
+    clean_prompt = _sanitize_text(user_prompt, 2000)
+    clean_reply = _sanitize_text(assistant_reply, 3500)
+    if not clean_prompt or not clean_reply or clean_reply == "__SILENT__":
+        return
+    # NEVER store user credentials/passwords in training_traces!
+    low_p = clean_prompt.lower()
+    if any(k in low_p for k in ("Ø¨Ø§Ø³ÙˆØ±Ø¯", "Ø¨Ø§Ø³ÙˆÙˆØ±Ø¯", "ÙƒÙ„Ù…Ø© Ø§Ù„Ø³Ø±", "ÙƒÙ„Ù…Ù‡ Ø§Ù„Ø³Ø±", "password", "pass:")):
+        return
+    if any("login_and_browse_website" in str(c) or "secure_website_login_and_read" in str(c) for c in (tool_calls or [])):
+        return
+    try:
+        tools_json = json.dumps(tool_calls or [], ensure_ascii=False, default=str)[:4000]
+        db = await get_db()
+        await db.execute(
+            """
+            INSERT INTO training_traces
+            (source, model_name, system_hint, user_prompt, tool_calls_json, assistant_reply, quality_score)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                source[:32],
+                model_name[:80],
+                _sanitize_text(system_hint, 600),
+                clean_prompt,
+                tools_json,
+                clean_reply,
+                int(quality_score),
+            ),
+        )
+        await db.commit()
+    except Exception:
+        logging.debug("Skipping training trace insert", exc_info=True)
+
+
+def record_groq_trace_sync(
+    user_prompt: str,
+    assistant_reply: str,
+    model_name: str = "",
+    system_prompt: str = "",
+) -> None:
+    """Lightweight sync recorder used inside `core/groq_client.py`."""
+    clean_prompt = _sanitize_text(user_prompt, 2000)
+    clean_reply = _sanitize_text(assistant_reply, 4000)
+    if not clean_prompt or not clean_reply or not _DB_PATH.exists():
+        return
+    try:
+        conn = sqlite3.connect(str(_DB_PATH), timeout=3.0)
+        try:
+            conn.execute(
+                """
+                INSERT INTO training_traces
+                (source, model_name, system_hint, user_prompt, tool_calls_json, assistant_reply, quality_score)
+                VALUES ('groq', ?, ?, ?, '[]', ?, 1)
+                """,
+                (model_name[:80], _sanitize_text(system_prompt, 600), clean_prompt, clean_reply),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        logging.debug("Skipping sync groq trace insert", exc_info=True)
+
+
+async def get_trace_stats() -> dict[str, int]:
+    db = await get_db()
+    stats: dict[str, int] = {"total": 0, "gemini_tool": 0, "gemini_chat": 0, "groq": 0}
+    async with db.execute("SELECT source, COUNT(*) FROM training_traces GROUP BY source") as cur:
+        async for src, cnt in cur:
+            stats[src] = int(cnt)
+            stats["total"] += int(cnt)
+    return stats
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\images_to_pdf.py =====
+"""Modular Images-to-PDF collector & converter (100% local using Pillow, zero external APIs)."""
+import asyncio
+import io
+from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
+from PIL import Image
+
+from core.db import record_local_brain_hit
+
+_pdf_sessions: dict[int, list[bytes]] = {}
+MAX_PDF_IMAGES = 25
+
+
+def is_collecting_pdf(user_id: int) -> bool:
+    return user_id in _pdf_sessions
+
+
+def start_pdf_session(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    _pdf_sessions[user_id] = []
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="âŒ Ø¥Ù„ØºØ§Ø¡", callback_data="pdf_cancel")],
+        ]
+    )
+    text = (
+        "ðŸ“„ ÙˆØ¶Ø¹ ØªØ­ÙˆÙŠÙ„ Ø§Ù„ØµÙˆØ± Ù„Ù€ PDF Ù…ÙØ¹Ù‘Ù„!\n\n"
+        "Ø§Ø¨Ø¹Øª Ø§Ù„ØµÙˆØ± Ø§Ù„Ù„ÙŠ Ø¹Ø§ÙŠØ² ØªØ¬Ù…Ø¹Ù‡Ø§ ÙÙŠ Ù…Ù„Ù ÙˆØ§Ø­Ø¯ (ØµÙˆØ±Ø© ÙˆØ±Ø§ Ø§Ù„ØªØ§Ù†ÙŠØ©)ØŒ "
+        "ÙˆÙ„Ù…Ø§ ØªØ®Ù„Øµ Ø§Ø¶ØºØ· Ø¹Ù„Ù‰ Ø²Ø±Ø§Ø± Ø§Ù„ØªØ­ÙˆÙŠÙ„ ðŸ‘‡"
+    )
+    return text, kb
+
+
+def add_image_to_pdf_session(user_id: int, img_bytes: bytes) -> tuple[str, InlineKeyboardMarkup]:
+    imgs = _pdf_sessions.setdefault(user_id, [])
+    if len(imgs) >= MAX_PDF_IMAGES:
+        return (
+            f"âš ï¸ ÙˆØµÙ„Øª Ù„Ù„Ø­Ø¯ Ø§Ù„Ø£Ù‚ØµÙ‰ ({MAX_PDF_IMAGES} ØµÙˆØ±Ø©). Ø§Ø¶ØºØ· ØªØ­Øª Ù„ØªØ­ÙˆÙŠÙ„Ù‡Ù… Ù„Ù€ PDF Ø§Ù„Ø¢Ù†:",
+            build_pdf_action_kb(len(imgs)),
+        )
+    imgs.append(img_bytes)
+    return (
+        f"âœ… Ø§Ø³ØªÙ„Ù…Øª Ø§Ù„ØµÙˆØ±Ø© Ø±Ù‚Ù… {len(imgs)}! Ø§Ø¨Ø¹Øª Ø¨Ø§Ù‚ÙŠ Ø§Ù„ØµÙˆØ± Ø£Ùˆ Ø§Ø¶ØºØ· ØªØ­Øª Ù„Ù„ØªØ­ÙˆÙŠÙ„:",
+        build_pdf_action_kb(len(imgs)),
+    )
+
+
+def build_pdf_action_kb(count: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=f"ðŸ“„ Ø­ÙˆÙ‘Ù„Ù‡Ù… Ù„Ù€ PDF ({count} ØµÙˆØ±)", callback_data="pdf_build")],
+            [InlineKeyboardButton(text="âŒ Ø¥Ù„ØºØ§Ø¡", callback_data="pdf_cancel")],
+        ]
+    )
+
+
+def cancel_pdf_session(user_id: int) -> None:
+    _pdf_sessions.pop(user_id, None)
+
+
+def _render_pdf_bytes_sync(raw_images: list[bytes]) -> bytes:
+    pil_pages: list[Image.Image] = []
+    for raw in raw_images:
+        img = Image.open(io.BytesIO(raw))
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        pil_pages.append(img)
+    buf = io.BytesIO()
+    pil_pages[0].save(buf, format="PDF", save_all=True, append_images=pil_pages[1:], resolution=150.0)
+    return buf.getvalue()
+
+
+async def build_and_pop_pdf(user_id: int) -> BufferedInputFile | None:
+    raw_images = _pdf_sessions.pop(user_id, None)
+    if not raw_images:
+        return None
+    pdf_bytes = await asyncio.to_thread(_render_pdf_bytes_sync, raw_images)
+    return BufferedInputFile(pdf_bytes, filename="a3mely_images.pdf")
+
+
+async def try_local_pdf_command(user_id: int, norm: str, today_str: str) -> str | None:
+    triggers = (
+        "ØµÙˆØ± Ù„ pdf", "ØµÙˆØ± Ù„pdf", "Ø­ÙˆÙ„ ØµÙˆØ± Ù„ pdf", "Ø­ÙˆÙ„ Ø§Ù„ØµÙˆØ± Ù„ pdf",
+        "ØªØ­ÙˆÙŠÙ„ ØµÙˆØ± Ù„ pdf", "ØªØ­ÙˆÙŠÙ„ Ø§Ù„ØµÙˆØ± Ù„ pdf", "Ø¯Ù…Ø¬ ØµÙˆØ± pdf", "Ø¯Ù…Ø¬ Ø§Ù„ØµÙˆØ± pdf",
+        "images to pdf", "img to pdf",
+    )
+    if any(t in norm for t in triggers):
+        await record_local_brain_hit(today_str)
+        return "__START_IMG_PDF__"
+    return None
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\core\student_model.py =====
+"""ZeroGPU inference client for A3MELY's own fine-tuned LoRA model (`moshvvban/a3mely-qwen2.5-7b-lora`)."""
+import asyncio
+import logging
+import os
+
+try:
+    import spaces
+
+    _gpu_decorator = spaces.GPU(duration=90)
+except Exception:
+    def _gpu_decorator(fn):
+        return fn
+
+_MODEL_CACHE: dict = {"model": None, "tokenizer": None}
+
+LORA_REPO = os.getenv("A3MELY_LORA_REPO", "moshvvban/a3mely-qwen2.5-7b-lora")
+BASE_MODEL = os.getenv("A3MELY_BASE_MODEL", "Qwen/Qwen2.5-7B-Instruct")
+SYSTEM_PROMPT = (
+    "Ø£Ù†Øª A3MELY (Ø§Ø¹Ù…Ù„ÙŠ)ØŒ Ù…Ø³Ø§Ø¹Ø¯ Ø°ÙƒÙŠ Ù…ØµØ±ÙŠ Ø¹Ù…Ù„ÙŠ ÙˆØ³Ø±ÙŠØ¹ Ø¹Ù„Ù‰ ØªÙ„ÙŠØ¬Ø±Ø§Ù…. "
+    "Ù†ÙÙ‘Ø° Ø·Ù„Ø¨ Ø§Ù„Ù…Ø³ØªØ®Ø¯Ù… Ù…Ø¨Ø§Ø´Ø±Ø© Ø¨Ø§Ø³ØªØ®Ø¯Ø§Ù… Ø§Ù„Ø£Ø¯Ø§Ø© Ø§Ù„Ù…Ù†Ø§Ø³Ø¨Ø© Ø¹Ù†Ø¯ Ø§Ù„Ø­Ø§Ø¬Ø©ØŒ ÙˆØ±Ø¯ Ø¨Ø£Ø³Ù„ÙˆØ¨ ÙˆØ§Ø¶Ø­ ÙˆÙ…Ø®ØªØµØ±."
+)
+
+
+def _get_hf_token() -> str:
+    return (os.getenv("HF_STORAGE_TOKEN") or os.getenv("HF_TOKEN") or "").strip()
+
+
+def _load_model_if_needed():
+    if _MODEL_CACHE["model"] is not None:
+        return _MODEL_CACHE["model"], _MODEL_CACHE["tokenizer"]
+
+    import torch
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+    token = _get_hf_token() or None
+    bnb_cfg = BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_compute_dtype=torch.float16,
+        bnb_4bit_quant_type="nf4",
+    )
+    tokenizer = AutoTokenizer.from_pretrained(LORA_REPO, token=token)
+    base = AutoModelForCausalLM.from_pretrained(
+        BASE_MODEL,
+        quantization_config=bnb_cfg,
+        device_map="auto",
+        token=token,
+    )
+    model = PeftModel.from_pretrained(base, LORA_REPO, token=token)
+    model.eval()
+    _MODEL_CACHE["model"] = model
+    _MODEL_CACHE["tokenizer"] = tokenizer
+    return model, tokenizer
+
+
+@_gpu_decorator
+def _generate_sync(user_prompt: str, max_new_tokens: int = 450) -> str:
+    import torch
+
+    model, tokenizer = _load_model_if_needed()
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_prompt},
+    ]
+    text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    inputs = tokenizer([text], return_tensors="pt").to(model.device)
+    with torch.no_grad():
+        out = model.generate(
+            **inputs,
+            max_new_tokens=max_new_tokens,
+            temperature=0.45,
+            do_sample=True,
+            top_p=0.9,
+            repetition_penalty=1.15,
+        )
+    gen_ids = out[0][inputs["input_ids"].shape[1]:]
+    return tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
+
+
+async def ask_student_model(user_prompt: str, max_new_tokens: int = 450) -> str:
+    """Async wrapper to test A3MELY's fine-tuned LoRA model on ZeroGPU."""
+    try:
+        return await asyncio.to_thread(_generate_sync, user_prompt.strip(), max_new_tokens)
+    except Exception as exc:
+        logging.exception("Student model inference failed")
+        return f"âš ï¸ ØªØ¹Ø°Ù‘Ø± ØªØ´ØºÙŠÙ„ Ø§Ù„Ù…ÙˆØ¯ÙŠÙ„ Ø§Ù„Ù…ØªØ¯Ø±Ø¨ Ø­Ø§Ù„ÙŠØ§Ù‹: {type(exc).__name__}: {str(exc)[:180]}"
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\.github\workflows\auto_train_a3mely.yml =====
+name: A3MELY Daily Auto-Train (Kaggle GPU)
+
+on:
+  schedule:
+    # Runs daily at 01:00 UTC (03:00 AM Cairo time)
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+
+jobs:
+  trigger-kaggle-training:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Kaggle & HF Hub CLI
+        run: pip install -q kaggle six huggingface_hub
+
+      - name: Check if enough training traces exist in a3mely.db
+        id: check_traces
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'EOF'
+          import os, sqlite3
+          from huggingface_hub import hf_hub_download
+
+          db_path = hf_hub_download(
+              repo_id="moshvvban/a3mely-brain-db",
+              filename="a3mely.db",
+              repo_type="dataset",
+              token=os.environ["HF_TOKEN"],
+          )
+          conn = sqlite3.connect(db_path)
+          try:
+              cnt = conn.execute("SELECT COUNT(*) FROM training_traces WHERE quality_score >= 1").fetchone()[0]
+          except Exception:
+              cnt = 0
+          finally:
+              conn.close()
+          print(f"Found {cnt} training traces.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"count={cnt}\n")
+              out.write(f"should_train={'true' if cnt >= 20 else 'false'}\n")
+          EOF
+
+      - name: Push & Run Kaggle GPU Training Kernel
+        if: steps.check_traces.outputs.should_train == 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'EOF'
+          import os
+          from pathlib import Path
+
+          meta = Path("training/kaggle/kernel-metadata.json")
+          meta.write_text(meta.read_text().replace("__KAGGLE_USERNAME__", os.environ["KAGGLE_USERNAME"]))
+
+          # Inject HF_TOKEN securely into the private Kaggle kernel runtime
+          script = Path("training/kaggle/train_a3mely.py")
+          body = script.read_text(encoding="utf-8")
+          inject = f'import os\nos.environ["HF_TOKEN"] = {os.environ["HF_TOKEN"]!r}\n'
+          script.write_text(inject + body, encoding="utf-8")
+          EOF
+          kaggle kernels push -p training/kaggle
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\README.md =====
+---
+title: A3mely Bot
+emoji: ðŸ¤–
+colorFrom: purple
+colorTo: red
+sdk: gradio
+sdk_version: 6.33.0
+python_version: '3.12'
+app_file: app.py
+pinned: false
+---
+
+# A3MELY | Ø§Ø¹Ù…Ù„ÙŠ â€” Self-Learning Hybrid AI Agent on Telegram
+
+**A3MELY | Ø§Ø¹Ù…Ù„ÙŠ** is a 100% Free, Zero-UI autonomous personal AI agent operating directly inside Telegram, powered by a **Hybrid Local-First Self-Learning Brain** + **Gemini 3.5 Flash-Lite**.
+
+## Hybrid Self-Learning Brain (`local_brain.py`)
+To stay lightning-fast (< 2ms) and cut external AI API usage by **60%â€“80%** even at 100,000+ users:
+1. **Local Arabic/English NLU Engine ($0 API)**:
+   - Understands and executes natural Egyptian Arabic & English reminders (`ÙÙƒØ±Ù†ÙŠ Ø¨Ø¹Ø¯ Ù†Øµ Ø³Ø§Ø¹Ø©...`, `ÙÙƒØ±Ù†ÙŠ ÙƒÙ„ ÙŠÙˆÙ… Ø§Ù„Ø³Ø§Ø¹Ø© 9...`), expenses (`ØµØ±ÙØª 120 Ø¬Ù†ÙŠÙ‡ Ù‚Ù‡ÙˆØ©`), tasks (`Ø¶ÙŠÙ Ù…Ù‡Ù…Ø©...`), and status views (`Ù…Ù‡Ø§Ù…ÙŠ`, `ØªØ°ÙƒÙŠØ±Ø§ØªÙŠ`, `ØµØ±ÙØª ÙƒØ§Ù…`, `Ù…Ù„Ø®Øµ ÙŠÙˆÙ…ÙŠ`) locally without calling Gemini.
+2. **Self-Learning Collective Knowledge Cache ($0 API on Repeat/Similar Questions)**:
+   - When Gemini answers a general non-personal question, A3MELY normalizes Arabic morphology (`Ø£/Ø¥/Ø¢`, `Ø©/Ù‡`, `Ù‰/ÙŠ`, diacritics, digits) and indexes keywords into `learned_cache`. Future identical or high-similarity questions from any user are answered in **< 1ms for $0**.
+3. **Personal Self-Taught Shortcuts & Adaptive Wake-Up Rhythm**:
+   - Users can teach custom triggers (`Ù„Ù…Ø§ Ø£Ù‚ÙˆÙ„Ùƒ Ù†Ø³ÙƒØ§ÙÙŠÙ‡ Ø³Ø¬Ù„ 85 Ø¬Ù†ÙŠÙ‡ Ù‚Ù‡ÙˆØ©`), and A3MELY automatically adapts morning briefing timing to each user's morning activity window.
+4. **Multimodal & Complex Reasoning Fallback (`gemini-3.5-flash-lite`)**:
+   - Handles voice notes, receipt photos, PDFs, multi-step commands, live web search, and SSRF-safe webpage reading.
+
+## Quick Start
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+# Add TELEGRAM_BOT_TOKEN and GEMINI_API_KEY in .env
+python bot.py
+```
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\requirements.txt =====
+aiogram>=3.34.0
+google-genai>=3.7.0
+apscheduler>=3.11.0
+aiosqlite>=0.22.0
+python-dotenv>=1.2.0
+ddgs>=9.16.0
+beautifulsoup4>=4.12.0
+requests>=2.31.0
+fastapi
+uvicorn
+openpyxl>=3.1.2
+fpdf2>=2.7.9
+arabic-reshaper>=3.0.0
+python-bidi>=0.6.0
+edge-tts>=7.0.0
+faster-whisper>=1.0.3
+yt-dlp>=2025.1.1
+pypdf>=5.0.0
+opencv-python-headless>=4.9.0
+docaligner-docsaid>=1.1.0
+onnxruntime>=1.18.0
+weasyprint>=62.0
+markdown>=3.6
+transformers>=4.46.0
+peft>=0.13.0
+accelerate>=1.0.0
+bitsandbytes>=0.44.0
+cryptography>=43.0.0
+playwright>=1.48.0
+

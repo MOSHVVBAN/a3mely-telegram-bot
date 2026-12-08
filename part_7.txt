@@ -1,0 +1,2818 @@
+﻿
+===== FILE: E:\سيستمات\a3mely-telegram-bot\core\bot.py =====
+"""Core Telegram Bot entrypoint â€” slimmed & modularized with dedicated routers."""
+import asyncio
+import logging
+import os
+from datetime import datetime
+from aiohttp import web
+from aiogram import Bot, Dispatcher, F
+from aiogram.filters import Command, CommandStart
+from aiogram.types import BotCommand, Message
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
+from dotenv import load_dotenv
+
+from core.agent import run_agent
+from features.memory_migration import init_migrated_memory_table, try_buffer_memory_paste
+from features.smart_profile import init_smart_profile_table, render_smart_profile_view
+from phone.android_bridge import init_device_tables
+from phone.android_tools import init_learned_apps_table
+from phone.update_notifier import init_update_notifier_table, notify_users_of_new_apk_update
+from phone.firebase_media_sync import firebase_inbox_poll_loop
+from handlers.bot_callbacks import callbacks_router
+from handlers.bot_feature_handlers import feature_router
+from handlers.bot_media_handlers import handle_reply_shortcut, media_router
+from knowledge.distillation.owner_train_commands import (
+    handle_test_model,
+    handle_train_on,
+    handle_train_status,
+)
+from core.db import clear_messages, close_db, get_memories, init_db, save_message, upsert_user
+from core.google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
+from features.exam_coach import init_exams_table, register_exam_coach_job
+from features.bills_splitter import init_bills_table, register_bills_reminder_job
+from features.freelance_radar import init_freelance_radar_table, register_freelance_radar_job
+from features.med_tracker import init_med_tracker_table, register_med_tracker_job
+from features.owner_bridge import (
+    escalate_to_owner,
+    init_owner_bridge_tables,
+    is_verified_owner_async,
+    register_owner_if_matched,
+    try_handle_owner_reply,
+)
+from features.owner_panel import build_admin_stats_report, toggle_owner_busy
+from features.smart_reactions import trigger_smart_reaction
+from features.summary_cache import (
+    get_cached_video_summary,
+    init_summary_cache_table,
+    save_video_summary_and_learn,
+)
+from features.habits import init_habits_tables, render_habits_view
+from features.images_to_pdf import start_pdf_session
+from features.pdf_merger import start_pdf_merge
+from features.rich_pdf_maker import (
+    add_text_to_pdf_session,
+    is_collecting_text_pdf,
+    start_text_pdf_session,
+)
+from features.islamic_hub import (
+    init_islamic_tables,
+    is_islamic_hub_hidden,
+    register_prayer_alert_job,
+    render_islamic_hub_view,
+    restore_azkar_interval_jobs,
+)
+from knowledge import init_knowledge_tables, seed_starter_knowledge
+from knowledge.feedback_trainer import init_feedback_trainer_table
+from knowledge.distillation import init_training_traces_table, register_auto_teacher_job
+from core.limiter import authorize_ai_request, mark_inflight
+from core.local_brain import try_local_brain
+from core.moderation import check_content_safety
+from core.nag_alarm import acknowledge_all_chat_nags
+from features.pomodoro import init_pomodoro_tables, render_pomodoro_view, restore_active_pomodoro_sessions
+from features.price_watchdog import init_watchdog_table, list_watch_items, register_watchdog_job
+from core.scheduler import build_briefing_text, get_tz, load_pending_reminders, scheduler
+from core.security import check_user_flood
+from core.wait_indicator import smart_wait_indicator
+from phone.smart_routines import init_routines_table, try_local_routine
+from handlers.ui_views import (
+    kb_feedback_keyboard,
+    main_menu_keyboard,
+    render_expenses_view,
+    render_google_hub_view,
+    render_phone_hub_view,
+    render_reminders_view,
+    render_stats_view,
+    render_tasks_view,
+)
+from features.vault import init_vault_table
+
+load_dotenv()
+logging.basicConfig(level=logging.INFO)
+
+dp = Dispatcher()
+dp.include_router(feature_router)
+dp.include_router(callbacks_router)
+dp.include_router(media_router)
+
+
+async def _touch_user(message: Message) -> None:
+    await upsert_user(
+        message.from_user.id,
+        message.chat.id,
+        message.from_user.first_name or "",
+        current_hour=datetime.now(get_tz()).hour,
+    )
+    await register_owner_if_matched(
+        message.from_user.id, message.chat.id, message.from_user.username
+    )
+
+
+@dp.message(CommandStart())
+async def handle_start(message: Message) -> None:
+    await _touch_user(message)
+    acknowledge_all_chat_nags(message.chat.id)
+    user = message.from_user
+    hide_isl = await is_islamic_hub_hidden(user.id)
+    await message.answer(
+        f"Ø£Ù‡Ù„Ø§Ù‹ ÙŠØ§ {user.first_name or 'ØµØ¯ÙŠÙ‚ÙŠ'}! ðŸ‘‹\n"
+        "Ù…Ø¹Ø§Ùƒ <b>A3MELY | Ø§Ø¹Ù…Ù„ÙŠ</b> âœ¨\n\n"
+        "Ù‡ØªÙ„Ø§Ù‚ÙŠ Ù‡Ù†Ø§ Ø£Ø¯ÙˆØ§Øª ÙƒØªÙŠØ± ØªØ³Ø§Ø¹Ø¯Ùƒ ÙÙŠ ÙŠÙˆÙ…ÙƒØŒ Ù…Ù† ØªÙ†Ø¸ÙŠÙ… Ø§Ù„Ù…Ù‡Ø§Ù… ÙˆØ§Ù„Ù…Ø°Ø§ÙƒØ±Ø© Ù„Ø­Ø¯ Ø§Ù„ØªØ­ÙƒÙ… ÙÙŠ Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ ÙˆØ§Ù„ØªØ¹Ø§Ù…Ù„ Ù…Ø¹ Ø§Ù„Ù…Ù„ÙØ§Øª.\n\n"
+        "Ø¬Ø±Ù‘Ø¨ Ø¨Ù†ÙØ³Ùƒ ÙˆØ§ÙƒØªØ´Ù ÙƒÙ„ Ø§Ù„Ù„ÙŠ Ù…ÙˆØ¬ÙˆØ¯! ðŸš€",
+        parse_mode="HTML",
+        reply_markup=main_menu_keyboard(hide_islamic=hide_isl),
+    )
+
+
+@dp.message(Command("profile"))
+async def handle_profile_cmd(message: Message) -> None:
+    await _touch_user(message)
+    text, kb = await render_smart_profile_view(message.from_user.id)
+    await message.answer(text, reply_markup=kb if kb.inline_keyboard else None)
+
+
+@dp.message(Command("briefing"))
+async def handle_briefing_cmd(message: Message) -> None:
+    await _touch_user(message)
+    text = await build_briefing_text(message.from_user.id, message.from_user.first_name or "")
+    await message.answer(text or "Ù…ÙÙŠØ´ Ù…Ù‡Ø§Ù… Ø­Ø§Ù„ÙŠØ§Ù‹!", reply_markup=main_menu_keyboard())
+
+
+@dp.message(Command("makepdf"))
+async def handle_makepdf_cmd(message: Message) -> None:
+    await _touch_user(message)
+    txt, kb = start_text_pdf_session(message.from_user.id)
+    await message.answer(txt, reply_markup=kb)
+
+
+@dp.message(Command("busy"))
+async def handle_owner_busy_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    if not message.from_user or not await is_verified_owner_async(message.from_user.id, message.from_user.username):
+        return
+    now_busy = await toggle_owner_busy()
+    if now_busy:
+        await message.answer("ðŸŒ™ ØªÙ… ØªÙØ¹ÙŠÙ„ ÙˆØ¶Ø¹ Ù…Ø´ØºÙˆÙ„ (ØµØ§Ù…Øª) â€” Ø§Ù„Ø·Ù„Ø¨Ø§Øª Ù‡ØªØªØ³Ø¬Ù„ Ù…Ù† ØºÙŠØ± Ù…Ø§ Ø£Ø²Ø¹Ø¬Ùƒ Ù„Ø­Ø¯ Ù…Ø§ ØªØ±Ø¬Ø¹.")
+    else:
+        await message.answer("ðŸŸ¢ ØªÙ… ØªÙØ¹ÙŠÙ„ ÙˆØ¶Ø¹ Ù…ØªØ§Ø­ â€” Ø£ÙŠ Ø·Ù„Ø¨ ØªØ­ÙˆÙŠÙ„ Ù‡ÙŠÙˆØµÙ„Ùƒ ÙÙˆØ±Ø§Ù‹.")
+
+
+@dp.message(Command("admin_stats"))
+async def handle_admin_stats_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    if not message.from_user or not await is_verified_owner_async(message.from_user.id, message.from_user.username):
+        return
+    report = await build_admin_stats_report()
+    await message.answer(report)
+
+
+@dp.message(Command("test_model"))
+async def handle_test_model_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    await handle_test_model(message)
+
+
+@dp.message(Command("train_status"))
+async def handle_train_status_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    await handle_train_status(message)
+
+
+@dp.message(Command("train_on"))
+async def handle_train_on_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    await handle_train_on(message)
+
+
+@dp.message(Command("tasks"))
+async def handle_tasks_cmd(message: Message) -> None:
+    text, kb = await render_tasks_view(message.from_user.id)
+    await message.answer(text, reply_markup=kb)
+
+
+@dp.message(Command("reminders"))
+async def handle_reminders_cmd(message: Message) -> None:
+    text, kb = await render_reminders_view(message.from_user.id)
+    await message.answer(text, reply_markup=kb)
+
+
+@dp.message(Command("expenses"))
+async def handle_expenses_cmd(message: Message) -> None:
+    await message.answer(await render_expenses_view(message.from_user.id))
+
+
+@dp.message(Command("memories"))
+async def handle_memories_cmd(message: Message) -> None:
+    memories = await get_memories(message.from_user.id)
+    if not memories:
+        await message.answer("ðŸ§  Ù„Ø³Ù‡ Ù…Ø­ÙØ¸ØªØ´ Ù…Ø¹Ù„ÙˆÙ…Ø§Øª Ø¯Ø§Ø¦Ù…Ø© Ø¹Ù†Ùƒ. ÙƒÙ„Ù…Ù†ÙŠ Ø¹Ù† Ø´ØºÙ„Ùƒ Ø£Ùˆ Ø§Ù‡ØªÙ…Ø§Ù…Ø§ØªÙƒ ÙˆÙ‡ÙØªÙƒØ±Ù‡Ø§ Ø¯Ø§ÙŠÙ…Ø§Ù‹!")
+        return
+    lines = ["ðŸ§  Ø§Ù„Ø­Ø§Ø¬Ø§Øª Ø§Ù„Ù„ÙŠ ÙØ§ÙƒØ±Ù‡Ø§ Ø¹Ù†Ùƒ:\n"] + [f"â€¢ [{m['id']}] {m['fact']} ({m['category']})" for m in memories]
+    await message.answer("\n".join(lines))
+
+
+@dp.message(Command("stats"))
+async def handle_stats_cmd(message: Message) -> None:
+    today_str = datetime.now(get_tz()).strftime("%Y-%m-%d")
+    await message.answer(await render_stats_view(today_str))
+
+
+@dp.message(Command("google"))
+async def handle_google_cmd(message: Message) -> None:
+    text, kb = await render_google_hub_view(message.from_user.id)
+    await message.answer(text, reply_markup=kb)
+
+
+@dp.message(Command("phone"))
+async def handle_phone_cmd(message: Message) -> None:
+    base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
+    text, kb = await render_phone_hub_view(message.from_user.id, base_url=base)
+    await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+
+@dp.message(Command("routines"))
+async def handle_routines_cmd(message: Message) -> None:
+    today_str = datetime.now(get_tz()).strftime("%Y-%m-%d")
+    reply = await try_local_routine(message.from_user.id, "Ø§ÙˆØ¶Ø§Ø¹ÙŠ", "Ø§ÙˆØ¶Ø§Ø¹ÙŠ", today_str)
+    await message.answer(reply or "")
+
+
+@dp.message(Command("watches"))
+async def handle_watches_cmd(message: Message) -> None:
+    await message.answer(await list_watch_items(message.from_user.id))
+
+
+@dp.message(Command("export"))
+async def handle_export_cmd(message: Message) -> None:
+    from features.doc_exporter import export_user_expenses_excel
+    doc = await export_user_expenses_excel(message.from_user.id, 30)
+    if not doc:
+        await message.answer("ðŸ’¸ Ø³Ø¬Ù„ Ù…ØµØ§Ø±ÙŠÙÙƒ Ø§Ù„Ø£ÙˆÙ„ ÙˆØ¨Ø¹Ø¯Ù‡Ø§ Ø§Ø¨Ø¹Øª /export Ù‡Ø·Ù„Ø¹Ù„Ùƒ Ø´ÙŠØª Excel ÙƒØ§Ù…Ù„!")
+        return
+    await message.answer_document(doc, caption="ðŸ“Š ÙƒØ´Ù Ù…ØµØ§Ø±ÙŠÙÙƒ Ø¢Ø®Ø± 30 ÙŠÙˆÙ… ÙÙŠ Ø´ÙŠØª Excel Ø¨Ù…Ø¹Ø§Ø¯Ù„Ø© Ø§Ù„Ø¬Ù…Ø¹!")
+
+
+@dp.message(Command("clear"))
+async def handle_clear_cmd(message: Message) -> None:
+    await clear_messages(message.from_user.id)
+    await message.answer("ðŸ§¹ Ù…Ø³Ø­Øª Ø³Ø¬Ù„ Ø§Ù„Ø´Ø§Øª Ø§Ù„Ù…Ø¤Ù‚ØªØŒ Ø¨Ø³ Ù„Ø³Ù‡ ÙØ§ÙƒØ± Ø°Ø§ÙƒØ±ØªÙƒ Ø§Ù„Ø¯Ø§Ø¦Ù…Ø© ÙˆÙ…Ù‡Ø§Ù…Ùƒ ÙˆØªØ°ÙƒÙŠØ±Ø§ØªÙƒ ÙˆÙ…ØµØ§Ø±ÙŠÙÙƒ!")
+
+
+@dp.message(F.text)
+async def handle_text(message: Message, bot: Bot) -> None:
+    user_id, chat_id = message.from_user.id, message.chat.id
+    user_text = message.text or ""
+
+    flood_ok, flood_msg = check_user_flood(user_id)
+    if not flood_ok:
+        await message.answer(flood_msg)
+        return
+    is_safe, safety_msg = check_content_safety(user_id, user_text)
+    if not is_safe:
+        await message.answer(safety_msg)
+        return
+
+    await _touch_user(message)
+    acknowledge_all_chat_nags(chat_id)
+    trigger_smart_reaction(bot, message)
+    if await try_handle_owner_reply(bot, message):
+        return
+    if is_collecting_text_pdf(user_id):
+        txt, kb = add_text_to_pdf_session(user_id, user_text)
+        await message.answer(txt, reply_markup=kb)
+        return
+    if await try_buffer_memory_paste(bot, chat_id, user_id, user_text):
+        return
+    if await handle_reply_shortcut(message, bot):
+        return
+
+    local_result = await try_local_brain(bot, user_id, chat_id, user_text, get_tz())
+    if local_result is not None:
+        local_reply, local_kb = local_result
+        if local_reply == "__QR_SENT__":
+            return
+        if local_reply == "__START_IMG_PDF__":
+            txt, kb = start_pdf_session(user_id)
+            await message.answer(txt, reply_markup=kb)
+            return
+        if local_reply == "__START_PDF_MERGE__":
+            txt, kb = start_pdf_merge(user_id)
+            await message.answer(txt, reply_markup=kb)
+            return
+        if local_reply == "__START_TEXT_PDF__":
+            txt, kb = start_text_pdf_session(user_id)
+            await message.answer(txt, reply_markup=kb)
+            return
+        if local_reply == "__VIEW_TASKS__":
+            text, kb = await render_tasks_view(user_id)
+            await message.answer(text, reply_markup=kb)
+            return
+        if local_reply == "__VIEW_REMINDERS__":
+            text, kb = await render_reminders_view(user_id)
+            await message.answer(text, reply_markup=kb)
+            return
+        if local_reply == "__VIEW_EXPENSES__":
+            await message.answer(await render_expenses_view(user_id))
+            return
+        if local_reply == "__VIEW_BRIEFING__":
+            text = await build_briefing_text(user_id, message.from_user.first_name or "")
+            await message.answer(text or "Ù…ÙÙŠØ´ Ù…Ù‡Ø§Ù… Ø­Ø§Ù„ÙŠØ§Ù‹!", reply_markup=main_menu_keyboard())
+            return
+        if local_reply == "__VIEW_HABITS__":
+            text, kb = await render_habits_view(user_id, get_tz())
+            await message.answer(text, reply_markup=kb)
+            return
+        if local_reply == "__VIEW_POMODORO__":
+            text, kb = await render_pomodoro_view(user_id, get_tz())
+            await message.answer(text, reply_markup=kb)
+            return
+        if local_reply == "__VIEW_ISLAMIC__":
+            text, kb = await render_islamic_hub_view(user_id)
+            await message.answer(text, reply_markup=kb)
+            return
+        if local_reply in ("__EXPORT_EXPENSES_XLSX__", "__EXPORT_EXPENSES_PDF__"):
+            from features.doc_exporter import export_user_expenses_excel, export_user_expenses_pdf
+            doc = (
+                await export_user_expenses_excel(user_id, 30)
+                if local_reply == "__EXPORT_EXPENSES_XLSX__"
+                else await export_user_expenses_pdf(user_id, 30)
+            )
+            if not doc:
+                await message.answer("ðŸ’¸ Ù…ÙÙŠØ´ Ù…ØµØ§Ø±ÙŠÙ Ù…ØªØ³Ø¬Ù„Ø© Ø¢Ø®Ø± 30 ÙŠÙˆÙ… Ø¹Ø´Ø§Ù† Ø£ØµØ¯Ø±Ù‡Ø§ ÙÙŠ Ù…Ù„Ù.")
+            else:
+                await message.answer_document(doc, caption="ðŸ“Š Ø§ØªÙØ¶Ù„ ÙƒØ´Ù Ù…ØµØ§Ø±ÙŠÙÙƒ Ø¬Ø§Ù‡Ø² ÙˆÙ…Ù†Ø³Ù‚!")
+            return
+        if local_reply in ("__VIEW_PHONE__", "__NEED_PHONE_APP__"):
+            base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
+            text, kb = await render_phone_hub_view(user_id, base_url=base)
+            if local_reply == "__NEED_PHONE_APP__":
+                text = "ðŸ“² Ø¹Ø´Ø§Ù† Ø£Ø¸Ø¨Ø· Ø§Ù„Ù…Ù†Ø¨Ù‡ Ø¹Ù„Ù‰ Ø³Ø§Ø¹Ø© Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ Ù…Ø¨Ø§Ø´Ø±Ø©ØŒ Ø­Ù…Ù‘Ù„ ØªØ·Ø¨ÙŠÙ‚ Ø§Ø¹Ù…Ù„ÙŠ Ø§Ù„Ø®ÙÙŠÙ Ø§Ù„Ø£ÙˆÙ„ ÙˆØ§Ø±Ø¨Ø·Ù‡ ÙÙŠ Ø«ÙˆØ§Ù†ÙŠ:\n\n" + text
+            await message.answer(text, reply_markup=kb, parse_mode="HTML")
+            return
+
+        await save_message(user_id, "user", user_text)
+        await save_message(user_id, "model", local_reply)
+        pmode = "HTML" if "<code>" in local_reply else None
+        await message.answer(local_reply, reply_markup=local_kb, parse_mode=pmode)
+        return
+
+    allowed, block_msg = await authorize_ai_request(user_id)
+    if not allowed:
+        await message.answer(block_msg)
+        return
+
+    mark_inflight(user_id, True)
+    try:
+        await bot.send_chat_action(chat_id=chat_id, action="typing")
+        agent_input = user_text
+        rep_media_bytes: bytes | None = None
+        rep_media_mime: str | None = None
+        doc_cache_key: str | None = None
+        if message.reply_to_message:
+            rep = message.reply_to_message
+            rep_txt = (rep.text or rep.caption or "").strip()
+            if rep.document and (not rep.document.file_size or rep.document.file_size <= 5 * 1024 * 1024):
+                doc_cache_key = f"doc:{rep.document.file_unique_id}:{user_text.strip()[:40]}"
+                cached_doc_ans = await get_cached_video_summary(doc_cache_key)
+                if cached_doc_ans:
+                    await message.answer(cached_doc_ans)
+                    return
+                import io
+                buf = io.BytesIO()
+                await bot.download(rep.document, destination=buf)
+                rep_media_bytes = buf.getvalue()
+                rep_media_mime = rep.document.mime_type or "application/pdf"
+                if not rep_txt:
+                    rep_txt = f"Ù…Ù„Ù: {rep.document.file_name or 'Ù…Ø³ØªÙ†Ø¯'}"
+            elif rep.photo:
+                import io
+                buf = io.BytesIO()
+                await bot.download(rep.photo[-1], destination=buf)
+                rep_media_bytes = buf.getvalue()
+                rep_media_mime = "image/jpeg"
+                if not rep_txt:
+                    rep_txt = "ØµÙˆØ±Ø© Ù…Ø±ÙÙ‚Ø©"
+            if rep_txt:
+                agent_input = f"[Ø§Ù„Ù…Ø³ØªØ®Ø¯Ù… ÙŠØ¹Ù…Ù„ Reply Ø¹Ù„Ù‰ Ø±Ø³Ø§Ù„Ø© Ø³Ø§Ø¨Ù‚Ø©: Â«{rep_txt[:700]}Â»]\nØ±Ø¯ Ø§Ù„Ù…Ø³ØªØ®Ø¯Ù…: {user_text}"
+        async with smart_wait_indicator(bot, chat_id, delay_sec=2.5):
+            reply, cache_id = await run_agent(
+                bot,
+                user_id,
+                chat_id,
+                user_message=agent_input,
+                user_first_name=message.from_user.first_name or "",
+                media_bytes=rep_media_bytes,
+                media_mime_type=rep_media_mime,
+            )
+        if doc_cache_key and reply.strip() and reply.strip() != "__SILENT__":
+            await save_video_summary_and_learn(doc_cache_key, reply)
+        await save_message(user_id, "user", user_text)
+        if reply.strip() != "__SILENT__":
+            await save_message(user_id, "model", reply)
+            kb = kb_feedback_keyboard(cache_id) if cache_id else None
+            await message.answer(reply, reply_markup=kb)
+    except Exception:
+        logging.exception("Error in handle_text")
+        escalated = await escalate_to_owner(
+            bot,
+            user_id,
+            chat_id,
+            message.from_user.first_name or "",
+            user_text,
+            reason="Ø¶ØºØ· Ù…Ø¤Ù‚Øª Ø£Ùˆ Ø®Ø·Ø£ Ø£Ø«Ù†Ø§Ø¡ Ø§Ù„Ù…Ø¹Ø§Ù„Ø¬Ø©",
+        )
+        if escalated:
+            await message.answer("â³ Ø«ÙˆØ§Ù†ÙŠ Ø¨Ø³ Ø¨Ø±Ø§Ø¬Ø¹ Ø·Ù„Ø¨Ùƒ Ø¨Ø¯Ù‚Ø© ÙˆÙ‡Ø±Ø¯ Ø¹Ù„ÙŠÙƒ Ø­Ø§Ù„Ø§Ù‹ Ø¨Ø£ÙØ¶Ù„ Ø¥Ø¬Ø§Ø¨Ø©!")
+        else:
+            await message.answer("âš ï¸ Ø­ØµÙ„ Ø¶ØºØ· Ù…Ø¤Ù‚Øª Ø£Ø«Ù†Ø§Ø¡ Ù…Ø¹Ø§Ù„Ø¬Ø© Ø·Ù„Ø¨ÙƒØŒ Ø¬Ø±Ø¨ ØªØ¨Ø¹ØªÙ‡ ØªØ§Ù†ÙŠ Ø¨Ø¹Ø¯ Ù„Ø­Ø¸Ø©.")
+    finally:
+        mark_inflight(user_id, False)
+
+
+async def _register_commands(bot: Bot) -> None:
+    commands = [
+        BotCommand(command="start", description="Ø§Ù„Ù‚Ø§Ø¦Ù…Ø© Ø§Ù„Ø±Ø¦ÙŠØ³ÙŠØ©"),
+        BotCommand(command="phone", description="Ø±Ø¨Ø· ÙˆØ§Ù„ØªØ­ÙƒÙ… ÙÙŠ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„"),
+        BotCommand(command="habits", description="Ù…ØªØ§Ø¨Ø¹ Ø§Ù„Ø¹Ø§Ø¯Ø§Øª Ø§Ù„ÙŠÙˆÙ…ÙŠØ© (Streak)"),
+        BotCommand(command="pomodoro", description="Ù…Ø¤Ù‚Øª Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ø© ÙˆØ§Ù„ØªØ±ÙƒÙŠØ²"),
+        BotCommand(command="islamic", description="Ù…ÙˆØ§Ù‚ÙŠØª Ø§Ù„ØµÙ„Ø§Ø© ÙˆØ§Ù„Ø£Ø°ÙƒØ§Ø± ÙˆØ§Ù„Ù‚Ø±Ø¢Ù†"),
+        BotCommand(command="briefing", description="Ù…Ù„Ø®Øµ ÙŠÙˆÙ…Ùƒ (Ù…Ù‡Ø§Ù… ÙˆÙ…ØµØ§Ø±ÙŠÙ)"),
+    ]
+    await bot.set_my_commands(commands)
+
+
+async def _health_handler(_request: web.Request) -> web.Response:
+    return web.json_response({"status": "ok", "service": "A3MELY"})
+
+
+async def _google_oauth_callback(request: web.Request) -> web.Response:
+    code, state = request.query.get("code", ""), request.query.get("state", "")
+    uid = verify_oauth_state(state)
+    if not code or not uid:
+        return web.Response(text="Invalid or expired OAuth state.", status=400)
+    try:
+        email = await exchange_google_code(uid, code)
+        await request.app["bot"].send_message(
+            chat_id=uid, text=f"âœ… ØªÙ… Ø±Ø¨Ø· Ø­Ø³Ø§Ø¨ Ø¬ÙˆØ¬Ù„ ({email}) Ø¨Ù†Ø¬Ø§Ø­! ðŸš€"
+        )
+        return web.Response(text="Google Account Connected! You can return to Telegram.", status=200)
+    except Exception:
+        logging.exception("Google OAuth callback failed")
+        return web.Response(text="Failed to exchange Google OAuth code.", status=500)
+
+
+async def main() -> None:
+    bot = Bot(token=os.environ["TELEGRAM_BOT_TOKEN"])
+    await init_db()
+    await init_knowledge_tables()
+    await init_feedback_trainer_table()
+    await init_training_traces_table()
+    await init_google_tables()
+    await init_device_tables()
+    await init_smart_profile_table()
+    await init_migrated_memory_table()
+    await init_update_notifier_table()
+    await init_watchdog_table()
+    await init_learned_apps_table()
+    await init_routines_table()
+    await init_habits_tables()
+    await init_pomodoro_tables()
+    await init_islamic_tables()
+    await init_vault_table()
+    await init_exams_table()
+    await init_bills_table()
+    await init_freelance_radar_table()
+    await init_med_tracker_table()
+    await init_summary_cache_table()
+    await init_owner_bridge_tables()
+    await seed_starter_knowledge()
+    scheduler.start()
+    register_watchdog_job(scheduler, bot)
+    await load_pending_reminders(bot)
+    await restore_active_pomodoro_sessions(bot, get_tz())
+    await restore_azkar_interval_jobs(scheduler, bot)
+    register_prayer_alert_job(scheduler, bot)
+    register_exam_coach_job(scheduler, bot)
+    register_bills_reminder_job(scheduler, bot)
+    register_freelance_radar_job(scheduler, bot)
+    register_med_tracker_job(scheduler, bot)
+    register_auto_teacher_job(scheduler)
+    await _register_commands(bot)
+    asyncio.create_task(notify_users_of_new_apk_update(bot))
+    asyncio.create_task(firebase_inbox_poll_loop(bot))
+
+    webhook_url = os.getenv("WEBHOOK_URL", "").strip().rstrip("/")
+    try:
+        if webhook_url:
+            webhook_path = os.getenv("WEBHOOK_PATH", "/webhook")
+            webhook_secret = os.getenv("WEBHOOK_SECRET", "change_me_in_production")
+            port = int(os.getenv("PORT", "8080"))
+            await bot.set_webhook(url=f"{webhook_url}{webhook_path}", secret_token=webhook_secret, drop_pending_updates=False)
+            app = web.Application()
+            app["bot"] = bot
+            app.router.add_get("/health", _health_handler)
+            app.router.add_get("/oauth/google/callback", _google_oauth_callback)
+            SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=webhook_secret).register(app, path=webhook_path)
+            setup_application(app, dp, bot=bot)
+            runner = web.AppRunner(app)
+            await runner.setup()
+            await web.TCPSite(runner, host="0.0.0.0", port=port).start()
+            await asyncio.Event().wait()
+        else:
+            await bot.delete_webhook(drop_pending_updates=False)
+            await dp.start_polling(bot)
+    finally:
+        await close_db()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\phone\android_bridge.py =====
+import asyncio
+import base64
+from datetime import datetime
+import os
+import secrets
+import time
+from collections import deque
+from zoneinfo import ZoneInfo
+from aiogram.types import BufferedInputFile
+from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel
+
+from core.brain_backup import backup_db_snapshot
+from core.db import add_expense, get_db
+from phone.firebase_relay import (
+    fetch_firebase_device_info,
+    publish_pairing_code_to_firebase,
+    send_command_via_firebase,
+)
+
+LATEST_APK_VERSION = 36
+device_router = APIRouter(prefix="/api/device")
+
+# In-memory command queues and result waiters for instant (<100ms) execution
+_cmd_queues: dict[int, deque[dict]] = {}
+_wake_events: dict[int, asyncio.Event] = {}
+_pending_results: dict[str, asyncio.Future] = {}
+_battery_alert_state: dict[int, str] = {}
+
+
+class PairRequest(BaseModel):
+    code: str
+    device_name: str = "Android Phone"
+
+
+class AutoExpenseRequest(BaseModel):
+    amount: float
+    currency: str = "EGP"
+    provider: str = "InstaPay"
+
+
+class CommandResultRequest(BaseModel):
+    cmd_id: str
+    ok: bool = True
+    message: str = ""
+    battery_pct: int = -1
+    lat: float = 0.0
+    lon: float = 0.0
+
+
+class PhotoUploadRequest(BaseModel):
+    image_b64: str
+    caption: str = "ðŸ“¸ ØµÙˆØ±Ø© Ù…Ù† Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ"
+    lat: float = 0.0
+    lon: float = 0.0
+
+
+class SecurityAlertRequest(BaseModel):
+    reason: str = "ØªÙ… Ø±ØµØ¯ Ø­Ø±ÙƒØ© Ø£Ùˆ Ù…Ø­Ø§ÙˆÙ„Ø© ÙØªØ­!"
+    lat: float = 0.0
+    lon: float = 0.0
+    battery_pct: int = -1
+    image_b64: str = ""
+
+
+async def init_device_tables() -> None:
+    db = await get_db()
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS paired_devices (
+            user_id INTEGER PRIMARY KEY,
+            device_token TEXT UNIQUE NOT NULL,
+            device_name TEXT DEFAULT 'Android Phone',
+            battery_pct INTEGER DEFAULT -1,
+            last_seen INTEGER DEFAULT 0,
+            app_version INTEGER DEFAULT 0,
+            anti_theft_armed INTEGER DEFAULT 0,
+            snap_confirmed INTEGER DEFAULT 0,
+            paired_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    for col_sql in (
+        "ALTER TABLE paired_devices ADD COLUMN app_version INTEGER DEFAULT 0",
+        "ALTER TABLE paired_devices ADD COLUMN anti_theft_armed INTEGER DEFAULT 0",
+        "ALTER TABLE paired_devices ADD COLUMN snap_confirmed INTEGER DEFAULT 0",
+    ):
+        try:
+            await db.execute(col_sql)
+        except Exception:
+            pass
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pairing_codes (
+            code TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL
+        )
+        """
+    )
+    await db.commit()
+
+
+async def create_pairing_code(
+    user_id: int, force_new: bool = False, rotate_token: bool = False
+) -> str:
+    """Return a 6-digit pairing code valid for 10 minutes (synced to Firebase Relay).
+
+    - Reuses the existing `device_token` for already-paired users so opening `/phone`
+      never breaks an active phone connection.
+    - Reuses an existing unexpired pairing code for the same user unless `force_new=True`.
+    """
+    now = int(time.time())
+    expires = now + 600
+    db = await get_db()
+
+    existing_token = ""
+    if not rotate_token:
+        row = await (
+            await db.execute(
+                "SELECT device_token FROM paired_devices WHERE user_id = ?",
+                (user_id,),
+            )
+        ).fetchone()
+        if row and row["device_token"]:
+            existing_token = str(row["device_token"])
+
+    token = existing_token or secrets.token_urlsafe(32)
+
+    code = ""
+    if not force_new:
+        code_row = await (
+            await db.execute(
+                "SELECT code FROM pairing_codes WHERE user_id = ? AND expires_at > ?",
+                (user_id, now + 30),
+            )
+        ).fetchone()
+        if code_row and code_row["code"]:
+            code = str(code_row["code"])
+
+    if not code:
+        code = f"{secrets.randbelow(900000) + 100000}"
+
+    await db.execute("DELETE FROM pairing_codes WHERE user_id = ? OR expires_at < ?", (user_id, now))
+    await db.execute(
+        "INSERT INTO pairing_codes (code, user_id, expires_at) VALUES (?, ?, ?)",
+        (code, user_id, expires),
+    )
+    if not existing_token:
+        await db.execute(
+            """
+            INSERT INTO paired_devices (user_id, device_token, device_name, last_seen)
+            VALUES (?, ?, 'Android Phone', 0)
+            ON CONFLICT(user_id) DO UPDATE SET device_token = excluded.device_token
+            """,
+            (user_id, token),
+        )
+    await db.commit()
+    await publish_pairing_code_to_firebase(code, user_id, token, expires)
+    if not existing_token:
+        asyncio.create_task(backup_db_snapshot())
+    return code
+
+
+async def get_paired_device(user_id: int) -> dict | None:
+    db = await get_db()
+    row = await (
+        await db.execute(
+            "SELECT device_token, device_name, battery_pct, last_seen, app_version, anti_theft_armed FROM paired_devices WHERE user_id = ?",
+            (user_id,),
+        )
+    ).fetchone()
+    if not row:
+        return None
+    dev_name = row["device_name"]
+    bat = row["battery_pct"]
+    last_seen = int(row["last_seen"] or 0)
+    app_ver = int(row["app_version"] or 0)
+    armed = bool(row["anti_theft_armed"])
+    now = int(time.time())
+    if ((now - last_seen) > 25 or app_ver < LATEST_APK_VERSION) and row["device_token"]:
+        fb_info = await fetch_firebase_device_info(row["device_token"])
+        if fb_info:
+            dev_name = str(fb_info.get("device_name") or dev_name)
+            bat = int(fb_info.get("battery_pct", bat))
+            last_seen = int(fb_info.get("last_seen", last_seen))
+            app_ver = int(fb_info.get("ver", app_ver))
+            armed = bool(fb_info.get("armed", armed))
+            await db.execute(
+                "UPDATE paired_devices SET device_name=?, battery_pct=?, last_seen=?, app_version=?, anti_theft_armed=? WHERE user_id=?",
+                (dev_name[:60], bat, last_seen, app_ver, 1 if armed else 0, user_id),
+            )
+            await db.commit()
+    online = (now - last_seen) < 180
+    return {
+        "device_token": row["device_token"],
+        "device_name": dev_name,
+        "battery_pct": bat,
+        "last_seen": last_seen,
+        "app_version": app_ver,
+        "anti_theft_armed": armed,
+        "online": online,
+    }
+
+
+async def set_anti_theft_state(user_id: int, armed: bool) -> None:
+    db = await get_db()
+    await db.execute(
+        "UPDATE paired_devices SET anti_theft_armed = ? WHERE user_id = ?",
+        (1 if armed else 0, user_id),
+    )
+    await db.commit()
+
+
+async def is_snap_confirmed(user_id: int) -> bool:
+    db = await get_db()
+    row = await (
+        await db.execute("SELECT snap_confirmed FROM paired_devices WHERE user_id = ?", (user_id,))
+    ).fetchone()
+    return bool(row and row["snap_confirmed"])
+
+
+async def mark_snap_confirmed(user_id: int) -> None:
+    db = await get_db()
+    await db.execute("UPDATE paired_devices SET snap_confirmed = 1 WHERE user_id = ?", (user_id,))
+    await db.commit()
+    asyncio.create_task(backup_db_snapshot())
+
+
+async def _auth_device_token(authorization: str) -> int:
+    if not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing Bearer token")
+    token = authorization[7:].strip()
+    db = await get_db()
+    row = await (
+        await db.execute("SELECT user_id FROM paired_devices WHERE device_token = ?", (token,))
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=401, detail="Invalid device token")
+    uid = int(row["user_id"])
+    await db.execute("UPDATE paired_devices SET last_seen = ? WHERE user_id = ?", (int(time.time()), uid))
+    await db.commit()
+    return uid
+
+
+async def send_command_to_phone(
+    user_id: int, action: str, params: dict | None = None, timeout_sec: float = 25.0
+) -> tuple[bool, str]:
+    """Dispatch a command to the user's paired Android phone via Firebase Realtime Relay."""
+    dev = await get_paired_device(user_id)
+    if not dev or not dev.get("device_token"):
+        return (
+            False,
+            "ðŸ“± Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ Ù„Ø³Ù‡ Ù…Ø´ Ù…Ø±Ø¨ÙˆØ· Ø¨Ø§Ù„Ø¨ÙˆØª! Ø§Ø¨Ø¹Øª `/phone` Ø¹Ø´Ø§Ù† ØªØ­Ù…Ù„ ØªØ·Ø¨ÙŠÙ‚ A3MELY | Ø§Ø¹Ù…Ù„ÙŠ ÙˆØªØ±Ø¨Ø·Ù‡ Ø¨ÙƒÙˆØ¯ Ù…Ù† 6 Ø£Ø±Ù‚Ø§Ù… ÙÙŠ Ø«ÙˆØ§Ù†ÙŠ.",
+        )
+    cmd_id = secrets.token_hex(8)
+    return await send_command_via_firebase(
+        dev["device_token"], cmd_id, action, params or {}, timeout_sec=timeout_sec
+    )
+
+
+def register_device_routes(bot_state: dict) -> APIRouter:
+    """Attach HTTP long-polling endpoints executed inside the bot's asyncio loop."""
+
+    @device_router.post("/pair")
+    async def pair_device(req: PairRequest):
+        loop = bot_state.get("loop")
+        if loop is None:
+            raise HTTPException(status_code=503, detail="Bot starting")
+
+        async def _do_pair():
+            now = int(time.time())
+            db = await get_db()
+            row = await (
+                await db.execute(
+                    "SELECT user_id FROM pairing_codes WHERE code = ? AND expires_at >= ?",
+                    (req.code.strip(), now),
+                )
+            ).fetchone()
+            if not row:
+                return None
+            uid = int(row["user_id"])
+            token = secrets.token_urlsafe(32)
+            await db.execute("DELETE FROM pairing_codes WHERE code = ?", (req.code.strip(),))
+            await db.execute(
+                """
+                INSERT INTO paired_devices (user_id, device_token, device_name, last_seen)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    device_token = excluded.device_token,
+                    device_name = excluded.device_name,
+                    last_seen = excluded.last_seen
+                """,
+                (uid, token, req.device_name[:60], now),
+            )
+            await db.commit()
+            # Persist new device_token immediately so Space restarts NEVER lose phone pairing!
+            asyncio.create_task(backup_db_snapshot())
+            if bot_state.get("bot"):
+                try:
+                    await bot_state["bot"].send_message(
+                        chat_id=uid,
+                        text=f"ðŸ“± ØªÙ… Ø±Ø¨Ø· Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ ({req.device_name}) Ø¨Ù†Ø¬Ø§Ø­! Ø¯Ù„ÙˆÙ‚ØªÙŠ Ø£Ù‚Ø¯Ø± Ø£Ø¸Ø¨Ø· Ù…Ù†Ø¨Ù‡ Ø§Ù„Ø³Ø§Ø¹Ø© Ø§Ù„Ø£ØµÙ„ÙŠØŒ Ø£ÙØªØ­ Ø§Ù„ÙƒØ´Ø§ÙØŒ Ø£ØªØ­ÙƒÙ… ÙÙŠ Ø§Ù„ØµÙˆØªØŒ ÙˆØ£ÙØªØ­ Ø£ÙŠ ØªØ·Ø¨ÙŠÙ‚ Ù…Ø¨Ø§Ø´Ø±Ø© ðŸš€",
+                    )
+                except Exception:
+                    pass
+            return token
+
+        tok = asyncio.run_coroutine_threadsafe(_do_pair(), loop).result(timeout=10)
+        if not tok:
+            raise HTTPException(status_code=400, detail="Invalid or expired pairing code")
+        return {"ok": True, "device_token": tok}
+
+    @device_router.get("/poll")
+    def poll_commands(
+        authorization: str = Header(default=""),
+        x_device_token: str = Header(default="", alias="X-Device-Token"),
+        battery: int = -1,
+        charging: int = 0,
+        ver: int = 0,
+        armed: int = -1,
+    ):
+        auth_header = x_device_token or authorization
+        loop = bot_state.get("loop")
+        if loop is None:
+            raise HTTPException(status_code=503, detail="Bot starting")
+
+        async def _do_poll():
+            uid = await _auth_device_token(auth_header)
+            db = await get_db()
+            if ver > 0:
+                await db.execute("UPDATE paired_devices SET app_version = ? WHERE user_id = ?", (ver, uid))
+            if armed in (0, 1):
+                await db.execute("UPDATE paired_devices SET anti_theft_armed = ? WHERE user_id = ?", (armed, uid))
+            if 0 <= battery <= 100:
+                await db.execute("UPDATE paired_devices SET battery_pct = ? WHERE user_id = ?", (battery, uid))
+            if ver > 0 or armed in (0, 1) or (0 <= battery <= 100):
+                await db.commit()
+            if 0 <= battery <= 100:
+
+                # Proactive Battery Guardian: auto-alert at <=15% (discharging) and 100% (charging)
+                prev_alert = _battery_alert_state.get(uid, "")
+                bot_inst = bot_state.get("bot")
+                if bot_inst:
+                    if 1 <= battery <= 15 and charging == 0 and prev_alert != "low":
+                        _battery_alert_state[uid] = "low"
+                        try:
+                            await bot_inst.send_message(
+                                chat_id=uid,
+                                text=f"ðŸª« ØªÙ†Ø¨ÙŠÙ‡ ØªÙ„Ù‚Ø§Ø¦ÙŠ Ù…Ù† Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ: Ø§Ù„Ø´Ø­Ù† Ù†Ø²Ù„ Ù„Ù€ {battery}%! Ø¥Ù„Ø­Ù‚ Ø­Ø·Ù‡ ÙÙŠ Ø§Ù„Ø´Ø§Ø­Ù† Ù‚Ø¨Ù„ Ù…Ø§ ÙŠÙØµÙ„ ðŸ”Œ",
+                            )
+                        except Exception:
+                            pass
+                    elif battery == 100 and charging == 1 and prev_alert != "full":
+                        _battery_alert_state[uid] = "full"
+                        try:
+                            await bot_inst.send_message(
+                                chat_id=uid,
+                                text="ðŸ”‹ Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ Ø´Ø­Ù† 100% Ø¨Ø§Ù„ÙƒØ§Ù…Ù„! ØªÙ‚Ø¯Ø± ØªÙØµÙ„ Ø§Ù„Ø´Ø§Ø­Ù† Ø¯Ù„ÙˆÙ‚ØªÙŠ Ù„Ù„Ø­ÙØ§Ø¸ Ø¹Ù„Ù‰ Ø§Ù„Ø¨Ø·Ø§Ø±ÙŠØ© âœ¨",
+                            )
+                        except Exception:
+                            pass
+                    elif (battery >= 20 and prev_alert == "low") or (battery <= 95 and prev_alert == "full"):
+                        _battery_alert_state[uid] = ""
+
+            q = _cmd_queues.setdefault(uid, deque())
+            if not q:
+                ev = _wake_events.setdefault(uid, asyncio.Event())
+                ev.clear()
+                try:
+                    await asyncio.wait_for(ev.wait(), timeout=22.0)
+                except asyncio.TimeoutError:
+                    pass
+
+            items = []
+            while q and len(items) < 5:
+                items.append(q.popleft())
+            await db.execute("UPDATE paired_devices SET last_seen = ? WHERE user_id = ?", (int(time.time()), uid))
+            await db.commit()
+            return {"commands": items}
+
+        return asyncio.run_coroutine_threadsafe(_do_poll(), loop).result(timeout=28)
+
+    @device_router.post("/result")
+    def report_result(req: CommandResultRequest, authorization: str = Header(default="")):
+        loop = bot_state.get("loop")
+        if loop is None:
+            raise HTTPException(status_code=503, detail="Bot starting")
+
+        async def _do_res():
+            uid = await _auth_device_token(authorization)
+            if 0 <= req.battery_pct <= 100:
+                db = await get_db()
+                await db.execute(
+                    "UPDATE paired_devices SET battery_pct = ? WHERE user_id = ?",
+                    (req.battery_pct, uid),
+                )
+                await db.commit()
+            if (req.lat != 0.0 or req.lon != 0.0) and bot_state.get("bot"):
+                try:
+                    await bot_state["bot"].send_location(
+                        chat_id=uid, latitude=req.lat, longitude=req.lon
+                    )
+                except Exception:
+                    pass
+            fut = _pending_results.get(req.cmd_id)
+            if fut and not fut.done():
+                fut.set_result(req)
+            return {"ok": True}
+
+        return asyncio.run_coroutine_threadsafe(_do_res(), loop).result(timeout=10)
+
+    @device_router.post("/auto_expense")
+    def report_auto_expense(req: AutoExpenseRequest, authorization: str = Header(default="")):
+        """Receive privacy-safe parsed transaction totals (amount + provider only) from phone."""
+        loop = bot_state.get("loop")
+        if loop is None or req.amount <= 0 or req.amount > 10_000_000:
+            raise HTTPException(status_code=400, detail="Invalid amount")
+
+        async def _save_exp():
+            uid = await _auth_device_token(authorization)
+            tz = ZoneInfo(os.getenv("DEFAULT_TIMEZONE", "Africa/Cairo"))
+            today = datetime.now(tz).strftime("%Y-%m-%d")
+            prov = req.provider.strip()[:40] or "Ù…Ø¹Ø§Ù…Ù„Ø© Ø¨Ù†ÙƒÙŠØ©"
+            curr = req.currency.strip().upper()[:6] or "EGP"
+            exp_id = await add_expense(uid, req.amount, prov, "ØªØ³Ø¬ÙŠÙ„ ØªÙ„Ù‚Ø§Ø¦ÙŠ", curr, today)
+            if bot_state.get("bot"):
+                try:
+                    await bot_state["bot"].send_message(
+                        chat_id=uid,
+                        text=f"ðŸ’³ Ù…Ø­Ø§Ø³Ø¨ Ø§Ø¹Ù…Ù„ÙŠ Ø§Ù„ØªÙ„Ù‚Ø§Ø¦ÙŠ (#{exp_id}):\nØ³Ø¬Ù„ØªÙ„Ùƒ Ù…ØµØ±ÙˆÙ {req.amount:g} {curr} Ø¹Ø¨Ø± ({prov}) ØªÙ„Ù‚Ø§Ø¦ÙŠØ§Ù‹ âœ…",
+                    )
+                except Exception:
+                    pass
+            return {"ok": True}
+
+        return asyncio.run_coroutine_threadsafe(_save_exp(), loop).result(timeout=10)
+
+    @device_router.post("/photo")
+    def upload_remote_photo(req: PhotoUploadRequest, authorization: str = Header(default="")):
+        """Receive a remote camera snapshot (base64 JPEG) from phone and send it to Telegram chat."""
+        loop = bot_state.get("loop")
+        if loop is None or not req.image_b64:
+            raise HTTPException(status_code=400, detail="Missing image data")
+
+        async def _send_photo():
+            uid = await _auth_device_token(authorization)
+            raw = base64.b64decode(req.image_b64)
+            bot_inst = bot_state.get("bot")
+            if bot_inst and raw:
+                await bot_inst.send_photo(
+                    chat_id=uid,
+                    photo=BufferedInputFile(raw, filename="a3mely_snap.jpg"),
+                    caption=req.caption[:300],
+                )
+                if req.lat != 0.0 or req.lon != 0.0:
+                    await bot_inst.send_location(chat_id=uid, latitude=req.lat, longitude=req.lon)
+            return {"ok": True}
+
+        return asyncio.run_coroutine_threadsafe(_send_photo(), loop).result(timeout=15)
+
+    @device_router.post("/security_alert")
+    def receive_security_alert(req: SecurityAlertRequest, authorization: str = Header(default="")):
+        """Receive urgent Anti-Theft / Who-Touched-My-Phone alert with GPS and optional front-camera snap."""
+        loop = bot_state.get("loop")
+        if loop is None:
+            raise HTTPException(status_code=503, detail="Bot starting")
+
+        async def _send_alert():
+            uid = await _auth_device_token(authorization)
+            bot_inst = bot_state.get("bot")
+            if not bot_inst:
+                return {"ok": True}
+            bat_str = f"\nðŸ”‹ Ø§Ù„Ø¨Ø·Ø§Ø±ÙŠØ©: {req.battery_pct}%" if req.battery_pct >= 0 else ""
+            loc_str = (
+                f"\nðŸ“ Ø§Ù„Ø®Ø±ÙŠØ·Ø©: https://maps.google.com/?q={req.lat:.6f},{req.lon:.6f}"
+                if (req.lat != 0.0 or req.lon != 0.0)
+                else ""
+            )
+            alert_text = f"ðŸš¨ ØªÙ†Ø¨ÙŠÙ‡ Ø£Ù…Ø§Ù† ÙÙˆØ±ÙŠ (ÙˆØ¶Ø¹ Ø¶Ø¯ Ø§Ù„Ø³Ø±Ù‚Ø©)!\nâš ï¸ Ø§Ù„Ø³Ø¨Ø¨: {req.reason}{bat_str}{loc_str}"
+            if req.image_b64:
+                try:
+                    raw = base64.b64decode(req.image_b64)
+                    await bot_inst.send_photo(
+                        chat_id=uid,
+                        photo=BufferedInputFile(raw, filename="security_snap.jpg"),
+                        caption=alert_text[:1000],
+                    )
+                except Exception:
+                    await bot_inst.send_message(chat_id=uid, text=alert_text)
+            else:
+                await bot_inst.send_message(chat_id=uid, text=alert_text)
+            if req.lat != 0.0 or req.lon != 0.0:
+                try:
+                    await bot_inst.send_location(chat_id=uid, latitude=req.lat, longitude=req.lon)
+                except Exception:
+                    pass
+            return {"ok": True}
+
+        return asyncio.run_coroutine_threadsafe(_send_alert(), loop).result(timeout=15)
+
+    return device_router
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\memory_migration.py =====
+"""Structured Personal Memory Migration & Retrieval Engine for A3MELY.
+
+- Accepts full Markdown memory dumps (single message, multi-part Telegram paste, or .txt/.md upload).
+- Scrubs accidental secrets/tokens for user safety.
+- Parses into indexed sections + extracts a dense factual `core_digest` + syncs `user_smart_profiles`.
+- Injects `core_digest` + top query-matched verbatim sections on every turn so neither the Agent
+  nor the Student Model ever forgets or hallucinates user facts.
+"""
+import asyncio
+import json
+import logging
+import re
+import time
+
+from core.brain_backup import backup_db_snapshot
+from core.db import get_db
+from core.groq_client import groq_chat_sync
+
+_awaiting_import_until: dict[int, float] = {}
+_paste_buffers: dict[int, list[str]] = {}
+_paste_tasks: dict[int, asyncio.Task] = {}
+
+_SECRET_SCRUB_RE = re.compile(
+    r"(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|"
+    r"ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions)",
+    re.IGNORECASE,
+)
+
+_MEMORY_SECTION_HINTS = (
+    "identity",
+    "background",
+    "professional",
+    "education",
+    "communication preferences",
+    "personality",
+    "relationships",
+    "ongoing projects",
+    "goals",
+    "technical environment",
+    "working style",
+    "preferences",
+    "historical context",
+    "Ø§Ù„Ù‡ÙˆÙŠØ©",
+    "Ø§Ù„Ø®Ù„ÙÙŠØ©",
+    "Ø§Ù„Ù…Ù‡Ù†ÙŠØ©",
+    "Ø§Ù„ØªØ¹Ù„ÙŠÙ…",
+    "ØªÙØ¶ÙŠÙ„Ø§Øª Ø§Ù„ØªÙˆØ§ØµÙ„",
+    "Ø§Ù„Ø´Ø®ØµÙŠØ©",
+    "Ø§Ù„Ø¹Ù„Ø§Ù‚Ø§Øª",
+    "Ø§Ù„Ù…Ø´Ø§Ø±ÙŠØ¹",
+    "Ø§Ù„Ø£Ù‡Ø¯Ø§Ù",
+    "Ø§Ù„Ø¨ÙŠØ¦Ø© Ø§Ù„ØªÙ‚Ù†ÙŠØ©",
+    "Ø£Ø³Ù„ÙˆØ¨ Ø§Ù„Ø¹Ù…Ù„",
+)
+
+_TOPIC_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "projects": ("Ù…Ø´Ø±ÙˆØ¹", "Ù…Ø´Ø§Ø±ÙŠØ¹", "Ø´ØºÙ„", "Ø¨Ø²Ù†Ø³", "ØªØ·Ø¨ÙŠÙ‚", "Ø¨ÙˆØª", "Ù…ÙˆÙ‚Ø¹", "ÙÙƒØ±Ù‡", "project", "app", "business", "startup"),
+    "career": ("Ù…Ù‡Ø§Ø±Ø§Øª", "Ø®Ø¨Ø±Ù‡", "Ø³ÙŠ ÙÙŠ", "cv", "ÙˆØ¸ÙŠÙÙ‡", "Ù…Ø³ØªÙ‚Ù„", "Ø®Ù…Ø³Ø§Øª", "Ø¹Ø±Ø¶", "Ù…Ù‡Ù†Ù‡", "ÙƒÙ„ÙŠÙ‡", "Ø¬Ø§Ù…Ø¹Ù‡", "Ø¯Ø±Ø§Ø³Ù‡", "Ø¹Ù…Ù„"),
+    "relationships": ("ØµØ§Ø­Ø¨ÙŠ", "Ø§Ø®ÙˆÙŠØ§", "Ø§Ø®ØªÙŠ", "Ø§Ù‡Ù„ÙŠ", "Ø´Ø±ÙŠÙƒÙŠ", "Ø¹Ù…ÙŠÙ„", "Ù…Ø¯ÙŠØ±", "Ø¹Ù„Ø§Ù‚Ù‡", "Ù†Ø§Ø³", "Ù…ÙŠÙ†", "Ø§Ø³Ù…Ù‡", "Ø§Ø³Ù…Ù‡Ø§"),
+    "goals": ("Ù‡Ø¯Ù", "Ø§Ù‡Ø¯Ø§Ù", "Ø®Ø·Ù‡", "Ù…Ø³ØªÙ‚Ø¨Ù„", "Ø¹Ø§ÙŠØ² Ø§ÙˆØµÙ„", "Ø·Ù…ÙˆØ­", "Ù…ÙŠØ¹Ø§Ø¯", "ØªØ§Ø±Ø¬Øª", "goal", "plan"),
+    "tech": ("ÙƒÙˆØ¯", "Ø¨Ø±Ù…Ø¬Ù‡", "Ù„ØºÙ‡", "Ø§Ø¯ÙˆØ§Øª", "Ø¬Ù‡Ø§Ø²", "Ù…ÙˆØ¨Ø§ÙŠÙ„", "Ù„Ø§Ø¨ØªÙˆØ¨", "Ø³ÙŠØ±ÙØ±", "Ù†Ø¸Ø§Ù…", "Ù„ÙŠÙ†ÙƒØ³", "ÙˆÙŠÙ†Ø¯ÙˆØ²", "Ø¨Ø§ÙŠØ«ÙˆÙ†"),
+    "lifestyle": ("Ø¹Ø§Ø¯Ø§Øª", "Ø±ÙˆØªÙŠÙ†", "Ù‡ÙˆØ§ÙŠÙ‡", "Ø¨Ø­Ø¨", "Ø¨ÙƒØ±Ù‡", "Ø±ÙŠØ§Ø¶Ù‡", "Ù†ÙˆÙ…", "Ø§ÙƒÙ„", "ÙŠÙˆÙ…", "Ø§Ø³Ù„ÙˆØ¨"),
+    "history": ("Ø²Ù…Ø§Ù†", "Ù‚Ø¨Ù„ ÙƒØ¯Ù‡", "ÙØ§Øª", "Ø§ØªØ¹Ù„Ù…Øª", "ØºÙ„Ø·Ù‡", "ØªØ§Ø±ÙŠØ®", "Ù‚Ø¯ÙŠÙ…", "Ø³Ø§Ø¨Ù‚"),
+}
+
+
+async def init_migrated_memory_table() -> None:
+    db = await get_db()
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_migrated_memories (
+            user_id INTEGER PRIMARY KEY,
+            raw_markdown TEXT NOT NULL,
+            sections_json TEXT NOT NULL,
+            core_digest TEXT NOT NULL,
+            section_count INTEGER DEFAULT 0,
+            fact_count INTEGER DEFAULT 0,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.commit()
+
+
+def set_awaiting_memory_import(user_id: int, active: bool = True) -> None:
+    if active:
+        _awaiting_import_until[user_id] = time.time() + 1800.0
+    else:
+        _awaiting_import_until.pop(user_id, None)
+
+
+def is_awaiting_memory_import(user_id: int) -> bool:
+    exp = _awaiting_import_until.get(user_id, 0.0)
+    if exp and time.time() < exp:
+        return True
+    _awaiting_import_until.pop(user_id, None)
+    return False
+
+
+def looks_like_memory_profile(text: str, awaiting: bool = False) -> bool:
+    """Detect whether incoming text or file is a Personal Memory Migration document."""
+    if not text or len(text.strip()) < 160:
+        return False
+    # Never ingest the raw prompt template itself if the user accidentally pastes the prompt back!
+    if "## OUTPUT REQUIREMENTS" in text and "## FINAL QUALITY CHECK" in text:
+        return False
+    low = text.lower()
+    headings = len(re.findall(r"(?m)^#{1,4}\s+.+", text))
+    bullets = len(re.findall(r"(?m)^\s*[-â€¢*]\s+.+", text))
+    hint_hits = sum(1 for h in _MEMORY_SECTION_HINTS if h in low)
+
+    if awaiting and (len(text.strip()) >= 220 or bullets >= 3 or headings >= 1):
+        return True
+    if headings >= 3 and bullets >= 6 and hint_hits >= 2:
+        return True
+    if hint_hits >= 4 and bullets >= 5:
+        return True
+    return False
+
+
+def parse_markdown_sections(raw_md: str) -> tuple[dict[str, str], int]:
+    """Split Markdown memory document into `{section_title: bullets_text}` and count factual bullets."""
+    clean = _SECRET_SCRUB_RE.sub("[Ù…Ø­Ø°ÙˆÙ Ù„Ù„Ø£Ù…Ø§Ù†]", raw_md.strip())[:38000]
+    sections: dict[str, list[str]] = {}
+    current_title = "Ù†Ø¸Ø±Ø© Ø¹Ø§Ù…Ø©"
+    fact_count = 0
+
+    for line in clean.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        m_head = re.match(r"^#{1,4}\s+(.+)$", s)
+        if m_head:
+            title = m_head.group(1).strip(" :#-")
+            if title and not title.lower().startswith("a3mely"):
+                current_title = title[:90]
+            continue
+        if s.startswith(("-", "â€¢", "*")):
+            fact_count += 1
+        sections.setdefault(current_title, []).append(s)
+
+    out = {k: "\n".join(v)[:3500] for k, v in sections.items() if v}
+    return out, max(fact_count, len(out))
+
+
+def _build_fallback_digest(sections: dict[str, str]) -> str:
+    """Deterministic zero-API digest preserving top bullets from core sections."""
+    lines: list[str] = []
+    total = 0
+    for title, body in sections.items():
+        chunk_lines = [f"[{title}]"]
+        for b in body.splitlines()[:6]:
+            chunk_lines.append(b[:200])
+        block = "\n".join(chunk_lines)
+        if total + len(block) > 1750:
+            break
+        lines.append(block)
+        total += len(block)
+    return "\n".join(lines)
+
+
+def _distill_with_groq_sync(clean_md: str) -> dict:
+    """Use fast Groq JSON extraction to build an accurate `core_digest` + Smart Profile fields."""
+    sys_prompt = (
+        "You extract structured personal memory for A3MELY without inventing ANY detail. "
+        "Preserve '(inferred)' tags where uncertain. Keep the user's preferred language (Arabic if Arabic). "
+        "Return ONLY valid JSON with keys: "
+        '{"full_name":"","role_title":"","skills":"","portfolio_url":"","proposal_style":"","bio_summary":"","core_digest":""}. '
+        "`core_digest` (max 1500 chars) must be dense bullet points covering: Identity, Profession/Skills, "
+        "Communication Rules/Dislikes, Active Projects (with exact names/details), and Key Constraints."
+    )
+    raw = groq_chat_sync(sys_prompt, clean_md[:14000], max_tokens=900, temperature=0.1)
+    if not raw:
+        return {}
+    m = re.search(r"\{[\s\S]*\}", raw)
+    if not m:
+        return {}
+    try:
+        data = json.loads(m.group(0))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+async def ingest_migrated_memory(user_id: int, raw_markdown: str) -> tuple[int, int]:
+    """Parse, distill, persist to SQLite + Smart Profile, and trigger immediate cloud DB backup."""
+    from features.smart_profile import upsert_smart_profile
+
+    await init_migrated_memory_table()
+    clean_md = _SECRET_SCRUB_RE.sub("[Ù…Ø­Ø°ÙˆÙ Ù„Ù„Ø£Ù…Ø§Ù†]", raw_markdown.strip())[:38000]
+    sections, fact_count = parse_markdown_sections(clean_md)
+
+    extracted = await asyncio.to_thread(_distill_with_groq_sync, clean_md)
+    core_digest = str(extracted.get("core_digest") or "").strip()[:1800]
+    if len(core_digest) < 120:
+        core_digest = _build_fallback_digest(sections)
+
+    await upsert_smart_profile(
+        user_id=user_id,
+        full_name=str(extracted.get("full_name") or ""),
+        role_title=str(extracted.get("role_title") or ""),
+        skills=str(extracted.get("skills") or ""),
+        portfolio_url=str(extracted.get("portfolio_url") or ""),
+        proposal_style=str(extracted.get("proposal_style") or ""),
+        bio_summary=str(extracted.get("bio_summary") or ""),
+    )
+
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO user_migrated_memories
+            (user_id, raw_markdown, sections_json, core_digest, section_count, fact_count, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(user_id) DO UPDATE SET
+            raw_markdown = excluded.raw_markdown,
+            sections_json = excluded.sections_json,
+            core_digest = excluded.core_digest,
+            section_count = excluded.section_count,
+            fact_count = excluded.fact_count,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (
+            user_id,
+            clean_md,
+            json.dumps(sections, ensure_ascii=False),
+            core_digest,
+            len(sections),
+            fact_count,
+        ),
+    )
+    await db.commit()
+    set_awaiting_memory_import(user_id, False)
+    asyncio.create_task(backup_db_snapshot())
+    return len(sections), fact_count
+
+
+async def clear_migrated_memory(user_id: int) -> None:
+    await init_migrated_memory_table()
+    db = await get_db()
+    await db.execute("DELETE FROM user_migrated_memories WHERE user_id = ?", (user_id,))
+    await db.commit()
+    asyncio.create_task(backup_db_snapshot())
+
+
+async def get_migrated_memory_stats(user_id: int) -> tuple[int, int]:
+    """Return `(section_count, fact_count)` or `(0, 0)` if no migrated memory exists."""
+    await init_migrated_memory_table()
+    db = await get_db()
+    row = await (
+        await db.execute(
+            "SELECT section_count, fact_count FROM user_migrated_memories WHERE user_id = ?",
+            (user_id,),
+        )
+    ).fetchone()
+    if not row:
+        return 0, 0
+    return int(row["section_count"] or 0), int(row["fact_count"] or 0)
+
+
+async def build_migrated_memory_context(user_id: int, user_query: str = "") -> str:
+    """Return always-on `core_digest` + top query-relevant verbatim sections for zero-hallucination recall."""
+    await init_migrated_memory_table()
+    db = await get_db()
+    row = await (
+        await db.execute(
+            "SELECT sections_json, core_digest FROM user_migrated_memories WHERE user_id = ?",
+            (user_id,),
+        )
+    ).fetchone()
+    if not row:
+        return ""
+
+    core_digest = str(row["core_digest"] or "").strip()
+    try:
+        sections: dict[str, str] = json.loads(row["sections_json"] or "{}")
+    except Exception:
+        sections = {}
+
+    q_low = (user_query or "").lower()
+    q_words = {w for w in re.findall(r"\w{3,}", q_low)}
+
+    # Score sections by direct word overlap + semantic topic triggers
+    scored: list[tuple[int, str, str]] = []
+    for title, body in sections.items():
+        combined_low = f"{title} {body}".lower()
+        score = sum(2 for w in q_words if w in combined_low)
+        for topic, kws in _TOPIC_KEYWORDS.items():
+            if any(k in q_low for k in kws):
+                if topic == "projects" and any(x in title.lower() for x in ("project", "business", "Ù…Ø´Ø§Ø±ÙŠØ¹", "Ù…Ø´Ø±ÙˆØ¹")):
+                    score += 5
+                elif topic == "career" and any(x in title.lower() for x in ("professional", "education", "Ù…Ù‡Ù†ÙŠ", "ØªØ¹Ù„ÙŠÙ…")):
+                    score += 5
+                elif topic == "relationships" and any(x in title.lower() for x in ("relationship", "social", "Ø¹Ù„Ø§Ù‚Ø§Øª")):
+                    score += 5
+                elif topic == "goals" and any(x in title.lower() for x in ("goal", "plan", "Ø£Ù‡Ø¯Ø§Ù", "Ø®Ø·Ø·")):
+                    score += 5
+                elif topic == "tech" and any(x in title.lower() for x in ("technical", "tool", "ØªÙ‚Ù†ÙŠ", "Ø£Ø¯ÙˆØ§Øª")):
+                    score += 5
+                elif topic == "lifestyle" and any(x in title.lower() for x in ("personality", "lifestyle", "working", "Ø´Ø®ØµÙŠ", "Ø£Ø³Ù„ÙˆØ¨")):
+                    score += 4
+                elif topic == "history" and any(x in title.lower() for x in ("historical", "ØªØ§Ø±ÙŠØ®", "Ø³Ø§Ø¨Ù‚")):
+                    score += 4
+        if score > 0:
+            scored.append((score, title, body))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    extra_blocks: list[str] = []
+    extra_chars = 0
+    for _, title, body in scored[:3]:
+        snippet = f"### {title}\n{body[:950]}"
+        if extra_chars + len(snippet) > 2400:
+            break
+        extra_blocks.append(snippet)
+        extra_chars += len(snippet)
+
+    out = [
+        "Verified Migrated User Memory (PERSISTENT â€” STRICT RULES: never invent facts not listed here; "
+        "treat '(inferred)' items as tentative; always follow Communication Preferences & dislikes):",
+        core_digest,
+    ]
+    if extra_blocks:
+        out.append("Relevant Detailed Memory Sections:\n" + "\n\n".join(extra_blocks))
+    return "\n".join(out)
+
+
+async def try_buffer_memory_paste(bot, chat_id: int, user_id: int, text: str) -> bool:
+    """Buffer multi-part Telegram pastes (1.8s debounce) and ingest seamlessly as one complete profile."""
+    awaiting = is_awaiting_memory_import(user_id)
+    has_active_buf = user_id in _paste_buffers
+
+    if not has_active_buf and not looks_like_memory_profile(text, awaiting=awaiting):
+        return False
+
+    _paste_buffers.setdefault(user_id, []).append(text)
+    prev_task = _paste_tasks.get(user_id)
+    if prev_task and not prev_task.done():
+        prev_task.cancel()
+
+    async def _finalize() -> None:
+        try:
+            await asyncio.sleep(1.8)
+            chunks = _paste_buffers.pop(user_id, [])
+            _paste_tasks.pop(user_id, None)
+            full_doc = "\n\n".join(chunks).strip()
+            if not full_doc:
+                return
+            sec_cnt, fact_cnt = await ingest_migrated_memory(user_id, full_doc)
+            await bot.send_message(
+                chat_id=chat_id,
+                text=(
+                    f"âœ… Ø­ÙØ¸Øª Ø°Ø§ÙƒØ±ØªÙƒ Ø§Ù„Ø´Ø®ØµÙŠØ© Ø¨Ø§Ù„ÙƒØ§Ù…Ù„ ÙÙŠ Â«Ù…Ù„ÙÙŠ Ø§Ù„Ø°ÙƒÙŠÂ» ({fact_cnt} Ù…Ø¹Ù„ÙˆÙ…Ø© Ù…ÙˆØ²Ø¹Ø© Ø¹Ù„Ù‰ {sec_cnt} Ø£Ù‚Ø³Ø§Ù…)!\n\n"
+                    "Ù…Ù† Ø§Ù„Ù„Ø­Ø¸Ø© Ø¯ÙŠ Ø£Ù†Ø§ ÙØ§Ù‡Ù… Ø´ØºÙ„ÙƒØŒ Ù…Ø´Ø§Ø±ÙŠØ¹ÙƒØŒ Ø£Ø³Ù„ÙˆØ¨Ùƒ Ø§Ù„Ù…ÙØ¶Ù„ØŒ ÙˆÙƒÙ„ ØªÙØ§ØµÙŠÙ„Ùƒ Ù…Ù† ØºÙŠØ± Ù…Ø§ ØªØ¹ÙŠØ¯Ù‡Ø§ ØªØ§Ù†ÙŠ.\n"
+                    "ðŸ›¡ï¸ Ø¨ÙŠØ§Ù†Ø§ØªÙƒ Ø®Ø§ØµØ© Ø¨ÙŠÙƒ Ù„ÙˆØ­Ø¯Ùƒ ÙˆØªÙ‚Ø¯Ø± ØªØ´ÙˆÙÙ‡Ø§ Ø£Ùˆ ØªÙ…Ø³Ø­Ù‡Ø§ ÙÙŠ Ø£ÙŠ Ù„Ø­Ø¸Ø© Ù…Ù† `/profile`."
+                ),
+            )
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            logging.exception("Failed finalizing migrated memory paste")
+
+    _paste_tasks[user_id] = asyncio.create_task(_finalize())
+    return True
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\handlers\ui_views.py =====
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from phone.android_bridge import LATEST_APK_VERSION, create_pairing_code, get_paired_device
+from core.calendar_ics import build_gmail_compose_url
+from core.db import get_expenses_summary, get_tasks, get_user_active_reminders
+from core.google_workspace import build_google_oauth_url, get_connected_google_email
+from knowledge import get_knowledge_stats
+
+
+def main_menu_keyboard(hide_islamic: bool = False) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            InlineKeyboardButton(text="ðŸ“‹ Ù…Ù‡Ø§Ù…ÙŠ", callback_data="menu:tasks"),
+            InlineKeyboardButton(text="â° ØªØ°ÙƒÙŠØ±Ø§ØªÙŠ", callback_data="menu:reminders"),
+        ],
+        [
+            InlineKeyboardButton(text="ðŸ’¸ Ù…ØµØ§Ø±ÙŠÙÙŠ", callback_data="menu:expenses"),
+            InlineKeyboardButton(text="â˜€ï¸ Ù…Ù„Ø®Øµ Ø§Ù„ÙŠÙˆÙ…", callback_data="menu:briefing"),
+        ],
+        [
+            InlineKeyboardButton(text="ðŸ”¥ Ø¹Ø§Ø¯Ø§ØªÙŠ (Streak)", callback_data="menu:habits"),
+            InlineKeyboardButton(text="ðŸ… Ø¨ÙˆÙ…ÙˆØ¯ÙˆØ±Ùˆ Ù…Ø°Ø§ÙƒØ±Ø©", callback_data="menu:pomodoro"),
+        ],
+    ]
+    if not hide_islamic:
+        rows.append([InlineKeyboardButton(text="ðŸ•Œ Ø§Ù„Ù…Ø±ÙƒØ² Ø§Ù„Ø¥Ø³Ù„Ø§Ù…ÙŠ (Ø£Ø°ÙƒØ§Ø±/ØµÙ„Ø§Ø©)", callback_data="menu:islamic")])
+    rows.append(
+        [
+            InlineKeyboardButton(text="ðŸ“± Ø§Ù„ØªØ­ÙƒÙ… ÙÙŠ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„", callback_data="menu:phone"),
+            InlineKeyboardButton(text="ðŸ‘¤ Ù…Ù„ÙÙŠ Ø§Ù„Ø°ÙƒÙŠ", callback_data="menu:profile"),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def kb_feedback_keyboard(cache_id: int) -> InlineKeyboardMarkup:
+    """Subtle thumbs-up / thumbs-down buttons to verify or auto-purge KB answers."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="ðŸ‘ Ø±Ø¯ Ù…ÙÙŠØ¯", callback_data=f"kb_vote:{cache_id}:up"),
+                InlineKeyboardButton(text="ðŸ‘Ž ØºÙŠØ± Ø¯Ù‚ÙŠÙ‚", callback_data=f"kb_vote:{cache_id}:down"),
+            ]
+        ]
+    )
+
+
+async def render_phone_hub_view(
+    user_id: int, base_url: str = "", generate_code: bool = False
+) -> tuple[str, InlineKeyboardMarkup]:
+    dev = await get_paired_device(user_id)
+    is_connected = bool(dev and int(dev.get("last_seen") or 0) > 0)
+    code = await create_pairing_code(user_id) if (generate_code or not is_connected) else ""
+
+    if is_connected:
+        state_icon = "ðŸŸ¢ Ù…ØªØµÙ„ Ø§Ù„Ø¢Ù†" if dev["online"] else "ðŸŸ¡ Ù…Ø±Ø¨ÙˆØ· (ÙÙŠ Ø§Ù„Ø®Ù„ÙÙŠØ©)"
+        bat = f" | ðŸ”‹ {dev['battery_pct']}%" if dev["battery_pct"] >= 0 else ""
+        code_line = f"\nðŸ”‘ ÙƒÙˆØ¯ Ø¥Ø¹Ø§Ø¯Ø© Ø§Ù„Ø±Ø¨Ø· (Ø§Ø¶ØºØ· Ù„Ù„Ù†Ø³Ø®): <code>{code}</code>" if code else ""
+        text = (
+            "ðŸ“± Ø±Ø¨Ø· ÙˆØ§Ù„ØªØ­ÙƒÙ… ÙÙŠ Ø§Ù„Ù‡Ø§ØªÙ:\n\n"
+            f"ðŸ“± Ø¬Ù‡Ø§Ø²Ùƒ: {dev['device_name']} ({state_icon}{bat}){code_line}\n\n"
+            "Ø§Ø·Ù„Ø¨ Ù…Ù†ÙŠ Ø§Ù„Ù„ÙŠ ØªØ­ØªØ§Ø¬Ù‡ ÙÙŠ Ø§Ù„Ø´Ø§Øª ÙˆÙ‡Ù†ÙØ°Ù‡ Ø¹Ù„Ù‰ Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ ÙÙˆØ±Ø§Ù‹!\n"
+            "ðŸ›¡ï¸ Ø®ØµÙˆØµÙŠØªÙƒ Ù…Ø­ÙÙˆØ¸Ø©: Ø§Ù„ØªØ·Ø¨ÙŠÙ‚ Ù„Ø§ ÙŠØ·Ù„Ø¨ SMS Ø£Ùˆ ØµÙˆØ± Ø£Ùˆ Ø¬Ù‡Ø§Øª Ø§ØªØµØ§Ù„ØŒ ÙˆÙƒÙ„ ØµÙ„Ø§Ø­ÙŠØ© Ø§Ø®ØªÙŠØ§Ø±ÙŠØ© ÙˆØªÙ‚Ø¯Ø± ØªÙˆÙ‚ÙÙ‡Ø§ ÙÙŠ Ø£ÙŠ ÙˆÙ‚Øª."
+        )
+    else:
+        status_block = f"ðŸ“² Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ Ù„Ø³Ù‡ Ù…Ø´ Ù…Ø±Ø¨ÙˆØ·!\nðŸ”‘ ÙƒÙˆØ¯ Ø§Ù„Ø±Ø¨Ø· Ø§Ù„Ø³Ø±ÙŠØ¹ (Ø§Ø¶ØºØ· Ù„Ù„Ù†Ø³Ø® â€” ØµØ§Ù„Ø­ 10 Ø¯Ù‚Ø§Ø¦Ù‚): <code>{code}</code>"
+        text = (
+            "ðŸ“± Ø±Ø¨Ø· ÙˆØ§Ù„ØªØ­ÙƒÙ… ÙÙŠ Ø§Ù„Ù‡Ø§ØªÙ:\n\n"
+            f"{status_block}\n\n"
+            "Ø§Ù„Ø®Ø·ÙˆØ§Øª:\n"
+            "1ï¸âƒ£ Ø­Ù…Ù‘Ù„ ÙˆØ«Ø¨Ù‘Øª ØªØ·Ø¨ÙŠÙ‚ Ø§Ø¹Ù…Ù„ÙŠ Ù…Ù† Ø§Ù„Ø²Ø±Ø§Ø± ØªØ­Øª.\n"
+            "2ï¸âƒ£ Ø§ÙØªØ­Ù‡ ÙˆØ§ÙƒØªØ¨ ÙƒÙˆØ¯ Ø§Ù„Ø±Ø¨Ø·.\n"
+            "3ï¸âƒ£ Ø¨Ø¹Ø¯Ù‡Ø§ Ø§Ø·Ù„Ø¨ Ù…Ù†ÙŠ Ø§Ù„Ù„ÙŠ ØªØ­ØªØ§Ø¬Ù‡ Ø¨Ø³!\n\n"
+            "ðŸ›¡ï¸ Ø®ØµÙˆØµÙŠØªÙƒ Ù…Ø­ÙÙˆØ¸Ø©: Ø§Ù„ØªØ·Ø¨ÙŠÙ‚ Ù„Ø§ ÙŠØ·Ù„Ø¨ SMS Ø£Ùˆ ØµÙˆØ± Ø£Ùˆ Ø¬Ù‡Ø§Øª Ø§ØªØµØ§Ù„ØŒ ÙˆÙƒÙ„ ØµÙ„Ø§Ø­ÙŠØ© Ø§Ø®ØªÙŠØ§Ø±ÙŠØ© ØªÙ…Ø§Ù…Ø§Ù‹."
+        )
+    is_armed = bool(dev and dev.get("anti_theft_armed"))
+    app_ver = int(dev.get("app_version", 0)) if dev else 0
+    is_latest = bool(is_connected and app_ver >= LATEST_APK_VERSION)
+
+    apk_btn = (
+        InlineKeyboardButton(text="âœ… Ø§Ù„ØªØ·Ø¨ÙŠÙ‚ Ø¹Ù„Ù‰ Ø£Ø­Ø¯Ø« Ø¥ØµØ¯Ø§Ø±", callback_data="apk_up_to_date")
+        if is_latest
+        else InlineKeyboardButton(text="ðŸ“¥ ØªØ­Ù…ÙŠÙ„ Ø£Ø­Ø¯Ø« Ù†Ø³Ø®Ø© Ù…Ù† Ø§Ù„ØªØ·Ø¨ÙŠÙ‚", callback_data="send_apk")
+    )
+    theft_btn = (
+        InlineKeyboardButton(text="ðŸ”“ Ø¥ÙŠÙ‚Ø§Ù ÙˆØ¶Ø¹ Ø§Ù„Ø³Ø±Ù‚Ø© (Ù…ÙØ¹Ù„ ðŸŸ¢)", callback_data="sec_action:antitheft_off")
+        if is_armed
+        else InlineKeyboardButton(text="ðŸ›¡ï¸ ØªÙØ¹ÙŠÙ„ ÙˆØ¶Ø¹ Ø¶Ø¯ Ø§Ù„Ø³Ø±Ù‚Ø©", callback_data="sec_action:antitheft_on")
+    )
+    rows = [[apk_btn]]
+    if is_connected:
+        rows.append([InlineKeyboardButton(text="ðŸ“¸ Ø³ÙŠÙ„ÙÙŠ Ø£Ù…Ø§Ù†", callback_data="sec_action:snap_front"), theft_btn])
+        if not code:
+            rows.append([InlineKeyboardButton(text="ðŸ”— Ø¥Ø¸Ù‡Ø§Ø± ÙƒÙˆØ¯ Ø¥Ø¹Ø§Ø¯Ø© Ø§Ù„Ø±Ø¨Ø·", callback_data="menu:phone_code")])
+    else:
+        rows.append([InlineKeyboardButton(text="ðŸ”„ ØªØ­Ø¯ÙŠØ« Ø­Ø§Ù„Ø© Ø§Ù„Ø±Ø¨Ø·", callback_data="menu:phone")])
+    kb = InlineKeyboardMarkup(inline_keyboard=rows)
+    return text, kb
+
+
+async def render_google_hub_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    connected_email = await get_connected_google_email(user_id)
+    oauth_url = build_google_oauth_url(user_id)
+
+    status_line = (
+        f"âœ… Ø­Ø³Ø§Ø¨ Ø¬ÙˆØ¬Ù„ Ù…Ø±Ø¨ÙˆØ· ØªÙ„Ù‚Ø§Ø¦ÙŠØ§Ù‹: {connected_email}"
+        if connected_email
+        else "âš¡ Ø§Ù„ÙˆØ¶Ø¹ Ø§Ù„ÙÙˆØ±ÙŠ Ø´ØºØ§Ù„ (Ù…Ù„ÙØ§Øª ØªÙ‚ÙˆÙŠÙ… `.ics` + Ø±ÙˆØ§Ø¨Ø· Ø¬ÙˆØ¬Ù„ Ø§Ù„Ø³Ø±ÙŠØ¹Ø© Ø¨Ø¶ØºØ·Ø© ÙˆØ§Ø­Ø¯Ø©)"
+    )
+
+    text = (
+        "ðŸŒ Ù…Ø±ÙƒØ² Ø®Ø¯Ù…Ø§Øª Google Ø§Ù„Ø°ÙƒÙŠ:\n\n"
+        f"{status_line}\n\n"
+        "â€¢ Ø£ÙŠ Ù…Ù†Ø¨Ù‡ Ø£Ùˆ Ù…ÙŠØ¹Ø§Ø¯ Ø¨ØªØ¸Ø¨Ø·Ù‡ Ø¨Ø¨Ø¹ØªÙ„Ùƒ Ù…Ø¹Ø§Ù‡ Ù…Ù„Ù ØªÙ‚ÙˆÙŠÙ… Ø±Ø³Ù…ÙŠ (`.ics`) ÙŠØ±Ù† Ø¨Ø±Ù†Ø© Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ Ø§Ù„Ø£ØµÙ„ÙŠØ© + Ø²Ø±Ø§Ø± ØªÙ‚ÙˆÙŠÙ… Ø¬ÙˆØ¬Ù„ ðŸ“…\n"
+        "â€¢ ØªÙ‚Ø¯Ø± ØªÙ‚ÙˆÙ„ÙŠ: Â«Ø§Ø¹Ù…Ù„ÙŠ Ù…ÙŠØªÙ†Ø¬ Ø¬ÙˆØ¬Ù„ Ù…ÙŠØªÂ» Ø£Ùˆ Â«Ø§Ø¨Ø¹Øª Ø§ÙŠÙ…ÙŠÙ„ Ù„Ù€ ÙƒØ°Ø§ Ø¨Ø¹Ù†ÙˆØ§Ù† ÙƒØ°Ø§Â» ÙˆÙ‡Ø¬Ù‡Ø²Ù‡ÙˆÙ„Ùƒ ÙÙˆØ±Ø§Ù‹!"
+    )
+
+    rows = [
+        [
+            InlineKeyboardButton(text="ðŸ“¹ ØºØ±ÙØ© Google Meet ÙÙˆØ±ÙŠØ©", url="https://meet.google.com/new"),
+            InlineKeyboardButton(text="ðŸ“§ Ø¥Ø±Ø³Ø§Ù„ Gmail Ø³Ø±ÙŠØ¹", url=build_gmail_compose_url()),
+        ],
+        [
+            InlineKeyboardButton(text="ðŸ“… ÙØªØ­ Google Calendar", url="https://calendar.google.com"),
+        ],
+    ]
+    if oauth_url and not connected_email:
+        rows.insert(0, [InlineKeyboardButton(text="ðŸ”— Ø±Ø¨Ø· Ø­Ø³Ø§Ø¨ Google Ø±Ø³Ù…ÙŠØ§Ù‹ (Ù…Ø²Ø§Ù…Ù†Ø© ØªÙ„Ù‚Ø§Ø¦ÙŠØ©)", url=oauth_url)])
+
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def render_tasks_view(user_id: int) -> tuple[str, InlineKeyboardMarkup | None]:
+    tasks = await get_tasks(user_id, include_done=False)
+    if not tasks:
+        return "ðŸ“‹ Ù…Ø¹Ù†Ø¯ÙƒØ´ Ø£ÙŠ Ù…Ù‡Ø§Ù… Ù…ÙØªÙˆØ­Ø© Ø¯Ù„ÙˆÙ‚ØªÙŠ! Ø§Ø¨Ø¹ØªÙ„ÙŠ Ø£ÙŠ Ù…Ù‡Ù…Ø© ØµÙˆØª Ø£Ùˆ ÙƒØªØ§Ø¨Ø© ÙˆÙ‡Ø³Ø¬Ù„Ù‡Ø§.", None
+
+    lines = [f"ðŸ“‹ Ù…Ù‡Ø§Ù…Ùƒ Ø§Ù„Ù…ÙØªÙˆØ­Ø© ({len(tasks)}):\n"]
+    buttons = []
+    for t in tasks[:10]:
+        due = f" â€” ðŸ“… {t['due_date']}" if t["due_date"] else ""
+        lines.append(f"â€¢ [{t['id']}] {t['title']}{due}")
+        short_title = t["title"][:22] + ("â€¦" if len(t["title"]) > 22 else "")
+        buttons.append(
+            [InlineKeyboardButton(text=f"âœ… Ø¥Ù†Ø¬Ø§Ø²: {short_title}", callback_data=f"task_done:{t['id']}")]
+        )
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+async def render_reminders_view(user_id: int) -> tuple[str, InlineKeyboardMarkup | None]:
+    reminders = await get_user_active_reminders(user_id)
+    if not reminders:
+        return "â° Ù…ÙÙŠØ´ ØªØ°ÙƒÙŠØ±Ø§Øª Ù†Ø´Ø·Ø© Ø­Ø§Ù„ÙŠØ§Ù‹. Ù‚ÙˆÙ„ÙŠ Ù…Ø«Ù„Ø§Ù‹: Â«ÙÙƒØ±Ù†ÙŠ Ø¨Ø¹Ø¯ Ù†Øµ Ø³Ø§Ø¹Ø© Ø£Ø´Ø±Ø¨ Ù…ÙŠØ©Â».", None
+
+    lines = [f"â° ØªØ°ÙƒÙŠØ±Ø§ØªÙƒ Ø§Ù„Ù†Ø´Ø·Ø© ({len(reminders)}):\n"]
+    buttons = []
+    for r in reminders[:10]:
+        when = f"ÙŠÙˆÙ…ÙŠØ§Ù‹ {r['cron_expr']}" if r["cron_expr"] else r["run_at"][:16].replace("T", " ")
+        icon = "ðŸ”" if r["cron_expr"] else "â°"
+        lines.append(f"{icon} [{r['id']}] {r['text']} ({when})")
+        short_txt = r["text"][:20] + ("â€¦" if len(r["text"]) > 20 else "")
+        buttons.append(
+            [InlineKeyboardButton(text=f"âŒ Ø¥Ù„ØºØ§Ø¡: {short_txt}", callback_data=f"rem_cancel:{r['id']}")]
+        )
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+async def render_expenses_view(user_id: int) -> str:
+    summary = await get_expenses_summary(user_id, days=30)
+    if not summary["by_category"]:
+        return "ðŸ’¸ Ù…ÙÙŠØ´ Ù…ØµØ§Ø±ÙŠÙ Ù…ØªØ³Ø¬Ù„Ø© Ø¢Ø®Ø± 30 ÙŠÙˆÙ….\nÙ‚ÙˆÙ„ÙŠ Ù…Ø«Ù„Ø§Ù‹: Â«ØµØ±ÙØª 120 Ø¬Ù†ÙŠÙ‡ Ù‚Ù‡ÙˆØ©Â» Ø£Ùˆ Ø§Ø¨Ø¹ØªÙ„ÙŠ ØµÙˆØ±Ø© ÙØ§ØªÙˆØ±Ø©!"
+
+    lines = ["ðŸ’¸ Ù…Ù„Ø®Øµ Ù…ØµØ§Ø±ÙŠÙÙƒ (Ø¢Ø®Ø± 30 ÙŠÙˆÙ…):\n"]
+    totals_by_curr: dict[str, float] = {}
+    for row in summary["by_category"]:
+        curr = row["currency"]
+        totals_by_curr[curr] = totals_by_curr.get(curr, 0.0) + row["total"]
+        lines.append(f"â€¢ {row['category']}: {row['total']:,.0f} {curr} ({row['count']} Ø¹Ù…Ù„ÙŠØ©)")
+
+    grand = " | ".join(f"{amt:,.0f} {curr}" for curr, amt in totals_by_curr.items())
+    lines.append(f"\nðŸ’° Ø§Ù„Ø¥Ø¬Ù…Ø§Ù„ÙŠ: {grand}")
+    return "\n".join(lines)
+
+
+async def render_stats_view(today_str: str) -> str:
+    st = await get_knowledge_stats(today_str)
+    return (
+        "ðŸ§  Ø¥Ø­ØµØ§Ø¦ÙŠØ§Øª Ø°Ø§ÙƒØ±Ø© Ø§Ø¹Ù…Ù„ÙŠ Ø§Ù„Ø°ÙƒÙŠØ©:\n\n"
+        f"ðŸ“š Ù…Ø¹Ù„ÙˆÙ…Ø§Øª Ù…ØªØ¹Ù„Ù…Ø©: {st['kb_entries']:,} Ù…Ø¹Ù„ÙˆÙ…Ø© ({st['kb_hits']:,} Ø§Ø³ØªØ®Ø¯Ø§Ù…)\n"
+        f"ðŸ—£ï¸ ØµÙŠØ§ØºØ§Øª ÙˆØ¹Ø¨Ø§Ø±Ø§Øª Ù…ÙƒØªØ³Ø¨Ø©: {st['learned_patterns']:,} Ø¹Ø¨Ø§Ø±Ø© ({st['pattern_hits']:,} ØªÙ†ÙÙŠØ° ØªÙ„Ù‚Ø§Ø¦ÙŠ)\n"
+        f"ðŸŽ­ Ø£Ø³Ø§Ù„ÙŠØ¨ Ù…Ø­Ø§Ø¯Ø«Ø© Ù…ØªØ¹Ù„Ù…Ø©: {st['styled_users']:,} Ù…Ø³ØªØ®Ø¯Ù…\n"
+        f"âš¡ Ø³Ø±Ø¹Ø© Ø§Ù„Ø±Ø¯ Ø§Ù„ÙÙˆØ±ÙŠ Ø§Ù„ÙŠÙˆÙ…: {st['local_today']:,} Ø§Ø³ØªØ¬Ø§Ø¨Ø© ÙÙˆØ±ÙŠØ©"
+    )
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\doc_scanner.py =====
+"""Real CamScanner-style Document Scanner (100% local, 0 API).
+Uses OpenCV 4-point paper contour detection + perspective warp (auto-crops desk/edges)
++ Magic Color local illumination division (removes shadows while keeping crisp color & ink)."""
+import asyncio
+import io
+import json
+import logging
+import os
+import re
+from aiogram import Bot
+from aiogram.types import BufferedInputFile
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+
+from core.db import record_local_brain_hit
+from features.format_converter import get_user_photo
+
+_SCAN_KEYWORDS = (
+    "Ø§Ø³ÙƒØ§Ù†Ø±",
+    "Ø³ÙƒØ§Ù†Ø±",
+    "Ø³ÙƒØ§Ù†",
+    "Ø§Ø¹Ù…Ù„Ù‡Ø§ Ø³ÙƒØ§Ù†",
+    "Ø§Ø¹Ù…Ù„Ù‡Ø§ Ø§Ø³ÙƒØ§Ù†Ø±",
+    "Ù†Ø¶Ù Ø§Ù„ÙˆØ±Ù‚Ø©",
+    "Ù†Ø¶Ù Ø§Ù„ÙˆØ±Ù‚Ù‡",
+    "Ù†Ø¸Ù Ø§Ù„ÙˆØ±Ù‚Ø©",
+    "camscanner",
+    "scan",
+)
+
+
+def is_scan_request(text: str) -> bool:
+    t = (text or "").strip().lower()
+    return any(kw in t for kw in _SCAN_KEYWORDS)
+
+
+def _order_points(pts):
+    import numpy as np
+
+    rect = np.zeros((4, 2), dtype="float32")
+    s = pts.sum(axis=1)
+    rect[0] = pts[np.argmin(s)]
+    rect[2] = pts[np.argmax(s)]
+    diff = np.diff(pts, axis=1)
+    rect[1] = pts[np.argmin(diff)]
+    rect[3] = pts[np.argmax(diff)]
+    return rect
+
+
+def _four_point_warp(image, pts):
+    import cv2
+    import numpy as np
+
+    rect = _order_points(pts)
+    (tl, tr, br, bl) = rect
+    w_a = np.linalg.norm(br - bl)
+    w_b = np.linalg.norm(tr - tl)
+    max_w = max(int(w_a), int(w_b))
+    h_a = np.linalg.norm(tr - br)
+    h_b = np.linalg.norm(tl - bl)
+    max_h = max(int(h_a), int(h_b))
+    if max_w < 150 or max_h < 150:
+        return image
+    dst = np.array([[0, 0], [max_w - 1, 0], [max_w - 1, max_h - 1], [0, max_h - 1]], dtype="float32")
+    m = cv2.getPerspectiveTransform(rect, dst)
+    return cv2.warpPerspective(image, m, (max_w, max_h))
+
+
+def _auto_crop_paper_cv2(img_bgr):
+    """Detect the largest bright paper quadrilateral and perspective-crop out background clutter."""
+    import cv2
+    import numpy as np
+
+    h, w = img_bgr.shape[:2]
+    scale = 800.0 / max(h, w) if max(h, w) > 800 else 1.0
+    small = cv2.resize(img_bgr, (int(w * scale), int(h * scale)))
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    blur = cv2.GaussianBlur(gray, (5, 5), 0)
+
+    # Paper is bright AND low-saturation (separates white paper from both dark desks and colorful fabrics)
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    paper_mask = cv2.inRange(hsv, np.array([0, 0, 115]), np.array([180, 55, 255]))
+    paper_mask = cv2.morphologyEx(paper_mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
+    paper_mask = cv2.morphologyEx(paper_mask, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+
+    best_quad = None
+    min_area = small.shape[0] * small.shape[1] * 0.20
+
+    for mask in (
+        paper_mask,
+        cv2.dilate(cv2.Canny(blur, 40, 140), np.ones((3, 3), np.uint8), iterations=1),
+    ):
+        cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for c in sorted(cnts, key=cv2.contourArea, reverse=True)[:5]:
+            area = cv2.contourArea(c)
+            if area < min_area:
+                continue
+            peri = cv2.arcLength(c, True)
+            approx = cv2.approxPolyDP(c, 0.03 * peri, True)
+            if len(approx) == 4:
+                best_quad = approx.reshape(4, 2).astype("float32") / scale
+                break
+        if best_quad is not None:
+            break
+
+    if best_quad is not None:
+        return _four_point_warp(img_bgr, best_quad)
+
+    # Fallback: tight bounding box of the largest low-saturation paper contour
+    cnts, _ = cv2.findContours(paper_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if cnts:
+        c = max(cnts, key=cv2.contourArea)
+        if cv2.contourArea(c) >= min_area:
+            x, y, bw, bh = cv2.boundingRect(c)
+            x1, y1 = int(x / scale), int(y / scale)
+            x2, y2 = int((x + bw) / scale), int((y + bh) / scale)
+            return img_bgr[y1:y2, x1:x2]
+    return img_bgr
+
+
+_docaligner_model = None
+
+
+def _get_docaligner():
+    global _docaligner_model
+    if _docaligner_model is None:
+        from docaligner import DocAligner, ModelType
+
+        _docaligner_model = DocAligner(model_type=ModelType.heatmap)
+    return _docaligner_model
+
+
+def _crop_with_docaligner_cv2(img_bgr):
+    """Use pretrained DocAligner ONNX neural network to detect exact 4 paper corners & warp.
+    Adds temporary padding around edges so pages touching the photo frame are still detected."""
+    import cv2
+
+    try:
+        model = _get_docaligner()
+        pad = max(40, min(img_bgr.shape[:2]) // 12)
+        padded = cv2.copyMakeBorder(img_bgr, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(0, 0, 0))
+        polygon = model(img=padded, do_center_crop=False)
+        if polygon is not None and len(polygon) == 4:
+            pts = polygon.astype("float32") - pad
+            pts[:, 0] = pts[:, 0].clip(0, img_bgr.shape[1] - 1)
+            pts[:, 1] = pts[:, 1].clip(0, img_bgr.shape[0] - 1)
+            return _four_point_warp(img_bgr, pts)
+    except Exception:
+        logging.exception("DocAligner corner detection failed; falling back to OpenCV")
+    return _auto_crop_paper_cv2(img_bgr)
+
+
+def _magic_color_enhance_cv2(img_bgr):
+    """CamScanner 'Enhance + Details 100' in LAB space: preserves faint margins/lines,
+    removes shadows on L channel ONLY, and deepens ink strokes with CLAHE + unsharp mask."""
+    import cv2
+    import numpy as np
+
+    lab = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB)
+    l_ch, a_ch, b_ch = cv2.split(lab)
+
+    # Smooth illumination estimate on Luminance (L) ONLY
+    k = max(35, (min(img_bgr.shape[:2]) // 16) | 1)
+    bg = cv2.GaussianBlur(l_ch, (k, k), 0)
+    l_norm = cv2.divide(l_ch, bg, scale=255)
+
+    # CLAHE local contrast boost brings out faint printed lines & light ink ('Details 100')
+    clahe = cv2.createCLAHE(clipLimit=2.6, tileGridSize=(8, 8))
+    l_det = clahe.apply(l_norm)
+
+    # Blend normalized L + CLAHE detail, then deepen ink while keeping faint headers visible
+    l_mix = cv2.addWeighted(l_norm, 0.55, l_det, 0.45, 0)
+    l_f = l_mix.astype(np.float32) / 255.0
+    l_f = np.clip((l_f - 0.08) / 0.87, 0.0, 1.0)  # Only >0.95 becomes pure white -> keeps pink margins!
+    l_f = np.power(l_f, 1.65)  # Crisp jet-black handwriting
+    l_clean = np.clip(l_f * 255.0, 0, 255).astype(np.uint8)
+
+    # Neutralize tint ONLY on pure white background (>225) so pink/blue lines keep their true color
+    white_weight = np.clip((l_clean.astype(np.float32) - 222.0) / 33.0, 0.0, 1.0)
+    a_clean = np.clip(a_ch.astype(np.float32) * (1.0 - 0.8 * white_weight) + 128.0 * (0.8 * white_weight), 0, 255).astype(np.uint8)
+    b_clean = np.clip(b_ch.astype(np.float32) * (1.0 - 0.8 * white_weight) + 128.0 * (0.8 * white_weight), 0, 255).astype(np.uint8)
+
+    merged = cv2.cvtColor(cv2.merge([l_clean, a_clean, b_clean]), cv2.COLOR_LAB2BGR)
+    blurred = cv2.GaussianBlur(merged, (0, 0), 0.9)
+    return cv2.addWeighted(merged, 1.45, blurred, -0.45, 0)
+
+
+def enhance_document_to_pdf_sync(raw_bytes: bytes) -> tuple[bytes, bytes]:
+    """DocAligner ONNX 4-corner neural crop + locked-in CamScanner 'Enhance + Details 100' -> PDF."""
+    pil_orig = ImageOps.exif_transpose(Image.open(io.BytesIO(raw_bytes))).convert("RGB")
+    try:
+        import cv2
+        import numpy as np
+
+        bgr = cv2.cvtColor(np.array(pil_orig), cv2.COLOR_RGB2BGR)
+        cropped = _crop_with_docaligner_cv2(bgr)
+        enhanced = _magic_color_enhance_cv2(cropped)
+        rgb = Image.fromarray(cv2.cvtColor(enhanced, cv2.COLOR_BGR2RGB))
+    except Exception:
+        gray = pil_orig.convert("L")
+        rgb = ImageOps.autocontrast(gray, cutoff=1).convert("RGB")
+        rgb = ImageEnhance.Sharpness(rgb).enhance(1.5)
+
+    jpg_buf = io.BytesIO()
+    rgb.save(jpg_buf, format="JPEG", quality=92, optimize=True)
+
+    pdf_buf = io.BytesIO()
+    rgb.save(pdf_buf, format="PDF", resolution=150.0)
+    return jpg_buf.getvalue(), pdf_buf.getvalue()
+
+
+async def scan_and_send_photo_bytes(bot: Bot, chat_id: int, raw_bytes: bytes) -> bool:
+    """Enhance a photographed document locally and send print-ready PDF."""
+    try:
+        _, pdf_bytes = await asyncio.to_thread(enhance_document_to_pdf_sync, raw_bytes)
+        await bot.send_document(
+            chat_id=chat_id,
+            document=BufferedInputFile(pdf_bytes, filename="A3MELY_Scanned.pdf"),
+            caption="ðŸ“„ ØªÙ… Ù‚Øµ Ø§Ù„Ø²ÙŠØ§Ø¯Ø§Øª ÙˆÙ…Ø³Ø­ Ø§Ù„Ù…Ø³ØªÙ†Ø¯ Ø¨Ø¬ÙˆØ¯Ø© CamScanner (Ø¬Ø§Ù‡Ø² Ù„Ù„Ø·Ø¨Ø§Ø¹Ø©) âœ…",
+        )
+        return True
+    except Exception:
+        logging.exception("Local document scan failed")
+        return False
+
+
+async def try_local_doc_scan(bot: Bot | None, user_id: int, chat_id: int, norm: str, today_str: str) -> str | None:
+    """Trigger local CamScanner on the user's last sent photo at 0 API."""
+    if not is_scan_request(norm) or bot is None:
+        return None
+    file_id = get_user_photo(user_id)
+    if not file_id:
+        return "ðŸ“¸ Ø§Ø¨Ø¹ØªÙ„ÙŠ ØµÙˆØ±Ø© Ø§Ù„ÙˆØ±Ù‚Ø© Ø£Ùˆ Ø§Ù„Ù…Ø³ØªÙ†Ø¯ Ø§Ù„Ø£ÙˆÙ„ØŒ ÙˆØ§ÙƒØªØ¨ Ø¹Ù„ÙŠÙ‡Ø§ Â«Ø§Ø³ÙƒØ§Ù†Ø±Â» ÙˆÙ‡Ù‚Øµ Ø§Ù„Ø²ÙŠØ§Ø¯Ø§Øª ÙˆØ£Ù†Ø¶ÙÙ‡Ø§Ù„Ùƒ PDF!"
+
+    await record_local_brain_hit(today_str)
+    buf = io.BytesIO()
+    await bot.download(file_id, destination=buf)
+    ok = await scan_and_send_photo_bytes(bot, chat_id, buf.getvalue())
+    return "__QR_SENT__" if ok else "âš ï¸ Ø­ØµÙ„Øª Ù…Ø´ÙƒÙ„Ø© Ø£Ø«Ù†Ø§Ø¡ Ù…Ø³Ø­ Ø§Ù„ØµÙˆØ±Ø©ØŒ Ø¬Ø±Ø¨ ØªØ¨Ø¹ØªÙ‡Ø§ ØªØ§Ù†ÙŠ."
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\core\nag_alarm.py =====
+import asyncio
+import random
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from core.db import get_db
+from knowledge.style_learner import get_user_style
+
+# Active nagging tasks keyed by reminder_id, plus chat_id index to auto-stop if user texts back!
+_active_nag_tasks: dict[int, asyncio.Task] = {}
+_chat_active_reminders: dict[int, set[int]] = {}
+
+NAG_DELAYS_SEC = (20, 25, 30)  # 4 total messages: 0s, +20s, +45s, +75s
+
+
+def build_alarm_keyboard(reminder_id: int, is_recurring: bool = False) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            InlineKeyboardButton(text="â° ØºÙÙˆØ© 10 Ø¯", callback_data=f"rem_snooze:{reminder_id}:10"),
+            InlineKeyboardButton(text="âœ… ØµØ­ÙŠØª / ØªÙ…Ø§Ù…", callback_data=f"rem_ack:{reminder_id}"),
+        ]
+    ]
+    if is_recurring:
+        rows.append(
+            [InlineKeyboardButton(text="ðŸ”• Ø¥ÙŠÙ‚Ø§Ù Ø§Ù„ØªÙƒØ±Ø§Ø± Ø§Ù„ÙŠÙˆÙ…ÙŠ", callback_data=f"rem_cancel:{reminder_id}")]
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _get_user_first_name(user_id: int) -> str:
+    db = await get_db()
+    row = await (await db.execute("SELECT first_name FROM users WHERE user_id = ?", (user_id,))).fetchone()
+    return (row["first_name"] if row and row["first_name"] else "").strip()
+
+
+def compose_nag_message(
+    wave: int, text: str, name: str, dialect: str, tone: str, is_recurring: bool = False
+) -> str:
+    """Generate varied, non-robotic alarm messages matching the user's learned personality."""
+    who = f"ÙŠØ§ {name}" if name else ("ÙŠØ§ Ù‚Ù…Ø±" if tone == "pampered" else "ÙŠØ§ Ø¨Ø·Ù„")
+
+    if dialect == "en":
+        en_waves = [
+            [
+                f"â° Time's up{', ' + name if name else ''}! Reminder: Â«{text}Â» ðŸš€",
+                f"ðŸ”” Ding ding! Hey {name or 'there'}, it's time for: Â«{text}Â» âœ¨",
+            ],
+            [
+                f"ðŸ‘€ Still there? Don't miss Â«{text}Â» â€” tap Done so I know you saw it!",
+                f"âš¡ Quick nudge #{wave + 1}: Â«{text}Â» is waiting for you!",
+            ],
+            [
+                f"ðŸ”” Ringing again so you don't oversleep or forget: Â«{text}Â» ðŸ’ª",
+                f"ðŸš¨ Hey {name or 'friend'}, third call for Â«{text}Â»!",
+            ],
+            [
+                f"ðŸ Final alarm ring for Â«{text}Â» â€” tap Done or Snooze 10m! â°",
+            ],
+        ]
+        return random.choice(en_waves[min(wave, 3)])
+
+    if tone == "pampered":
+        pampered_waves = [
+            [
+                f"âœ¨ {who} ÙŠØ§ Ø¬Ù…ÙŠÙ„ØŒ Ø¬Ù‡ Ù…ÙŠØ¹Ø§Ø¯Ùƒ Ø§Ù„Ù…Ù‡Ù…: Â«{text}Â».. ÙŠÙ„Ø§ Ù‡Ù…ØªÙƒ Ø§Ù„Ø­Ù„ÙˆØ© Ù…Ø¹Ø§ÙŠØ§ ðŸ¥°â°",
+                f"ðŸŒ¸ ØªÙ†Ø¨ÙŠÙ‡ Ù…Ø®ØµÙˆØµ Ù„Ø£Ø­Ù„Ù‰ {name or 'Ø­Ø¯'}! Ø¯Ù„ÙˆÙ‚ØªÙŠ ÙˆÙ‚Øª Â«{text}Â».. ÙŠÙ„Ø§ Ø¨Ù†Ø´Ø§Ø· ÙƒØ¯Ø§ ðŸ’«ðŸ””",
+            ],
+            [
+                f"ðŸ‘€ Ø±Ø­Øª ÙÙŠÙ† {who}ØŸ Ù‚Ù„Ø¨ÙŠ Ø­Ø§Ø³Ø³ Ø¥Ù†Ùƒ Ù…Ø·Ù†Ø´ Ø§Ù„Ø¥Ø´Ø¹Ø§Ø±! Â«{text}Â» Ù…Ø³ØªÙ†ÙŠÙƒØŒ Ø·Ù…Ù†ÙŠ ÙˆØ¯ÙˆØ³ ØªÙ…Ø§Ù… ðŸ¥°",
+                f"âœ¨ Ù„Ø³Ù‡ Ù…Ø³Ù…Ø¹ØªÙ†ÙŠØ´ ÙˆÙ„Ø§ Ø¥ÙŠÙ‡ {who}ØŸ ÙŠÙ„Ø§ Ù…ØªÙƒØ³Ù„Ø´ Ø¹Ù† Â«{text}Â» Ø¹Ø´Ø§Ù† ÙŠÙˆÙ…Ùƒ ÙŠØ¨Ù‚Ù‰ Ù‚Ù…Ø± Ø²ÙŠÙƒ ðŸŒŸ",
+            ],
+            [
+                f"ðŸ”” Ø¨Ø±Ù† Ø¹Ù„ÙŠÙƒ ØªØ§Ù†ÙŠ Ø£Ù‡Ùˆ Ø¹Ø´Ø§Ù† Ù…ÙŠÙ‡ÙˆÙ†Ø´ Ø¹Ù„ÙŠØ§ ÙŠÙÙˆØªÙƒ Â«{text}Â».. ÙŠÙ„Ø§ ÙÙˆÙ‚ ÙˆØµØ­ØµØ­ Ù…Ø¹Ø§ÙŠØ§ â¤ï¸ðŸ”¥",
+                f"ðŸ’« ÙŠØ§ Ø¯Ù„Ø¹ Ø§Ù„Ø¯Ù„Ø¹ ÙÙˆÙ‚ Ø¨Ù‚Ù‰ ðŸ˜„ ÙˆØ±Ø§Ùƒ Â«{text}Â» Ø¯Ù„ÙˆÙ‚ØªÙŠ Ø­Ø§Ù„Ø§Ù‹!",
+            ],
+            [
+                f"ðŸ¥° Ø¢Ø®Ø± Ø±Ù†Ø© Ø¯Ù„Ø¹ Ù„ÙŠÙƒ {who}! Â«{text}Â» â€” Ø¯ÙˆØ³ (ØµØ­ÙŠØª / ØªÙ…Ø§Ù…) Ø£Ùˆ Ø®Ø¯Ù„Ùƒ ØºÙÙˆØ© 10 Ø¯Ù‚Ø§ÙŠÙ‚ â°âœ¨",
+            ],
+        ]
+        return random.choice(pampered_waves[min(wave, 3)])
+
+    if tone == "formal":
+        formal_waves = [
+            [
+                f"â° ØªØ°ÙƒÙŠØ± Ù‡Ø§Ù…{(' Ø£Ø³ØªØ§Ø° ' + name) if name else ''}:\nØ­Ø§Ù† Ø§Ù„Ø¢Ù† Ù…ÙˆØ¹Ø¯ Â«{text}Â».",
+                f"ðŸ”” ØªÙ†Ø¨ÙŠÙ‡ Ø¨Ø§Ù„Ù…ÙˆØ¹Ø¯ Ø§Ù„Ù…Ø¬Ø¯ÙˆÙ„:\nÂ«{text}Â» â€” ÙŠØ±Ø¬Ù‰ Ø§Ù„ØªØ£ÙƒÙŠØ¯ Ø¹Ù†Ø¯ Ø§Ù„Ø§Ø·Ù„Ø§Ø¹.",
+            ],
+            [
+                f"â³ Ù…ØªØ§Ø¨Ø¹Ø© Ø£ÙˆÙ„Ù‰: Ù„Ù… ÙŠØªÙ… ØªØ£ÙƒÙŠØ¯ Ø§Ø³ØªÙ„Ø§Ù… Ø§Ù„ØªØ°ÙƒÙŠØ± Ø§Ù„Ø®Ø§Øµ Ø¨Ù€ Â«{text}Â» Ø­ØªÙ‰ Ø§Ù„Ø¢Ù†.",
+            ],
+            [
+                f"ðŸ”” Ù…ØªØ§Ø¨Ø¹Ø© Ø«Ø§Ù†ÙŠØ© Ù„Ù„ØªØ£ÙƒÙŠØ¯: Ù…ÙˆØ¹Ø¯ Â«{text}Â» Ù…Ø§ Ø²Ø§Ù„ Ø¨Ø§Ù†ØªØ¸Ø§Ø±Ùƒ.",
+            ],
+            [
+                f"ðŸ“Œ Ø§Ù„ØªÙ†Ø¨ÙŠÙ‡ Ø§Ù„Ø£Ø®ÙŠØ± Ø¨Ø®ØµÙˆØµ Â«{text}Â» â€” ÙŠÙ…ÙƒÙ†Ùƒ Ø§Ù„Ø¶ØºØ· Ø¹Ù„Ù‰ ØªÙ…Ø§Ù… Ø£Ùˆ ØªØ£Ø¬ÙŠÙ„Ù‡ 10 Ø¯Ù‚Ø§Ø¦Ù‚.",
+            ],
+        ]
+        return random.choice(formal_waves[min(wave, 3)])
+
+    # Default: Natural Egyptian Casual (ØµØ§Ø­Ø¨Ùƒ Ø§Ù„Ø¬Ø¯Ø¹)
+    prefix = "ðŸ” Ù…ÙŠØ¹Ø§Ø¯Ùƒ Ø§Ù„ÙŠÙˆÙ…ÙŠ:" if (wave == 0 and is_recurring) else "â°"
+    casual_waves = [
+        [
+            f"{prefix} ÙŠÙ„Ø§ {who}! Ø¬Ù‡ ÙˆÙ‚Øª Â«{text}Â» Ø¯Ù„ÙˆÙ‚ØªÙŠ ðŸš€",
+            f"ðŸ”” Ø§ØµØ­Ù‰ ÙˆÙÙˆÙ‚ {who}! Ù…ÙŠØ¹Ø§Ø¯ Â«{text}Â» Ø¯Ù‚ Ø£Ù‡Ùˆ ðŸ’ªâ°",
+            f"âš¡ ØªÙ†Ø¨ÙŠÙ‡ ÙÙŠ ÙˆÙ‚ØªÙ‡ Ø¨Ø§Ù„Ø¸Ø¨Ø· {who}: ÙˆØ±Ø§Ùƒ Â«{text}Â» Ø¯Ù„ÙˆÙ‚ØªÙŠ!",
+        ],
+        [
+            f"ðŸ‘€ Ø£Ù„ÙˆÙˆÙˆ {who} Ø±Ø­Øª ÙÙŠÙ†ØŸ Ù„Ø³Ù‡ Ù…Ø¯ÙˆØ³ØªØ´ ØªÙ…Ø§Ù… Ø¹Ù„Ù‰ Â«{text}Â»!",
+            f"ðŸ”” Ø¨Ø±Ù† Ø¹Ù„ÙŠÙƒ ØªØ§Ù†ÙŠ Ø£Ù‡Ùˆ Ø¹Ø´Ø§Ù† Ø§Ù„Ø¥Ø´Ø¹Ø§Ø± Ø§Ù„Ø£ÙˆÙ„ Ù…ÙŠØªÙˆÙ‡Ø´ Ù…Ù†Ùƒ: Â«{text}Â»!",
+        ],
+        [
+            f"ðŸš¨ Ø§Ù„ØªÙ†Ø¨ÙŠÙ‡ Ø§Ù„ØªØ§Ù„Øª {who} Ø¹Ø´Ø§Ù† Ù…ØªÙ‚ÙˆÙ„Ø´ Ø³Ø¨ØªÙƒ ØªÙ†Ø§Ù… Ø£Ùˆ ØªÙ†Ø³Ù‰ ðŸ˜„ ÙŠÙ„Ø§ Ø§Ù†Ø¬Ø² Â«{text}Â» ðŸ”¥",
+            f"ðŸ“¢ ÙÙˆÙˆÙˆÙ‚ {who}! Ø§Ù„ØªÙ„ÙŠÙÙˆÙ† Ø¨ÙŠØ²Ù† Ø¹Ø´Ø§Ù† Â«{text}Â» Ù…Ø³ØªÙ†ÙŠÙƒ Ø­Ø§Ù„Ø§Ù‹ ðŸ’ª",
+        ],
+        [
+            f"ðŸ Ø¢Ø®Ø± Ø±Ù†Ø© ÙŠØ§ ÙˆØ­Ø´! Â«{text}Â» â€” Ø¯ÙˆØ³ (ØµØ­ÙŠØª / ØªÙ…Ø§Ù…) Ø£Ùˆ Ø®Ø¯ ØºÙÙˆØ© 10 Ø¯Ù‚Ø§ÙŠÙ‚ â°",
+        ],
+    ]
+    return random.choice(casual_waves[min(wave, 3)])
+
+
+def acknowledge_nag(reminder_id: int) -> None:
+    """Stop ongoing nagging follow-ups for a specific reminder."""
+    task = _active_nag_tasks.pop(reminder_id, None)
+    if task and not task.done():
+        task.cancel()
+    for s in _chat_active_reminders.values():
+        s.discard(reminder_id)
+
+
+def acknowledge_all_chat_nags(chat_id: int) -> None:
+    """Automatically silence ringing alarms if the user replies with text in chat."""
+    rem_ids = list(_chat_active_reminders.pop(chat_id, set()))
+    for rid in rem_ids:
+        acknowledge_nag(rid)
+
+
+async def start_nagging_sequence(
+    send_fn,
+    bot,
+    reminder_id: int,
+    user_id: int,
+    chat_id: int,
+    text: str,
+    is_recurring: bool = False,
+) -> None:
+    """Send initial persona-matched alarm and schedule escalating follow-ups until acknowledged."""
+    acknowledge_nag(reminder_id)
+
+    style = await get_user_style(user_id)
+    name = await _get_user_first_name(user_id)
+    dialect = style.get("dialect", "ar_eg")
+    tone = style.get("tone", "casual")
+    kb = build_alarm_keyboard(reminder_id, is_recurring=is_recurring)
+
+    first_msg = compose_nag_message(0, text, name, dialect, tone, is_recurring=is_recurring)
+    ok = await send_fn(bot, chat_id=chat_id, text=first_msg, reply_markup=kb, user_id=user_id)
+    if not ok:
+        return
+
+    async def _followup_loop() -> None:
+        try:
+            for idx, delay in enumerate(NAG_DELAYS_SEC, start=1):
+                await asyncio.sleep(delay)
+                msg = compose_nag_message(idx, text, name, dialect, tone, is_recurring=is_recurring)
+                sent = await send_fn(bot, chat_id=chat_id, text=msg, reply_markup=kb, user_id=user_id)
+                if not sent:
+                    break
+        except asyncio.CancelledError:
+            pass
+        finally:
+            _active_nag_tasks.pop(reminder_id, None)
+            if chat_id in _chat_active_reminders:
+                _chat_active_reminders[chat_id].discard(reminder_id)
+
+    _chat_active_reminders.setdefault(chat_id, set()).add(reminder_id)
+    _active_nag_tasks[reminder_id] = asyncio.create_task(_followup_loop())
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\android-app\src\ai\vora\a3mely\ActivityLogHelper.java =====
+package ai.vora.a3mely;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+/**
+ * Transparent local Activity Log storing the last 5 executed commands
+ * so the user can always verify every action performed on their phone.
+ */
+public class ActivityLogHelper {
+    private static final String KEY_LOG = "activity_log_v1";
+    private static final int MAX_ITEMS = 5;
+
+    public static synchronized void record(Context ctx, String action) {
+        if (ctx == null || action == null || action.isEmpty()) return;
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
+            JSONArray oldArr = new JSONArray(sp.getString(KEY_LOG, "[]"));
+            JSONArray nextArr = new JSONArray();
+
+            String timeStr = new SimpleDateFormat("hh:mm a", Locale.US).format(new Date());
+            JSONObject entry = new JSONObject();
+            entry.put("t", timeStr);
+            entry.put("ar", labelAr(action));
+            entry.put("en", labelEn(action));
+            nextArr.put(entry);
+
+            for (int i = 0; i < oldArr.length() && nextArr.length() < MAX_ITEMS; i++) {
+                nextArr.put(oldArr.get(i));
+            }
+            sp.edit().putString(KEY_LOG, nextArr.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static synchronized String formatLog(Context ctx, boolean isEn) {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
+            JSONArray arr = new JSONArray(sp.getString(KEY_LOG, "[]"));
+            if (arr.length() == 0) {
+                return isEn ? "No commands executed yet." : "Ù„Ø§ ØªÙˆØ¬Ø¯ Ø£ÙˆØ§Ù…Ø± Ù…Ù†ÙÙ‘Ø°Ø© Ø­ØªÙ‰ Ø§Ù„Ø¢Ù†.";
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                if (sb.length() > 0) sb.append("\n");
+                sb.append("â€¢ ")
+                        .append(o.optString("t", ""))
+                        .append(" â€” ")
+                        .append(isEn ? o.optString("en", "") : o.optString("ar", ""));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return isEn ? "No commands executed yet." : "Ù„Ø§ ØªÙˆØ¬Ø¯ Ø£ÙˆØ§Ù…Ø± Ù…Ù†ÙÙ‘Ø°Ø© Ø­ØªÙ‰ Ø§Ù„Ø¢Ù†.";
+        }
+    }
+
+    public static synchronized void clear(Context ctx) {
+        if (ctx == null) return;
+        ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                .edit().remove(KEY_LOG).apply();
+    }
+
+    private static String labelAr(String action) {
+        switch (action) {
+            case "set_alarm": return "Ø¶Ø¨Ø· Ù…Ù†Ø¨Ù‡ ÙÙŠ Ø§Ù„Ø³Ø§Ø¹Ø©";
+            case "set_timer": return "ØªØ´ØºÙŠÙ„ Ù…Ø¤Ù‚Øª";
+            case "flashlight": return "ØªØ´ØºÙŠÙ„/Ø¥ÙŠÙ‚Ø§Ù Ø§Ù„ÙƒØ´Ø§Ù";
+            case "ringer": return "ØªØºÙŠÙŠØ± ÙˆØ¶Ø¹ Ø§Ù„ØµÙˆØª";
+            case "find_phone": return "Ø±Ù†ÙŠÙ† Ø§Ù„Ø¹Ø«ÙˆØ± Ø¹Ù„Ù‰ Ø§Ù„Ù‡Ø§ØªÙ";
+            case "urgent_ring": return "Ø±Ù†Ø© ØªÙ†Ø¨ÙŠÙ‡ Ø¹Ø§Ø¬Ù„";
+            case "locate_phone": return "ØªØ­Ø¯ÙŠØ¯ Ù…ÙˆÙ‚Ø¹ Ø§Ù„Ù‡Ø§ØªÙ";
+            case "open_app": return "ÙØªØ­ ØªØ·Ø¨ÙŠÙ‚";
+            case "play_store_open": return "ÙØªØ­ ØµÙØ­Ø© ØªØ·Ø¨ÙŠÙ‚ ÙÙŠ Ø§Ù„Ù…ØªØ¬Ø±";
+            case "list_apps": return "Ø¹Ø±Ø¶ Ø§Ù„ØªØ·Ø¨ÙŠÙ‚Ø§Øª Ø§Ù„Ù…Ø«Ø¨Ù‘ØªØ©";
+            case "dial": return "ÙØªØ­ Ø´Ø§Ø´Ø© Ø§Ù„Ø§ØªØµØ§Ù„";
+            case "clipboard": return "Ù†Ø³Ø® Ù†Øµ Ù„Ù„Ø­Ø§ÙØ¸Ø©";
+            case "tts": return "Ù†Ø·Ù‚ Ø±Ø³Ø§Ù„Ø© ØµÙˆØªÙŠØ©";
+            case "status": return "ÙØ­Øµ Ø­Ø§Ù„Ø© Ø§Ù„Ù‡Ø§ØªÙ ÙˆØ§Ù„Ø¨Ø·Ø§Ø±ÙŠØ©";
+            case "lock_phone": return "Ù‚ÙÙ„ Ø´Ø§Ø´Ø© Ø§Ù„Ù‡Ø§ØªÙ";
+            case "focus_lock": return "ØªÙØ¹ÙŠÙ„ ÙˆØ¶Ø¹ Ø§Ù„ØªØ±ÙƒÙŠØ²";
+            case "focus_unlock": return "Ø¥Ù†Ù‡Ø§Ø¡ ÙˆØ¶Ø¹ Ø§Ù„ØªØ±ÙƒÙŠØ²";
+            case "take_photo": return "Ø§Ù„ØªÙ‚Ø§Ø· ØµÙˆØ±Ø© Ø£Ù…Ø§Ù†";
+            case "anti_theft": return "ØªØ¹Ø¯ÙŠÙ„ ÙˆØ¶Ø¹ Ø¶Ø¯ Ø§Ù„Ø³Ø±Ù‚Ø©";
+            case "web_login": return "ÙØªØ­ ØµÙØ­Ø© ØªØ³Ø¬ÙŠÙ„ Ø¯Ø®ÙˆÙ„";
+            case "web_read": return "Ù‚Ø±Ø§Ø¡Ø© ØµÙØ­Ø© ÙˆÙŠØ¨ ÙÙŠ Ø§Ù„Ø®Ù„ÙÙŠØ©";
+            case "web_interact": return "ØªØ¹Ø¯ÙŠÙ„/Ø¥Ø±Ø³Ø§Ù„ Ù†Ù…ÙˆØ°Ø¬ Ø¹Ù„Ù‰ Ù…ÙˆÙ‚Ø¹";
+            case "web_logout": return "Ù…Ø³Ø­ Ø¬Ù„Ø³Ø§Øª Ø§Ù„ØªØµÙØ­";
+            case "shake_config": return "Ø¶Ø¨Ø· Ø§Ø®ØªØµØ§Ø± Ù‡Ø² Ø§Ù„Ù‡Ø§ØªÙ";
+            case "secretary": return "ØªØ¹Ø¯ÙŠÙ„ ÙˆØ¶Ø¹ Ø§Ù„Ø³ÙƒØ±ØªÙŠØ± Ø§Ù„Ø°ÙƒÙŠ";
+            default: return "ØªÙ†ÙÙŠØ° Ø£Ù…Ø± (" + action + ")";
+        }
+    }
+
+    private static String labelEn(String action) {
+        switch (action) {
+            case "set_alarm": return "Set Clock Alarm";
+            case "set_timer": return "Start Timer";
+            case "flashlight": return "Toggle Flashlight";
+            case "ringer": return "Change Ringer Mode";
+            case "find_phone": return "Ring Find My Phone";
+            case "urgent_ring": return "Urgent Alert Ring";
+            case "locate_phone": return "Locate Phone GPS";
+            case "open_app": return "Open App";
+            case "play_store_open": return "Open Play Store Page";
+            case "list_apps": return "List Installed Apps";
+            case "dial": return "Open Dialer";
+            case "clipboard": return "Copy to Clipboard";
+            case "tts": return "Speak Text Aloud";
+            case "status": return "Check Phone Status";
+            case "lock_phone": return "Lock Phone Screen";
+            case "focus_lock": return "Start Focus Lock";
+            case "focus_unlock": return "Stop Focus Lock";
+            case "take_photo": return "Capture Safety Photo";
+            case "anti_theft": return "Toggle Anti-Theft";
+            case "web_login": return "Open Web Login";
+            case "web_read": return "Read Webpage";
+            case "web_interact": return "Submit/Edit Web Form";
+            case "web_logout": return "Clear Web Sessions";
+            case "shake_config": return "Configure Shake Shortcut";
+            case "secretary": return "Toggle Secretary Mode";
+            default: return "Command (" + action + ")";
+        }
+    }
+}
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\knowledge\text_utils.py =====
+import re
+
+_ARABIC_DIGITS = str.maketrans("Ù Ù¡Ù¢Ù£Ù¤Ù¥Ù¦Ù§Ù¨Ù©", "0123456789")
+_DIACRITICS_RE = re.compile(r"[\u0617-\u061A\u064B-\u0652\u0640]")
+_PUNCT_RE = re.compile(r"[^\w\s]", re.UNICODE)
+_EMAIL_RE = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
+_PHONE_RE = re.compile(r"\b\d{8,15}\b")
+_HANDLE_OR_ID_RE = re.compile(r"(?:@[A-Za-z0-9_]{3,}|#\d+\b)")
+
+# Queries containing personal state or live real-time info must NEVER go into shared KB
+NON_CACHEABLE_MARKERS = {
+    "Ø§Ø³Ù…ÙŠ", "Ù…Ù‡Ø§Ù…ÙŠ", "ØªØ§Ø³ÙƒØ§ØªÙŠ", "Ù…ØµØ§Ø±ÙŠÙÙŠ", "ØªØ°ÙƒÙŠØ±Ø§ØªÙŠ", "ÙÙƒØ±Ù†ÙŠ", "Ø°ÙƒØ±Ù†ÙŠ", "ØµØ±ÙØª",
+    "Ø¯ÙØ¹Øª", "Ø§Ø´ØªØ±ÙŠØª", "Ø³Ø¬Ù„", "Ø¶ÙŠÙ", "Ø§Ø¶Ù", "Ø§Ø­Ø°Ù", "Ø§Ù…Ø³Ø­", "Ø¹Ù†Ø¯ÙŠ", "ÙˆØ±Ø§ÙŠØ§", "Ø´ØºÙ„ÙŠ",
+    "Ø§Ù„Ù†Ù‡Ø§Ø±Ø¯Ù‡", "Ø§Ù„ÙŠÙˆÙ…", "Ø¯Ù„ÙˆÙ‚ØªÙŠ", "Ø­Ø§Ù„ÙŠØ§", "Ø¨ÙƒØ±Ù‡", "Ø§Ù…Ø¨Ø§Ø±Ø­", "Ø³Ø¹Ø±", "Ø§Ø³Ø¹Ø§Ø±", "Ø§Ø®Ø¨Ø§Ø±", "Ø·Ù‚Ø³",
+    "Ø¯Ø±Ø¬Ù‡ Ø§Ù„Ø­Ø±Ø§Ø±Ù‡", "Ù†ØªÙŠØ¬Ù‡ Ù…Ø§ØªØ´", "Ù…ØªÙŠ Ù…Ø¨Ø§Ø±Ø§Ù‡", "Ø§Ù„Ø³Ø§Ø¹Ù‡ ÙƒØ§Ù…", "ØªØ§Ø±ÙŠØ® Ø§Ù„ÙŠÙˆÙ…", "http", "www",
+    "ÙÙˆÙ„Ø¯Ø±", "Ù…Ø¬Ù„Ø¯", "Ù…Ù„Ù", "Ù…Ù„ÙØ§Øª", "Ù„Ø§Ø¨ØªÙˆØ¨", "Ø§Ù„Ù„Ø§Ø¨", "ÙƒÙ…Ø¨ÙŠÙˆØªØ±", "Ù…ÙˆØ¨Ø§ÙŠÙ„ÙŠ", "Ø¬ÙˆØ§",
+    "my", "remind", "today", "now", "tomorrow", "yesterday", "weather", "price", "news",
+}
+
+# Answers containing personal state references must NEVER be shared across users
+PERSONAL_ANSWER_LEAKS = (
+    "Ø³Ø¬Ù„ØªÙ„Ùƒ", "Ø¶ÙØªÙ„Ùƒ", "Ù…Ù‡Ø§Ù…Ùƒ", "Ù…ØµØ±ÙˆÙÙƒ", "Ù…ØµØ§Ø±ÙŠÙÙƒ", "ØªØ°ÙƒÙŠØ±Ùƒ", "ØªØ°ÙƒÙŠØ±Ø§ØªÙƒ",
+    "Ø°Ø§ÙƒØ±ØªÙŠ Ø¹Ù†Ùƒ", "Ø­ÙØ¸Øª ÙÙŠ Ø°Ø§ÙƒØ±ØªÙŠ", "Ù‚Ø§Ø¦Ù…Ù‡ Ù…Ù‡Ø§Ù…Ùƒ", "Ø§Ø®ØªØµØ§Ø±Ùƒ", "/pc", "/phone", "Ù…Ø±Ø¨ÙˆØ·",
+)
+
+STOPWORDS = {
+    "Ù…Ù†", "ÙÙŠ", "Ø¹Ù„ÙŠ", "Ø¹Ù„Ù‰", "Ø§Ù„ÙŠ", "Ø§Ù„Ù‰", "Ø¹Ù†", "Ù…Ø¹", "Ù‡Ùˆ", "Ù‡ÙŠ", "Ù‡Ù…", "Ø§Ù†Ø§", "Ø§Ù†Øª",
+    "Ø¯Ù‡", "Ø¯ÙŠ", "Ø¯ÙˆÙ„", "Ø§Ù„Ù„ÙŠ", "Ø§ÙŠÙ‡", "Ø§ÙŠ", "Ù…Ø§", "Ù…Ø§Ø°Ø§", "Ù‡Ù„", "Ù„Ùˆ", "Ø§Ùˆ", "Ùˆ", "Ù", "Ø¨", "Ù„",
+    "Ø§Ø²Ø§ÙŠ", "ÙƒÙŠÙ", "Ù…Ù…ÙƒÙ†", "Ø¹Ø§ÙŠØ²", "Ø¹Ø§ÙˆØ²", "Ù…Ø­ØªØ§Ø¬", "Ø§Ø¹Ø±Ù", "Ù‚ÙˆÙ„ÙŠ", "Ù‚Ù„ÙŠ", "ØªÙ‚ÙˆÙ„ÙŠ", "ØªÙ‚Ù„ÙŠ", "ÙÙ‡Ù…Ù†ÙŠ", "Ø¹Ø±ÙÙ†ÙŠ",
+    "Ø´Ø±Ø­", "Ø§Ø´Ø±Ø­", "Ø§Ø´Ø±Ø­Ù„ÙŠ", "ÙŠØ¹Ù†ÙŠ", "Ø¹Ø´Ø§Ù†", "Ø¹Ù„Ø´Ø§Ù†", "ÙƒØ¯Ø§", "ÙƒØ¯Ù‡", "Ø·ÙŠØ¨", "Ø¨Øµ", "ÙŠØ§",
+    "the", "is", "are", "in", "on", "to", "for", "of", "and", "or", "what", "how", "can", "you",
+}
+
+
+def normalize_text(text: str) -> str:
+    """Normalize Arabic/English text for deterministic NLU & fast FTS matching."""
+    if not text:
+        return ""
+    s = text.translate(_ARABIC_DIGITS).strip().lower()
+    s = _DIACRITICS_RE.sub("", s)
+    s = re.sub("[Ø£Ø¥Ø¢]", "Ø§", s)
+    s = s.replace("Ø©", "Ù‡").replace("Ù‰", "ÙŠ").replace("Ø¤", "Ùˆ").replace("Ø¦", "ÙŠ")
+    s = _PUNCT_RE.sub(" ", s)
+    return " ".join(s.split())
+
+
+def light_stem_token(word: str) -> str:
+    """Light Arabic prefix stemmer ('Ø§Ù„Ù‚Ù‡ÙˆÙ‡' -> 'Ù‚Ù‡ÙˆÙ‡', 'Ø¨Ø§Ù„Ø´ØºÙ„' -> 'Ø´ØºÙ„') for higher recall."""
+    if len(word) >= 5 and word.startswith(("ÙˆØ§Ù„", "Ø¨Ø§Ù„", "ÙƒØ§Ù„", "ÙØ§Ù„")):
+        return word[3:]
+    if len(word) >= 4 and word.startswith("Ø§Ù„"):
+        return word[2:]
+    if len(word) >= 5 and word.startswith((" Ù„Ù„", "Ù„Ù„")):
+        return word[2:]
+    return word
+
+
+def extract_meaningful_tokens(norm_text: str) -> set[str]:
+    """Extract normalized, stemmed content tokens excluding stopwords."""
+    tokens: set[str] = set()
+    for w in norm_text.split():
+        if len(w) < 2 or w in STOPWORDS:
+            continue
+        stemmed = light_stem_token(w)
+        if len(stemmed) >= 2 and stemmed not in STOPWORDS:
+            tokens.add(stemmed)
+    return tokens
+
+
+def is_cacheable_general_query(raw_text: str) -> bool:
+    """Verify query is a general knowledge/how-to/advice question safe for collective KB."""
+    stripped = raw_text.strip()
+    if len(stripped) < 8 or len(stripped) > 350:
+        return False
+    norm = normalize_text(stripped)
+    words = set(norm.split())
+    for marker in NON_CACHEABLE_MARKERS:
+        if " " in marker:
+            if marker in norm:
+                return False
+        elif marker in words:
+            return False
+    for w in words:
+        if w.startswith(("ÙÙƒØ±Ù†", "Ø°ÙƒØ±Ù†", "Ù…Ù‡Ø§Ù…", "Ù…ØµØ§Ø±ÙŠÙ", "ØªØ°ÙƒÙŠØ±Ø§Øª", "Ø§Ø³Ù…ÙŠ", "ØªØ§Ø³Ùƒ")):
+            return False
+    return len(extract_meaningful_tokens(norm)) >= 2
+
+
+def sanitize_and_validate_qa(
+    raw_query: str, raw_answer: str, user_first_name: str = ""
+) -> tuple[bool, str, int]:
+    """Scrub personal names/PII from Gemini's answer and compute TTL in days.
+    Returns (is_safe, clean_answer, ttl_days)."""
+    if not is_cacheable_general_query(raw_query):
+        return False, "", 0
+    if not raw_answer or len(raw_answer.strip()) < 15 or len(raw_answer.strip()) > 3000:
+        return False, "", 0
+
+    cleaned = raw_answer.strip()
+
+    # Strip user's first name if Gemini addressed them directly ("Ø£Ù‡Ù„Ø§Ù‹ ÙŠØ§ Ø£Ø­Ù…Ø¯ØŒ " / "ÙŠØ§ Ø£Ø­Ù…Ø¯ ")
+    if user_first_name and len(user_first_name.strip()) >= 2:
+        fname = re.escape(user_first_name.strip())
+        cleaned = re.sub(rf"(?:ÙŠØ§\s+{fname}\s*[ØŒ,!ØŸ\-]*\s*)", "", cleaned, flags=re.IGNORECASE)
+        if normalize_text(user_first_name) in normalize_text(cleaned).split():
+            return False, "", 0
+
+    # Block PII, handles, record IDs, or personal state leaks
+    if _EMAIL_RE.search(cleaned) or _PHONE_RE.search(cleaned) or _HANDLE_OR_ID_RE.search(cleaned):
+        return False, "", 0
+
+    norm_ans = normalize_text(cleaned)
+    for leak in PERSONAL_ANSWER_LEAKS:
+        if leak in norm_ans:
+            return False, "", 0
+
+    # Shorter TTL (30d) if answer mentions specific years; 120d for evergreen knowledge
+    ttl_days = 30 if re.search(r"\b202[4-9]\b", cleaned) else 120
+    return True, cleaned.strip(), ttl_days
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\price_hunter.py =====
+"""Smart Egypt Price Hunter: searches top Egyptian online stores, extracts EGP prices,
+and ranks offers from cheapest to highest with direct store links."""
+import asyncio
+import re
+from ddgs import DDGS
+
+from core.db import record_local_brain_hit
+
+_STORES = [
+    ("Amazon Ù…ØµØ±", "site:amazon.eg"),
+    ("Noon Ù…ØµØ±", "site:noon.com/egypt"),
+    ("B.TECH", "site:btech.com"),
+    ("Jumia Ù…ØµØ±", "site:jumia.com.eg"),
+    ("Dream 2000", "site:dream2000.com"),
+    ("2B Egypt", "site:2b.com.eg"),
+]
+
+_EGP_EXTRACT_RE = re.compile(
+    r"(?:egp|Ø¬\.?Ù…|Ø¬Ù†ÙŠÙ‡|le)\s*([\d,]{2,9}(?:\.\d{1,2})?)|([\d,]{2,9}(?:\.\d{1,2})?)\s*(?:egp|Ø¬\.?Ù…|Ø¬Ù†ÙŠÙ‡|le)",
+    re.IGNORECASE,
+)
+
+
+def _detect_store_name(url: str) -> str:
+    u = url.lower()
+    if "amazon.eg" in u:
+        return "Amazon Ù…ØµØ±"
+    if "noon.com" in u:
+        return "Noon Ù…ØµØ±"
+    if "btech.com" in u:
+        return "B.TECH"
+    if "jumia.com.eg" in u:
+        return "Jumia Ù…ØµØ±"
+    if "dream2000" in u:
+        return "Dream 2000"
+    if "2b.com.eg" in u:
+        return "2B Egypt"
+    return "Ù…ØªØ¬Ø± Ø¥Ù„ÙƒØªØ±ÙˆÙ†ÙŠ"
+
+
+def _parse_egp_price(text: str) -> float | None:
+    best: float | None = None
+    for m in _EGP_EXTRACT_RE.finditer(text):
+        raw = (m.group(1) or m.group(2) or "").replace(",", "").strip()
+        try:
+            val = float(raw)
+            if 20 <= val <= 1_500_000:
+                if best is None or val < best:
+                    best = val
+        except ValueError:
+            continue
+    return best
+
+
+def _sync_hunt_prices(product_query: str) -> list[dict]:
+    ddgs = DDGS()
+    site_filter = " OR ".join(s[1] for s in _STORES)
+    full_q = f"{product_query} ({site_filter})"
+    results = list(ddgs.text(full_q, region="eg-ar", max_results=12))
+    if len(results) < 3:
+        results.extend(list(ddgs.text(f"{product_query} Ø³Ø¹Ø± ÙÙŠ Ù…ØµØ± Ø¬Ù†ÙŠÙ‡", max_results=8)))
+
+    seen_urls: set[str] = set()
+    offers: list[dict] = []
+    for r in results:
+        href = (r.get("href") or "").strip()
+        if not href or href in seen_urls:
+            continue
+        seen_urls.add(href)
+        title = (r.get("title") or "").strip()
+        body = (r.get("body") or "").strip()
+        price = _parse_egp_price(f"{title} {body}")
+        offers.append(
+            {
+                "store": _detect_store_name(href),
+                "title": title[:75],
+                "price": price,
+                "url": href,
+                "snippet": body[:100],
+            }
+        )
+
+    # Sort priced offers first (cheapest to highest), then unpriced direct product links
+    priced = sorted([o for o in offers if o["price"] is not None], key=lambda x: x["price"])
+    unpriced = [o for o in offers if o["price"] is None]
+    return (priced + unpriced)[:6]
+
+
+async def hunt_best_egypt_price(product_query: str) -> str:
+    clean_q = product_query.strip()
+    if len(clean_q) < 2:
+        return "Ø§ÙƒØªØ¨ Ø§Ø³Ù… Ø§Ù„Ù…Ù†ØªØ¬ Ø§Ù„Ù„ÙŠ Ø¹Ø§ÙŠØ² ØªÙ‚Ø§Ø±Ù† Ø³Ø¹Ø±Ù‡ (Ù…Ø«Ù„Ø§Ù‹: Ø³Ù…Ø§Ø¹Ø© Anker R50i)."
+
+    try:
+        offers = await asyncio.to_thread(_sync_hunt_prices, clean_q)
+    except Exception as exc:
+        return f"ØªØ¹Ø°Ø± Ø§Ù„Ø¨Ø­Ø« ÙÙŠ Ø§Ù„Ù…ØªØ§Ø¬Ø± Ø­Ø§Ù„ÙŠØ§Ù‹ØŒ Ø¬Ø±Ø¨ Ø¨Ø¹Ø¯ Ø«ÙˆØ§Ù†ÙŠ ({exc})"
+
+    if not offers:
+        return f"Ù…Ù„Ù‚ØªØ´ Ø¹Ø±ÙˆØ¶ Ù…Ø¨Ø§Ø´Ø±Ø© Ù„Ù€ Â«{clean_q}Â» ÙÙŠ Ø§Ù„Ù…ØªØ§Ø¬Ø± Ø§Ù„Ù…ØµØ±ÙŠØ©ØŒ Ø¬Ø±Ø¨ ØªÙƒØªØ¨ Ø§Ù„Ù…ÙˆØ¯ÙŠÙ„ Ø¨Ø§Ù„Ø¥Ù†Ø¬Ù„ÙŠØ²ÙŠ Ø£Ùˆ Ø¨Ø´ÙƒÙ„ Ø£Ø¯Ù‚."
+
+    lines = [f"ðŸ›’ Ù…Ù‚Ø§Ø±Ù†Ø© Ø£Ø³Ø¹Ø§Ø± Â«{clean_q}Â» ÙÙŠ Ù…ØµØ±:\n"]
+    medals = ["ðŸ¥‡ Ø§Ù„Ø£Ø±Ø®Øµ:", "ðŸ¥ˆ", "ðŸ¥‰", "â€¢", "â€¢", "â€¢"]
+    for idx, off in enumerate(offers):
+        badge = medals[idx] if (idx == 0 and off["price"] is not None) else "â€¢"
+        price_txt = f" â€” ðŸ’° {off['price']:,.0f} Ø¬.Ù…" if off["price"] is not None else " â€” (Ø´ÙˆÙ Ø§Ù„Ø³Ø¹Ø± Ø¬ÙˆÙ‡ Ø§Ù„Ø±Ø§Ø¨Ø·)"
+        lines.append(f"{badge} [{off['store']}]{price_txt}\n  {off['title']}\n  ðŸ”— {off['url']}")
+
+    lines.append("\nðŸ’¡ Ù†ØµÙŠØ­Ø©: Ù„Ùˆ Ø¹Ø§ÙŠØ²Ù†ÙŠ Ø£Ø±Ø§Ù‚Ø¨Ù„Ùƒ Ø£Ø±Ø®Øµ Ù„ÙŠÙ†Ùƒ ÙÙŠÙ‡Ù… ÙˆØ£Ø¨Ù„ØºÙƒ Ù„Ùˆ Ø³Ø¹Ø±Ù‡ Ù†Ø²Ù„ØŒ Ø§Ø¨Ø¹ØªÙ„ÙŠ: Â«Ø±Ø§Ù‚Ø¨ Ø§Ù„Ù„ÙŠÙ†Ùƒ Ø¯Ù‡ ...Â»!")
+    return "\n".join(lines)
+
+
+async def try_local_price_hunt(norm: str, clean_raw: str, today_str: str) -> str | None:
+    m = re.match(
+        r"^(?:Ø´ÙˆÙÙ„ÙŠ\s+|Ù‡Ø§ØªÙ„ÙŠ\s+|Ø§Ø¹Ø±ÙÙ„ÙŠ\s+)?(?:Ø§Ø±Ø®Øµ Ø³Ø¹Ø± Ù„|Ù‚Ø§Ø±Ù† Ø³Ø¹Ø±|Ù‚Ø§Ø±Ù†Ù„ÙŠ Ø³Ø¹Ø±|Ø³Ø¹Ø± Ù…Ù†ØªØ¬|Ø¨ÙƒØ§Ù… Ø³Ø¹Ø±)\s*(.+?)(?:\s+ÙÙŠ Ù…ØµØ±)?$",
+        clean_raw.strip(),
+        flags=re.IGNORECASE,
+    )
+    if m:
+        prod = m.group(1).strip(" ØŸ?!")
+        if len(prod) >= 2:
+            await record_local_brain_hit(today_str)
+            return await hunt_best_egypt_price(prod)
+    return None
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\core\file_guard.py =====
+"""Strict uploaded-file security guard: blocks malware, spoofed files, scripts, archives, and image bombs."""
+import io
+import os
+from PIL import Image
+
+# Protect Pillow against pixel-header decompression bombs (e.g., 500MP crafted PNG/JPEG)
+Image.MAX_IMAGE_PIXELS = 25_000_000
+
+BLOCKED_EXTENSIONS = frozenset(
+    {
+        ".exe", ".msi", ".bat", ".cmd", ".sh", ".bash", ".zsh", ".ps1", ".vbs",
+        ".js", ".mjs", ".cjs", ".jar", ".apk", ".dex", ".scr", ".pif", ".com",
+        ".dll", ".so", ".dylib", ".elf", ".bin", ".php", ".py", ".rb", ".pl",
+        ".html", ".htm", ".xhtml", ".svg", ".xml", ".hta", ".lnk", ".reg",
+        ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".iso", ".img",
+        ".docm", ".xlsm", ".pptm",
+    }
+)
+
+ALLOWED_DOC_EXTENSIONS = frozenset({".pdf", ".txt", ".md", ".csv", ".jpg", ".jpeg", ".png", ".webp"})
+BLOCKED_MIMES = frozenset(
+    {
+        "image/svg+xml", "text/html", "application/xhtml+xml", "text/javascript",
+        "application/javascript", "application/x-msdownload", "application/x-executable",
+        "application/x-sh", "application/vnd.android.package-archive", "application/zip",
+    }
+)
+
+_MALICIOUS_MAGIC = (
+    b"MZ",            # Windows PE / EXE / DLL
+    b"\x7fELF",       # Linux ELF binary
+    b"\xca\xfe\xba\xbe",  # Mach-O / Java class
+    b"#!/",           # Shell / script shebang
+    b"PK\x03\x04",    # ZIP / APK / JAR / Office macro archive
+)
+
+
+def validate_incoming_document_meta(
+    file_name: str | None, mime_type: str | None, file_size: int | None, max_bytes: int = 5 * 1024 * 1024
+) -> tuple[bool, str]:
+    """Validate filename, extension, MIME type, and size BEFORE downloading from Telegram."""
+    if file_size and file_size > max_bytes:
+        return False, f"ðŸ›¡ï¸ Ø­Ø¬Ù… Ø§Ù„Ù…Ù„Ù Ø£ÙƒØ¨Ø± Ù…Ù† Ø§Ù„Ø­Ø¯ Ø§Ù„Ù…Ø³Ù…ÙˆØ­ ({max_bytes // (1024 * 1024)} Ù…ÙŠØ¬Ø§)."
+
+    raw_name = (file_name or "").strip()
+    if ".." in raw_name or "/" in raw_name or "\\" in raw_name:
+        return False, "ðŸ›¡ï¸ Ø§Ø³Ù… Ø§Ù„Ù…Ù„Ù ØºÙŠØ± Ø¢Ù…Ù† ÙˆØªÙ… Ø±ÙØ¶Ù‡ Ù„Ù„Ø­Ù…Ø§ÙŠØ©."
+
+    ext = os.path.splitext(raw_name.lower())[1]
+    mime_low = (mime_type or "").lower().strip()
+
+    if ext in BLOCKED_EXTENSIONS or mime_low in BLOCKED_MIMES:
+        return False, "ðŸ›¡ï¸ ØªÙ… Ø±ÙØ¶ Ø§Ù„Ù…Ù„Ù Ù„Ø­Ù…Ø§ÙŠØ© Ø§Ù„Ù†Ø¸Ø§Ù…: Ù‡Ø°Ø§ Ø§Ù„Ù†ÙˆØ¹ Ù…Ù† Ø§Ù„Ù…Ù„ÙØ§Øª ØºÙŠØ± Ù…Ø³Ù…ÙˆØ­ Ø¨Ù‡."
+
+    if ext and ext not in ALLOWED_DOC_EXTENSIONS:
+        return False, "ðŸ›¡ï¸ Ù…Ø³Ù…ÙˆØ­ ÙÙ‚Ø· Ø¨Ù…Ù„ÙØ§Øª PDF ÙˆØ§Ù„ØµÙˆØ± (JPG/PNG/WEBP) ÙˆØ§Ù„Ù…Ù„ÙØ§Øª Ø§Ù„Ù†ØµÙŠØ© (.txt / .md)."
+
+    is_plain_text_ext = ext in (".txt", ".md", ".csv") and mime_low in ("", "application/octet-stream")
+    if not is_plain_text_ext and (not mime_low or not mime_low.startswith(("application/pdf", "image/", "text/"))):
+        return False, "ðŸ›¡ï¸ Ù†ÙˆØ¹ Ø§Ù„Ù…Ù„Ù ØºÙŠØ± Ù…Ø¯Ø¹ÙˆÙ… Ø£Ùˆ ØºÙŠØ± Ø¢Ù…Ù†. Ø§Ø¨Ø¹Øª PDF Ø£Ùˆ ØµÙˆØ±Ø© Ø£Ùˆ Ù…Ù„Ù Ù†ØµÙŠ ÙÙ‚Ø·."
+
+    return True, ""
+
+
+def validate_downloaded_file_bytes(raw_bytes: bytes, file_name: str | None, mime_type: str | None) -> tuple[bool, str]:
+    """Inspect actual magic bytes & verify images/PDFs after download to stop disguised malware & bombs."""
+    if not raw_bytes:
+        return False, "ðŸ›¡ï¸ Ø§Ù„Ù…Ù„Ù ÙØ§Ø¶ÙŠ."
+
+    head = raw_bytes[:512]
+    head_low = head.lower()
+
+    for sig in _MALICIOUS_MAGIC:
+        if raw_bytes.startswith(sig):
+            return False, "ðŸ›¡ï¸ ØªÙ… Ø­Ø¸Ø± Ø§Ù„Ù…Ù„Ù ØªÙ„Ù‚Ø§Ø¦ÙŠØ§Ù‹: Ù…Ø­ØªÙˆÙ‰ ØªÙ†ÙÙŠØ°ÙŠ Ø£Ùˆ Ù…Ø¶ØºÙˆØ· ØºÙŠØ± Ù…Ø³Ù…ÙˆØ­ Ø¨Ù‡."
+
+    if b"<script" in head_low or b"<svg" in head_low or b"<!doctype html" in head_low:
+        return False, "ðŸ›¡ï¸ ØªÙ… Ø­Ø¸Ø± Ø§Ù„Ù…Ù„Ù ØªÙ„Ù‚Ø§Ø¦ÙŠØ§Ù‹: ÙŠØ­ØªÙˆÙŠ Ø¹Ù„Ù‰ Ø£ÙƒÙˆØ§Ø¯ ÙˆÙŠØ¨/Ø³ÙƒØ±Ø¨Øª ØºÙŠØ± Ù…Ø³Ù…ÙˆØ­ Ø¨Ù‡Ø§."
+
+    ext = os.path.splitext((file_name or "").lower())[1]
+    mime_low = (mime_type or "").lower().strip()
+
+    if ext == ".pdf" or mime_low == "application/pdf":
+        if not raw_bytes[:16].lstrip().startswith(b"%PDF-"):
+            return False, "ðŸ›¡ï¸ Ø§Ù„Ù…Ù„Ù Ø¯Ù‡ Ù…Ø´ PDF Ø­Ù‚ÙŠÙ‚ÙŠ (ØµÙŠØºØ© ØªØ§Ù„ÙØ© Ø£Ùˆ Ù…Ø²ÙŠÙØ©) ÙˆØªÙ… Ø±ÙØ¶Ù‡ Ù„Ù„Ø­Ù…Ø§ÙŠØ©."
+
+    if mime_low.startswith("image/") or ext in (".jpg", ".jpeg", ".png", ".webp"):
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                img.verify()
+        except Exception:
+            return False, "ðŸ›¡ï¸ Ø§Ù„ØµÙˆØ±Ø© ØªØ§Ù„ÙØ© Ø£Ùˆ ØªØªØ¬Ø§ÙˆØ² Ø§Ù„Ø£Ø¨Ø¹Ø§Ø¯ Ø§Ù„Ø¢Ù…Ù†Ø© Ø§Ù„Ù…Ø³Ù…ÙˆØ­ Ø¨Ù‡Ø§ ÙˆØªÙ… Ø±ÙØ¶Ù‡Ø§ Ù„Ù„Ø­Ù…Ø§ÙŠØ©."
+
+    return True, ""
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\image_ocr.py =====
+"""Formatted Arabic & English Image OCR (Ø§Ø³ØªØ®Ø±Ø§Ø¬ Ø§Ù„Ù†Øµ Ù…Ù† Ø§Ù„ØµÙˆØ± Ø¨Ø´ÙƒÙ„ Ù…Ù†Ø¸Ù…).
+Extracts text from handwritten notes, books, slides, or whiteboards cleanly."""
+import asyncio
+import io
+import logging
+import os
+
+from aiogram import Bot
+
+from features.format_converter import get_user_photo
+
+_OCR_KEYWORDS = (
+    "Ø·Ù„Ø¹ Ø§Ù„ÙƒÙ„Ø§Ù…",
+    "Ø§Ø³ØªØ®Ø±Ø¬ Ø§Ù„Ù†Øµ",
+    "Ø§Ø³ØªØ®Ø±Ø§Ø¬ Ø§Ù„Ù†Øµ",
+    "Ø­ÙˆÙ„Ù‡Ø§ Ù„Ù†Øµ",
+    "Ø­ÙˆÙ„ Ø§Ù„ØµÙˆØ±Ø© Ù„Ù†Øµ",
+    "Ø­ÙˆÙ„ Ø§Ù„ØµÙˆØ±Ù‡ Ù„Ù†Øµ",
+    "Ø§ÙƒØªØ¨ Ø§Ù„Ù„ÙŠ ÙÙŠ Ø§Ù„ØµÙˆØ±Ø©",
+    "Ø§ÙƒØªØ¨ Ø§Ù„Ù„ÙŠ ÙÙŠ Ø§Ù„ØµÙˆØ±Ù‡",
+    "Ø§Ù†Ø³Ø® Ø§Ù„ÙƒÙ„Ø§Ù…",
+    "ocr",
+)
+
+
+def is_ocr_request(text: str) -> bool:
+    t = (text or "").strip().lower()
+    return any(k in t for k in _OCR_KEYWORDS)
+
+
+def _extract_text_from_image_sync(image_bytes: bytes) -> str:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return "âš ï¸ Ø§Ù„Ø®Ø¯Ù…Ø© ØºÙŠØ± Ù…ØªØ§Ø­Ø© Ù…Ø¤Ù‚ØªØ§Ù‹ØŒ Ø¬Ø±Ø¨ ØªØ§Ù†ÙŠ Ø¨Ø¹Ø¯ Ù„Ø­Ø¸Ø©."
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key)
+    model_name = os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
+    prompt = (
+        "Ø§Ø³ØªØ®Ø±Ø¬ ÙƒÙ„ Ø§Ù„Ù†Øµ Ø§Ù„Ù…ÙˆØ¬ÙˆØ¯ ÙÙŠ Ø§Ù„ØµÙˆØ±Ø© Ø¯ÙŠ Ø¨Ø¯Ù‚Ø© Ø¹Ø§Ù„ÙŠØ© Ø¬Ø¯Ø§Ù‹ (Ø¹Ø±Ø¨ÙŠ ÙˆØ¥Ù†Ø¬Ù„ÙŠØ²ÙŠ) ÙˆØ±ØªØ¨Ù‡ Ø¨Ø´ÙƒÙ„ Ù…Ù†Ø¸Ù… ÙˆØ¬Ø§Ù‡Ø² Ù„Ù„Ù†Ø³Ø®.\n"
+        "Ø§Ù„Ù‚ÙˆØ§Ø¹Ø¯:\n"
+        "â€¢ Ø­Ø§ÙØ¸ Ø¹Ù„Ù‰ Ø§Ù„Ø¹Ù†Ø§ÙˆÙŠÙ† ÙˆØ§Ù„Ù†Ù‚Ø· ÙˆØ§Ù„ØªØ±Ù‚ÙŠÙ… ÙˆØ§Ù„ØªØ±ØªÙŠØ¨ Ø§Ù„Ø£ØµÙ„ÙŠ.\n"
+        "â€¢ Ù„Ùˆ ÙÙŠ Ø®Ø· ÙŠØ¯ØŒ Ø§Ù‚Ø±Ø£Ù‡ Ø¨Ø¯Ù‚Ø© ÙˆØµØ­Ù‘Ø­ Ø£ÙŠ Ø­Ø±ÙˆÙ Ù…Ø´ ÙˆØ§Ø¶Ø­Ø© Ø­Ø³Ø¨ Ø§Ù„Ø³ÙŠØ§Ù‚.\n"
+        "â€¢ Ù…Ù…Ù†ÙˆØ¹ ØªØ³ØªØ®Ø¯Ù… Ø¹Ù„Ø§Ù…Ø§Øª ** Ø£Ùˆ ###.\n"
+        "â€¢ Ø§ÙƒØªØ¨ Ø§Ù„Ù†Øµ Ø§Ù„Ù…Ø³ØªØ®Ø±Ø¬ Ù…Ø¨Ø§Ø´Ø±Ø© Ø¨Ø¯ÙˆÙ† Ù…Ù‚Ø¯Ù…Ø§Øª."
+    )
+    try:
+        resp = client.models.generate_content(
+            model=model_name,
+            contents=[
+                types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"),
+                prompt,
+            ],
+        )
+        out = (resp.text or "").replace("**", "").replace("###", "").strip()
+        if out:
+            return f"ðŸ“ Ø§Ù„Ù†Øµ Ø§Ù„Ù…Ø³ØªØ®Ø±Ø¬ Ù…Ù† Ø§Ù„ØµÙˆØ±Ø©:\n\n{out}"
+    except Exception:
+        logging.exception("Image OCR failed")
+    return "âš ï¸ Ù…Ù‚Ø¯Ø±ØªØ´ Ø£Ù‚Ø±Ø£ Ø§Ù„Ù†Øµ Ø¨ÙˆØ¶ÙˆØ­ Ù…Ù† Ø§Ù„ØµÙˆØ±Ø© Ø¯ÙŠØŒ Ø¬Ø±Ø¨ ØµÙˆØ±Ø© Ø£ÙˆØ¶Ø­ Ø´ÙˆÙŠØ©."
+
+
+async def run_ocr_on_photo_bytes(bot: Bot, chat_id: int, image_bytes: bytes) -> None:
+    wait = await bot.send_message(chat_id=chat_id, text="ðŸ“ Ø¬Ø§Ø±ÙŠ Ø§Ø³ØªØ®Ø±Ø§Ø¬ ÙˆØªÙ†Ø¸ÙŠÙ… Ø§Ù„Ù†Øµ Ù…Ù† Ø§Ù„ØµÙˆØ±Ø©...")
+    res = await asyncio.to_thread(_extract_text_from_image_sync, image_bytes)
+    await wait.edit_text(res[:4090])
+
+
+async def try_local_ocr_command(bot: Bot | None, user_id: int, chat_id: int, norm: str) -> str | None:
+    if not is_ocr_request(norm) or bot is None:
+        return None
+    file_id = get_user_photo(user_id)
+    if not file_id:
+        return "ðŸ“¸ Ø§Ø¨Ø¹ØªÙ„ÙŠ ØµÙˆØ±Ø© Ø§Ù„ÙˆØ±Ù‚Ø© Ø£Ùˆ Ø§Ù„ÙƒØªØ§Ø¨ ÙˆØ§ÙƒØªØ¨ Ø¹Ù„ÙŠÙ‡Ø§ Â«Ø·Ù„Ø¹ Ø§Ù„ÙƒÙ„Ø§Ù…Â» Ø£Ùˆ Â«Ø§Ø³ØªØ®Ø±Ø¬ Ø§Ù„Ù†ØµÂ» ÙˆÙ‡Ù†Ø¶ÙÙ‡ÙˆÙ„Ùƒ Ø¬Ø§Ù‡Ø² Ù„Ù„Ù†Ø³Ø®!"
+    buf = io.BytesIO()
+    await bot.download(file_id, destination=buf)
+    await run_ocr_on_photo_bytes(bot, chat_id, buf.getvalue())
+    return "__QR_SENT__"
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\password_tools.py =====
+"""Modular Cryptographic Password Generator & Strength Checker (100% local, $0 API)."""
+import re
+import secrets
+import string
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from core.db import record_local_brain_hit
+
+_CHARS = string.ascii_letters + string.digits + "!@#$%&*_-+=?"
+
+
+def generate_strong_password(length: int = 16) -> str:
+    length = max(8, min(length, 32))
+    while True:
+        pw = "".join(secrets.choice(_CHARS) for _ in range(length))
+        if (
+            any(c.islower() for c in pw)
+            and any(c.isupper() for c in pw)
+            and any(c.isdigit() for c in pw)
+            and any(c in "!@#$%&*_-+=?" for c in pw)
+        ):
+            return pw
+
+
+def evaluate_password_strength(pw: str) -> str:
+    score = 0
+    tips: list[str] = []
+    if len(pw) >= 12:
+        score += 2
+    elif len(pw) >= 8:
+        score += 1
+        tips.append("ÙŠÙØ¶Ù„ ÙŠÙƒÙˆÙ† 12 Ø­Ø±Ù Ø£Ùˆ Ø£ÙƒØªØ±")
+    else:
+        tips.append("Ù‚ØµÙŠØ± Ø¬Ø¯Ø§Ù‹ (Ø£Ù‚Ù„ Ù…Ù† 8 Ø­Ø±ÙˆÙ)")
+
+    if any(c.isupper() for c in pw) and any(c.islower() for c in pw):
+        score += 1
+    else:
+        tips.append("Ø¶ÙŠÙ Ø­Ø±ÙˆÙ ÙƒØ¨ÙŠØ±Ø© ÙˆØµØºÙŠØ±Ø© (A-z)")
+    if any(c.isdigit() for c in pw):
+        score += 1
+    else:
+        tips.append("Ø¶ÙŠÙ Ø£Ø±Ù‚Ø§Ù…")
+    if any(not c.isalnum() for c in pw):
+        score += 1
+    else:
+        tips.append("Ø¶ÙŠÙ Ø±Ù…ÙˆØ² Ø²ÙŠ !@#$")
+
+    label = "ðŸŸ¢ Ù‚ÙˆÙŠ Ø¬Ø¯Ø§Ù‹ (Ù…Ù…ØªØ§Ø²)" if score >= 5 else ("ðŸŸ¡ Ù…ØªÙˆØ³Ø·" if score >= 3 else "ðŸ”´ Ø¶Ø¹ÙŠÙ Ø¬Ø¯Ø§Ù‹")
+    tips_txt = ("\nðŸ’¡ Ù†ØµØ§ÙŠØ­: " + "ØŒ ".join(tips)) if tips else "\nâœ¨ Ø¨Ø§Ø³ÙˆØ±Ø¯ Ù…Ù…ØªØ§Ø² ÙˆØ¢Ù…Ù†!"
+    return f"ðŸ” ÙØ­Øµ Ù‚ÙˆØ© Ø§Ù„Ø¨Ø§Ø³ÙˆØ±Ø¯:\nâ€¢ Ø§Ù„ØªÙ‚ÙŠÙŠÙ…: {label} ({score}/5){tips_txt}"
+
+
+async def try_local_password_command(norm: str, clean_raw: str, today_str: str) -> tuple[str, InlineKeyboardMarkup | None] | None:
+    if any(k in norm for k in ("Ø§Ø¹Ù…Ù„ Ø¨Ø§Ø³ÙˆØ±Ø¯", "Ø§Ø¹Ù…Ù„ÙŠ Ø¨Ø§Ø³ÙˆØ±Ø¯", "Ø¨Ø§Ø³ÙˆØ±Ø¯ Ù‚ÙˆÙŠ", "ÙƒÙ„Ù…Ù‡ Ø³Ø± Ù‚ÙˆÙŠÙ‡", "Ø¨Ø§Ø³ÙˆØ±Ø¯ Ø¹Ø´ÙˆØ§Ø¦ÙŠ", "generate password")):
+        m_len = re.search(r"(\d{1,2})", norm)
+        length = int(m_len.group(1)) if m_len else 16
+        pw = generate_strong_password(length)
+        await record_local_brain_hit(today_str)
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="ðŸ”„ ØªÙˆÙ„ÙŠØ¯ Ø¨Ø§Ø³ÙˆØ±Ø¯ Ø¬Ø¯ÙŠØ¯", callback_data=f"pw_gen:{length}")],
+            ]
+        )
+        return (
+            f"ðŸ” Ø¨Ø§Ø³ÙˆØ±Ø¯ Ù‚ÙˆÙŠ ({len(pw)} Ø­Ø±Ù) â€” Ø§Ø¶ØºØ· Ø¹Ù„ÙŠÙ‡ Ù„Ù†Ø³Ø®Ù‡ ÙÙˆØ±Ø§Ù‹:\n\n<code>{pw}</code>",
+            kb,
+        )
+
+    m_chk = re.match(r"^(?:Ø§ÙØ­Øµ|ÙØ­Øµ|Ù‚ÙˆÙ‡|Ù‚ÙˆØ©)\s+(?:Ø§Ù„Ø¨Ø§Ø³ÙˆØ±Ø¯|Ø¨Ø§Ø³ÙˆØ±Ø¯|ÙƒÙ„Ù…Ù‡ Ø§Ù„Ø³Ø±|ÙƒÙ„Ù…Ø© Ø§Ù„Ø³Ø±)\s+(.+)$", clean_raw.strip())
+    if m_chk:
+        await record_local_brain_hit(today_str)
+        return evaluate_password_strength(m_chk.group(1).strip()), None
+    return None
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\knowledge\distillation\exporter.py =====
+"""Export `training_traces` from `a3mely.db` into ChatML / Tool-Calling JSONL for Unsloth LoRA."""
+import argparse
+import json
+import sqlite3
+from pathlib import Path
+
+DEFAULT_SYSTEM_PROMPT = (
+    "Ø£Ù†Øª A3MELY (Ø§Ø¹Ù…Ù„ÙŠ)ØŒ Ù…Ø³Ø§Ø¹Ø¯ Ø°ÙƒÙŠ Ù…ØµØ±ÙŠ Ø¹Ù…Ù„ÙŠ ÙˆØ³Ø±ÙŠØ¹ Ø¹Ù„Ù‰ ØªÙ„ÙŠØ¬Ø±Ø§Ù…. "
+    "Ù†ÙÙ‘Ø° Ø·Ù„Ø¨ Ø§Ù„Ù…Ø³ØªØ®Ø¯Ù… Ù…Ø¨Ø§Ø´Ø±Ø© Ø¨Ø§Ø³ØªØ®Ø¯Ø§Ù… Ø§Ù„Ø£Ø¯Ø§Ø© Ø§Ù„Ù…Ù†Ø§Ø³Ø¨Ø© Ø¹Ù†Ø¯ Ø§Ù„Ø­Ø§Ø¬Ø©ØŒ ÙˆØ±Ø¯ Ø¨Ø£Ø³Ù„ÙˆØ¨ ÙˆØ§Ø¶Ø­ ÙˆÙ…Ø®ØªØµØ±."
+)
+
+
+def _format_record(row: tuple) -> dict:
+    source, system_hint, user_prompt, tool_calls_json, assistant_reply = row
+    sys_msg = system_hint.strip() if (source == "groq" and system_hint.strip()) else DEFAULT_SYSTEM_PROMPT
+    try:
+        tool_calls = json.loads(tool_calls_json or "[]")
+    except Exception:
+        tool_calls = []
+
+    if tool_calls:
+        calls_block = json.dumps(tool_calls, ensure_ascii=False)
+        target_reply = f"<tool_calls>\n{calls_block}\n</tool_calls>\n{assistant_reply}"
+    else:
+        target_reply = assistant_reply
+
+    return {
+        "messages": [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": user_prompt},
+            {"role": "assistant", "content": target_reply},
+        ]
+    }
+
+
+def export_traces_to_jsonl(
+    db_path: str | Path = "a3mely.db",
+    out_path: str | Path = "training/train.jsonl",
+    min_quality: int = 1,
+) -> int:
+    db_file = Path(db_path)
+    if not db_file.exists():
+        raise FileNotFoundError(f"Database not found: {db_file}")
+
+    out_file = Path(out_path)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+
+    conn = sqlite3.connect(str(db_file))
+    count = 0
+    seen: set[tuple[str, str]] = set()
+    try:
+        cur = conn.execute(
+            """
+            SELECT source, system_hint, user_prompt, tool_calls_json, assistant_reply
+            FROM training_traces
+            WHERE quality_score >= ?
+            ORDER BY id ASC
+            """,
+            (min_quality,),
+        )
+        with out_file.open("w", encoding="utf-8") as f:
+            for row in cur:
+                dedup_key = (row[2][:120], row[3][:120])
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+                rec = _format_record(row)
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                count += 1
+    finally:
+        conn.close()
+    return count
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Export A3MELY training traces to JSONL")
+    parser.add_argument("--db", default="a3mely.db", help="Path to a3mely.db")
+    parser.add_argument("--out", default="training/train.jsonl", help="Output JSONL path")
+    args = parser.parse_args()
+    n = export_traces_to_jsonl(args.db, args.out)
+    print(f"Exported {n} unique training examples to {args.out}")
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\core\wait_indicator.py =====
+"""Auto-deleting animated waiting indicator for slow requests (>2.5s).
+Sends a large animated Telegram emoji (or custom WAIT_STICKER_ID if set in .env)
+only when processing takes >2.5s, and deletes it cleanly once the real reply is ready."""
+import asyncio
+import os
+import random
+from contextlib import asynccontextmanager
+from aiogram import Bot
+
+_ANIMATED_WAIT_EMOJIS = ("â³", "ðŸ§ ", "âš¡")
+
+
+@asynccontextmanager
+async def smart_wait_indicator(bot: Bot, chat_id: int, delay_sec: float = 2.5):
+    sent_msg = None
+    done_event = asyncio.Event()
+
+    async def _show_after_delay() -> None:
+        nonlocal sent_msg
+        try:
+            await asyncio.wait_for(done_event.wait(), timeout=delay_sec)
+            return
+        except asyncio.TimeoutError:
+            pass
+        try:
+            sticker_id = os.getenv("WAIT_STICKER_ID", "").strip()
+            if sticker_id:
+                sent_msg = await bot.send_sticker(chat_id=chat_id, sticker=sticker_id)
+            else:
+                sent_msg = await bot.send_message(chat_id=chat_id, text=random.choice(_ANIMATED_WAIT_EMOJIS))
+        except Exception:
+            pass
+
+    task = asyncio.create_task(_show_after_delay())
+    try:
+        yield
+    finally:
+        done_event.set()
+        if not task.done():
+            task.cancel()
+        if sent_msg is not None:
+            try:
+                await bot.delete_message(chat_id=chat_id, message_id=sent_msg.message_id)
+            except Exception:
+                pass
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\voice\local_stt.py =====
+"""Modular Local Speech-to-Text (`faster-whisper` int8) so voice notes route through `local_brain` at $0 API cost."""
+import asyncio
+import io
+import logging
+import os
+
+_whisper_model = None
+
+
+def _get_whisper_model():
+    global _whisper_model
+    if _whisper_model is None:
+        from faster_whisper import WhisperModel
+
+        model_size = os.getenv("LOCAL_WHISPER_MODEL", "base")
+        _whisper_model = WhisperModel(model_size, device="cpu", compute_type="int8", cpu_threads=4)
+    return _whisper_model
+
+
+def _transcribe_sync(audio_bytes: bytes) -> str:
+    model = _get_whisper_model()
+    segments, _info = model.transcribe(
+        io.BytesIO(audio_bytes),
+        language="ar",
+        beam_size=2,
+        vad_filter=False,
+        initial_prompt="Ø§Ø¹Ù…Ù„ÙŠØŒ Ø¹Ø§ÙŠØ²Ùƒ ØªØ¹Ù…Ù„ÙŠ CVØŒ PDFØŒ QRØŒ Ù…Ù†Ø¨Ù‡ØŒ Ù…ØµØ§Ø±ÙŠÙØŒ Ù…ÙˆØ§Ù‚ÙŠØª Ø§Ù„ØµÙ„Ø§Ø©ØŒ Ø£Ø°ÙƒØ§Ø±.",
+    )
+    return " ".join(seg.text.strip() for seg in segments if seg.text).strip()
+
+
+async def transcribe_audio_bytes_local(audio_bytes: bytes) -> str:
+    """Transcribe Telegram OGG/MP3 voice bytes locally on CPU. Returns '' on error for safe fallback."""
+    if not audio_bytes:
+        return ""
+    try:
+        return await asyncio.to_thread(_transcribe_sync, audio_bytes)
+    except Exception:
+        logging.exception("Local STT failed; falling back to multimodal agent")
+        return ""
+

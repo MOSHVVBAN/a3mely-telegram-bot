@@ -1,0 +1,524 @@
+"""Core Telegram Bot entrypoint — slimmed & modularized with dedicated routers."""
+import asyncio
+import logging
+import os
+from datetime import datetime
+from aiohttp import web
+from aiogram import Bot, Dispatcher, F
+from aiogram.filters import Command, CommandStart
+from aiogram.types import BotCommand, Message
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
+from dotenv import load_dotenv
+
+from core.agent import run_agent
+from features.memory_migration import init_migrated_memory_table, try_buffer_memory_paste
+from features.smart_profile import init_smart_profile_table, render_smart_profile_view
+from phone.android_bridge import init_device_tables
+from phone.android_tools import init_learned_apps_table
+from phone.update_notifier import init_update_notifier_table, notify_users_of_new_apk_update
+from phone.firebase_media_sync import firebase_inbox_poll_loop
+from handlers.bot_callbacks import callbacks_router
+from handlers.bot_feature_handlers import feature_router
+from handlers.bot_media_handlers import handle_reply_shortcut, media_router
+from knowledge.distillation.owner_train_commands import (
+    handle_test_model,
+    handle_train_on,
+    handle_train_status,
+)
+from core.db import clear_messages, close_db, get_memories, init_db, save_message, upsert_user
+from core.google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
+from features.exam_coach import init_exams_table, register_exam_coach_job
+from features.bills_splitter import init_bills_table, register_bills_reminder_job
+from features.med_tracker import init_med_tracker_table, register_med_tracker_job
+from features.owner_bridge import (
+    escalate_to_owner,
+    init_owner_bridge_tables,
+    is_verified_owner_async,
+    register_owner_if_matched,
+    try_handle_owner_reply,
+)
+from features.owner_panel import build_admin_stats_report, toggle_owner_busy
+from features.smart_reactions import trigger_smart_reaction
+from features.summary_cache import (
+    get_cached_video_summary,
+    init_summary_cache_table,
+    save_video_summary_and_learn,
+)
+from features.habits import init_habits_tables, render_habits_view
+from features.images_to_pdf import start_pdf_session
+from features.pdf_merger import start_pdf_merge
+from features.rich_pdf_maker import (
+    add_text_to_pdf_session,
+    is_collecting_text_pdf,
+    start_text_pdf_session,
+)
+from features.islamic_hub import (
+    init_islamic_tables,
+    is_islamic_hub_hidden,
+    register_prayer_alert_job,
+    render_islamic_hub_view,
+    restore_azkar_interval_jobs,
+)
+from knowledge import init_knowledge_tables, seed_starter_knowledge
+from knowledge.feedback_trainer import init_feedback_trainer_table
+from knowledge.distillation import init_training_traces_table, register_auto_teacher_job
+from core.limiter import authorize_ai_request, mark_inflight
+from core.local_brain import try_local_brain
+from core.moderation import check_content_safety
+from core.nag_alarm import acknowledge_all_chat_nags
+from features.pomodoro import init_pomodoro_tables, render_pomodoro_view, restore_active_pomodoro_sessions
+from features.price_watchdog import init_watchdog_table, list_watch_items, register_watchdog_job
+from core.scheduler import build_briefing_text, get_tz, load_pending_reminders, scheduler
+from core.security import check_user_flood
+from core.wait_indicator import smart_wait_indicator
+from phone.smart_routines import init_routines_table, try_local_routine
+from handlers.ui_views import (
+    kb_feedback_keyboard,
+    main_menu_keyboard,
+    render_expenses_view,
+    render_google_hub_view,
+    render_phone_hub_view,
+    render_reminders_view,
+    render_stats_view,
+    render_tasks_view,
+)
+from features.vault import init_vault_table
+
+load_dotenv()
+logging.basicConfig(level=logging.INFO)
+
+dp = Dispatcher()
+dp.include_router(feature_router)
+dp.include_router(callbacks_router)
+dp.include_router(media_router)
+
+
+async def _touch_user(message: Message) -> None:
+    await upsert_user(
+        message.from_user.id,
+        message.chat.id,
+        message.from_user.first_name or "",
+        current_hour=datetime.now(get_tz()).hour,
+    )
+    await register_owner_if_matched(
+        message.from_user.id, message.chat.id, message.from_user.username
+    )
+
+
+@dp.message(CommandStart())
+async def handle_start(message: Message) -> None:
+    await _touch_user(message)
+    acknowledge_all_chat_nags(message.chat.id)
+    user = message.from_user
+    hide_isl = await is_islamic_hub_hidden(user.id)
+    await message.answer(
+        f"أهلاً يا {user.first_name or 'صديقي'}! 👋\n"
+        "معاك <b>A3MELY | اعملي</b> ✨\n\n"
+        "هتلاقي هنا أدوات كتير تساعدك في يومك، من تنظيم المهام والمذاكرة لحد التحكم في موبايلك والتعامل مع الملفات.\n\n"
+        "جرّب بنفسك واكتشف كل اللي موجود! 🚀",
+        parse_mode="HTML",
+        reply_markup=main_menu_keyboard(hide_islamic=hide_isl),
+    )
+
+
+@dp.message(Command("profile"))
+async def handle_profile_cmd(message: Message) -> None:
+    await _touch_user(message)
+    text, kb = await render_smart_profile_view(message.from_user.id)
+    await message.answer(text, reply_markup=kb if kb.inline_keyboard else None)
+
+
+@dp.message(Command("briefing"))
+async def handle_briefing_cmd(message: Message) -> None:
+    await _touch_user(message)
+    text = await build_briefing_text(message.from_user.id, message.from_user.first_name or "")
+    await message.answer(text or "مفيش مهام حالياً!", reply_markup=main_menu_keyboard())
+
+
+@dp.message(Command("makepdf"))
+async def handle_makepdf_cmd(message: Message) -> None:
+    await _touch_user(message)
+    txt, kb = start_text_pdf_session(message.from_user.id)
+    await message.answer(txt, reply_markup=kb)
+
+
+@dp.message(Command("busy"))
+async def handle_owner_busy_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    if not message.from_user or not await is_verified_owner_async(message.from_user.id, message.from_user.username):
+        return
+    now_busy = await toggle_owner_busy()
+    if now_busy:
+        await message.answer("🌙 تم تفعيل وضع مشغول (صامت) — الطلبات هتتسجل من غير ما أزعجك لحد ما ترجع.")
+    else:
+        await message.answer("🟢 تم تفعيل وضع متاح — أي طلب تحويل هيوصلك فوراً.")
+
+
+@dp.message(Command("admin_stats"))
+async def handle_admin_stats_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    if not message.from_user or not await is_verified_owner_async(message.from_user.id, message.from_user.username):
+        return
+    report = await build_admin_stats_report()
+    await message.answer(report)
+
+
+@dp.message(Command("test_model"))
+async def handle_test_model_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    await handle_test_model(message)
+
+
+@dp.message(Command("train_status"))
+async def handle_train_status_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    await handle_train_status(message)
+
+
+@dp.message(Command("train_on"))
+async def handle_train_on_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    await handle_train_on(message)
+
+
+@dp.message(Command("tasks"))
+async def handle_tasks_cmd(message: Message) -> None:
+    text, kb = await render_tasks_view(message.from_user.id)
+    await message.answer(text, reply_markup=kb)
+
+
+@dp.message(Command("reminders"))
+async def handle_reminders_cmd(message: Message) -> None:
+    text, kb = await render_reminders_view(message.from_user.id)
+    await message.answer(text, reply_markup=kb)
+
+
+@dp.message(Command("expenses"))
+async def handle_expenses_cmd(message: Message) -> None:
+    await message.answer(await render_expenses_view(message.from_user.id))
+
+
+@dp.message(Command("memories"))
+async def handle_memories_cmd(message: Message) -> None:
+    memories = await get_memories(message.from_user.id)
+    if not memories:
+        await message.answer("🧠 لسه محفظتش معلومات دائمة عنك. كلمني عن شغلك أو اهتماماتك وهفتكرها دايماً!")
+        return
+    lines = ["🧠 الحاجات اللي فاكرها عنك:\n"] + [f"• [{m['id']}] {m['fact']} ({m['category']})" for m in memories]
+    await message.answer("\n".join(lines))
+
+
+@dp.message(Command("stats"))
+async def handle_stats_cmd(message: Message) -> None:
+    today_str = datetime.now(get_tz()).strftime("%Y-%m-%d")
+    await message.answer(await render_stats_view(today_str))
+
+
+@dp.message(Command("google"))
+async def handle_google_cmd(message: Message) -> None:
+    text, kb = await render_google_hub_view(message.from_user.id)
+    await message.answer(text, reply_markup=kb)
+
+
+@dp.message(Command("phone"))
+async def handle_phone_cmd(message: Message) -> None:
+    base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
+    text, kb = await render_phone_hub_view(message.from_user.id, base_url=base)
+    await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+
+@dp.message(Command("routines"))
+async def handle_routines_cmd(message: Message) -> None:
+    today_str = datetime.now(get_tz()).strftime("%Y-%m-%d")
+    reply = await try_local_routine(message.from_user.id, "اوضاعي", "اوضاعي", today_str)
+    await message.answer(reply or "")
+
+
+@dp.message(Command("watches"))
+async def handle_watches_cmd(message: Message) -> None:
+    await message.answer(await list_watch_items(message.from_user.id))
+
+
+@dp.message(Command("export"))
+async def handle_export_cmd(message: Message) -> None:
+    from features.doc_exporter import export_user_expenses_excel
+    doc = await export_user_expenses_excel(message.from_user.id, 30)
+    if not doc:
+        await message.answer("💸 سجل مصاريفك الأول وبعدها ابعت /export هطلعلك شيت Excel كامل!")
+        return
+    await message.answer_document(doc, caption="📊 كشف مصاريفك آخر 30 يوم في شيت Excel بمعادلة الجمع!")
+
+
+@dp.message(Command("clear"))
+async def handle_clear_cmd(message: Message) -> None:
+    await clear_messages(message.from_user.id)
+    await message.answer("🧹 مسحت سجل الشات المؤقت، بس لسه فاكر ذاكرتك الدائمة ومهامك وتذكيراتك ومصاريفك!")
+
+
+@dp.message(F.text)
+async def handle_text(message: Message, bot: Bot) -> None:
+    user_id, chat_id = message.from_user.id, message.chat.id
+    user_text = message.text or ""
+
+    flood_ok, flood_msg = check_user_flood(user_id)
+    if not flood_ok:
+        await message.answer(flood_msg)
+        return
+    is_safe, safety_msg = check_content_safety(user_id, user_text)
+    if not is_safe:
+        await message.answer(safety_msg)
+        return
+
+    await _touch_user(message)
+    acknowledge_all_chat_nags(chat_id)
+    trigger_smart_reaction(bot, message)
+    if await try_handle_owner_reply(bot, message):
+        return
+    if is_collecting_text_pdf(user_id):
+        txt, kb = add_text_to_pdf_session(user_id, user_text)
+        await message.answer(txt, reply_markup=kb)
+        return
+    if await try_buffer_memory_paste(bot, chat_id, user_id, user_text):
+        return
+    if await handle_reply_shortcut(message, bot):
+        return
+
+    local_result = await try_local_brain(bot, user_id, chat_id, user_text, get_tz())
+    if local_result is not None:
+        local_reply, local_kb = local_result
+        if local_reply == "__QR_SENT__":
+            return
+        if local_reply == "__START_IMG_PDF__":
+            txt, kb = start_pdf_session(user_id)
+            await message.answer(txt, reply_markup=kb)
+            return
+        if local_reply == "__START_PDF_MERGE__":
+            txt, kb = start_pdf_merge(user_id)
+            await message.answer(txt, reply_markup=kb)
+            return
+        if local_reply == "__START_TEXT_PDF__":
+            txt, kb = start_text_pdf_session(user_id)
+            await message.answer(txt, reply_markup=kb)
+            return
+        if local_reply == "__VIEW_TASKS__":
+            text, kb = await render_tasks_view(user_id)
+            await message.answer(text, reply_markup=kb)
+            return
+        if local_reply == "__VIEW_REMINDERS__":
+            text, kb = await render_reminders_view(user_id)
+            await message.answer(text, reply_markup=kb)
+            return
+        if local_reply == "__VIEW_EXPENSES__":
+            await message.answer(await render_expenses_view(user_id))
+            return
+        if local_reply == "__VIEW_BRIEFING__":
+            text = await build_briefing_text(user_id, message.from_user.first_name or "")
+            await message.answer(text or "مفيش مهام حالياً!", reply_markup=main_menu_keyboard())
+            return
+        if local_reply == "__VIEW_HABITS__":
+            text, kb = await render_habits_view(user_id, get_tz())
+            await message.answer(text, reply_markup=kb)
+            return
+        if local_reply == "__VIEW_POMODORO__":
+            text, kb = await render_pomodoro_view(user_id, get_tz())
+            await message.answer(text, reply_markup=kb)
+            return
+        if local_reply == "__VIEW_ISLAMIC__":
+            text, kb = await render_islamic_hub_view(user_id)
+            await message.answer(text, reply_markup=kb)
+            return
+        if local_reply in ("__EXPORT_EXPENSES_XLSX__", "__EXPORT_EXPENSES_PDF__"):
+            from features.doc_exporter import export_user_expenses_excel, export_user_expenses_pdf
+            doc = (
+                await export_user_expenses_excel(user_id, 30)
+                if local_reply == "__EXPORT_EXPENSES_XLSX__"
+                else await export_user_expenses_pdf(user_id, 30)
+            )
+            if not doc:
+                await message.answer("💸 مفيش مصاريف متسجلة آخر 30 يوم عشان أصدرها في ملف.")
+            else:
+                await message.answer_document(doc, caption="📊 اتفضل كشف مصاريفك جاهز ومنسق!")
+            return
+        if local_reply in ("__VIEW_PHONE__", "__NEED_PHONE_APP__"):
+            base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
+            text, kb = await render_phone_hub_view(user_id, base_url=base)
+            if local_reply == "__NEED_PHONE_APP__":
+                text = "📲 عشان أظبط المنبه على ساعة موبايلك مباشرة، حمّل تطبيق اعملي الخفيف الأول واربطه في ثواني:\n\n" + text
+            await message.answer(text, reply_markup=kb, parse_mode="HTML")
+            return
+
+        await save_message(user_id, "user", user_text)
+        await save_message(user_id, "model", local_reply)
+        pmode = "HTML" if "<code>" in local_reply else None
+        await message.answer(local_reply, reply_markup=local_kb, parse_mode=pmode)
+        return
+
+    allowed, block_msg = await authorize_ai_request(user_id)
+    if not allowed:
+        await message.answer(block_msg)
+        return
+
+    mark_inflight(user_id, True)
+    try:
+        await bot.send_chat_action(chat_id=chat_id, action="typing")
+        agent_input = user_text
+        rep_media_bytes: bytes | None = None
+        rep_media_mime: str | None = None
+        doc_cache_key: str | None = None
+        if message.reply_to_message:
+            rep = message.reply_to_message
+            rep_txt = (rep.text or rep.caption or "").strip()
+            if rep.document and (not rep.document.file_size or rep.document.file_size <= 5 * 1024 * 1024):
+                doc_cache_key = f"doc:{rep.document.file_unique_id}:{user_text.strip()[:40]}"
+                cached_doc_ans = await get_cached_video_summary(doc_cache_key)
+                if cached_doc_ans:
+                    await message.answer(cached_doc_ans)
+                    return
+                import io
+                buf = io.BytesIO()
+                await bot.download(rep.document, destination=buf)
+                rep_media_bytes = buf.getvalue()
+                rep_media_mime = rep.document.mime_type or "application/pdf"
+                if not rep_txt:
+                    rep_txt = f"ملف: {rep.document.file_name or 'مستند'}"
+            elif rep.photo:
+                import io
+                buf = io.BytesIO()
+                await bot.download(rep.photo[-1], destination=buf)
+                rep_media_bytes = buf.getvalue()
+                rep_media_mime = "image/jpeg"
+                if not rep_txt:
+                    rep_txt = "صورة مرفقة"
+            if rep_txt:
+                agent_input = f"[المستخدم يعمل Reply على رسالة سابقة: «{rep_txt[:700]}»]\nرد المستخدم: {user_text}"
+        async with smart_wait_indicator(bot, chat_id, delay_sec=2.5):
+            reply, cache_id = await run_agent(
+                bot,
+                user_id,
+                chat_id,
+                user_message=agent_input,
+                user_first_name=message.from_user.first_name or "",
+                media_bytes=rep_media_bytes,
+                media_mime_type=rep_media_mime,
+            )
+        if doc_cache_key and reply.strip() and reply.strip() != "__SILENT__":
+            await save_video_summary_and_learn(doc_cache_key, reply)
+        await save_message(user_id, "user", user_text)
+        if reply.strip() != "__SILENT__":
+            await save_message(user_id, "model", reply)
+            kb = kb_feedback_keyboard(cache_id) if cache_id else None
+            await message.answer(reply, reply_markup=kb)
+    except Exception:
+        logging.exception("Error in handle_text")
+        escalated = await escalate_to_owner(
+            bot,
+            user_id,
+            chat_id,
+            message.from_user.first_name or "",
+            user_text,
+            reason="ضغط مؤقت أو خطأ أثناء المعالجة",
+        )
+        if escalated:
+            await message.answer("⏳ ثواني بس براجع طلبك بدقة وهرد عليك حالاً بأفضل إجابة!")
+        else:
+            await message.answer("⚠️ حصل ضغط مؤقت أثناء معالجة طلبك، جرب تبعته تاني بعد لحظة.")
+    finally:
+        mark_inflight(user_id, False)
+
+
+async def _register_commands(bot: Bot) -> None:
+    commands = [
+        BotCommand(command="start", description="القائمة الرئيسية"),
+        BotCommand(command="phone", description="ربط والتحكم في الموبايل"),
+        BotCommand(command="habits", description="متابع العادات اليومية (Streak)"),
+        BotCommand(command="pomodoro", description="مؤقت المذاكرة والتركيز"),
+        BotCommand(command="islamic", description="مواقيت الصلاة والأذكار والقرآن"),
+        BotCommand(command="briefing", description="ملخص يومك (مهام ومصاريف)"),
+    ]
+    await bot.set_my_commands(commands)
+
+
+async def _health_handler(_request: web.Request) -> web.Response:
+    return web.json_response({"status": "ok", "service": "A3MELY"})
+
+
+async def _google_oauth_callback(request: web.Request) -> web.Response:
+    code, state = request.query.get("code", ""), request.query.get("state", "")
+    uid = verify_oauth_state(state)
+    if not code or not uid:
+        return web.Response(text="Invalid or expired OAuth state.", status=400)
+    try:
+        email = await exchange_google_code(uid, code)
+        await request.app["bot"].send_message(
+            chat_id=uid, text=f"✅ تم ربط حساب جوجل ({email}) بنجاح! 🚀"
+        )
+        return web.Response(text="Google Account Connected! You can return to Telegram.", status=200)
+    except Exception:
+        logging.exception("Google OAuth callback failed")
+        return web.Response(text="Failed to exchange Google OAuth code.", status=500)
+
+
+async def main() -> None:
+    bot = Bot(token=os.environ["TELEGRAM_BOT_TOKEN"])
+    await init_db()
+    await init_knowledge_tables()
+    await init_feedback_trainer_table()
+    await init_training_traces_table()
+    await init_google_tables()
+    await init_device_tables()
+    await init_smart_profile_table()
+    await init_migrated_memory_table()
+    await init_update_notifier_table()
+    await init_watchdog_table()
+    await init_learned_apps_table()
+    await init_routines_table()
+    await init_habits_tables()
+    await init_pomodoro_tables()
+    await init_islamic_tables()
+    await init_vault_table()
+    await init_exams_table()
+    await init_bills_table()
+    await init_med_tracker_table()
+    await init_summary_cache_table()
+    await init_owner_bridge_tables()
+    await seed_starter_knowledge()
+    scheduler.start()
+    register_watchdog_job(scheduler, bot)
+    await load_pending_reminders(bot)
+    await restore_active_pomodoro_sessions(bot, get_tz())
+    await restore_azkar_interval_jobs(scheduler, bot)
+    register_prayer_alert_job(scheduler, bot)
+    register_exam_coach_job(scheduler, bot)
+    register_bills_reminder_job(scheduler, bot)
+    register_med_tracker_job(scheduler, bot)
+    register_auto_teacher_job(scheduler)
+    await _register_commands(bot)
+    asyncio.create_task(notify_users_of_new_apk_update(bot))
+    asyncio.create_task(firebase_inbox_poll_loop(bot))
+
+    webhook_url = os.getenv("WEBHOOK_URL", "").strip().rstrip("/")
+    try:
+        if webhook_url:
+            webhook_path = os.getenv("WEBHOOK_PATH", "/webhook")
+            webhook_secret = os.getenv("WEBHOOK_SECRET", "change_me_in_production")
+            port = int(os.getenv("PORT", "8080"))
+            await bot.set_webhook(url=f"{webhook_url}{webhook_path}", secret_token=webhook_secret, drop_pending_updates=False)
+            app = web.Application()
+            app["bot"] = bot
+            app.router.add_get("/health", _health_handler)
+            app.router.add_get("/oauth/google/callback", _google_oauth_callback)
+            SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=webhook_secret).register(app, path=webhook_path)
+            setup_application(app, dp, bot=bot)
+            runner = web.AppRunner(app)
+            await runner.setup()
+            await web.TCPSite(runner, host="0.0.0.0", port=port).start()
+            await asyncio.Event().wait()
+        else:
+            await bot.delete_webhook(drop_pending_updates=False)
+            await dp.start_polling(bot)
+    finally:
+        await close_db()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

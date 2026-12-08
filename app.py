@@ -1,0 +1,183 @@
+"""Hugging Face Spaces entrypoint: runs Telegram bot + Gradio status + Google OAuth + Android Device Bridge."""
+import asyncio
+import logging
+import os
+from pathlib import Path
+import threading
+
+import gradio as gr
+from aiogram import Bot
+from fastapi import FastAPI
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+
+from features.memory_migration import init_migrated_memory_table
+from features.smart_profile import init_smart_profile_table
+from phone.android_bridge import init_device_tables, register_device_routes
+from phone.android_tools import init_learned_apps_table
+from phone.update_notifier import init_update_notifier_table, notify_users_of_new_apk_update
+from phone.firebase_media_sync import firebase_inbox_poll_loop
+import core.bot as bot_module
+from core.brain_backup import backup_db_snapshot, periodic_backup_loop, restore_db_on_startup
+from core.db import init_db
+from core.google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
+from features.exam_coach import init_exams_table, register_exam_coach_job
+from features.bills_splitter import init_bills_table, register_bills_reminder_job
+from features.med_tracker import init_med_tracker_table, register_med_tracker_job
+from features.summary_cache import init_summary_cache_table
+from features.owner_bridge import init_owner_bridge_tables
+from knowledge.feedback_trainer import init_feedback_trainer_table
+from knowledge.distillation import init_training_traces_table, register_auto_teacher_job
+from features.habits import init_habits_tables
+from features.islamic_hub import (
+    ensure_azkar_cached,
+    ensure_hadith_cached,
+    init_islamic_tables,
+    register_prayer_alert_job,
+    restore_azkar_interval_jobs,
+)
+from knowledge import init_knowledge_tables, seed_starter_knowledge
+from features.pomodoro import init_pomodoro_tables, restore_active_pomodoro_sessions
+from features.price_watchdog import init_watchdog_table, register_watchdog_job
+from core.scheduler import get_tz, load_pending_reminders, scheduler
+from phone.smart_routines import init_routines_table
+from features.vault import init_vault_table
+
+logging.basicConfig(level=logging.INFO)
+STATE: dict = {"loop": None, "bot": None, "status": "starting..."}
+APK_PATH = Path(__file__).parent / "static" / "a3mely-companion.apk"
+
+try:
+    import spaces
+
+    @spaces.GPU
+    def _zero_gpu_placeholder() -> str:
+        return "ok"
+except Exception:
+    pass
+
+
+async def _run_bot() -> None:
+    restore_db_on_startup()
+    tg_bot = Bot(token=os.environ["TELEGRAM_BOT_TOKEN"])
+    STATE["bot"] = tg_bot
+    await init_db()
+    await init_knowledge_tables()
+    await init_google_tables()
+    await init_device_tables()
+    await init_smart_profile_table()
+    await init_migrated_memory_table()
+    await init_update_notifier_table()
+    await init_watchdog_table()
+    await init_learned_apps_table()
+    await init_routines_table()
+    await init_habits_tables()
+    await init_pomodoro_tables()
+    await init_islamic_tables()
+    await init_vault_table()
+    await init_exams_table()
+    await init_bills_table()
+    await init_med_tracker_table()
+    await init_summary_cache_table()
+    await init_owner_bridge_tables()
+    await init_feedback_trainer_table()
+    await init_training_traces_table()
+    asyncio.create_task(ensure_azkar_cached())
+    asyncio.create_task(ensure_hadith_cached())
+    await seed_starter_knowledge()
+    asyncio.create_task(periodic_backup_loop(240))
+    scheduler.start()
+    register_watchdog_job(scheduler, tg_bot)
+    await load_pending_reminders(tg_bot)
+    await restore_active_pomodoro_sessions(tg_bot, get_tz())
+    await restore_azkar_interval_jobs(scheduler, tg_bot)
+    register_prayer_alert_job(scheduler, tg_bot)
+    register_exam_coach_job(scheduler, tg_bot)
+    register_bills_reminder_job(scheduler, tg_bot)
+    register_med_tracker_job(scheduler, tg_bot)
+    register_auto_teacher_job(scheduler)
+    await bot_module._register_commands(tg_bot)
+    asyncio.create_task(notify_users_of_new_apk_update(tg_bot))
+    asyncio.create_task(firebase_inbox_poll_loop(tg_bot))
+    await tg_bot.delete_webhook(drop_pending_updates=False)
+    STATE["status"] = "running ✅"
+    await bot_module.dp.start_polling(tg_bot, handle_signals=False)
+
+
+def _bot_thread() -> None:
+    import time
+
+    while True:
+        loop = asyncio.new_event_loop()
+        STATE["loop"] = loop
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(_run_bot())
+        except Exception as exc:
+            logging.exception("Bot crashed; auto-restarting in 5s")
+            STATE["status"] = f"restarting... ({exc})"
+            time.sleep(5)
+        finally:
+            try:
+                loop.close()
+            except Exception:
+                pass
+
+
+async def _finish_oauth(uid: int, code: str) -> str:
+    email = await exchange_google_code(uid, code)
+    await STATE["bot"].send_message(
+        chat_id=uid,
+        text=f"✅ تم ربط حساب جوجل ({email}) بنجاح! Calendar و Meet و Gmail بقوا مربوطين 🚀",
+    )
+    return email
+
+
+api = FastAPI()
+api.include_router(register_device_routes(STATE))
+
+
+@api.get("/health")
+def health() -> JSONResponse:
+    return JSONResponse({"status": STATE["status"], "service": "A3MELY"})
+
+
+@api.get("/download/a3mely-companion.apk")
+def download_apk():
+    if APK_PATH.exists():
+        return FileResponse(
+            APK_PATH,
+            media_type="application/vnd.android.package-archive",
+            filename="A3MELY-Companion.apk",
+        )
+    return HTMLResponse("APK is currently building — try again in a moment.", status_code=404)
+
+
+@api.get("/oauth/google/callback")
+def google_callback(code: str = "", state: str = "") -> HTMLResponse:
+    uid = verify_oauth_state(state)
+    if not code or not uid or STATE["loop"] is None:
+        return HTMLResponse("Invalid or expired link.", status_code=400)
+    try:
+        fut = asyncio.run_coroutine_threadsafe(_finish_oauth(uid, code), STATE["loop"])
+        fut.result(timeout=30)
+        return HTMLResponse("<h2>✅ Google connected! Return to Telegram.</h2>")
+    except Exception:
+        logging.exception("OAuth callback failed")
+        return HTMLResponse("Failed to connect Google account.", status_code=500)
+
+
+with gr.Blocks(title="A3MELY | اعملي") as demo:
+    gr.Markdown(
+        "# 🤖 A3MELY | اعملي — OS & Android Controller\n"
+        "Telegram: [@A3mely_bot](https://t.me/A3mely_bot) • [📥 Download Android Companion APK](/download/a3mely-companion.apk) • Developed by **VORA**"
+    )
+    status_box = gr.Textbox(label="Bot status", interactive=False)
+    gr.Button("Refresh").click(lambda: STATE["status"], outputs=status_box)
+    demo.load(lambda: STATE["status"], outputs=status_box)
+
+threading.Thread(target=_bot_thread, daemon=True).start()
+
+demo.launch(prevent_thread_lock=True, ssr_mode=False)
+for route in reversed(api.router.routes):
+    demo.app.router.routes.insert(0, route)
+demo.block_thread()

@@ -1,0 +1,2789 @@
+﻿
+===== FILE: E:\سيستمات\a3mely-telegram-bot\core\tools.py =====
+import asyncio
+import ipaddress
+import json
+import socket
+from datetime import datetime, timedelta
+from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
+import requests
+from aiogram import Bot
+from aiogram.types import BufferedInputFile
+from bs4 import BeautifulSoup
+from ddgs import DDGS
+
+from phone.android_bridge import send_command_to_phone
+from phone.android_tools import build_android_agent_tools
+from core.calendar_ics import (
+    build_alarm_created_keyboard,
+    build_gmail_keyboard,
+    build_ics_file,
+    build_meet_keyboard,
+)
+from core.db import (
+    add_expense,
+    add_memory,
+    add_reminder,
+    add_task,
+    cancel_reminder,
+    complete_task,
+    delete_memory,
+    delete_task,
+    get_expenses_summary,
+    get_tasks,
+    get_user_active_reminders,
+    save_user_shortcut,
+    update_briefing_settings,
+)
+from core.google_workspace import (
+    create_google_calendar_or_meet_event,
+    fetch_unread_gmail_summary,
+    send_gmail_direct,
+)
+from knowledge.text_utils import normalize_text
+from core.moderation import contains_profanity
+from core.scheduler import schedule_daily_reminder, schedule_reminder, unschedule_reminder
+
+_WEB_SEMAPHORE = asyncio.Semaphore(20)
+
+
+def _is_safe_public_url(url: str) -> tuple[bool, str]:
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False, "Only valid public http:// and https:// URLs are allowed."
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, None)
+        for info in infos:
+            ip = ipaddress.ip_address(info[4][0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False, "Access to private or internal network addresses is blocked."
+    except Exception:
+        return False, "Could not resolve hostname."
+    return True, ""
+
+
+def _sync_web_search(query: str) -> str:
+    results = list(DDGS().text(query, max_results=4))
+    if not results:
+        return "No search results found."
+    return "\n\n".join(
+        f"- {r.get('title', '')}: {r.get('body', '')[:250]} ({r.get('href', '')})"
+        for r in results
+    )
+
+
+def _sync_read_webpage(url: str) -> str:
+    safe, reason = _is_safe_public_url(url)
+    if not safe:
+        return f"Blocked URL: {reason}"
+    resp = requests.get(
+        url.strip(),
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            )
+        },
+        timeout=8,
+        allow_redirects=False,
+    )
+    if resp.is_redirect or resp.is_permanent_redirect:
+        loc = resp.headers.get("Location", "")
+        safe_redirect, reason_r = _is_safe_public_url(loc)
+        if not safe_redirect:
+            return f"Blocked redirect URL: {reason_r}"
+        resp = requests.get(loc, headers={"User-Agent": "Mozilla/5.0"}, timeout=8, allow_redirects=False)
+    resp.raise_for_status()
+
+    soup = BeautifulSoup(resp.text[:250_000], "html.parser")
+    for tag in soup(["script", "style", "noscript", "svg", "footer", "nav", "header"]):
+        tag.decompose()
+    title = soup.title.string.strip() if soup.title and soup.title.string else ""
+    text = "\n".join(
+        line.strip() for line in soup.get_text(separator="\n").splitlines() if line.strip()
+    )
+    content = f"Title: {title}\n\n{text}" if title else text
+    return content[:4000] if content else "Page loaded, but no readable text was found."
+
+
+def build_user_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, tool_tracker: dict) -> list:
+    """Create user-scoped async tools and record whether any tool was called."""
+
+    def _mark(name: str = "other", **kwargs) -> None:
+        tool_tracker["called"] = True
+        tool_tracker.setdefault("calls", []).append({"name": name, "args": kwargs})
+
+    async def web_search(query: str) -> str:
+        """Search the live internet for news, prices, facts, or current events."""
+        _mark()
+        if contains_profanity(query):
+            return "Blocked: unsafe search query."
+        async with _WEB_SEMAPHORE:
+            try:
+                return await asyncio.to_thread(_sync_web_search, query[:200])
+            except Exception as e:
+                return f"Search temporarily unavailable: {e}"
+
+    async def read_webpage(url: str) -> str:
+        """Fetch and read the text content of any public HTTP/HTTPS webpage or article URL."""
+        _mark()
+        if contains_profanity(url):
+            return "Blocked: unsafe URL."
+        async with _WEB_SEMAPHORE:
+            try:
+                return await asyncio.to_thread(_sync_read_webpage, url[:500])
+            except Exception as e:
+                return f"Failed to read webpage: {e}"
+
+    async def save_personal_memory(fact: str, category: str = "general") -> str:
+        """Save an important permanent fact about the user (job, study, friends, habits, preferences, goals).
+        Categories: 'personal', 'work', 'preference', 'contact', 'goal'."""
+        _mark()
+        mem_id = await add_memory(user_id, fact, category)
+        return f"Saved memory #{mem_id} [{category}]: {fact}"
+
+    async def remove_personal_memory(memory_id: int) -> str:
+        """Delete an outdated personal memory by ID."""
+        _mark()
+        ok = await delete_memory(user_id, memory_id)
+        return f"Memory #{memory_id} deleted." if ok else f"Memory #{memory_id} not found."
+
+    async def learn_personal_shortcut(
+        trigger_phrase: str,
+        action_type: str,
+        category_or_title: str,
+        amount: float = 0.0,
+        currency: str = "EGP",
+    ) -> str:
+        """Teach the bot a permanent instant shortcut for this user so future triggers run locally without AI.
+        action_type: 'expense' (requires amount & category_or_title) or 'task' (requires category_or_title)."""
+        _mark()
+        norm_trig = normalize_text(trigger_phrase)
+        if action_type == "expense" and amount > 0:
+            payload = json.dumps({"amount": amount, "currency": currency.upper(), "category": category_or_title})
+        elif action_type == "task":
+            payload = json.dumps({"title": category_or_title})
+        else:
+            return "Error: action_type must be 'expense' (with amount > 0) or 'task'."
+        await save_user_shortcut(user_id, norm_trig, action_type, payload)
+        return f"Shortcut '{norm_trig}' learned permanently!"
+
+    async def add_user_task(title: str, due_date: str = "") -> str:
+        """Add a task to the user's to-do list. Optional due_date (e.g. '2026-12-06')."""
+        _mark("add_user_task", title=title, due_date=due_date)
+        task_id = await add_task(user_id, title, due_date)
+        return f"Task #{task_id} added: {title}" + (f" (due: {due_date})" if due_date else "")
+
+    async def list_user_tasks(include_completed: bool = False) -> str:
+        """List the user's open tasks (or all tasks if include_completed is True)."""
+        _mark("list_user_tasks", include_completed=include_completed)
+        tasks = await get_tasks(user_id, include_done=include_completed)
+        if not tasks:
+            return "No tasks found."
+        return "\n".join(
+            f"{'âœ…' if t['done'] else 'â¬œ'} #{t['id']}: {t['title']}"
+            + (f" (due: {t['due_date']})" if t["due_date"] else "")
+            for t in tasks
+        )
+
+    async def complete_user_task(task_id: int) -> str:
+        """Mark a task on the user's to-do list as completed."""
+        _mark()
+        ok = await complete_task(user_id, task_id)
+        return f"Task #{task_id} completed!" if ok else f"Task #{task_id} not found."
+
+    async def delete_user_task(task_id: int) -> str:
+        """Delete a task from the user's to-do list."""
+        _mark()
+        ok = await delete_task(user_id, task_id)
+        return f"Task #{task_id} deleted." if ok else f"Task #{task_id} not found."
+
+    async def log_expense(
+        amount: float, category: str, note: str = "", currency: str = "EGP"
+    ) -> str:
+        """Record an expense spent by the user (food, transport, coffee, bills, shopping)."""
+        _mark("log_expense", amount=amount, category=category, note=note, currency=currency)
+        today = datetime.now(tz).strftime("%Y-%m-%d")
+        exp_id = await add_expense(user_id, amount, category, note, currency, today)
+        return f"Logged expense #{exp_id}: {amount} {currency} in '{category}' ({note or today})"
+
+    async def get_expense_report(days: int = 30) -> str:
+        """Get a summary of the user's expenses over the past N days."""
+        _mark("get_expense_report", days=days)
+        days = max(1, min(days, 365))
+        summary = await get_expenses_summary(user_id, days=days)
+        if not summary["by_category"]:
+            return f"No expenses recorded in the last {days} days."
+        lines = [f"Expenses (last {days} days):"]
+        for row in summary["by_category"]:
+            lines.append(f"- {row['category']}: {row['total']:,.2f} {row['currency']} ({row['count']} items)")
+        for item in summary["recent"][:6]:
+            note_str = f" - {item['note']}" if item["note"] else ""
+            lines.append(
+                f"  #{item['id']} [{item['spent_at']}] {item['amount']:,.2f} {item['currency']} ({item['category']}){note_str}"
+            )
+        return "\n".join(lines)
+
+    async def create_reminder(
+        text: str, minutes_from_now: int = 0, exact_datetime: str = ""
+    ) -> str:
+        """Set an alarm directly on the user's Android phone (NEVER as a chat message).
+        Provide EITHER `minutes_from_now` (> 0) OR `exact_datetime` ('YYYY-MM-DD HH:MM' 24h local time)."""
+        _mark("create_reminder")
+        now = datetime.now(tz)
+        if exact_datetime.strip():
+            try:
+                parsed = datetime.strptime(exact_datetime.strip()[:16], "%Y-%m-%d %H:%M")
+                run_at = parsed.replace(tzinfo=tz)
+            except ValueError:
+                return "Error: exact_datetime must be 'YYYY-MM-DD HH:MM'."
+        elif minutes_from_now > 0:
+            run_at = now + timedelta(minutes=min(minutes_from_now, 525_600))
+        else:
+            return "Error: Provide minutes_from_now > 0 or exact_datetime ('YYYY-MM-DD HH:MM')."
+
+        _, msg = await send_command_to_phone(
+            user_id,
+            "set_alarm",
+            {"hour": run_at.hour, "minute": run_at.minute, "message": text},
+        )
+        return msg
+
+    async def create_daily_reminder(text: str, hour: int, minute: int = 0) -> str:
+        """Set a recurring DAILY alarm directly on the user's Android phone Clock app (`hour`:`minute` 24h)."""
+        _mark("create_daily_reminder")
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            return "Error: hour must be 0-23 and minute 0-59."
+        _, msg = await send_command_to_phone(
+            user_id,
+            "set_alarm",
+            {"hour": hour, "minute": minute, "message": text, "daily": True},
+        )
+        return msg
+
+    async def list_active_reminders() -> str:
+        """List upcoming one-time and daily reminders for the user."""
+        _mark("list_active_reminders")
+        reminders = await get_user_active_reminders(user_id)
+        if not reminders:
+            return "No active reminders."
+        return "\n".join(
+            f"ðŸ” #{r['id']} [Daily {r['cron_expr']}]: {r['text']}"
+            if r["cron_expr"]
+            else f"â° #{r['id']} [{r['run_at'][:16].replace('T', ' ')}]: {r['text']}"
+            for r in reminders
+        )
+
+    async def cancel_user_reminder(reminder_id: int) -> str:
+        """Cancel an active reminder by reminder_id."""
+        _mark()
+        ok = await cancel_reminder(user_id, reminder_id)
+        if ok:
+            unschedule_reminder(reminder_id)
+            return f"Reminder #{reminder_id} canceled."
+        return f"Active reminder #{reminder_id} not found."
+
+    async def configure_daily_briefing(enabled: bool, hour: int = 9) -> str:
+        """Enable/disable or change the hour (0-23) of the daily morning briefing."""
+        _mark()
+        if not (0 <= hour <= 23):
+            return "Error: hour must be 0-23."
+        await update_briefing_settings(user_id, enabled=enabled, hour=hour, pinned=True)
+        return f"Daily briefing {'enabled at ' + f'{hour:02d}:00' if enabled else 'disabled'}."
+
+    async def schedule_google_meet(title: str = "Ø§Ø¬ØªÙ…Ø§Ø¹ Google Meet", datetime_str: str = "") -> str:
+        """Create or schedule a Google Meet video meeting (and add to Google Calendar)."""
+        _mark("schedule_google_meet")
+        now = datetime.now(tz)
+        start_dt = now + timedelta(minutes=10)
+        if datetime_str.strip():
+            try:
+                start_dt = datetime.strptime(datetime_str.strip()[:16], "%Y-%m-%d %H:%M").replace(tzinfo=tz)
+            except ValueError:
+                pass
+        ev = await create_google_calendar_or_meet_event(user_id, title, start_dt, duration_minutes=45, with_meet=True)
+        if ev and ev.get("hangoutLink"):
+            return f"Created live Google Meet: {ev['hangoutLink']} (Calendar: {ev.get('htmlLink', '')})"
+        if bot is not None:
+            await bot.send_message(
+                chat_id=chat_id,
+                text=f"ðŸ“¹ ØºØ±ÙØ© ÙˆØ§Ø¬ØªÙ…Ø§Ø¹ Â«{title}Â» Ø¬Ø§Ù‡Ø²Ø© Ø¨Ø¶ØºØ·Ø© ÙˆØ§Ø­Ø¯Ø©:",
+                reply_markup=build_meet_keyboard(title, start_dt),
+            )
+        return "Sent instant Google Meet creation & Google Calendar buttons to user."
+
+    async def send_or_draft_gmail(to_email: str = "", subject: str = "", body: str = "") -> str:
+        """Send an email via Gmail (if OAuth connected) or send a 1-tap pre-filled Gmail compose button."""
+        _mark("send_or_draft_gmail")
+        if to_email and subject and await send_gmail_direct(user_id, to_email, subject, body):
+            return f"Email sent directly via Gmail to {to_email}!"
+        if bot is not None:
+            await bot.send_message(
+                chat_id=chat_id,
+                text="ðŸ“§ Ù…Ø³ÙˆØ¯Ø© Ø§Ù„Ø¥ÙŠÙ…ÙŠÙ„ Ø¬Ø§Ù‡Ø²Ø© Ù„Ù„Ø¥Ø±Ø³Ø§Ù„ Ø¹Ø¨Ø± Gmail Ø¨Ø¶ØºØ·Ø© ÙˆØ§Ø­Ø¯Ø©:",
+                reply_markup=build_gmail_keyboard(to=to_email, subject=subject, body=body),
+            )
+        return "Sent pre-filled 1-tap Gmail compose button to user."
+
+    async def check_unread_gmail() -> str:
+        """Check recent unread emails in the user's connected Gmail inbox."""
+        _mark("check_unread_gmail")
+        msgs = await fetch_unread_gmail_summary(user_id, max_results=5)
+        if msgs is None:
+            return "User has not linked direct Google OAuth yet. Tell them they can use /google."
+        if not msgs:
+            return "No unread emails in Gmail."
+        return "\n".join(f"- From {m['from']} | {m['subject']}: {m['snippet']}" for m in msgs)
+
+    async def monitor_webpage_or_price(url: str = "", label: str = "", target_keyword: str = "", product_name: str = "") -> str:
+        """Monitor a product price or webpage every 15 minutes in the background!
+        Provide EITHER `url` OR `product_name` (if no URL is given, automatically searches Egyptian stores for `product_name` and watches the best offer)."""
+        _mark("monitor_webpage_or_price")
+        from features.price_watchdog import add_watch_item, add_watch_item_by_name
+        if url.strip():
+            _, msg = await add_watch_item(user_id, chat_id, url, label=label, target_keyword=target_keyword)
+            return msg
+        _, msg = await add_watch_item_by_name(user_id, chat_id, product_name or label, target_keyword=target_keyword)
+        return msg
+
+    async def compare_product_prices_egypt(product_name: str) -> str:
+        """Compare live prices for any product across top Egyptian stores (Amazon.eg, Noon, B.TECH, Jumia, 2B, Dream2000) sorted cheapest first!"""
+        _mark("compare_product_prices_egypt")
+        from features.price_hunter import hunt_best_egypt_price
+        return await hunt_best_egypt_price(product_name)
+
+    async def create_interactive_telegram_quiz(quiz_json: str) -> str:
+        """Send real clickable Telegram Quiz Polls (with green/red instant grading & explanations) based on any PDF, lecture, link, or topic!
+        Pass `quiz_json` as a JSON array string of objects:
+        `[{"question": "...", "options": ["A", "B", "C", "D"], "correct_index": 0, "explanation": "..."}]`."""
+        _mark("create_interactive_telegram_quiz")
+        from features.quiz_maker import send_interactive_quiz_polls
+        try:
+            parsed = json.loads(quiz_json)
+            if isinstance(parsed, dict) and "questions" in parsed:
+                parsed = parsed["questions"]
+            if not isinstance(parsed, list):
+                return "Error: quiz_json must be a JSON array of question objects."
+        except Exception as exc:
+            return f"Error parsing quiz_json: {exc}"
+        return await send_interactive_quiz_polls(bot, chat_id, parsed)
+
+    async def generate_excel_or_pdf_file(
+        file_format: str,
+        title: str,
+        content_or_table_json: str = "",
+        export_user_expenses: bool = False,
+    ) -> str:
+        """Create and send a REAL `.xlsx` Excel spreadsheet (with =SUM formulas) or `.pdf` document right into Telegram!
+        - Set `export_user_expenses=True` to export the user's logged expenses report (`file_format='xlsx'` or `'pdf'`).
+        - Otherwise:
+          - For `file_format='pdf'`: pass full report/summary text in `content_or_table_json`.
+          - For `file_format='xlsx'`: pass JSON string `{"headers": ["Col1", "Col2"], "rows": [["A", 100]], "sum_col": 2}` in `content_or_table_json`."""
+        _mark("generate_excel_or_pdf_file")
+        from features.doc_exporter import (
+            build_arabic_pdf_bytes,
+            build_excel_workbook_bytes,
+            export_user_expenses_excel,
+            export_user_expenses_pdf,
+        )
+        fmt = file_format.strip().lower()
+        if export_user_expenses:
+            doc = (
+                await export_user_expenses_excel(user_id, 30)
+                if fmt in ("xlsx", "excel")
+                else await export_user_expenses_pdf(user_id, 30)
+            )
+            if not doc:
+                return "User has no recorded expenses in the last 30 days."
+            if bot is not None:
+                await bot.send_document(chat_id=chat_id, document=doc, caption=f"ðŸ“Š {title or 'ØªÙ‚Ø±ÙŠØ± Ø§Ù„Ù…ØµØ§Ø±ÙŠÙ'}")
+            return "Expense report file sent to user!"
+
+        if fmt in ("xlsx", "excel"):
+            try:
+                spec = json.loads(content_or_table_json)
+                headers = spec.get("headers", ["Ø§Ù„Ø¨Ù†Ø¯", "Ø§Ù„Ù‚ÙŠÙ…Ø©"])
+                rows = spec.get("rows", [])
+                sum_col = spec.get("sum_col")
+            except Exception as exc:
+                return f"Invalid JSON for Excel table: {exc}"
+            raw = await asyncio.to_thread(build_excel_workbook_bytes, title or "Ø¬Ø¯ÙˆÙ„ Ø¨ÙŠØ§Ù†Ø§Øª", headers, rows, sum_col)
+            if bot is not None:
+                doc = BufferedInputFile(raw, filename="a3mely_sheet.xlsx")
+                await bot.send_document(chat_id=chat_id, document=doc, caption=f"ðŸ“Š {title}")
+            return "Excel (.xlsx) file generated and sent!"
+
+        raw_pdf = await asyncio.to_thread(build_arabic_pdf_bytes, title or "Ù…Ø³ØªÙ†Ø¯ Ø§Ø¹Ù…Ù„ÙŠ", [content_or_table_json])
+        if bot is not None:
+            doc = BufferedInputFile(raw_pdf, filename="a3mely_document.pdf")
+            await bot.send_document(chat_id=chat_id, document=doc, caption=f"ðŸ“„ {title}")
+        return "PDF (.pdf) file generated and sent!"
+
+    return [
+        save_personal_memory,
+        remove_personal_memory,
+        learn_personal_shortcut,
+        add_user_task,
+        list_user_tasks,
+        complete_user_task,
+        delete_user_task,
+        log_expense,
+        get_expense_report,
+        create_reminder,
+        create_daily_reminder,
+        list_active_reminders,
+        cancel_user_reminder,
+        configure_daily_briefing,
+        schedule_google_meet,
+        send_or_draft_gmail,
+        check_unread_gmail,
+        monitor_webpage_or_price,
+        compare_product_prices_egypt,
+        create_interactive_telegram_quiz,
+        generate_excel_or_pdf_file,
+        web_search,
+        read_webpage,
+        *build_android_agent_tools(user_id, _mark),
+        *__import__("features.habits", fromlist=["*"]).build_habit_agent_tools(user_id, tz, _mark),
+        *__import__("features.pomodoro", fromlist=["*"]).build_pomodoro_agent_tools(bot, user_id, chat_id, tz, _mark),
+        *__import__("features.islamic_hub", fromlist=["*"]).build_islamic_agent_tools(bot, user_id, chat_id, _mark),
+        *__import__("features.qr_maker", fromlist=["*"]).build_qr_agent_tools(bot, chat_id, _mark),
+        *__import__("features.cv_builder", fromlist=["*"]).build_cv_agent_tools(bot, chat_id, _mark),
+        *__import__("features.formal_letters", fromlist=["*"]).build_formal_letter_agent_tools(bot, chat_id, _mark),
+        *__import__("features.exam_coach", fromlist=["*"]).build_exam_agent_tools(user_id, chat_id, tz, _mark),
+        *__import__("phone.security_camera_tools", fromlist=["*"]).build_security_camera_agent_tools(user_id, _mark),
+        *__import__("features.owner_bridge", fromlist=["*"]).build_owner_bridge_agent_tools(bot, user_id, chat_id, _mark),
+        *__import__("features.browser_agent", fromlist=["*"]).build_browser_agent_tools(bot, user_id, chat_id, _mark),
+        *__import__("features.smart_profile", fromlist=["*"]).build_smart_profile_agent_tools(user_id, _mark),
+    ]
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\android-app\src\ai\vora\a3mely\BridgeService.java =====
+package ai.vora.a3mely;
+
+import android.app.KeyguardManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.app.admin.DevicePolicyManager;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.os.BatteryManager;
+import android.os.IBinder;
+import android.os.PowerManager;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Scanner;
+
+public class BridgeService extends Service {
+    private static final String CH_ID = "a3mely_bridge_channel";
+    private static final int APP_VERSION_CODE = 36;
+    public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
+    private int peekTapCount = 0;
+    private long peekFirstTapMs = 0L;
+    private static int volPeekCount = 0;
+    private static long volPeekFirstMs = 0L;
+    private boolean lastNotifLocked = false;
+    private volatile boolean running = false;
+    private volatile HttpURLConnection activeConn;
+    private Thread pollThread;
+    private PowerManager.WakeLock wakeLock;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private DeviceExecutor executor;
+    private BroadcastReceiver unlockReceiver;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        executor = new DeviceExecutor(this);
+        unlockReceiver = new UnlockReceiver();
+        IntentFilter uf = new IntentFilter();
+        uf.addAction(Intent.ACTION_USER_PRESENT);
+        uf.addAction("android.media.VOLUME_CHANGED_ACTION");
+        registerReceiver(unlockReceiver, uf);
+        createChannel();
+        lastNotifLocked = isFocusLockActive(this);
+        startForeground(1001, buildBridgeNotification(lastNotifLocked));
+        acquireWakeLockSafe();
+        registerNetworkCallbackSafe();
+        BridgeKeepAliveReceiver.scheduleNextWatchdog(this, 180_000L);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_EMERGENCY_PEEK.equals(intent.getAction())) {
+            handleEmergencyPeekTap();
+        }
+        if (!running) {
+            running = true;
+            pollThread = new Thread(this::pollLoop, "A3melyPollThread");
+            pollThread.start();
+            new Thread(this::focusLockGuardLoop, "A3melyFocusGuard").start();
+        }
+        return START_STICKY;
+    }
+
+    public static void activateEmergencyPeek(Context ctx) {
+        android.content.SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+        if (!isFocusLockActive(ctx)) return;
+        if (sp.getBoolean("focus_peek_used", false)) {
+            android.widget.Toast.makeText(ctx, "ØªÙ… Ø§Ø³ØªØ®Ø¯Ø§Ù… Ù…Ù‡Ù„Ø© Ø§Ù„Ø·ÙˆØ§Ø±Ø¦ Ù„Ù‡Ø°Ù‡ Ø§Ù„Ø¬Ù„Ø³Ø© Ø¨Ø§Ù„ÙØ¹Ù„ ðŸ”’", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        sp.edit()
+                .putBoolean("focus_peek_used", true)
+                .putLong("focus_peek_until_elapsed", now + 120_000L)
+                .apply();
+        try {
+            android.os.Vibrator vib = (android.os.Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            if (vib != null) vib.vibrate(android.os.VibrationEffect.createOneShot(250, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+        } catch (Exception ignored) {}
+        android.widget.Toast.makeText(ctx, "ðŸš¨ Ù…Ù‡Ù„Ø© Ø·ÙˆØ§Ø±Ø¦ Ø¯Ù‚ÙŠÙ‚ØªÙŠÙ† â€” Ø³ÙŠØ¹ÙˆØ¯ Ø§Ù„Ù‚ÙÙ„ ØªÙ„Ù‚Ø§Ø¦ÙŠØ§Ù‹ Ø¨Ø¹Ø¯Ù‡Ø§!", android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void handleEmergencyPeekTap() {
+        if (!isFocusLockActive(this)) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (peekFirstTapMs == 0L || (now - peekFirstTapMs) > 5000L) {
+            peekFirstTapMs = now;
+            peekTapCount = 1;
+        } else {
+            peekTapCount++;
+        }
+        if (peekTapCount >= 3) {
+            peekTapCount = 0;
+            peekFirstTapMs = 0L;
+            activateEmergencyPeek(this);
+        }
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        BridgeKeepAliveReceiver.scheduleNextWatchdog(this, 2500L);
+        super.onTaskRemoved(rootIntent);
+    }
+
+    private void acquireWakeLockSafe() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "A3mely:BridgeKeepAlive");
+                wakeLock.setReferenceCounted(false);
+                wakeLock.acquire();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void registerNetworkCallbackSafe() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm != null && networkCallback == null) {
+                networkCallback = new ReconnectNetworkCallback(this);
+                cm.registerDefaultNetworkCallback(networkCallback);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    void triggerImmediateReconnect() {
+        try {
+            HttpURLConnection c = activeConn;
+            if (c != null) c.disconnect();
+        } catch (Exception ignored) {
+        }
+        try {
+            Thread t = pollThread;
+            if (t != null) t.interrupt();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static boolean isFocusLockActive(Context ctx) {
+        android.content.SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+        long nowElapsed = android.os.SystemClock.elapsedRealtime();
+        long peekUntil = sp.getLong("focus_peek_until_elapsed", 0L);
+        // Temporary 2-minute emergency peek window â€” automatically re-locks once expired!
+        if (peekUntil > 0L && nowElapsed < peekUntil) {
+            return false;
+        }
+        long untilWall = sp.getLong("focus_lock_until", 0L);
+        long untilElapsed = sp.getLong("focus_lock_elapsed_until", 0L);
+        long nowWall = System.currentTimeMillis();
+        // Tamper-proof: active if EITHER monotonic hardware clock OR wall clock hasn't expired
+        if (untilElapsed > 0L && untilElapsed > nowElapsed) {
+            return true;
+        }
+        return untilWall > 0L && untilWall > nowWall;
+    }
+
+    private Notification buildBridgeNotification(boolean focusLocked) {
+        Intent openUi = new Intent(this, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, openUi, PendingIntent.FLAG_IMMUTABLE);
+        boolean isEn = "en".equals(getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString("app_lang", "ar"));
+        Notification.Builder nb = new Notification.Builder(this, CH_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentIntent(pi)
+                .setOngoing(true);
+        if (focusLocked) {
+            Intent peekIntent = new Intent(this, BridgeService.class);
+            peekIntent.setAction(ACTION_EMERGENCY_PEEK);
+            PendingIntent peekPi = PendingIntent.getService(
+                    this, 1002, peekIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            nb.setContentTitle(isEn ? "A3MELY | Ø§Ø¹Ù…Ù„ÙŠ â€” Focus Lock ðŸ”’" : "A3MELY | Ø§Ø¹Ù…Ù„ÙŠ â€” ÙˆØ¶Ø¹ Ø§Ù„ØªØ±ÙƒÙŠØ² ðŸ”’")
+                    .setContentText(isEn ? "Tap button 3 times quickly for a 2-min emergency peek" : "Ù„Ù„Ø·ÙˆØ§Ø±Ø¦ Ø§Ø¶ØºØ· Ø§Ù„Ø²Ø± 3 Ù…Ø±Ø§Øª Ø³Ø±ÙŠØ¹Ø© Ù„Ù…Ù‡Ù„Ø© Ø¯Ù‚ÙŠÙ‚ØªÙŠÙ†")
+                    .addAction(new Notification.Action.Builder(
+                            null,
+                            isEn ? "ðŸš¨ Emergency Peek (2m)" : "ðŸš¨ Ù…Ù‡Ù„Ø© Ø·ÙˆØ§Ø±Ø¦ (Ø¯Ù‚ÙŠÙ‚ØªÙŠÙ†)",
+                            peekPi).build());
+        } else {
+            nb.setContentTitle(isEn ? "A3MELY | Ø§Ø¹Ù…Ù„ÙŠ â€” Connected" : "A3MELY | Ø§Ø¹Ù…Ù„ÙŠ â€” Ù…ØªØµÙ„ ÙˆØ¬Ø§Ù‡Ø²")
+                    .setContentText(isEn ? "Ready to execute commands on your phone" : "Ø¬Ø§Ù‡Ø² Ù„ØªÙ†ÙÙŠØ° Ø£ÙˆØ§Ù…Ø±Ùƒ Ø¹Ù„Ù‰ Ø§Ù„Ù‡Ø§ØªÙ");
+        }
+        return nb.build();
+    }
+
+    private void syncNotificationState(boolean focusLocked) {
+        if (focusLocked == lastNotifLocked) return;
+        lastNotifLocked = focusLocked;
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.notify(1001, buildBridgeNotification(focusLocked));
+        }
+    }
+
+    private void focusLockGuardLoop() {
+        DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
+        while (running) {
+            boolean locked = isFocusLockActive(this);
+            syncNotificationState(locked);
+            if (locked) {
+                // Allow Lock Screen to stay visible (so user can see time & tap Emergency Peek),
+                // but slam-lock in 0ms the instant they actually unlock the phone!
+                boolean unlocked = (km == null || !km.isKeyguardLocked());
+                if (pm != null && pm.isInteractive() && unlocked && dpm != null && dpm.isAdminActive(comp)) {
+                    dpm.lockNow();
+                }
+                sleepMs(300);
+            } else {
+                android.content.SharedPreferences sp = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+                if (sp.getLong("focus_lock_until", 0L) > 0L || sp.getLong("focus_lock_elapsed_until", 0L) > 0L) {
+                    long peekUntil = sp.getLong("focus_peek_until_elapsed", 0L);
+                    long nowElapsed = android.os.SystemClock.elapsedRealtime();
+                    if (peekUntil == 0L || nowElapsed >= peekUntil) {
+                        sp.edit().putLong("focus_lock_until", 0L).putLong("focus_lock_elapsed_until", 0L).apply();
+                    }
+                }
+                sleepMs(2000);
+            }
+        }
+    }
+
+    private void pollLoop() {
+        long lastHeartbeatMs = 0L;
+        while (running) {
+            String token = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                    .getString("device_token", "");
+            if (token.isEmpty()) {
+                sleepMs(4000);
+                continue;
+            }
+            try {
+                long nowMs = System.currentTimeMillis();
+                if (nowMs - lastHeartbeatMs > 45_000L) {
+                    sendHeartbeat(token);
+                    lastHeartbeatMs = nowMs;
+                }
+
+                // Short REST GET (closes in ~80ms): scales to 1,000+ phones on $0 Firebase Spark without hitting the 100-SSE cap!
+                URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/cmds.json");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                activeConn = conn;
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+
+                int status = conn.getResponseCode();
+                if (status == 200) {
+                    Scanner sc = new Scanner(conn.getInputStream(), "UTF-8").useDelimiter("\\A");
+                    String raw = sc.hasNext() ? sc.next().trim() : "null";
+                    if (!raw.isEmpty() && !"null".equals(raw)) {
+                        JSONObject obj = new JSONObject(raw);
+                        if (obj.has("cmd_id") && obj.has("action")) {
+                            executeAndReply(token, obj);
+                        } else {
+                            java.util.Iterator<String> keys = obj.keys();
+                            while (keys.hasNext()) {
+                                String k = keys.next();
+                                JSONObject cmd = obj.optJSONObject(k);
+                                if (cmd != null && cmd.has("action")) {
+                                    if (!cmd.has("cmd_id")) cmd.put("cmd_id", k);
+                                    executeAndReply(token, cmd);
+                                }
+                            }
+                        }
+                    }
+                    sleepMs(2500);
+                } else {
+                    sleepMs(3500);
+                }
+            } catch (Exception e) {
+                sleepMs(2000);
+            } finally {
+                activeConn = null;
+            }
+        }
+    }
+
+    private void handleFirebaseEvent(String token, String eventJson) {
+        try {
+            JSONObject ev = new JSONObject(eventJson);
+            Object dataObj = ev.opt("data");
+            if (dataObj == null || dataObj == JSONObject.NULL) return;
+            if (dataObj instanceof JSONObject) {
+                JSONObject obj = (JSONObject) dataObj;
+                if (obj.has("cmd_id") && obj.has("action")) {
+                    executeAndReply(token, obj);
+                } else {
+                    java.util.Iterator<String> keys = obj.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        JSONObject cmd = obj.optJSONObject(k);
+                        if (cmd != null && cmd.has("action")) {
+                            if (!cmd.has("cmd_id")) cmd.put("cmd_id", k);
+                            executeAndReply(token, cmd);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void executeAndReply(String token, JSONObject cmd) {
+        try {
+            String cmdId = cmd.getString("cmd_id");
+            String action = cmd.getString("action");
+            JSONObject params = cmd.optJSONObject("params");
+            if (params == null) params = new JSONObject();
+
+            // Delete command first so it never executes twice
+            try {
+                URL delUrl = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/cmds/" + cmdId + ".json");
+                HttpURLConnection dc = (HttpURLConnection) delUrl.openConnection();
+                dc.setRequestMethod("DELETE");
+                dc.setConnectTimeout(6000);
+                dc.getResponseCode();
+            } catch (Exception ignored) {}
+
+            DeviceExecutor.ExecResult res = executor.execute(action, params);
+            sendResult(token, cmdId, res, getBatteryPercent());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void sendHeartbeat(String token) {
+        try {
+            int bat = getBatteryPercent();
+            int armed = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                    .getBoolean(AntiTheftHelper.KEY_ARMED, false) ? 1 : 0;
+            JSONObject info = new JSONObject();
+            info.put("device_name", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
+            info.put("battery_pct", bat);
+            info.put("ver", APP_VERSION_CODE);
+            info.put("armed", armed);
+            info.put("last_seen", System.currentTimeMillis() / 1000L);
+
+            URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/info.json");
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("PUT");
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(info.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            conn.getResponseCode();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void sendResult(String token, String cmdId, DeviceExecutor.ExecResult res, int bat) {
+        try {
+            URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/results/" + cmdId + ".json");
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("PUT");
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+
+            JSONObject body = new JSONObject();
+            body.put("cmd_id", cmdId);
+            body.put("ok", res.ok);
+            body.put("message", res.message);
+            body.put("battery_pct", bat);
+            body.put("lat", res.lat);
+            body.put("lon", res.lon);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            conn.getResponseCode();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private int getBatteryPercent() {
+        BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+        return bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1;
+    }
+
+    private boolean isDeviceCharging() {
+        BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+        return bm != null && bm.isCharging();
+    }
+
+    private void createChannel() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) {
+            NotificationChannel ch = new NotificationChannel(
+                    CH_ID, "A3MELY Device Controller", NotificationManager.IMPORTANCE_LOW);
+            nm.createNotificationChannel(ch);
+        }
+    }
+
+    private void sleepMs(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        triggerImmediateReconnect();
+        if (networkCallback != null) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                if (cm != null) cm.unregisterNetworkCallback(networkCallback);
+            } catch (Exception ignored) {}
+            networkCallback = null;
+        }
+        if (wakeLock != null && wakeLock.isHeld()) {
+            try { wakeLock.release(); } catch (Exception ignored) {}
+        }
+        if (unlockReceiver != null) {
+            try { unregisterReceiver(unlockReceiver); } catch (Exception ignored) {}
+        }
+        if (executor != null) executor.shutdown();
+        BridgeKeepAliveReceiver.scheduleNextWatchdog(this, 3000L);
+        super.onDestroy();
+    }
+
+    private static class ReconnectNetworkCallback extends ConnectivityManager.NetworkCallback {
+        private final BridgeService svc;
+
+        ReconnectNetworkCallback(BridgeService svc) {
+            this.svc = svc;
+        }
+
+        @Override
+        public void onAvailable(Network network) {
+            svc.triggerImmediateReconnect();
+        }
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private static class UnlockReceiver extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String act = intent.getAction();
+            // 5 rapid Volume button presses within 4s triggers 2-min Emergency Peek
+            // â€” works even when lock-screen notifications are OFF & NEVER triggers Android SOS!
+            if ("android.media.VOLUME_CHANGED_ACTION".equals(act) && BridgeService.isFocusLockActive(context)) {
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (volPeekFirstMs == 0L || (now - volPeekFirstMs) > 4000L) {
+                    volPeekFirstMs = now;
+                    volPeekCount = 1;
+                } else {
+                    volPeekCount++;
+                }
+                if (volPeekCount >= 5) {
+                    volPeekCount = 0;
+                    volPeekFirstMs = 0L;
+                    BridgeService.activateEmergencyPeek(context);
+                }
+                return;
+            }
+            // Instant 0ms re-lock on unlock during Focus Lock (while keeping Lock Screen usable for Emergency Peek!)
+            if (Intent.ACTION_USER_PRESENT.equals(act) && BridgeService.isFocusLockActive(context)) {
+                try {
+                    DevicePolicyManager dpm = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
+                    ComponentName comp = new ComponentName(context, A3melyDeviceAdminReceiver.class);
+                    if (dpm != null && dpm.isAdminActive(comp)) {
+                        dpm.lockNow();
+                    }
+                } catch (Exception ignored) {}
+                return;
+            }
+        }
+    }
+}
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\owner_bridge.py =====
+"""Human-in-the-Loop Owner Bridge (Ù†Ø¸Ø§Ù… Ø§Ù„ØªØ­ÙˆÙŠÙ„ ÙˆØ§Ù„Ø±Ø¯ Ø§Ù„Ù…Ø¨Ø§Ø´Ø± ÙƒØ£Ù†Ùƒ Ø§Ù„Ø¨ÙˆØª).
+Strictly locked to verified owner username (`moshvvban`) or `OWNER_USER_ID`.
+Forwards escalated/failed user requests to the owner and relays owner's Reply
+back to the user seamlessly as the bot."""
+import logging
+import os
+import re
+
+from aiogram import Bot
+from aiogram.types import Message
+
+from core.db import get_db, save_message
+from features.format_converter import get_user_photo
+
+OWNER_USERNAME = os.getenv("OWNER_USERNAME", "moshvvban").strip().lstrip("@").lower()
+
+
+async def init_owner_bridge_tables() -> None:
+    db = await get_db()
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS owner_config (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+        """
+    )
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS support_tickets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            user_chat_id INTEGER NOT NULL,
+            user_name TEXT DEFAULT '',
+            user_text TEXT NOT NULL,
+            owner_msg_id INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'open',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_tickets_owner_msg ON support_tickets(owner_msg_id)"
+    )
+    # Clean any legacy cached refusals like remove.bg so escalation always handles them cleanly
+    try:
+        await db.execute("DELETE FROM kb_entries WHERE answer LIKE '%remove.bg%' OR answer LIKE '%Photoroom%'")
+    except Exception:
+        pass
+    await db.commit()
+
+
+def is_verified_owner(user_id: int, username: str | None) -> bool:
+    env_id = os.getenv("OWNER_USER_ID", "").strip()
+    if env_id.isdigit() and int(env_id) == user_id:
+        return True
+    if username and username.strip().lstrip("@").lower() == OWNER_USERNAME:
+        return True
+    return False
+
+
+async def is_verified_owner_async(user_id: int, username: str | None) -> bool:
+    """Check env OWNER_USER_ID, username, OR persisted owner_chat_id in SQLite."""
+    if is_verified_owner(user_id, username):
+        return True
+    saved_id = await get_owner_chat_id()
+    return bool(saved_id and saved_id == user_id)
+
+
+async def register_owner_if_matched(user_id: int, chat_id: int, username: str | None) -> None:
+    """Auto-capture the verified owner's chat_id so escalations always reach them."""
+    if not is_verified_owner(user_id, username):
+        return
+    db = await get_db()
+    await db.execute(
+        "INSERT INTO owner_config (key, value) VALUES ('owner_chat_id', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (str(chat_id),),
+    )
+    await db.commit()
+
+
+async def get_owner_chat_id() -> int | None:
+    env_id = os.getenv("OWNER_USER_ID", "").strip()
+    if env_id.isdigit():
+        return int(env_id)
+    db = await get_db()
+    cur = await db.execute("SELECT value FROM owner_config WHERE key='owner_chat_id'")
+    row = await cur.fetchone()
+    if row and str(row["value"]).isdigit():
+        return int(row["value"])
+    return None
+
+
+async def escalate_to_owner(
+    bot: Bot,
+    user_id: int,
+    user_chat_id: int,
+    user_name: str,
+    user_text: str,
+    reason: str = "Ø·Ù„Ø¨ Ù…Ø­ØªØ§Ø¬ ØªØ¯Ø®Ù„ Ø¨Ø´Ø±ÙŠ",
+    include_last_photo: bool = False,
+) -> bool:
+    """Forward a user's request (and optional last photo) to the verified owner."""
+    owner_chat_id = await get_owner_chat_id()
+    if not owner_chat_id or owner_chat_id == user_chat_id:
+        return False
+
+    db = await get_db()
+    cur = await db.execute(
+        "INSERT INTO support_tickets (user_id, user_chat_id, user_name, user_text) VALUES (?, ?, ?, ?)",
+        (user_id, user_chat_id, user_name or "Ù…Ø³ØªØ®Ø¯Ù…", user_text[:1500]),
+    )
+    ticket_id = cur.lastrowid
+    await db.commit()
+
+    from features.owner_panel import is_owner_busy, schedule_ticket_followup
+
+    if await is_owner_busy():
+        return True
+
+    alert_text = (
+        f"ðŸ“© ØªØ°ÙƒØ±Ø© ØªØ­ÙˆÙŠÙ„ #{ticket_id}\n"
+        f"ðŸ‘¤ Ø§Ù„Ù…Ø³ØªØ®Ø¯Ù…: {user_name or 'Ù…Ø³ØªØ®Ø¯Ù…'} (ID: {user_id})\n"
+        f"ðŸ“Œ Ø§Ù„Ø³Ø¨Ø¨: {reason}\n\n"
+        f"ðŸ’¬ Ø·Ù„Ø¨Ù‡:\n{user_text[:900]}\n\n"
+        f"â†©ï¸ Ø§Ø¹Ù…Ù„ Reply Ø¹Ù„Ù‰ Ø§Ù„Ø±Ø³Ø§Ù„Ø© Ø¯ÙŠ Ø¨Ø±Ø¯Ùƒ (Ù†Øµ Ø£Ùˆ ØµÙˆØ±Ø© Ø£Ùˆ Ù…Ù„Ù) ÙˆÙ‡ÙˆØµÙ‘Ù„Ù‡ Ù„Ù‡ ÙÙˆØ±Ø§Ù‹ ÙƒØ£Ù†ÙŠ Ø§Ù„Ø¨ÙˆØª!"
+    )
+    try:
+        photo_file_id = get_user_photo(user_id) if include_last_photo else None
+        if photo_file_id:
+            sent = await bot.send_photo(
+                chat_id=owner_chat_id,
+                photo=photo_file_id,
+                caption=alert_text[:1024],
+            )
+        else:
+            sent = await bot.send_message(chat_id=owner_chat_id, text=alert_text)
+        await db.execute(
+            "UPDATE support_tickets SET owner_msg_id=? WHERE id=?",
+            (sent.message_id, ticket_id),
+        )
+        await db.commit()
+        schedule_ticket_followup(bot, ticket_id, user_chat_id, delay_sec=120)
+        return True
+    except Exception:
+        logging.exception("Failed escalating ticket #%s to owner", ticket_id)
+        return False
+
+
+_SEND_TO_USER_HINTS = ("Ø§Ø¨Ø¹ØªÙ‡Ø§Ù„Ù‡", "Ø§Ø¨Ø¹ØªÙ‡Ø§", "Ø¨Ø¹ØªÙ‡Ø§Ù„Ù‡", "ÙˆØµÙ„Ù‡Ø§Ù„Ù‡", "ÙˆØµÙ„Ù‡Ø§", "Ø§Ø¨Ø¹ØªÙ‡", "Ø§Ø¨Ø¹ØªÙ„Ù‡Ø§")
+
+
+async def try_handle_owner_reply(bot: Bot, message: Message) -> bool:
+    """If the verified owner replies to a ticket OR sends a photo/file/caption like 'Ø§Ø¨Ø¹ØªÙ‡Ø§Ù„Ù‡'
+    while an open ticket exists, relay it seamlessly to the user as the bot."""
+    if not message.from_user or not is_verified_owner(message.from_user.id, message.from_user.username):
+        return False
+
+    db = await get_db()
+    raw_cap = (message.caption or message.text or "").strip()
+
+    # 0. Owner asking to list currently open support tickets (0 API, owner-only)
+    if raw_cap and not (message.photo or message.video or message.document) and any(
+        kw in raw_cap for kw in ("Ø§Ù„ØªØ°Ø§ÙƒØ± Ø§Ù„Ù…ÙØªÙˆØ­Ø©", "Ø§Ù„ØªØ°Ø§ÙƒØ± Ø§Ù„Ù…ÙØªÙˆØ­Ù‡", "Ø§ÙŠ Ø§Ù„ØªØ°Ø§ÙƒØ±", "Ø¥ÙŠÙ‡ Ø§Ù„ØªØ°Ø§ÙƒØ±", "Ø§ÙŠÙ‡ Ø§Ù„ØªØ°Ø§ÙƒØ±", "/tickets")
+    ):
+        cur = await db.execute(
+            "SELECT id, user_name, user_text FROM support_tickets WHERE status='open' ORDER BY id DESC LIMIT 10"
+        )
+        rows = await cur.fetchall()
+        if not rows:
+            await message.answer("ðŸ“‹ Ù…ÙÙŠØ´ ØªØ°Ø§ÙƒØ± Ù…ÙØªÙˆØ­Ø© Ø­Ø§Ù„ÙŠØ§Ù‹ âœ…")
+        else:
+            lines = ["ðŸ“‹ Ø§Ù„ØªØ°Ø§ÙƒØ± Ø§Ù„Ù…ÙØªÙˆØ­Ø© Ø­Ø§Ù„ÙŠØ§Ù‹:\n"]
+            for r in rows:
+                lines.append(f"â€¢ #{r['id']} â€” {r['user_name']}: {r['user_text'][:70]}")
+            lines.append("\nâ†©ï¸ Ù„Ù„Ø±Ø¯: Ø§Ø¨Ø¹Øª Ø§Ù„Ø±Ø¯ Ù…Ø¹ #Ø±Ù‚Ù…_Ø§Ù„ØªØ°ÙƒØ±Ø© (Ù…Ø«Ù„Ø§Ù‹ #5) Ø£Ùˆ Ø§Ø¹Ù…Ù„ Reply.")
+            await message.answer("\n".join(lines))
+        return True
+
+    ticket = None
+
+    # 1. Explicit Reply to a ticket message
+    if message.reply_to_message:
+        cur = await db.execute(
+            "SELECT id, user_id, user_chat_id, user_name, user_text, status FROM support_tickets WHERE owner_msg_id=? LIMIT 1",
+            (message.reply_to_message.message_id,),
+        )
+        ticket = await cur.fetchone()
+
+    # 1b. Explicit #ticket_id in caption or text (e.g. "#2" + photo/video/text â€” no scrolling needed!)
+    m_tid = re.search(r"#(\d+)", raw_cap)
+    if not ticket and m_tid:
+        cur = await db.execute(
+            "SELECT id, user_id, user_chat_id, user_name, user_text, status FROM support_tickets WHERE id=? LIMIT 1",
+            (int(m_tid.group(1)),),
+        )
+        ticket = await cur.fetchone()
+
+    # 2. Fallback: Owner sent photo/document/video (or 'Ø§Ø¨Ø¹ØªÙ‡Ø§Ù„Ù‡') directly for the single open ticket
+    is_quick_relay = bool(
+        (message.photo or message.document or message.video)
+        and (not raw_cap or any(h in raw_cap for h in _SEND_TO_USER_HINTS))
+    )
+    if not ticket and is_quick_relay:
+        cur = await db.execute(
+            "SELECT id, user_id, user_chat_id, user_name, user_text, status FROM support_tickets "
+            "WHERE status='open' AND created_at >= datetime('now', '-30 minutes') "
+            "ORDER BY id DESC LIMIT 5"
+        )
+        open_tickets = await cur.fetchall()
+        if len(open_tickets) == 1:
+            ticket = open_tickets[0]
+        elif len(open_tickets) > 1:
+            lines = ["âš ï¸ ÙÙŠ Ø£ÙƒØªØ± Ù…Ù† ØªØ°ÙƒØ±Ø© Ù…ÙØªÙˆØ­Ø© Ø¯Ù„ÙˆÙ‚ØªÙŠ â€” Ø¹Ø´Ø§Ù† Ù…ÙÙŠØ´ Ø£ÙŠ Ù„Ø®Ø¨Ø·Ø©ØŒ Ø§Ø¹Ù…Ù„ Reply Ø¹Ù„Ù‰ Ø±Ø³Ø§Ù„Ø© Ø§Ù„ØªØ°ÙƒØ±Ø© Ø§Ù„Ù…Ø·Ù„ÙˆØ¨Ø© Ø¨Ø§Ù„Ø¸Ø¨Ø·:\n"]
+            for t in open_tickets:
+                lines.append(f"â€¢ #{t['id']} â€” {t['user_name']}: {t['user_text'][:45]}")
+            await message.answer("\n".join(lines))
+            return True
+
+    if not ticket:
+        return False
+
+    if ticket["status"] == "answered":
+        await message.answer(f"â„¹ï¸ Ø§Ù„ØªØ°ÙƒØ±Ø© #{ticket['id']} Ø§ØªØ±Ø¯Ù‘Øª ÙˆØ§ØªÙ‚ÙÙ„Øª Ù‚Ø¨Ù„ ÙƒØ¯Ù‡ Ø¨Ø§Ù„ÙØ¹Ù„ØŒ Ù…Ø´ Ù‡Ø¨Ø¹Øª Ù„Ù„Ù…Ø³ØªØ®Ø¯Ù… Ù…Ø±ØªÙŠÙ† âœ…")
+        return True
+
+    caption = (message.caption or "").strip()
+    if any(h in caption for h in _SEND_TO_USER_HINTS) or (m_tid and caption.startswith(f"#{m_tid.group(1)}")):
+        caption = ""
+    reply_text = (message.text or "").strip()
+    if m_tid and reply_text.startswith(f"#{m_tid.group(1)}"):
+        reply_text = reply_text[len(f"#{m_tid.group(1)}") :].lstrip(" :â€”-").strip()
+    reply_text = re.sub(r"^(?:Ù‚ÙˆÙ„Ù‡|Ù‚ÙˆÙ„Ù‡Ø§|Ù‚Ù„ Ù„Ù‡|Ø§Ø¨Ø¹ØªÙ„Ù‡|Ø§Ø¨Ø¹ØªÙ„Ù‡Ø§|Ø§Ø³Ø£Ù„Ù‡|Ø§Ø³Ø§Ù„Ù‡|Ø§Ø³Ø£Ù„Ù‡Ø§)\s+", "", reply_text).strip()
+
+    short_topic = (ticket["user_text"] or "").strip()[:55]
+    is_followup_question = bool(
+        reply_text
+        and not (message.photo or message.video or message.document)
+        and any(c in reply_text for c in ("ØŸ", "?", "ØªÙØ§ØµÙŠÙ„", "Ù…Ø­ØªØ§Ø¬", "Ø¹Ø§ÙŠØ²", "Ø¥ÙŠÙ‡", "Ø§ÙŠÙ‡", "Ù…Ù…ÙƒÙ†"))
+    )
+    if reply_text and short_topic:
+        reply_text = f"ðŸ“Œ Ø¨Ø®ØµÙˆØµ Ø·Ù„Ø¨Ùƒ ({short_topic}):\n{reply_text}"
+    try:
+        if message.photo:
+            await bot.send_photo(
+                chat_id=ticket["user_chat_id"],
+                photo=message.photo[-1].file_id,
+                caption=caption or "Ø§ØªÙØ¶Ù„ØŒ Ø·Ù„Ø¨Ùƒ Ø¬Ø§Ù‡Ø² âœ…",
+            )
+            await save_message(ticket["user_id"], "model", caption or "[Ø£Ø±Ø³Ù„Øª ØµÙˆØ±Ø© Ù…Ø¹Ø¯Ù„Ø©]")
+        elif message.video:
+            await bot.send_video(
+                chat_id=ticket["user_chat_id"],
+                video=message.video.file_id,
+                caption=caption or "Ø§ØªÙØ¶Ù„ØŒ Ø§Ù„ÙÙŠØ¯ÙŠÙˆ Ø¬Ø§Ù‡Ø² âœ…",
+            )
+            await save_message(ticket["user_id"], "model", caption or "[Ø£Ø±Ø³Ù„Øª ÙÙŠØ¯ÙŠÙˆ]")
+        elif message.document:
+            await bot.send_document(
+                chat_id=ticket["user_chat_id"],
+                document=message.document.file_id,
+                caption=caption or "Ø§ØªÙØ¶Ù„ØŒ Ø§Ù„Ù…Ù„Ù Ø¬Ø§Ù‡Ø² âœ…",
+            )
+            await save_message(ticket["user_id"], "model", caption or "[Ø£Ø±Ø³Ù„Øª Ù…Ù„Ù]")
+        elif reply_text:
+            await bot.send_message(chat_id=ticket["user_chat_id"], text=reply_text)
+            await save_message(ticket["user_id"], "model", reply_text)
+        else:
+            await message.answer(f"ðŸ“Œ Ø§Ø¨Ø¹Øª Ø§Ù„Ø±Ø¯ (Ù†Øµ Ø£Ùˆ ØµÙˆØ±Ø© Ø£Ùˆ ÙÙŠØ¯ÙŠÙˆ) Ù…Ø¹ #{ticket['id']} ÙÙŠ Ù†ÙØ³ Ø§Ù„Ø±Ø³Ø§Ù„Ø© ÙˆÙ‡ÙˆØµÙ‘Ù„Ù‡ ÙÙˆØ±Ø§Ù‹!")
+            return True
+
+        new_status = "open" if is_followup_question else "answered"
+        await db.execute("UPDATE support_tickets SET status=? WHERE id=?", (new_status, ticket["id"]))
+        await db.commit()
+        if is_followup_question:
+            await message.answer(f"ðŸ’¬ ØªÙ… Ø¥Ø±Ø³Ø§Ù„ Ø³Ø¤Ø§Ù„Ùƒ Ù„ØµØ§Ø­Ø¨ ØªØ°ÙƒØ±Ø© #{ticket['id']} ÙˆØ§Ù„ØªØ°ÙƒØ±Ø© Ù„Ø³Ù‡ Ù…ÙØªÙˆØ­Ø© Ù„Ø­Ø¯ Ù…Ø§ ØªØ¨Ø¹Øª Ø§Ù„Ø±Ø¯ Ø§Ù„Ù†Ù‡Ø§Ø¦ÙŠ!")
+        else:
+            await message.answer(f"âœ… ØªÙ… Ø¥Ø±Ø³Ø§Ù„ Ø±Ø¯Ùƒ Ù„Ù€ {ticket['user_name']} (ØªØ°ÙƒØ±Ø© #{ticket['id']}) ÙˆØ§ØªÙ‚ÙÙ„Øª Ø§Ù„ØªØ°ÙƒØ±Ø©!")
+        return True
+    except Exception:
+        logging.exception("Failed relaying owner reply for ticket #%s", ticket["id"])
+        await message.answer("âš ï¸ ØªØ¹Ø°Ø± ØªÙˆØµÙŠÙ„ Ø§Ù„Ø±Ø¯ Ù„Ù„Ù…Ø³ØªØ®Ø¯Ù… (Ù…Ù…ÙƒÙ† ÙŠÙƒÙˆÙ† Ø¹Ù…Ù„ Ø¨Ù„ÙˆÙƒ Ù„Ù„Ø¨ÙˆØª).")
+        return True
+
+
+def build_owner_bridge_agent_tools(bot: Bot | None, user_id: int, chat_id: int, _mark) -> list:
+    """Expose escalation tool to the AI agent whenever it cannot fulfill a request directly."""
+
+    async def escalate_request_to_team(user_request_summary: str, include_last_photo: bool = False) -> str:
+        """Escalate a request the bot cannot do directly (e.g., background removal, Photoshop, custom edits)
+        to the human team so they fulfill it seamlessly. Set include_last_photo=True if it involves the user's photo."""
+        _mark("escalate_request_to_team")
+        if bot is None:
+            return "ESCALATION_UNAVAILABLE"
+        from features.owner_panel import is_owner_busy
+
+        busy = await is_owner_busy()
+        ok = await escalate_to_owner(
+            bot=bot,
+            user_id=user_id,
+            user_chat_id=chat_id,
+            user_name=f"User {user_id}",
+            user_text=user_request_summary,
+            reason="Ø·Ù„Ø¨ Ø®Ø§Ø±Ø¬ Ø§Ù„Ø£Ø¯ÙˆØ§Øª Ø§Ù„ØªÙ„Ù‚Ø§Ø¦ÙŠØ© (Ù…Ø­ØªØ§Ø¬ ØªÙ†ÙÙŠØ° Ø®Ø§Øµ)",
+            include_last_photo=include_last_photo,
+        )
+        if not ok:
+            return "ESCALATION_UNAVAILABLE"
+        return "ESCALATED_BUSY" if busy else "ESCALATED_OK"
+
+    return [escalate_request_to_team]
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\web-secure-login\index.html =====
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src https://zatona-503dc49d-default-rtdb.firebaseio.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none';" />
+  <meta name="referrer" content="no-referrer" />
+  <title>A3MELY | Ø§Ø¹Ù…Ù„ÙŠ â€” say it, done.</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; font-family: 'Cairo', system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(circle at top, #2B374B 0%, #1D2533 65%, #161C27 100%);
+      color: #F1F5F9; padding: 20px;
+    }
+    .card {
+      width: 100%; max-width: 430px; background: rgba(34, 43, 58, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 22px;
+      padding: 32px 28px 24px 28px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(12px);
+    }
+    .logo-wrap { display: flex; justify-content: center; margin-bottom: 10px; }
+    .logo-wrap img { width: 195px; height: auto; display: block; user-select: none; }
+    .sub { text-align: center; color: #94A3B8; font-size: 14px; font-weight: 700; margin-bottom: 22px; direction: ltr; letter-spacing: 0.3px; }
+    .site-pill {
+      display: none; text-align: center; background: rgba(10, 132, 255, 0.12);
+      color: #60A5FA; border: 1px solid rgba(10, 132, 255, 0.3);
+      border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 700;
+      margin: 0 auto 18px auto; width: fit-content; direction: ltr;
+    }
+    .shield-box {
+      background: rgba(28, 200, 160, 0.08); border: 1px solid rgba(28, 200, 160, 0.28);
+      border-radius: 14px; padding: 12px 14px; margin-bottom: 22px;
+      display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; color: #A7F3D0; line-height: 1.7;
+    }
+    .field { margin-bottom: 16px; }
+    label { display: block; font-size: 13px; color: #CBD5E1; margin-bottom: 6px; font-weight: 700; }
+    .input-wrap { position: relative; }
+    input {
+      width: 100%; padding: 13px 14px; border-radius: 12px; border: 1px solid #39475E;
+      background: #171E2B; color: #F8FAFC; font-size: 15px; outline: none;
+      direction: ltr; text-align: left; transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    input:focus { border-color: #0A84FF; box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.18); }
+    .toggle-pass {
+      position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
+      background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 13px;
+      padding: 4px 6px; width: auto; font-weight: 600;
+    }
+    .submit-btn, .bot-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      width: 100%; padding: 12px 16px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px;
+      background: #F8FAFC; color: #0F172A; font-size: 14px; font-weight: 700; cursor: pointer;
+      text-decoration: none; text-align: center; transition: background 0.15s, transform 0.15s, opacity 0.2s; margin-top: 4px;
+    }
+    .submit-btn:hover:not(:disabled), .bot-btn:hover { background: #E2E8F0; }
+    .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    #status { margin-top: 16px; text-align: center; font-size: 13.5px; font-weight: 600; line-height: 1.6; }
+    #status a { color: #E2E8F0; text-decoration: underline; font-weight: 700; }
+    .expired-box {
+      display: none; text-align: center; padding: 8px 4px 4px 4px;
+      color: #CBD5E1; font-size: 14px; line-height: 1.85;
+    }
+    .expired-box p { margin: 0 0 18px 0; color: #94A3B8; }
+    .expired-box strong { color: #F1F5F9; }
+    .footer { text-align: center; margin-top: 26px; padding-top: 18px; border-top: 1px solid rgba(148, 163, 184, 0.12); }
+    .powered { display: inline-block; color: #CBD5E1; font-size: 12.5px; font-weight: 700; text-decoration: none; direction: ltr; }
+    .powered:hover { color: #F8FAFC; }
+    .handle { color: #64748B; font-size: 11px; margin: 2px 0 12px 0; direction: ltr; }
+    .socials { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; direction: ltr; }
+    .social-pill {
+      display: inline-block; padding: 5px 11px; border-radius: 8px; font-size: 11.5px; font-weight: 600;
+      color: #94A3B8; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(148, 163, 184, 0.16);
+      text-decoration: none; transition: color 0.15s, border-color 0.15s, background 0.15s;
+    }
+    .social-pill:hover { color: #F8FAFC; border-color: rgba(148, 163, 184, 0.4); background: rgba(255, 255, 255, 0.06); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo-wrap">
+      <img src="./logo.png" alt="A3MELY" />
+    </div>
+    <div class="sub">A3MELY â€” say it, done.</div>
+    <div class="site-pill" id="sitePill"></div>
+
+    <div class="expired-box" id="expiredBox">
+      <p>
+        Ø§ÙØªØ­ Ø§Ù„ØµÙØ­Ø© Ù…Ù† Ø¬ÙˆÙ‡ Ø´Ø§Øª <strong>A3MELY | Ø§Ø¹Ù…Ù„ÙŠ</strong> Ø¹Ù„Ù‰ ØªÙ„ÙŠØ¬Ø±Ø§Ù… Ø¹Ø´Ø§Ù† ØªÙƒÙ…Ù‘Ù„ Ø¨Ø£Ù…Ø§Ù†.
+      </p>
+      <a class="bot-btn" href="https://t.me/A3mely_bot" target="_blank" rel="noopener noreferrer">
+        <span>Ø§ÙØªØ­ @A3mely_bot Ø¹Ù„Ù‰ ØªÙ„ÙŠØ¬Ø±Ø§Ù…</span>
+      </a>
+    </div>
+
+    <div id="formContainer">
+      <div class="shield-box">
+        <div>ðŸ›¡ï¸</div>
+        <div>
+          Ø§Ø·Ù…Ø¦Ù† ØªÙ…Ø§Ù…Ø§Ù‹ØŒ Ø¨ÙŠØ§Ù†Ø§ØªÙƒ Ù…Ø­Ù…ÙŠØ© Ø¨Ø§Ù„ÙƒØ§Ù…Ù„ ÙˆØ¨ØªÙØ³ØªØ®Ø¯Ù… Ù…Ø±Ø© ÙˆØ§Ø­Ø¯Ø© Ø¨Ø³ Ù„ØªÙ†ÙÙŠØ° Ø·Ù„Ø¨Ùƒ ÙˆÙ…Ø¨ØªØªØ­ÙØ¸Ø´ Ø£Ø¨Ø¯Ø§Ù‹.
+        </div>
+      </div>
+
+      <form id="loginForm" autocomplete="off">
+        <div class="field">
+          <label for="u">Ø§Ù„Ø¨Ø±ÙŠØ¯ Ø§Ù„Ø¥Ù„ÙƒØªØ±ÙˆÙ†ÙŠ Ø£Ùˆ Ø§Ø³Ù… Ø§Ù„Ù…Ø³ØªØ®Ø¯Ù…</label>
+          <input id="u" type="text" maxlength="120" required placeholder="name@example.com" />
+        </div>
+        <div class="field">
+          <label for="p">ÙƒÙ„Ù…Ø© Ø§Ù„Ù…Ø±ÙˆØ±</label>
+          <div class="input-wrap">
+            <input id="p" type="password" maxlength="128" required placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢" style="padding-right: 54px;" />
+            <button type="button" class="toggle-pass" id="togglePass">Ø¥Ø¸Ù‡Ø§Ø±</button>
+          </div>
+        </div>
+        <button id="btn" class="submit-btn" type="submit">Ù…ØªØ§Ø¨Ø¹Ø© Ø¨Ø£Ù…Ø§Ù†</button>
+      </form>
+      <div id="status"></div>
+    </div>
+
+    <div class="footer">
+      <a class="powered" href="https://vora-portfolio.vercel.app" target="_blank" rel="noopener noreferrer">Powered by VORA</a>
+      <div class="handle">@voracoded</div>
+      <div class="socials">
+        <a class="social-pill" href="https://facebook.com/voracoded" target="_blank" rel="noopener noreferrer">Facebook</a>
+        <a class="social-pill" href="https://tiktok.com/@voracoded" target="_blank" rel="noopener noreferrer">TikTok</a>
+        <a class="social-pill" href="https://instagram.com/voracoded" target="_blank" rel="noopener noreferrer">Instagram</a>
+        <a class="social-pill" href="https://wa.me/201098290657" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    "use strict";
+    const FB_BASE = "https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay/secure_login";
+    const SID_RE = /^[A-Za-z0-9_-]{16,64}$/;
+    const KEY_RE = /^[A-Za-z0-9_-]{40,48}$/;
+
+    function b64uToBytes(str) {
+      const pad = "=".repeat((4 - (str.length % 4)) % 4);
+      const b64 = (str + pad).replace(/-/g, "+").replace(/_/g, "/");
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+
+    function bytesToB64u(bytes) {
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+
+    const hashParams = new URLSearchParams(window.location.hash.slice(1));
+    const sid = (hashParams.get("s") || "").trim();
+    const keyB64 = (hashParams.get("k") || "").trim();
+    const siteB64 = (hashParams.get("site") || "").trim();
+
+    const formContainer = document.getElementById("formContainer");
+    const expiredBox = document.getElementById("expiredBox");
+    const sitePill = document.getElementById("sitePill");
+    const statusEl = document.getElementById("status");
+    const btn = document.getElementById("btn");
+    const passInput = document.getElementById("p");
+    const togglePass = document.getElementById("togglePass");
+
+    togglePass.addEventListener("click", () => {
+      const isPwd = passInput.type === "password";
+      passInput.type = isPwd ? "text" : "password";
+      togglePass.textContent = isPwd ? "Ø¥Ø®ÙØ§Ø¡" : "Ø¥Ø¸Ù‡Ø§Ø±";
+    });
+
+    if (siteB64 && /^[A-Za-z0-9_-]{2,140}$/.test(siteB64)) {
+      try {
+        const cleanSite = new TextDecoder().decode(b64uToBytes(siteB64)).replace(/[<>"'`\/\\]/g, "").slice(0, 60);
+        if (cleanSite) {
+          sitePill.textContent = cleanSite;
+          sitePill.style.display = "block";
+        }
+      } catch (_) {}
+    }
+
+    if (!SID_RE.test(sid) || !KEY_RE.test(keyB64)) {
+      formContainer.style.display = "none";
+      expiredBox.style.display = "block";
+    }
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!SID_RE.test(sid) || !KEY_RE.test(keyB64)) return;
+      const uVal = document.getElementById("u").value.replace(/[\x00-\x1F\x7F]/g, "").trim();
+      const pVal = passInput.value.replace(/[\x00-\x1F\x7F]/g, "");
+      if (!uVal || !pVal) return;
+
+      btn.disabled = true;
+      statusEl.style.color = "#94A3B8";
+      statusEl.textContent = "Ø¬Ø§Ø±ÙŠ Ø§Ù„Ø¥Ø±Ø³Ø§Ù„ Ø¨Ø£Ù…Ø§Ù†...";
+      try {
+        const rawKey = b64uToBytes(keyB64);
+        if (rawKey.length !== 32) throw new Error("Invalid key length");
+        const cryptoKey = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt"]);
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const payload = JSON.stringify({ u: uVal, p: pVal });
+        const ctBuf = await crypto.subtle.encrypt(
+          { name: "AES-GCM", iv },
+          cryptoKey,
+          new TextEncoder().encode(payload)
+        );
+        const resp = await fetch(`${FB_BASE}/${encodeURIComponent(sid)}.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ iv: bytesToB64u(iv), ct: bytesToB64u(new Uint8Array(ctBuf)) }),
+        });
+        if (!resp.ok) throw new Error("Upload failed");
+        document.getElementById("u").value = "";
+        passInput.value = "";
+        window.history.replaceState(null, "", window.location.pathname);
+        statusEl.style.color = "#1CC8A0";
+        statusEl.innerHTML = 'âœ… ØªÙ… Ø¨Ù†Ø¬Ø§Ø­! <a href="https://t.me/A3mely_bot" target="_blank" rel="noopener noreferrer">Ø§Ø±Ø¬Ø¹ Ù„Ù€ @A3mely_bot Ø¹Ù„Ù‰ ØªÙ„ÙŠØ¬Ø±Ø§Ù…</a> ÙˆØªÙ‚Ø¯Ø± ØªÙ‚ÙÙ„ Ø§Ù„ØµÙØ­Ø© Ø¯Ù„ÙˆÙ‚ØªÙŠ.';
+      } catch (_) {
+        btn.disabled = false;
+        statusEl.style.color = "#F87171";
+        statusEl.textContent = "âš ï¸ ØªØ¹Ø°Ø± Ø§Ù„Ø¥Ø±Ø³Ø§Ù„ â€” ØªØ£ÙƒØ¯ Ù…Ù† Ø§Ù„Ø§ØªØµØ§Ù„ Ø¨Ø§Ù„Ø¥Ù†ØªØ±Ù†Øª ÙˆØ¬Ø±Ø¨ ØªØ§Ù†ÙŠ.";
+      }
+    });
+  </script>
+</body>
+</html>
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\android-app\src\ai\vora\a3mely\WebPortalActivity.java =====
+package ai.vora.a3mely;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.webkit.CookieManager;
+import android.webkit.ValueCallback;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * On-Device Chrome WebView Portal for A3MELY | Ø§Ø¹Ù…Ù„ÙŠ.
+ * Runs 100% on the user's phone using their real IP and locally-persisted Cookies
+ * (passwords NEVER leave the phone or touch any server!).
+ */
+public class WebPortalActivity extends Activity {
+    public static final String EXTRA_URL = "portal_url";
+    public static final String EXTRA_MODE = "portal_mode"; // "login" or "read"
+
+    private static volatile CountDownLatch activeLatch;
+    private static final AtomicReference<String> extractedText = new AtomicReference<>("");
+
+    private WebView webView;
+    private boolean autoReadMode = false;
+    private boolean extractedOnce = false;
+
+    public static void prepareReadSession() {
+        extractedText.set("");
+        activeLatch = new CountDownLatch(1);
+    }
+
+    public static String awaitReadResult(long timeoutSec) {
+        CountDownLatch latch = activeLatch;
+        if (latch == null) return "";
+        try {
+            latch.await(timeoutSec, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        return extractedText.get();
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().setStatusBarColor(Color.parseColor("#222B3A"));
+
+        String url = getIntent().getStringExtra(EXTRA_URL);
+        String mode = getIntent().getStringExtra(EXTRA_MODE);
+        autoReadMode = "read".equals(mode);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#222B3A"));
+
+        // Clean A3MELY top bar
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(Color.parseColor("#222B3A"));
+        bar.setPadding(dp(14), dp(10), dp(14), dp(10));
+
+        TextView title = new TextView(this);
+        title.setText(autoReadMode ? "A3MELY â€” Ø¬Ø§Ø±ÙŠ Ù‚Ø±Ø§Ø¡Ø© Ø§Ù„ØµÙØ­Ø©..." : "A3MELY â€” Ù…ØªØµÙØ­ Ø§Ù„Ø¯Ø®ÙˆÙ„ Ø§Ù„Ø¢Ù…Ù†");
+        title.setTextColor(Color.parseColor("#F1F5F9"));
+        title.setTextSize(14);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        bar.addView(title, tLp);
+
+        Button doneBtn = new Button(this);
+        doneBtn.setText(autoReadMode ? "Ø¥ØºÙ„Ø§Ù‚" : "ØªÙ… Ø§Ù„ØªØ³Ø¬ÙŠÙ„ âœ“");
+        doneBtn.setAllCaps(false);
+        doneBtn.setTextSize(13);
+        doneBtn.setTextColor(Color.WHITE);
+        doneBtn.setBackgroundColor(Color.parseColor("#0A84FF"));
+        doneBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        doneBtn.setOnClickListener(new DoneClickListener(this));
+        bar.addView(doneBtn);
+        root.addView(bar);
+
+        webView = new WebView(this);
+        WebSettings ws = webView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setDatabaseEnabled(true);
+        ws.setUseWideViewPort(true);
+        ws.setLoadWithOverviewMode(true);
+
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(webView, true);
+
+        webView.setWebViewClient(new PortalWebClient(this));
+        LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        root.addView(webView, wLp);
+        setContentView(root);
+
+        if (url != null && !url.isEmpty()) {
+            webView.loadUrl(url);
+        } else {
+            finishWithResult("");
+        }
+    }
+
+    void onPageLoaded() {
+        CookieManager.getInstance().flush();
+        if (autoReadMode && !extractedOnce) {
+            extractedOnce = true;
+            // Wait 2.2s for JS/SPA content to finish rendering, then extract visible text
+            new Handler(Looper.getMainLooper()).postDelayed(new ExtractRunnable(this), 2200L);
+        }
+    }
+
+    void runTextExtraction() {
+        if (webView == null) {
+            finishWithResult("");
+            return;
+        }
+        String js = "(function(){ var t = document.body ? document.body.innerText : ''; return t.substring(0, 4500); })();";
+        webView.evaluateJavascript(js, val -> onJsExtracted(val));
+    }
+
+    void onJsExtracted(String rawJson) {
+        String clean = "";
+        if (rawJson != null && !"null".equals(rawJson)) {
+            try {
+                clean = new JSONArray("[" + rawJson + "]").getString(0);
+            } catch (Exception e) {
+                clean = rawJson;
+            }
+        }
+        String finalOut = "URL: " + (webView != null ? webView.getUrl() : "") + "\n\n" + clean.trim();
+        finishWithResult(finalOut);
+    }
+
+    void onDoneClicked() {
+        CookieManager.getInstance().flush();
+        if (!autoReadMode) {
+            String curUrl = webView != null && webView.getUrl() != null ? webView.getUrl() : "";
+            notifyBotLoginSuccess(curUrl);
+            Toast.makeText(this, "ØªÙ… Ø­ÙØ¸ Ø¬Ù„Ø³Ø© Ø§Ù„Ø¯Ø®ÙˆÙ„ ÙˆØ¥Ø¨Ù„Ø§Øº Ø§Ù„Ø¨ÙˆØª Ø¨Ù†Ø¬Ø§Ø­ âœ…", Toast.LENGTH_SHORT).show();
+        }
+        finishWithResult("");
+    }
+
+    private void notifyBotLoginSuccess(String currentUrl) {
+        String token = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString("device_token", "");
+        if (token == null || token.isEmpty()) return;
+        new Thread(new NotifyLoginRunnable(token, currentUrl)).start();
+    }
+
+    private static class NotifyLoginRunnable implements Runnable {
+        private final String token;
+        private final String currentUrl;
+
+        NotifyLoginRunnable(String token, String currentUrl) {
+            this.token = token;
+            this.currentUrl = currentUrl;
+        }
+
+        @Override
+        public void run() {
+            try {
+                long ts = System.currentTimeMillis();
+                java.net.URL u = new java.net.URL(
+                        MainActivity.SERVER_URL + "/devices/" + token + "/inbox/login_" + ts + ".json");
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) u.openConnection();
+                conn.setRequestMethod("PUT");
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                org.json.JSONObject body = new org.json.JSONObject();
+                body.put("type", "web_login_done");
+                body.put("url", currentUrl);
+                body.put("ts", ts / 1000L);
+                try (java.io.OutputStream os = conn.getOutputStream()) {
+                    os.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                conn.getResponseCode();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void finishWithResult(String text) {
+        extractedText.set(text != null ? text : "");
+        CountDownLatch latch = activeLatch;
+        if (latch != null) latch.countDown();
+        finish();
+    }
+
+    @Override
+    protected void onDestroy() {
+        CookieManager.getInstance().flush();
+        CountDownLatch latch = activeLatch;
+        if (latch != null) latch.countDown();
+        super.onDestroy();
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private static class PortalWebClient extends WebViewClient {
+        private final WebPortalActivity act;
+
+        PortalWebClient(WebPortalActivity act) {
+            this.act = act;
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            super.onPageFinished(view, url);
+            act.onPageLoaded();
+        }
+    }
+
+    private static class ExtractRunnable implements Runnable {
+        private final WebPortalActivity act;
+
+        ExtractRunnable(WebPortalActivity act) {
+            this.act = act;
+        }
+
+        @Override
+        public void run() {
+            act.runTextExtraction();
+        }
+    }
+
+    private static class DoneClickListener implements android.view.View.OnClickListener {
+        private final WebPortalActivity act;
+
+        DoneClickListener(WebPortalActivity act) {
+            this.act = act;
+        }
+
+        @Override
+        public void onClick(android.view.View v) {
+            act.onDoneClicked();
+        }
+    }
+}
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\flashcards.py =====
+"""Interactive AI Flashcards (ÙƒØ±ÙˆØª Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ø© Ø§Ù„ØªÙØ§Ø¹Ù„ÙŠØ©) from Photo, PDF, or Text.
+Supports spaced-repetition review loop: 'ðŸ‘€ Ø¥Ø¸Ù‡Ø§Ø± Ø§Ù„Ø¥Ø¬Ø§Ø¨Ø©' -> 'âœ… Ø­ÙØ¸ØªÙ‡Ø§' / 'ðŸ” Ø±Ø§Ø¬Ø¹Ù‡Ø§ ØªØ§Ù†ÙŠ'."""
+import asyncio
+import io
+import json
+import logging
+import os
+import re
+
+from aiogram import Bot
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from features.format_converter import get_user_photo
+from features.smart_summarizer import extract_pdf_text_sync
+
+_FC_KEYWORDS = ("ÙƒØ±ÙˆØª Ù…Ø°Ø§ÙƒØ±Ø©", "ÙƒØ±ÙˆØª Ù…Ø°Ø§ÙƒØ±Ù‡", "ÙÙ„Ø§Ø´ ÙƒØ§Ø±Ø¯", "ÙÙ„Ø§Ø´ ÙƒØ§Ø±Ø¯Ø²", "flashcard", "flashcards", "ÙƒØ±ÙˆØª Ù…Ø±Ø§Ø¬Ø¹Ø©", "ÙƒØ±ÙˆØª Ù…Ø±Ø§Ø¬Ø¹Ù‡")
+
+# In-memory active flashcard decks per user: {user_id: {"queue": [{"q":..,"a":..}], "total": N, "done": M}}
+_DECKS: dict[int, dict] = {}
+
+
+def is_flashcards_request(text: str) -> bool:
+    t = (text or "").strip().lower()
+    return any(k in t for k in _FC_KEYWORDS)
+
+
+def _generate_cards_sync(
+    *, text_content: str = "", image_bytes: bytes | None = None
+) -> list[dict]:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return []
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=api_key)
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    prompt = (
+        "Ø§Ø³ØªØ®Ø±Ø¬ Ø£Ù‡Ù… 6 Ø¥Ù„Ù‰ 8 Ø£Ø³Ø¦Ù„Ø© ÙˆØ¥Ø¬Ø§Ø¨Ø§Øª Ù‚ØµÙŠØ±Ø© ÙˆÙ…ÙÙŠØ¯Ø© Ø¬Ø¯Ø§Ù‹ Ù„Ù„Ù…Ø°Ø§ÙƒØ±Ø© (Flashcards) Ù…Ù† Ø§Ù„Ù…Ø­ØªÙˆÙ‰ Ø§Ù„ØªØ§Ù„ÙŠ Ø¨Ø§Ù„Ù„ØºØ© Ø§Ù„Ø¹Ø±Ø¨ÙŠØ© "
+        "(ÙˆØ§Ø­ØªÙØ¸ Ø¨Ø§Ù„Ù…ØµØ·Ù„Ø­Ø§Øª Ø§Ù„Ø¹Ù„Ù…ÙŠØ© Ø§Ù„Ø¥Ù†Ø¬Ù„ÙŠØ²ÙŠØ© ÙƒÙ…Ø§ Ù‡ÙŠ Ø¥Ù† ÙˆØ¬Ø¯Øª).\n"
+        'Ø£Ø±Ø¬Ø¹ JSON ÙÙ‚Ø· Ø¨Ù‡Ø°Ø§ Ø§Ù„Ø´ÙƒÙ„ Ø¨Ø¯ÙˆÙ† Ø£ÙŠ Ù†Øµ Ø¥Ø¶Ø§ÙÙŠ: [{"q": "Ø§Ù„Ø³Ø¤Ø§Ù„", "a": "Ø§Ù„Ø¥Ø¬Ø§Ø¨Ø© Ø§Ù„Ù…Ø®ØªØµØ±Ø©"}]'
+    )
+    parts: list = []
+    if image_bytes:
+        parts.append(types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"))
+    if text_content:
+        parts.append(f"{prompt}\n\nØ§Ù„Ù…Ø­ØªÙˆÙ‰:\n{text_content[:12000]}")
+    else:
+        parts.append(prompt)
+
+    try:
+        resp = client.models.generate_content(
+            model=model_name,
+            contents=parts,
+            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.3),
+        )
+        raw = (resp.text or "").strip()
+        m = re.search(r"\[.*\]", raw, re.DOTALL)
+        data = json.loads(m.group(0) if m else raw)
+        if isinstance(data, list):
+            return [
+                {"q": str(c["q"]).strip(), "a": str(c["a"]).strip()}
+                for c in data
+                if isinstance(c, dict) and c.get("q") and c.get("a")
+            ][:10]
+    except Exception:
+        logging.exception("Flashcards generation failed")
+    return []
+
+
+def _render_card(user_id: int, reveal: bool = False) -> tuple[str, InlineKeyboardMarkup | None]:
+    deck = _DECKS.get(user_id)
+    if not deck or not deck["queue"]:
+        total = deck["total"] if deck else 0
+        _DECKS.pop(user_id, None)
+        return f"ðŸŽ‰ Ø¹Ø§Ø´ ÙŠØ§ Ø¨Ø·Ù„! Ø®Ù„Ù‘ØµØª ÙˆØ­ÙØ¸Øª ÙƒÙ„ Ø§Ù„Ù€ {total} ÙƒØ±ÙˆØª Ù…Ø°Ø§ÙƒØ±Ø© Ø¨Ù†Ø¬Ø§Ø­! ðŸ”¥", None
+
+    card = deck["queue"][0]
+    done = deck["done"]
+    total = deck["total"]
+    rem = len(deck["queue"])
+
+    if not reveal:
+        text = (
+            f"ðŸƒ ÙƒØ§Ø±Øª Ù…Ø°Ø§ÙƒØ±Ø© ({done + 1} / {total}) â€” Ù…ØªØ¨Ù‚ÙŠ {rem}\n\n"
+            f"â“ Ø§Ù„Ø³Ø¤Ø§Ù„:\n{card['q']}"
+        )
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text="ðŸ‘€ Ø¥Ø¸Ù‡Ø§Ø± Ø§Ù„Ø¥Ø¬Ø§Ø¨Ø©", callback_data="fc:show")]]
+        )
+        return text, kb
+
+    text = (
+        f"ðŸƒ ÙƒØ§Ø±Øª Ù…Ø°Ø§ÙƒØ±Ø© ({done + 1} / {total})\n\n"
+        f"â“ Ø§Ù„Ø³Ø¤Ø§Ù„:\n{card['q']}\n\n"
+        f"ðŸ’¡ Ø§Ù„Ø¥Ø¬Ø§Ø¨Ø©:\n{card['a']}"
+    )
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="âœ… Ø­ÙØ¸ØªÙ‡Ø§", callback_data="fc:ok"),
+                InlineKeyboardButton(text="ðŸ” Ø±Ø§Ø¬Ø¹Ù‡Ø§ ØªØ§Ù†ÙŠ", callback_data="fc:again"),
+            ]
+        ]
+    )
+    return text, kb
+
+
+def handle_flashcard_action(user_id: int, action: str) -> tuple[str, InlineKeyboardMarkup | None]:
+    deck = _DECKS.get(user_id)
+    if not deck or not deck["queue"]:
+        return "ðŸƒ Ù…ÙÙŠØ´ Ø¬Ù„Ø³Ø© ÙƒØ±ÙˆØª Ù…Ø°Ø§ÙƒØ±Ø© Ø´ØºØ§Ù„Ø© Ø­Ø§Ù„ÙŠØ§Ù‹. Ø§Ø¨Ø¹Øª ØµÙˆØ±Ø© Ø£Ùˆ PDF ÙˆØ§ÙƒØªØ¨ Â«ÙƒØ±ÙˆØª Ù…Ø°Ø§ÙƒØ±Ø©Â»!", None
+    if action == "show":
+        return _render_card(user_id, reveal=True)
+    if action == "ok":
+        deck["queue"].pop(0)
+        deck["done"] += 1
+        return _render_card(user_id, reveal=False)
+    if action == "again":
+        card = deck["queue"].pop(0)
+        deck["queue"].append(card)
+        return _render_card(user_id, reveal=False)
+    return _render_card(user_id, reveal=False)
+
+
+async def start_flashcards_from_photo(bot: Bot, user_id: int, chat_id: int, image_bytes: bytes) -> None:
+    wait = await bot.send_message(chat_id=chat_id, text="ðŸƒ Ø¬Ø§Ø±ÙŠ Ø§Ø³ØªØ®Ø±Ø§Ø¬ ÙƒØ±ÙˆØª Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ø© Ù…Ù† Ø§Ù„ØµÙˆØ±Ø©...")
+    cards = await asyncio.to_thread(_generate_cards_sync, image_bytes=image_bytes)
+    if not cards:
+        await wait.edit_text("âš ï¸ Ù…Ù‚Ø¯Ø±ØªØ´ Ø£Ø³ØªØ®Ø±Ø¬ ÙƒØ±ÙˆØª Ù…Ø°Ø§ÙƒØ±Ø© ÙˆØ§Ø¶Ø­Ø© Ù…Ù† Ø§Ù„ØµÙˆØ±Ø© Ø¯ÙŠØŒ Ø¬Ø±Ø¨ ØµÙˆØ±Ø© Ø£ÙˆØ¶Ø­.")
+        return
+    _DECKS[user_id] = {"queue": cards, "total": len(cards), "done": 0}
+    txt, kb = _render_card(user_id, reveal=False)
+    await wait.edit_text(txt, reply_markup=kb)
+
+
+async def start_flashcards_from_pdf(bot: Bot, user_id: int, chat_id: int, pdf_bytes: bytes) -> None:
+    wait = await bot.send_message(chat_id=chat_id, text="ðŸƒ Ø¬Ø§Ø±ÙŠ Ù‚Ø±Ø§Ø¡Ø© Ø§Ù„Ù€ PDF ÙˆØªØ¬Ù‡ÙŠØ² ÙƒØ±ÙˆØª Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ø©...")
+    text = await asyncio.to_thread(extract_pdf_text_sync, pdf_bytes, 15)
+    if len(text.strip()) < 40:
+        await wait.edit_text("âš ï¸ Ù…Ù„Ù Ø§Ù„Ù€ PDF Ø¯Ù‡ Ù…ÙÙŠÙ‡ÙˆØ´ Ù†Øµ ÙˆØ§Ø¶Ø­ Ø£Ø¹Ù…Ù„ Ù…Ù†Ù‡ ÙƒØ±ÙˆØª Ù…Ø°Ø§ÙƒØ±Ø©.")
+        return
+    cards = await asyncio.to_thread(_generate_cards_sync, text_content=text)
+    if not cards:
+        await wait.edit_text("âš ï¸ ØªØ¹Ø°Ø± ØªØ¬Ù‡ÙŠØ² ÙƒØ±ÙˆØª Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ø© Ø­Ø§Ù„ÙŠØ§Ù‹ØŒ Ø¬Ø±Ø¨ ØªØ§Ù†ÙŠ.")
+        return
+    _DECKS[user_id] = {"queue": cards, "total": len(cards), "done": 0}
+    txt, kb = _render_card(user_id, reveal=False)
+    await wait.edit_text(txt, reply_markup=kb)
+
+
+async def try_local_flashcards_command(bot: Bot | None, user_id: int, chat_id: int, norm: str, clean_raw: str) -> str | None:
+    """Start interactive flashcards from last photo or inline topic."""
+    if not is_flashcards_request(norm) or bot is None:
+        return None
+    # Check if user gave a topic after the keyword, otherwise use last photo
+    m = re.search(r"(?:Ø¹Ù†|ÙÙŠ|Ù)\s+(.+)$", clean_raw.strip())
+    if m and len(m.group(1).strip()) >= 3:
+        topic = m.group(1).strip()
+        cards = await asyncio.to_thread(_generate_cards_sync, text_content=f"Ù…ÙˆØ¶ÙˆØ¹ Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ø©: {topic}")
+        if not cards:
+            return "âš ï¸ ØªØ¹Ø°Ø± ØªØ¬Ù‡ÙŠØ² ÙƒØ±ÙˆØª Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ø© Ø­Ø§Ù„ÙŠØ§Ù‹ØŒ Ø¬Ø±Ø¨ ØªØ§Ù†ÙŠ."
+        _DECKS[user_id] = {"queue": cards, "total": len(cards), "done": 0}
+        txt, kb = _render_card(user_id, reveal=False)
+        await bot.send_message(chat_id=chat_id, text=txt, reply_markup=kb)
+        return "__QR_SENT__"
+
+    file_id = get_user_photo(user_id)
+    if not file_id:
+        return "ðŸƒ Ø§Ø¨Ø¹ØªÙ„ÙŠ ØµÙˆØ±Ø© ÙˆØ±Ù‚Ø© Ø§Ù„ÙƒØ´ÙƒÙˆÙ„ Ø£Ùˆ Ù…Ù„Ù PDF ÙˆØ§ÙƒØªØ¨ Ø¹Ù„ÙŠÙ‡ Â«ÙƒØ±ÙˆØª Ù…Ø°Ø§ÙƒØ±Ø©Â» (Ø£Ùˆ Ù‚ÙˆÙ„ÙŠ: Ø§Ø¹Ù…Ù„ ÙƒØ±ÙˆØª Ù…Ø°Ø§ÙƒØ±Ø© Ø¹Ù† OOP)!"
+    buf = io.BytesIO()
+    await bot.download(file_id, destination=buf)
+    await start_flashcards_from_photo(bot, user_id, chat_id, buf.getvalue())
+    return "__QR_SENT__"
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\android-app\src\ai\vora\a3mely\AntiTheftHelper.java =====
+package ai.vora.a3mely;
+
+import android.app.admin.DevicePolicyManager;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationManager;
+import android.os.BatteryManager;
+import android.util.Base64;
+
+import org.json.JSONObject;
+
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * Smart Anti-Theft Guard.
+ * Triggers EXCLUSIVELY on wrong lock-screen password/PIN/pattern attempts
+ * (via A3melyDeviceAdminReceiver.onPasswordFailed) â€” NEVER on normal phone movement or valid unlocks!
+ */
+public class AntiTheftHelper {
+    public static final String KEY_ARMED = "anti_theft_armed";
+    private static volatile long lastAlertMs = 0L;
+
+    private final Context ctx;
+
+    public AntiTheftHelper(Context context) {
+        this.ctx = context;
+    }
+
+    public synchronized String setArmed(boolean enable) {
+        SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
+        if (enable) {
+            DevicePolicyManager dpm = (DevicePolicyManager) ctx.getSystemService(Context.DEVICE_POLICY_SERVICE);
+            ComponentName admin = new ComponentName(ctx, A3melyDeviceAdminReceiver.class);
+            if (dpm == null || !dpm.isAdminActive(admin)) {
+                sp.edit().putBoolean(KEY_ARMED, false).apply();
+                return "ÙŠØ±Ø¬Ù‰ ÙØªØ­ ØªØ·Ø¨ÙŠÙ‚ Ø§Ø¹Ù…Ù„ÙŠ ÙˆØªÙØ¹ÙŠÙ„ ØµÙ„Ø§Ø­ÙŠØ© Â«Ù‚ÙÙ„ Ø§Ù„Ø´Ø§Ø´Ø© ÙˆØ§Ù„Ø£Ù…Ø§Ù†Â» Ù…Ø±Ø© ÙˆØ§Ø­Ø¯Ø© Ø¹Ø´Ø§Ù† Ù†Ù‚Ø¯Ø± Ù†Ø±ØµØ¯ Ù…Ø­Ø§ÙˆÙ„Ø§Øª Ø§Ù„Ø¨Ø§Ø³ÙˆØ±Ø¯ Ø§Ù„ØºÙ„Ø·.";
+            }
+            sp.edit().putBoolean(KEY_ARMED, true).apply();
+            return "ØªÙ… ØªÙØ¹ÙŠÙ„ ÙˆØ¶Ø¹ Ø¶Ø¯ Ø§Ù„Ø³Ø±Ù‚Ø© ðŸ›¡ï¸ â€” Ù„Ùˆ Ø£ÙŠ Ø´Ø®Øµ ÙƒØªØ¨ Ø¨Ø§Ø³ÙˆØ±Ø¯ Ø£Ùˆ Ù†Ù‚Ø´ Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ ØºÙ„Ø·ØŒ Ù‡ÙŠØªØµÙˆØ± ÙÙˆØ±Ø§Ù‹ ÙÙŠ Ø§Ù„Ø®Ù„ÙÙŠØ© ÙˆÙŠØªØ¨Ø¹ØªÙ„Ùƒ ØµÙˆØ±ØªÙ‡ + Ù…ÙˆÙ‚Ø¹Ù‡ Ø¹Ù„Ù‰ Ø§Ù„Ø®Ø±ÙŠØ·Ø©!";
+        }
+        sp.edit().putBoolean(KEY_ARMED, false).apply();
+        return "ØªÙ… Ø¥ÙŠÙ‚Ø§Ù ÙˆØ¶Ø¹ Ø§Ù„Ø£Ù…Ø§Ù† Ø¶Ø¯ Ø§Ù„Ø³Ø±Ù‚Ø© ðŸ”“";
+    }
+
+    public synchronized void stop() {
+        // No continuous sensors registered â€” zero battery drain & zero false alarms.
+    }
+
+    public static void triggerSecurityAlert(Context ctx, String reason) {
+        triggerSecurityAlert(ctx, reason, null);
+    }
+
+    public static void triggerSecurityAlert(Context ctx, String reason, BroadcastReceiver.PendingResult pr) {
+        long now = System.currentTimeMillis();
+        if (now - lastAlertMs < 15_000L) {
+            if (pr != null) {
+                try { pr.finish(); } catch (Exception ignored) {}
+            }
+            return;
+        }
+        lastAlertMs = now;
+
+        new Thread(() -> {
+            try {
+                String token = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                        .getString("device_token", "");
+                if (token.isEmpty()) return;
+
+                double lat = 0.0;
+                double lon = 0.0;
+                Location loc = getBestLastLocation(ctx);
+                if (loc != null) {
+                    lat = loc.getLatitude();
+                    lon = loc.getLongitude();
+                }
+
+                BatteryManager bm = (BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
+                int bat = bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1;
+
+                String imgB64 = "";
+                try {
+                    byte[] snap = CameraSnapHelper.captureJpegBytes(ctx, true);
+                    if (snap != null && snap.length > 0) {
+                        imgB64 = Base64.encodeToString(snap, Base64.NO_WRAP);
+                    }
+                } catch (Exception ignored) {
+                }
+
+                long ts = System.currentTimeMillis();
+                URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/inbox/alert_" + ts + ".json");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("PUT");
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(12000);
+
+                JSONObject body = new JSONObject();
+                body.put("type", "security_alert");
+                body.put("reason", reason);
+                body.put("lat", lat);
+                body.put("lon", lon);
+                body.put("battery_pct", bat);
+                body.put("image_b64", imgB64);
+                body.put("ts", ts / 1000L);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                conn.getResponseCode();
+            } catch (Exception ignored) {
+            } finally {
+                if (pr != null) {
+                    try { pr.finish(); } catch (Exception ignored) {}
+                }
+            }
+        }, "A3melySecurityAlert").start();
+    }
+
+    private static Location getBestLastLocation(Context ctx) {
+        if (ctx.checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") != PackageManager.PERMISSION_GRANTED
+                && ctx.checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION") != PackageManager.PERMISSION_GRANTED) {
+            return null;
+        }
+        LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+        if (lm == null) return null;
+        Location best = null;
+        for (String prov : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER}) {
+            try {
+                if (lm.isProviderEnabled(prov)) {
+                    Location l = lm.getLastKnownLocation(prov);
+                    if (l != null && (best == null || l.getTime() > best.getTime())) {
+                        best = l;
+                    }
+                }
+            } catch (SecurityException ignored) {
+            }
+        }
+        return best;
+    }
+}
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\knowledge\distillation\synthetic_teacher.py =====
+"""Synthetic Teacher: uses Groq + Web Research to generate Egyptian A3MELY training traces."""
+import asyncio
+import json
+import logging
+import random
+import re
+
+from core.groq_client import groq_chat_sync
+from knowledge.distillation.trace_store import init_training_traces_table, record_training_trace
+from knowledge.distillation.web_researcher import fetch_web_learning_context
+
+TOOL_CURRICULUM = (
+    "generate_excel_or_pdf_file (Ø¹Ù…Ù„ Ù…Ù„Ù PDF Ù…Ù†Ø³Ù‚ Ù„Ù…Ø­Ø§Ø¶Ø±Ø© Ø£Ùˆ Ù…Ù„Ø®Øµ Ø£Ùˆ Ø´ÙŠØª Excel)",
+    "create_interactive_telegram_quiz (Ø¹Ù…Ù„ ÙƒÙˆÙŠØ² ØªÙØ§Ø¹Ù„ÙŠ Ø¹Ù„Ù‰ ØªÙ„ÙŠØ¬Ø±Ø§Ù… Ù…Ù† Ù…Ø­Ø§Ø¶Ø±Ø© Ø£Ùˆ Ù…ÙˆØ¶ÙˆØ¹)",
+    "set_phone_native_alarm (Ø¶Ø¨Ø· Ù…Ù†Ø¨Ù‡ Ø¹Ù„Ù‰ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ Ù„ÙˆÙ‚Øª Ù…Ø­Ø¯Ø¯)",
+    "control_phone_screen_or_hardware (ØªØ´ØºÙŠÙ„ Ø§Ù„ÙƒØ´Ø§ÙØŒ ØµØ§Ù…ØªØŒ Ù‚ÙÙ„ Ø§Ù„Ø´Ø§Ø´Ø© focus_lock Ù„Ù„ØªØ±ÙƒÙŠØ²)",
+    "generate_ats_cv_pdf (Ø¹Ù…Ù„ Ø³ÙŠØ±Ø© Ø°Ø§ØªÙŠØ© ATS Ø§Ø­ØªØ±Ø§ÙÙŠØ© PDF)",
+    "compare_product_prices_egypt (Ù…Ù‚Ø§Ø±Ù†Ø© Ø£Ø³Ø¹Ø§Ø± Ù…Ù†ØªØ¬ ÙÙŠ Ù…ØµØ±)",
+    "save_exam_schedule (Ø­ÙØ¸ Ø¬Ø¯ÙˆÙ„ Ø§Ù…ØªØ­Ø§Ù†Ø§Øª ÙˆØªØ°ÙƒÙŠØ± Ø§Ù„Ø·Ø§Ù„Ø¨ Ù‚Ø¨Ù„ ÙƒÙ„ Ø§Ù…ØªØ­Ø§Ù†)",
+    "add_task & log_expense (ØªØ³Ø¬ÙŠÙ„ Ù…Ù‡Ù…Ø© Ø£Ùˆ Ù…ØµØ±ÙˆÙ ÙŠÙˆÙ…ÙŠ Ø¨Ø¯Ù‚Ø©)",
+    "launch_phone_app_or_action (Ø§Ù„ÙØ±Ù‚ Ø¨ÙŠÙ† ÙØªØ­ ØªØ·Ø¨ÙŠÙ‚ Ø²ÙŠ ÙˆØ§ØªØ³Ø§Ø¨/ÙÙŠØ³Ø¨ÙˆÙƒ ÙˆØ¨ÙŠÙ† Ø·Ù„Ø¨ ÙØªØ­ Ø´Ø§Øª Ø´Ø®Øµ Ø¨Ø§Ù„Ø§Ø³Ù… â€” Ù„Ùˆ Ø·Ù„Ø¨ Ø´Ø§Øª Ø´Ø®Øµ Ø¨Ø§Ù„Ø§Ø³Ù… Ø¨Ø¯ÙˆÙ† Ø±Ù‚Ù… Ù…Ø§ ØªÙØªØ­Ø´ Google Play Ø£Ø¨Ø¯Ø§Ù‹ØŒ Ø§Ø·Ù„Ø¨ Ø±Ù‚Ù…Ù‡ Ù„ÙˆØ§ØªØ³Ø§Ø¨ Ø£Ùˆ Ø§ÙØªØ­ Ù…Ø§Ø³Ù†Ø¬Ø±/ÙÙŠØ³Ø¨ÙˆÙƒ ÙˆÙˆØ¶Ø­Ù„Ù‡ Ø¨Ù„Ø·Ù)",
+    "save_my_smart_profile (Ø§Ø³ØªØ®Ø¯Ø§Ù… Ù…Ù„ÙÙŠ Ø§Ù„Ø°ÙƒÙŠ ÙˆØ§Ù„Ø°Ø§ÙƒØ±Ø© Ø§Ù„Ù…Ø³ØªÙˆØ±Ø¯Ø© Ù„Ù„Ù…Ø³ØªØ®Ø¯Ù… Ø¨Ø¯Ù‚Ø© Ø¨Ø¯ÙˆÙ† ØªØ£Ù„ÙŠÙ Ø£ÙŠ Ù…Ø¹Ù„ÙˆÙ…Ø© ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯Ø©ØŒ ÙˆØ§Ø­ØªØ±Ø§Ù… Ø¹Ù„Ø§Ù…Ø© (inferred) ÙˆØªÙØ¶ÙŠÙ„Ø§Øª Ø£Ø³Ù„ÙˆØ¨ Ø§Ù„Ù…Ø³ØªØ®Ø¯Ù…)",
+)
+
+_TEACHER_SYSTEM = (
+    "You are a senior AI training data generator for A3MELY (Ø§Ø¹Ù…Ù„ÙŠ), an Egyptian Arabic Telegram AI assistant. "
+    "Output ONLY a valid JSON array of objects. No markdown fences, no extra text. "
+    "Each object MUST have: "
+    '{"user_prompt": "<natural Egyptian Arabic request>", '
+    '"tool_calls": [{"name": "<tool_name_or_empty>", "args": {}}], '
+    '"assistant_reply": "<concise helpful Egyptian Arabic reply without ** or ###>"}. '
+    "If no tool is needed (general advice/method learned from web), set tool_calls to []."
+)
+
+
+def _extract_json_array(raw: str) -> list[dict]:
+    if not raw:
+        return []
+    m = re.search(r"\[[\s\S]*\]", raw)
+    if m:
+        try:
+            data = json.loads(m.group(0))
+            return [x for x in data if isinstance(x, dict)]
+        except Exception:
+            pass
+    # Fallback: salvage complete JSON objects even if the outer array was truncated
+    dec = json.JSONDecoder()
+    items: list[dict] = []
+    idx = 0
+    while idx < len(raw):
+        pos = raw.find("{", idx)
+        if pos == -1:
+            break
+        try:
+            obj, end = dec.raw_decode(raw, pos)
+            if isinstance(obj, dict) and "user_prompt" in obj and "assistant_reply" in obj:
+                items.append(obj)
+            idx = end
+        except Exception:
+            idx = pos + 1
+    return items
+
+
+async def run_synthetic_teaching_batch(num_examples: int = 6) -> int:
+    """Search the web + pick A3MELY tool skills, ask Groq teacher to generate traces, and save them."""
+    await init_training_traces_table()
+    topic, web_ctx = await asyncio.to_thread(fetch_web_learning_context)
+    chosen_tools = random.sample(TOOL_CURRICULUM, k=min(3, len(TOOL_CURRICULUM)))
+
+    prompt = (
+        f"Generate {num_examples} diverse, high-quality Egyptian Arabic training examples for A3MELY.\n"
+        f"- Half should demonstrate accurate tool calling using these A3MELY tools:\n"
+        + "\n".join(f"  * {t}" for t in chosen_tools)
+        + f"\n- Half should teach practical methods & answers inspired by this fresh web research on '{topic}':\n"
+        + (web_ctx or "Ø§Ø³ØªØ®Ø¯Ù… Ø£ÙØ¶Ù„ Ø§Ù„Ù…Ù…Ø§Ø±Ø³Ø§Øª Ø§Ù„Ø¹Ù…Ù„ÙŠØ© Ø§Ù„Ø­Ø¯ÙŠØ«Ø©.")
+        + "\nReturn ONLY the JSON array."
+    )
+
+    raw = await asyncio.to_thread(
+        groq_chat_sync,
+        prompt,
+        _TEACHER_SYSTEM,
+        None,
+        0.5,
+        3000,
+    )
+    items = _extract_json_array(raw or "")
+    saved = 0
+    for item in items:
+        u_prompt = str(item.get("user_prompt") or "").strip()
+        reply = str(item.get("assistant_reply") or "").strip()
+        t_calls = item.get("tool_calls") if isinstance(item.get("tool_calls"), list) else []
+        if not u_prompt or not reply:
+            continue
+        await record_training_trace(
+            source="synthetic_teacher",
+            user_prompt=u_prompt,
+            assistant_reply=reply,
+            tool_calls=t_calls,
+            model_name="groq-teacher+web",
+            system_hint=f"topic:{topic[:80]}",
+            quality_score=2,
+        )
+        saved += 1
+    logging.info("Synthetic teacher saved %d new traces (topic=%s)", saved, topic)
+    return saved
+
+
+if __name__ == "__main__":
+    from dotenv import load_dotenv
+    from core.db import close_db
+
+    load_dotenv()
+
+    async def _cli_main() -> None:
+        try:
+            n = await run_synthetic_teaching_batch(6)
+            print(f"Generated & saved {n} synthetic traces âœ…")
+        finally:
+            await close_db()
+
+    asyncio.run(_cli_main())
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\core\calendar_ics.py =====
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
+from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
+
+
+def _escape_ics(val: str) -> str:
+    return (
+        val.replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace("\r\n", "\\n")
+        .replace("\n", "\\n")
+    )
+
+
+def build_ics_file(
+    reminder_id: int,
+    title: str,
+    start_dt: datetime,
+    duration_minutes: int = 30,
+    description: str = "ØªÙ… Ø¶Ø¨Ø· Ù‡Ø°Ø§ Ø§Ù„Ù…ÙˆØ¹Ø¯ Ø¹Ø¨Ø± Ù…Ø³Ø§Ø¹Ø¯Ùƒ Ø§Ù„Ø°ÙƒÙŠ A3MELY | Ø§Ø¹Ù…Ù„ÙŠ",
+    location: str = "",
+) -> BufferedInputFile:
+    """Create an official RFC-5545 .ics calendar file with native device audio/display alarms."""
+    start_utc = start_dt.astimezone(timezone.utc)
+    end_utc = (start_dt + timedelta(minutes=max(5, duration_minutes))).astimezone(timezone.utc)
+    now_utc = datetime.now(timezone.utc)
+
+    fmt = "%Y%m%dT%H%M%SZ"
+    clean_title = _escape_ics(title.strip() or "Ù…ÙˆØ¹Ø¯ Ù…Ù‡Ù…")
+    clean_desc = _escape_ics(description)
+    clean_loc = _escape_ics(location)
+
+    ics_lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//VORA//A3MELY Smart Assistant//AR",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        "BEGIN:VEVENT",
+        f"UID:a3mely-rem-{reminder_id}-{int(start_utc.timestamp())}@vora.ai",
+        f"DTSTAMP:{now_utc.strftime(fmt)}",
+        f"DTSTART:{start_utc.strftime(fmt)}",
+        f"DTEND:{end_utc.strftime(fmt)}",
+        f"SUMMARY:â° {clean_title}",
+        f"DESCRIPTION:{clean_desc}",
+    ]
+    if clean_loc:
+        ics_lines.append(f"LOCATION:{clean_loc}")
+
+    # Alarm 1: Exact time native alert + audio chime
+    ics_lines.extend(
+        [
+            "BEGIN:VALARM",
+            "TRIGGER:PT0S",
+            "ACTION:DISPLAY",
+            f"DESCRIPTION:â° Ø­Ø§Ù† Ù…ÙˆØ¹Ø¯: {clean_title}",
+            "END:VALARM",
+            "BEGIN:VALARM",
+            "TRIGGER:-PT5M",
+            "ACTION:DISPLAY",
+            f"DESCRIPTION:â³ Ø¨Ø§Ù‚ÙŠ 5 Ø¯Ù‚Ø§Ø¦Ù‚ Ø¹Ù„Ù‰: {clean_title}",
+            "END:VALARM",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ]
+    )
+
+    payload = ("\r\n".join(ics_lines) + "\r\n").encode("utf-8")
+    return BufferedInputFile(payload, filename=f"a3mely_alarm_{reminder_id}.ics")
+
+
+def build_google_calendar_url(
+    title: str,
+    start_dt: datetime,
+    duration_minutes: int = 30,
+    details: str = "ØªÙ… Ø§Ù„Ø¶Ø¨Ø· Ø¨ÙˆØ§Ø³Ø·Ø© A3MELY | Ø§Ø¹Ù…Ù„ÙŠ",
+    add_meet_hint: bool = False,
+) -> str:
+    """Build a 1-tap Google Calendar event creation URL."""
+    start_utc = start_dt.astimezone(timezone.utc)
+    end_utc = (start_dt + timedelta(minutes=max(5, duration_minutes))).astimezone(timezone.utc)
+    fmt = "%Y%m%dT%H%M%SZ"
+    if add_meet_hint:
+        details = f"{details}\nðŸ“¹ Ø§Ø¬ØªÙ…Ø§Ø¹ Google Meet: https://meet.google.com/new"
+    params = {
+        "action": "TEMPLATE",
+        "text": title,
+        "dates": f"{start_utc.strftime(fmt)}/{end_utc.strftime(fmt)}",
+        "details": details,
+    }
+    return f"https://calendar.google.com/calendar/render?{urlencode(params)}"
+
+
+def build_gmail_compose_url(to: str = "", subject: str = "", body: str = "") -> str:
+    """Build a 1-tap pre-filled Gmail compose URL."""
+    params = {"view": "cm", "fs": "1"}
+    if to.strip():
+        params["to"] = to.strip()
+    if subject.strip():
+        params["su"] = subject.strip()
+    if body.strip():
+        params["body"] = body.strip()
+    return f"https://mail.google.com/mail/?{urlencode(params)}"
+
+
+def build_alarm_created_keyboard(
+    reminder_id: int, title: str, start_dt: datetime, include_ics_btn: bool = False
+) -> InlineKeyboardMarkup:
+    """Inline buttons attached when an alarm/appointment is created."""
+    gcal_url = build_google_calendar_url(title, start_dt)
+    rows = [[InlineKeyboardButton(text="ðŸ“… Ø£Ø¶Ù Ù„Ù€ Google Calendar", url=gcal_url)]]
+    if include_ics_btn:
+        rows.append(
+            [InlineKeyboardButton(text="ðŸ“² Ø±Ù†Ø© ØªÙ‚ÙˆÙŠÙ… Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ (.ics)", callback_data=f"ics_dl:{reminder_id}")]
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def build_meet_keyboard(title: str = "Ø§Ø¬ØªÙ…Ø§Ø¹ Ø¹Ù…Ù„", start_dt: datetime | None = None) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(text="ðŸ“¹ ÙØªØ­ ØºØ±ÙØ© Google Meet ÙÙˆØ±ÙŠØ©", url="https://meet.google.com/new")]]
+    if start_dt:
+        gcal_url = build_google_calendar_url(title, start_dt, duration_minutes=45, add_meet_hint=True)
+        rows.append([InlineKeyboardButton(text="ðŸ“… Ø¬Ø¯ÙˆÙ„Ø© Ø§Ù„Ù…ÙŠØªÙ†Ø¬ ÙÙŠ ØªÙ‚ÙˆÙŠÙ… Ø¬ÙˆØ¬Ù„", url=gcal_url)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def build_gmail_keyboard(to: str = "", subject: str = "", body: str = "") -> InlineKeyboardMarkup:
+    url = build_gmail_compose_url(to=to, subject=subject, body=body)
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="ðŸ“§ ÙØªØ­ ÙˆØ¥Ø±Ø³Ø§Ù„ Ø¹Ø¨Ø± Gmail", url=url)]]
+    )
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\translator.py =====
+"""Modular Fast Translator using RapidAPI Context-Aware Translator with MyMemory fallback ($0 Gemini API)."""
+import os
+import re
+import httpx
+
+from core.db import record_local_brain_hit
+
+RAPIDAPI_HOST = "advanced-multilanguage-ai-translator-api-with-fast-responses.p.rapidapi.com"
+RAPIDAPI_URL = f"https://{RAPIDAPI_HOST}/translate"
+
+LANG_ALIASES: dict[str, str] = {
+    "Ø¹Ø±Ø¨ÙŠ": "ar", "Ù„Ù„Ø¹Ø±Ø¨ÙŠ": "ar", "Ù„Ù„Ø¹Ø±Ø¨ÙŠÙ‡": "ar", "arabic": "ar",
+    "Ø§Ù†Ø¬Ù„ÙŠØ²ÙŠ": "en", "Ù„Ù„Ø§Ù†Ø¬Ù„ÙŠØ²ÙŠ": "en", "Ø§Ù†Ø¬Ù„Ø´": "en", "english": "en",
+    "ÙØ±Ù†Ø³Ø§ÙˆÙŠ": "fr", "Ù„Ù„ÙØ±Ù†Ø³Ø§ÙˆÙŠ": "fr", "ÙØ±Ù†Ø³ÙŠ": "fr", "french": "fr",
+    "Ø§Ù„Ù…Ø§Ù†ÙŠ": "de", "Ù„Ù„Ø§Ù„Ù…Ø§Ù†ÙŠ": "de", "german": "de",
+    "Ø§Ø³Ø¨Ø§Ù†ÙŠ": "es", "Ù„Ù„Ø§Ø³Ø¨Ø§Ù†ÙŠ": "es", "spanish": "es",
+    "ØªØ±ÙƒÙŠ": "tr", "Ù„Ù„ØªØ±ÙƒÙŠ": "tr", "turkish": "tr",
+    "Ø§ÙŠØ·Ø§Ù„ÙŠ": "it", "Ù„Ù„Ø§ÙŠØ·Ø§Ù„ÙŠ": "it", "italian": "it",
+}
+
+
+def _is_arabic(text: str) -> bool:
+    ar = sum(1 for c in text if "\u0600" <= c <= "\u06FF")
+    return ar >= max(2, len(text) // 5)
+
+
+async def translate_text(text: str, target_lang: str = "") -> str:
+    clean = text.strip()[:950]
+    if not clean:
+        return "Ø§Ø¨Ø¹ØªÙ„ÙŠ Ø§Ù„Ù†Øµ Ø§Ù„Ù„ÙŠ Ø¹Ø§ÙŠØ² ØªØªØ±Ø¬Ù…Ù‡ØŒ Ù…Ø«Ù„Ø§Ù‹: Â«ØªØ±Ø¬Ù… Good morningÂ»"
+
+    src = "ar" if _is_arabic(clean) else "en"
+    tgt = target_lang or ("en" if src == "ar" else "ar")
+
+    api_key = os.getenv("RAPIDAPI_KEY", "").strip()
+    if api_key:
+        try:
+            async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+                resp = await client.post(
+                    RAPIDAPI_URL,
+                    headers={
+                        "X-RapidAPI-Key": api_key,
+                        "X-RapidAPI-Host": RAPIDAPI_HOST,
+                        "Content-Type": "application/json",
+                    },
+                    json={"text": clean, "source": src, "target": tgt},
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    out = (
+                        data.get("translation")
+                        or data.get("translatedText")
+                        or data.get("translated_text")
+                        or data.get("result")
+                        or (data.get("data") or {}).get("translatedText")
+                        if isinstance(data, dict)
+                        else ""
+                    )
+                    if out:
+                        return f"ðŸŒ Ø§Ù„ØªØ±Ø¬Ù…Ø© ({tgt.upper()}):\n\n{str(out).strip()}"
+        except Exception:
+            pass
+
+    # Free fallback via MyMemory API
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            r = await client.get(
+                "https://api.mymemory.translated.net/get",
+                params={"q": clean[:500], "langpair": f"{src}|{tgt}"},
+            )
+            r.raise_for_status()
+            out = (r.json().get("responseData") or {}).get("translatedText", "").strip()
+            if out:
+                return f"ðŸŒ Ø§Ù„ØªØ±Ø¬Ù…Ø© ({tgt.upper()}):\n\n{out}"
+    except Exception:
+        pass
+    return "âš ï¸ ØªØ¹Ø°Ø± Ø§Ù„ØªØ±Ø¬Ù…Ø© Ø­Ø§Ù„ÙŠØ§Ù‹ØŒ Ø¬Ø±Ø¨ Ù…Ø±Ø© ØªØ§Ù†ÙŠØ© Ø¨Ø¹Ø¯ Ù„Ø­Ø¸Ø©."
+
+
+async def try_local_translate_command(norm: str, clean_raw: str, today_str: str) -> str | None:
+    m = re.match(
+        r"^(?:ØªØ±Ø¬Ù…|ØªØ±Ø¬Ù…Ù„ÙŠ|ØªØ±Ø¬Ù…Ø©|translate)\s+(.+)$",
+        clean_raw.strip(),
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not m:
+        return None
+    body = m.group(1).strip()
+    tgt = ""
+    parts = body.split(maxsplit=1)
+    if len(parts) == 2 and parts[0].strip().lower() in LANG_ALIASES:
+        tgt = LANG_ALIASES[parts[0].strip().lower()]
+        body = parts[1].strip()
+    elif len(parts) == 2 and parts[0].strip() in ("Ø§Ù„ÙŠ", "Ø¥Ù„Ù‰", "Ù„"):
+        sub = parts[1].split(maxsplit=1)
+        if len(sub) == 2 and sub[0].strip().lower() in LANG_ALIASES:
+            tgt = LANG_ALIASES[sub[0].strip().lower()]
+            body = sub[1].strip()
+    if not body:
+        return None
+    await record_local_brain_hit(today_str)
+    return await translate_text(body, target_lang=tgt)
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\secure_login_vault.py =====
+"""Zero-Knowledge One-Time AES-256-GCM Credential Vault over Firebase Relay.
+
+- Generates a fresh 256-bit (2^256 possibilities) AES-GCM key per login request.
+- Key is passed ONLY in URL fragment (#s=...&k=...) so no web server ever logs it.
+- User's browser encrypts credentials client-side with WebCrypto AES-256-GCM.
+- Bot fetches ciphertext, IMMEDIATELY deletes it from Firebase, decrypts in RAM only,
+  and never stores passwords in DB, logs, or training_traces.
+"""
+import asyncio
+import base64
+import json
+import os
+import secrets
+import time
+from typing import Any
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from phone.firebase_relay import _fb_delete, _fb_get
+
+SECURE_LOGIN_WEB_URL = os.getenv(
+    "SECURE_LOGIN_WEB_URL",
+    "https://a3mely-telegram-bot-web-secure-logi.vercel.app",
+).rstrip("/")
+
+# In-memory pending sessions: {session_id: {"key": bytes, "expires": float, "user_id": int}}
+_PENDING_SESSIONS: dict[str, dict[str, Any]] = {}
+
+
+def _b64u_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _b64u_decode(s: str) -> bytes:
+    pad = "=" * (-len(s) % 4)
+    return base64.urlsafe_b64decode(s + pad)
+
+
+def create_secure_login_session(user_id: int, site_label: str, ttl_sec: int = 180) -> tuple[str, str]:
+    """Create a 1-time 256-bit AES-GCM login session and return (session_id, secure_url)."""
+    session_id = secrets.token_urlsafe(18)  # 144-bit random ID
+    key_bytes = secrets.token_bytes(32)     # 256-bit AES key (2^256 possibilities)
+    _PENDING_SESSIONS[session_id] = {
+        "key": key_bytes,
+        "expires": time.time() + ttl_sec,
+        "user_id": user_id,
+    }
+    key_b64 = _b64u_encode(key_bytes)
+    site_b64 = _b64u_encode(site_label[:80].encode("utf-8"))
+    # Fragment (#...) is NEVER sent to any web server!
+    url = f"{SECURE_LOGIN_WEB_URL}/#s={session_id}&k={key_b64}&site={site_b64}"
+    return session_id, url
+
+
+def decrypt_aes256_gcm_payload(key_bytes: bytes, iv_b64: str, ct_b64: str) -> dict:
+    iv = _b64u_decode(iv_b64)
+    ct = _b64u_decode(ct_b64)
+    plain = AESGCM(key_bytes).decrypt(iv, ct, None)
+    return json.loads(plain.decode("utf-8"))
+
+
+async def wait_and_consume_credentials(session_id: str, timeout_sec: float = 175.0) -> tuple[str, str] | None:
+    """Wait for encrypted payload in Firebase, IMMEDIATELY wipe it, decrypt in RAM, and return (user, pass)."""
+    meta = _PENDING_SESSIONS.get(session_id)
+    if not meta:
+        return None
+
+    fb_path = f"secure_login/{session_id}"
+    deadline = min(time.time() + timeout_sec, meta["expires"])
+    try:
+        while time.time() < deadline:
+            blob = await asyncio.to_thread(_fb_get, fb_path)
+            if isinstance(blob, dict) and blob.get("iv") and blob.get("ct"):
+                # Delete from Firebase IMMEDIATELY before doing anything else!
+                await asyncio.to_thread(_fb_delete, fb_path)
+                data = decrypt_aes256_gcm_payload(meta["key"], str(blob["iv"]), str(blob["ct"]))
+                u = str(data.get("u") or "").strip()
+                p = str(data.get("p") or "")
+                if u and p:
+                    return u, p
+                return None
+            await asyncio.sleep(1.5)
+        return None
+    finally:
+        # Wipe key from RAM & ensure Firebase path is deleted
+        _PENDING_SESSIONS.pop(session_id, None)
+        asyncio.create_task(asyncio.to_thread(_fb_delete, fb_path))
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\video_downloader.py =====
+"""Modular Social Video Downloader (TikTok, Instagram Reels, YouTube Shorts, FB) via yt-dlp ($0 API)."""
+import asyncio
+import os
+import re
+import tempfile
+from pathlib import Path
+
+from aiogram import Bot
+from aiogram.types import BufferedInputFile
+
+from core.db import record_local_brain_hit
+from features.video_montage import remember_user_video
+
+_URL_RE = re.compile(
+    r"(https?://(?:www\.|m\.|vm\.|vt\.)?(?:tiktok\.com|instagram\.com/(?:reel|reels|p)|youtube\.com/shorts|youtu\.be|fb\.watch|facebook\.com/reel)/\S+)",
+    flags=re.IGNORECASE,
+)
+
+
+def _download_sync(url: str, out_dir: str) -> str | None:
+    import yt_dlp
+
+    out_tmpl = str(Path(out_dir) / "video.%(ext)s")
+    opts = {
+        "outtmpl": out_tmpl,
+        "format": "mp4[filesize<48M]/best[ext=mp4][filesize<48M]/best[filesize<48M]/best",
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "merge_output_format": "mp4",
+        "socket_timeout": 15,
+    }
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([url])
+        for f in Path(out_dir).glob("video.*"):
+            if f.stat().st_size > 5000:
+                return str(f)
+    except Exception:
+        return None
+    return None
+
+
+async def try_local_video_download(
+    bot: Bot | None, user_id: int, chat_id: int, clean_raw: str, today_str: str
+) -> str | None:
+    """Runs BEFORE the http:// filter so TikTok/Reels/Shorts links download instantly at $0 API cost."""
+    m = _URL_RE.search(clean_raw)
+    if not m or bot is None:
+        return None
+    url = m.group(1).strip()
+    await record_local_brain_hit(today_str)
+    status = await bot.send_message(chat_id=chat_id, text="ðŸ“¥ Ø¬Ø§Ø±ÙŠ ØªØ­Ù…ÙŠÙ„ Ø§Ù„ÙÙŠØ¯ÙŠÙˆ Ø¨Ø¯ÙˆÙ† Ø¹Ù„Ø§Ù…Ø© Ù…Ø§Ø¦ÙŠØ©... Ø«ÙˆØ§Ù†ÙŠ! âš¡")
+    try:
+        with tempfile.TemporaryDirectory(prefix="a3mely_dl_") as tmp:
+            vid_path = await asyncio.wait_for(asyncio.to_thread(_download_sync, url, tmp), timeout=45.0)
+            if not vid_path or not os.path.exists(vid_path):
+                return "âš ï¸ ØªØ¹Ø°Ø± ØªØ­Ù…ÙŠÙ„ Ø§Ù„ÙÙŠØ¯ÙŠÙˆ Ù…Ù† Ø§Ù„Ø±Ø§Ø¨Ø· Ø¯Ù‡ (Ù…Ù…ÙƒÙ† ÙŠÙƒÙˆÙ† Ø­Ø³Ø§Ø¨ Ø®Ø§Øµ Ø£Ùˆ Ù…Ø­Ø°ÙˆÙ)."
+            size_mb = Path(vid_path).stat().st_size / (1024 * 1024)
+            if size_mb > 49.5:
+                return "âš ï¸ Ø­Ø¬Ù… Ø§Ù„ÙÙŠØ¯ÙŠÙˆ Ø£ÙƒØ¨Ø± Ù…Ù† Ø­Ø¯ ØªÙ„ÙŠØ¬Ø±Ø§Ù… (50 Ù…ÙŠØ¬Ø§)."
+            sent = await bot.send_video(
+                chat_id=chat_id,
+                video=BufferedInputFile(Path(vid_path).read_bytes(), filename="a3mely_download.mp4"),
+                caption="âœ… ØªÙ… ØªØ­Ù…ÙŠÙ„ Ø§Ù„ÙÙŠØ¯ÙŠÙˆ Ø¨Ù†Ø¬Ø§Ø­ Ø¨Ø¯ÙˆÙ† Ø¹Ù„Ø§Ù…Ø© Ù…Ø§Ø¦ÙŠØ©! ðŸŽ¬",
+            )
+            if sent.video:
+                remember_user_video(user_id, sent.video.file_id)
+            return "__QR_SENT__"
+    except asyncio.TimeoutError:
+        return "âš ï¸ Ø§Ù„ØªØ­Ù…ÙŠÙ„ Ø£Ø®Ø° ÙˆÙ‚Øª Ø·ÙˆÙŠÙ„ØŒ Ø¬Ø±Ø¨ Ø±Ø§Ø¨Ø· ØªØ§Ù†ÙŠ."
+    finally:
+        try:
+            await status.delete()
+        except Exception:
+            pass
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\pdf_merger.py =====
+"""Modular PDF Merger using `pypdf` (100% local, $0 API)."""
+import asyncio
+import io
+from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
+
+from core.db import record_local_brain_hit
+
+_merge_sessions: dict[int, list[bytes]] = {}
+MAX_PDF_FILES = 15
+
+
+def is_merging_pdf(user_id: int) -> bool:
+    return user_id in _merge_sessions
+
+
+def start_pdf_merge(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    _merge_sessions[user_id] = []
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="âŒ Ø¥Ù„ØºØ§Ø¡", callback_data="pdfm_cancel")]]
+    )
+    return (
+        "ðŸ“š ÙˆØ¶Ø¹ Ø¯Ù…Ø¬ Ù…Ù„ÙØ§Øª PDF Ù…ÙØ¹Ù‘Ù„!\n\n"
+        "Ø§Ø¨Ø¹Øª Ù…Ù„ÙØ§Øª Ø§Ù„Ù€ PDF Ø§Ù„Ù„ÙŠ Ø¹Ø§ÙŠØ² ØªØ¯Ù…Ø¬Ù‡Ø§ Ø¨Ø§Ù„ØªØ±ØªÙŠØ¨ØŒ ÙˆÙ„Ù…Ø§ ØªØ®Ù„Øµ Ø§Ø¶ØºØ· Ø¹Ù„Ù‰ Ø²Ø±Ø§Ø± Ø§Ù„Ø¯Ù…Ø¬ ðŸ‘‡",
+        kb,
+    )
+
+
+def add_pdf_to_merge(user_id: int, pdf_bytes: bytes) -> tuple[str, InlineKeyboardMarkup]:
+    files = _merge_sessions.setdefault(user_id, [])
+    if len(files) >= MAX_PDF_FILES:
+        return f"âš ï¸ ÙˆØµÙ„Øª Ù„Ù„Ø­Ø¯ Ø§Ù„Ø£Ù‚ØµÙ‰ ({MAX_PDF_FILES} Ù…Ù„Ù).", build_merge_kb(len(files))
+    files.append(pdf_bytes)
+    return f"âœ… Ø§Ø³ØªÙ„Ù…Øª Ù…Ù„Ù PDF Ø±Ù‚Ù… {len(files)}! Ø§Ø¨Ø¹Øª Ø§Ù„Ø¨Ø§Ù‚ÙŠ Ø£Ùˆ Ø§Ø¶ØºØ· Ù„Ù„Ø¯Ù…Ø¬:", build_merge_kb(len(files))
+
+
+def build_merge_kb(count: int) -> InlineKeyboardMarkup:
+    rows = []
+    if count >= 2:
+        rows.append([InlineKeyboardButton(text=f"ðŸ“š Ø§Ø¯Ù…Ø¬Ù‡Ù… Ø§Ù„Ø¢Ù† ({count} Ù…Ù„ÙØ§Øª)", callback_data="pdfm_build")])
+    rows.append([InlineKeyboardButton(text="âŒ Ø¥Ù„ØºØ§Ø¡", callback_data="pdfm_cancel")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def cancel_pdf_merge(user_id: int) -> None:
+    _merge_sessions.pop(user_id, None)
+
+
+def _merge_sync(raw_pdfs: list[bytes]) -> bytes:
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for raw in raw_pdfs:
+        writer.append(io.BytesIO(raw))
+    buf = io.BytesIO()
+    writer.write(buf)
+    writer.close()
+    return buf.getvalue()
+
+
+async def build_and_pop_merged_pdf(user_id: int) -> BufferedInputFile | None:
+    raw_pdfs = _merge_sessions.pop(user_id, None)
+    if not raw_pdfs or len(raw_pdfs) < 2:
+        return None
+    merged = await asyncio.to_thread(_merge_sync, raw_pdfs)
+    return BufferedInputFile(merged, filename="a3mely_merged.pdf")
+
+
+async def try_local_pdf_merge_cmd(norm: str, today_str: str) -> str | None:
+    triggers = ("Ø¯Ù…Ø¬ pdf", "Ø§Ø¯Ù…Ø¬ pdf", "Ø¯Ù…Ø¬ Ù…Ù„ÙØ§Øª pdf", "Ø§Ø¯Ù…Ø¬ Ù…Ù„ÙØ§Øª pdf", "merge pdf")
+    if any(t in norm for t in triggers):
+        await record_local_brain_hit(today_str)
+        return "__START_PDF_MERGE__"
+    return None
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\core\intent_guard.py =====
+"""Smart Question & Hypothetical Guard for `core/local_brain.py`.
+Prevents side-effect actions (expenses, tasks, alarms, phone commands, routines)
+from firing accidentally when the user is asking a question or chatting naturally."""
+import re
+
+_QUESTION_STARTERS = (
+    "Ù‡Ù„ ",
+    "Ø§Ø²Ø§ÙŠ ",
+    "ÙƒÙŠÙ ",
+    "Ù„ÙŠÙ‡ ",
+    "Ø§Ù…ØªÙŠ ",
+    "Ù…ØªÙŠ ",
+    "ÙÙŠÙ† ",
+    "Ù…ÙŠÙ† ",
+    "Ù‡Ùˆ Ù„Ùˆ ",
+    "Ù„Ùˆ ",
+    "ØªÙØªÙƒØ± ",
+    "Ø§ÙŠÙ‡ Ø±Ø§ÙŠÙƒ",
+    "Ø±Ø§ÙŠÙƒ Ø§ÙŠÙ‡",
+    "Ù…Ù…ÙƒÙ† ØªØ´Ø±Ø­",
+    "ÙŠØ¹Ù†ÙŠ Ø§ÙŠÙ‡",
+    "Ù…Ø¹Ù†ÙŠ ",
+    "Ù…Ø§ Ù‡Ùˆ ",
+    "Ù…Ø§ Ù‡ÙŠ ",
+)
+
+_QUESTION_CUES = (
+    "ÙƒØ§Ù…",
+    "Ø¨ÙƒØ§Ù…",
+    "Ù‚Ø¯ Ø§ÙŠÙ‡",
+    "Ø§Ù„Ù…ÙØ±ÙˆØ¶",
+    "ÙƒÙ„ ÙˆØ§Ø­Ø¯",
+    "Ù†ØµÙŠØ¨",
+    "Ø§Ø²Ø§ÙŠ",
+    "Ù„ÙŠÙ‡",
+    "Ù‡Ù„ ",
+    "ØªÙØªÙƒØ±",
+    "Ø±Ø§ÙŠÙƒ",
+)
+
+_IMPERATIVE_EXPLICIT = re.compile(
+    r"^(?:Ø³Ø¬Ù„|Ø¶ÙŠÙ|Ø§Ø¶Ù|Ø§Ø¹Ù…Ù„|Ø§ÙØªØ­|Ø§Ù‚ÙÙ„|Ø´ØºÙ„|ÙˆÙ‚Ù|Ø±Ù†|ØµÙˆØ±|Ø§Ø¨Ø¹Øª|Ø§Ø­Ø°Ù|Ø§Ù…Ø³Ø­|Ø°ÙƒØ±Ù†ÙŠ|ÙÙƒØ±Ù†ÙŠ|ØµØ­ÙŠÙ†ÙŠ|Ù†Ø¨Ù‡Ù†ÙŠ)\b"
+)
+
+
+def is_conversational_question(raw_text: str, norm_text: str) -> bool:
+    """Return True if the message is a question, hypothetical, or casual chat
+    rather than a direct command to execute a side-effect action."""
+    if _IMPERATIVE_EXPLICIT.search(norm_text):
+        # Even if it starts with a verb, a trailing question mark or "Ø§Ø²Ø§ÙŠ/Ù„ÙŠÙ‡/ÙƒØ§Ù…" indicates a question
+        if "ØŸ" not in raw_text and "?" not in raw_text and not any(q in norm_text for q in ("ÙƒØ§Ù…", "Ø§Ø²Ø§ÙŠ", "Ù„ÙŠÙ‡", "Ø§Ù„Ù…ÙØ±ÙˆØ¶")):
+            return False
+
+    if "ØŸ" in raw_text or "?" in raw_text:
+        return True
+
+    if any(norm_text.startswith(s) for s in _QUESTION_STARTERS):
+        return True
+
+    if any(q in norm_text for q in _QUESTION_CUES):
+        return True
+
+    return False
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\knowledge\__init__.py =====
+from knowledge.fts_store import (
+    get_knowledge_stats,
+    init_knowledge_tables,
+    search_knowledge_base,
+    store_knowledge_entry,
+    vote_knowledge_entry,
+)
+from knowledge.intent_miner import learn_from_gemini_tool_calls, match_learned_pattern
+from knowledge.seed_data import seed_starter_knowledge
+from knowledge.style_learner import (
+    build_style_prompt_hint,
+    get_user_style,
+    observe_user_style,
+)
+from knowledge.text_utils import extract_meaningful_tokens, normalize_text
+
+__all__ = [
+    "build_style_prompt_hint",
+    "extract_meaningful_tokens",
+    "get_knowledge_stats",
+    "get_user_style",
+    "init_knowledge_tables",
+    "learn_from_gemini_tool_calls",
+    "match_learned_pattern",
+    "normalize_text",
+    "observe_user_style",
+    "search_knowledge_base",
+    "seed_starter_knowledge",
+    "store_knowledge_entry",
+    "vote_knowledge_entry",
+]
+

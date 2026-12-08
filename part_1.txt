@@ -1,0 +1,2712 @@
+﻿
+===== FILE: E:\سيستمات\a3mely-telegram-bot\android-app\src\ai\vora\a3mely\MainActivity.java =====
+package ai.vora.a3mely;
+
+import android.app.Activity;
+import android.app.NotificationManager;
+import android.app.admin.DevicePolicyManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Scanner;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class MainActivity extends Activity {
+    public static final String PREFS = "a3mely_prefs";
+    public static final String SERVER_URL = "https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay";
+
+    private LinearLayout rootLayout;
+    private Button langBtn;
+    private TextView subLabel;
+    private TextView statusLabel;
+    private LinearLayout pairInputBox;
+    private EditText codeInput;
+    private Button pastePairBtn;
+    private Button pairBtn;
+    private Button repairToggleBtn;
+    private Button disconnectBtn;
+    private TextView permHeader;
+    private TextView permSubHeader;
+    private Button overlayBtn;
+    private Button dndBtn;
+    private Button batBtn;
+    private Button locBtn;
+    private Button camBtn;
+    private Button adminBtn;
+    private TextView logHeader;
+    private TextView logBody;
+    private TextView privacyHeader;
+    private TextView privacyBody;
+    private boolean forceShowPairBox = false;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
+        }
+        getWindow().setStatusBarColor(Color.parseColor("#1D2533"));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.parseColor("#1D2533"));
+
+        rootLayout = new LinearLayout(this);
+        rootLayout.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        rootLayout.setPadding(pad, dp(16), pad, dp(32));
+
+        // Top bar with Language Toggle pill
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.END);
+        langBtn = new Button(this);
+        langBtn.setAllCaps(false);
+        langBtn.setTextSize(12);
+        langBtn.setTextColor(Color.parseColor("#CBD5E1"));
+        langBtn.setBackground(borderedBox("#2B3648", "#39475E", 20));
+        langBtn.setPadding(dp(14), dp(6), dp(14), dp(6));
+        langBtn.setMinHeight(0);
+        langBtn.setMinimumHeight(0);
+        langBtn.setOnClickListener(v -> toggleLanguage());
+        topBar.addView(langBtn);
+        rootLayout.addView(topBar);
+
+        // Seamless transparent A3MELY logo
+        ImageView logoView = new ImageView(this);
+        logoView.setImageResource(R.drawable.a3mely_logo);
+        logoView.setAdjustViewBounds(true);
+        logoView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(220), dp(80));
+        logoLp.gravity = Gravity.CENTER_HORIZONTAL;
+        logoLp.setMargins(0, dp(4), 0, dp(4));
+        rootLayout.addView(logoView, logoLp);
+
+        subLabel = new TextView(this);
+        subLabel.setTextSize(13);
+        subLabel.setTextColor(Color.parseColor("#94A3B8"));
+        subLabel.setGravity(Gravity.CENTER);
+        subLabel.setPadding(0, 0, 0, dp(18));
+        rootLayout.addView(subLabel);
+
+        // Card 1: Connection & Pairing
+        LinearLayout pairCard = makeCard();
+        statusLabel = new TextView(this);
+        statusLabel.setTextSize(15);
+        statusLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        statusLabel.setGravity(Gravity.CENTER);
+        statusLabel.setPadding(dp(8), dp(6), dp(8), dp(10));
+        pairCard.addView(statusLabel);
+
+        pairInputBox = new LinearLayout(this);
+        pairInputBox.setOrientation(LinearLayout.VERTICAL);
+
+        codeInput = new EditText(this);
+        codeInput.setHintTextColor(Color.parseColor("#64748B"));
+        codeInput.setTextColor(Color.parseColor("#F8FAFC"));
+        codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        codeInput.setGravity(Gravity.CENTER);
+        codeInput.setTextSize(18);
+        codeInput.setPadding(dp(12), dp(14), dp(12), dp(14));
+        codeInput.setBackground(borderedBox("#1B2330", "#39475E", 12));
+        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(-1, -2);
+        inLp.setMargins(0, dp(4), 0, dp(10));
+        pairInputBox.addView(codeInput, inLp);
+
+        pastePairBtn = makeSecondaryAccentBtn("");
+        pastePairBtn.setOnClickListener(v -> pasteAndPair());
+        LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(-1, -2);
+        ppLp.setMargins(0, 0, 0, dp(8));
+        pairInputBox.addView(pastePairBtn, ppLp);
+
+        pairBtn = makePrimaryBtn("");
+        pairBtn.setOnClickListener(v -> pairWithServer());
+        pairInputBox.addView(pairBtn);
+        pairCard.addView(pairInputBox);
+
+        repairToggleBtn = makeOutlineBtn("");
+        repairToggleBtn.setTextColor(Color.parseColor("#94A3B8"));
+        repairToggleBtn.setOnClickListener(v -> {
+            forceShowPairBox = !forceShowPairBox;
+            refreshUiState();
+        });
+        pairCard.addView(repairToggleBtn);
+        rootLayout.addView(pairCard);
+
+        // Card 2: Required System Permissions
+        LinearLayout permCard = makeCard();
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
+        cardLp.setMargins(0, dp(16), 0, 0);
+        permCard.setLayoutParams(cardLp);
+
+        permHeader = new TextView(this);
+        permHeader.setTextColor(Color.parseColor("#F1F5F9"));
+        permHeader.setTypeface(Typeface.DEFAULT_BOLD);
+        permHeader.setTextSize(15);
+        permHeader.setPadding(0, 0, 0, dp(4));
+        permCard.addView(permHeader);
+
+        permSubHeader = new TextView(this);
+        permSubHeader.setTextColor(Color.parseColor("#94A3B8"));
+        permSubHeader.setTextSize(12);
+        permSubHeader.setPadding(0, 0, 0, dp(10));
+        permCard.addView(permSubHeader);
+
+        overlayBtn = makeOutlineBtn("");
+        overlayBtn.setOnClickListener(v -> {
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+        });
+        permCard.addView(overlayBtn);
+
+        dndBtn = makeOutlineBtn("");
+        dndBtn.setOnClickListener(v -> {
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
+        });
+        permCard.addView(dndBtn);
+
+        batBtn = makeOutlineBtn("");
+        batBtn.setOnClickListener(v -> {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + getPackageName())));
+            } else {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            }
+        });
+        permCard.addView(batBtn);
+
+        locBtn = makeOutlineBtn("");
+        locBtn.setOnClickListener(v -> {
+            if (checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{
+                        "android.permission.ACCESS_FINE_LOCATION",
+                        "android.permission.ACCESS_COARSE_LOCATION"
+                }, 102);
+            } else {
+                openAppPermissionsSettings();
+            }
+        });
+        permCard.addView(locBtn);
+
+        camBtn = makeOutlineBtn("");
+        camBtn.setOnClickListener(v -> {
+            if (checkSelfPermission("android.permission.CAMERA") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.CAMERA"}, 103);
+            } else {
+                openAppPermissionsSettings();
+            }
+        });
+        permCard.addView(camBtn);
+
+        adminBtn = makeOutlineBtn("");
+        adminBtn.setOnClickListener(v -> {
+            DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+            ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
+            if (dpm != null && !dpm.isAdminActive(comp)) {
+                Intent i = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                        .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, comp)
+                        .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                t("Ù…Ø·Ù„ÙˆØ¨ ÙÙ‚Ø· Ù„Ùˆ Ø¹Ø§ÙŠØ² Ù‚ÙÙ„ Ø§Ù„Ø´Ø§Ø´Ø© ÙˆÙ‚Øª Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ø© Ø£Ùˆ ÙˆØ¶Ø¹ Ø¶Ø¯ Ø§Ù„Ø³Ø±Ù‚Ø©.",
+                                        "Only needed if you want Focus Screen Lock or Anti-Theft."));
+                startActivity(i);
+            } else if (dpm != null) {
+                dpm.removeActiveAdmin(comp);
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(AntiTheftHelper.KEY_ARMED, false).apply();
+                Toast.makeText(this, t("ØªÙ… Ø¥ÙŠÙ‚Ø§Ù ØµÙ„Ø§Ø­ÙŠØ© Ù‚ÙÙ„ Ø§Ù„Ø´Ø§Ø´Ø© âœ“", "Screen lock permission disabled âœ“"), Toast.LENGTH_SHORT).show();
+                refreshUiState();
+            }
+        });
+        permCard.addView(adminBtn);
+
+        rootLayout.addView(permCard);
+
+        // Transparent Activity Log Card (last 5 commands)
+        LinearLayout logCard = makeCard();
+        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(-1, -2);
+        logLp.setMargins(0, dp(14), 0, 0);
+        logCard.setLayoutParams(logLp);
+
+        logHeader = new TextView(this);
+        logHeader.setTextColor(Color.parseColor("#F1F5F9"));
+        logHeader.setTypeface(Typeface.DEFAULT_BOLD);
+        logHeader.setTextSize(15);
+        logHeader.setPadding(0, 0, 0, dp(6));
+        logCard.addView(logHeader);
+
+        logBody = new TextView(this);
+        logBody.setTextColor(Color.parseColor("#CBD5E1"));
+        logBody.setTextSize(12.5f);
+        logBody.setLineSpacing(dp(4), 1.0f);
+        logCard.addView(logBody);
+        rootLayout.addView(logCard);
+
+        // Privacy & Security Transparency Card + 1-Tap Disconnect & Wipe
+        LinearLayout privCard = makeCard();
+        LinearLayout.LayoutParams privLp = new LinearLayout.LayoutParams(-1, -2);
+        privLp.setMargins(0, dp(14), 0, 0);
+        privCard.setLayoutParams(privLp);
+
+        privacyHeader = new TextView(this);
+        privacyHeader.setTextColor(Color.parseColor("#F1F5F9"));
+        privacyHeader.setTypeface(Typeface.DEFAULT_BOLD);
+        privacyHeader.setTextSize(15);
+        privacyHeader.setPadding(0, 0, 0, dp(6));
+        privCard.addView(privacyHeader);
+
+        privacyBody = new TextView(this);
+        privacyBody.setTextColor(Color.parseColor("#CBD5E1"));
+        privacyBody.setTextSize(12.5f);
+        privacyBody.setLineSpacing(dp(4), 1.0f);
+        privCard.addView(privacyBody);
+
+        disconnectBtn = makeOutlineBtn("");
+        disconnectBtn.setTextColor(Color.parseColor("#FCA5A5"));
+        disconnectBtn.setOnClickListener(v -> disconnectAndWipeAll());
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
+        dlp.setMargins(0, dp(12), 0, 0);
+        disconnectBtn.setLayoutParams(dlp);
+        privCard.addView(disconnectBtn);
+        rootLayout.addView(privCard);
+
+        LinearLayout footerBox = new LinearLayout(this);
+        footerBox.setOrientation(LinearLayout.VERTICAL);
+        footerBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
+        flp.setMargins(0, dp(22), 0, dp(8));
+        footerBox.setLayoutParams(flp);
+
+        TextView poweredLbl = new TextView(this);
+        poweredLbl.setText("Powered by VORA");
+        poweredLbl.setTextSize(13);
+        poweredLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        poweredLbl.setTextColor(Color.parseColor("#CBD5E1"));
+        poweredLbl.setGravity(Gravity.CENTER);
+        poweredLbl.setOnClickListener(v -> openUrl("https://vora-portfolio.vercel.app"));
+        footerBox.addView(poweredLbl);
+
+        TextView handleLbl = new TextView(this);
+        handleLbl.setText("@voracoded");
+        handleLbl.setTextSize(11);
+        handleLbl.setTextColor(Color.parseColor("#64748B"));
+        handleLbl.setGravity(Gravity.CENTER);
+        handleLbl.setPadding(0, dp(2), 0, dp(10));
+        footerBox.addView(handleLbl);
+
+        LinearLayout socialRow = new LinearLayout(this);
+        socialRow.setOrientation(LinearLayout.HORIZONTAL);
+        socialRow.setGravity(Gravity.CENTER);
+        socialRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        socialRow.addView(makeSocialPill("Facebook", "#94A3B8", "https://facebook.com/voracoded"));
+        socialRow.addView(makeSocialPill("TikTok", "#94A3B8", "https://tiktok.com/@voracoded"));
+        socialRow.addView(makeSocialPill("Instagram", "#94A3B8", "https://instagram.com/voracoded"));
+        socialRow.addView(makeSocialPill("WhatsApp", "#94A3B8", "https://wa.me/201098290657"));
+        footerBox.addView(socialRow);
+
+        rootLayout.addView(footerBox);
+        scroll.addView(rootLayout);
+        setContentView(scroll);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshUiState();
+    }
+
+    private boolean isEnglish() {
+        return "en".equals(getSharedPreferences(PREFS, MODE_PRIVATE).getString("app_lang", "ar"));
+    }
+
+    private String t(String ar, String en) {
+        return isEnglish() ? en : ar;
+    }
+
+    private void toggleLanguage() {
+        String next = isEnglish() ? "ar" : "en";
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("app_lang", next).apply();
+        refreshUiState();
+    }
+
+    private void pasteAndPair() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip()) {
+                ClipData clip = cm.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0 && clip.getItemAt(0).getText() != null) {
+                    String raw = clip.getItemAt(0).getText().toString();
+                    Matcher m = Pattern.compile("\\b(\\d{6})\\b").matcher(raw);
+                    if (m.find()) {
+                        codeInput.setText(m.group(1));
+                        pairWithServer();
+                        return;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        Toast.makeText(this, t("Ø§Ù†Ø³Ø® Ø§Ù„ÙƒÙˆØ¯ Ø§Ù„Ù…ÙƒÙˆÙ† Ù…Ù† 6 Ø£Ø±Ù‚Ø§Ù… Ù…Ù† /phone Ø£ÙˆÙ„Ø§Ù‹", "Copy the 6-digit code from /phone first"), Toast.LENGTH_SHORT).show();
+    }
+
+    private void refreshUiState() {
+        boolean en = isEnglish();
+        rootLayout.setLayoutDirection(en ? View.LAYOUT_DIRECTION_LTR : View.LAYOUT_DIRECTION_RTL);
+        langBtn.setText(en ? "Ø¹Ø±Ø¨ÙŠ" : "EN");
+        subLabel.setText("A3MELY â€” say it, done.");
+        codeInput.setHint(t("Ø£Ø¯Ø®Ù„ ÙƒÙˆØ¯ Ø§Ù„Ø±Ø¨Ø· (6 Ø£Ø±Ù‚Ø§Ù…)", "Enter 6-digit pairing code"));
+        pastePairBtn.setText(t("Ù„ØµÙ‚ Ø§Ù„ÙƒÙˆØ¯ ÙˆØ§Ù„Ø±Ø¨Ø· ÙÙˆØ±Ø§Ù‹", "Paste Code & Pair"));
+        pairBtn.setText(t("Ø±Ø¨Ø· Ø§Ù„Ù‡Ø§ØªÙ", "Pair Phone"));
+        permHeader.setText(t("Ø§Ù„ØµÙ„Ø§Ø­ÙŠØ§Øª Ø§Ù„Ø§Ø®ØªÙŠØ§Ø±ÙŠØ©", "Optional Permissions"));
+        permSubHeader.setText(t(
+                "ÙØ¹Ù‘Ù„ Ø¨Ø³ Ø§Ù„Ù„ÙŠ Ù…Ø­ØªØ§Ø¬Ù‡ â€” ÙˆØ§Ø¶ØºØ· Ø¹Ù„Ù‰ Ø£ÙŠ ØµÙ„Ø§Ø­ÙŠØ© Ù…ÙØ¹Ù‘Ù„Ø© Ù„Ø¥ÙŠÙ‚Ø§ÙÙ‡Ø§.",
+                "Enable only what you need â€” tap any enabled permission to turn it off."
+        ));
+        logHeader.setText(t("Ø¢Ø®Ø± 5 Ø£ÙˆØ§Ù…Ø± Ù…Ù†ÙÙ‘Ø°Ø©", "Last 5 Commands"));
+        logBody.setText(ActivityLogHelper.formatLog(this, en));
+        privacyHeader.setText(t("Ø§Ù„Ø®ØµÙˆØµÙŠØ© ÙˆØ§Ù„Ø£Ù…Ø§Ù†", "Privacy & Security"));
+        privacyBody.setText(t(
+                "â€¢ Ù„Ø§ Ù†Ø·Ù„Ø¨ Ø£Ø¨Ø¯Ø§Ù‹ Ù‚Ø±Ø§Ø¡Ø© Ø±Ø³Ø§Ø¦Ù„Ùƒ (SMS)ØŒ Ø¬Ù‡Ø§Øª Ø§ØªØµØ§Ù„ÙƒØŒ Ø¥Ø´Ø¹Ø§Ø±Ø§ØªÙƒØŒ Ø£Ùˆ ØµÙˆØ± ÙˆÙ…Ø¹Ø±Ø¶ Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ.\n"
+                        + "â€¢ ÙƒÙ„ ØµÙ„Ø§Ø­ÙŠØ© Ø§Ø®ØªÙŠØ§Ø±ÙŠØ© ØªÙ…Ø§Ù…Ø§Ù‹ ÙˆØªÙ‚Ø¯Ø± ØªÙˆÙ‚ÙÙ‡Ø§ ÙÙŠ Ø£ÙŠ Ù„Ø­Ø¸Ø©.\n"
+                        + "â€¢ Ø£ÙŠ Ø£Ù…Ø± Ø¨ÙŠØªÙ†ÙØ° Ø¨ÙŠØ¸Ù‡Ø± ÙÙˆÙ‚ ÙÙŠ Ø§Ù„Ø³Ø¬Ù„ Ø¨ÙˆÙ‚ØªÙ‡.",
+                "â€¢ We never ask for SMS, Contacts, Notifications, or Photos/Gallery.\n"
+                        + "â€¢ Every permission is optional and revocable anytime.\n"
+                        + "â€¢ Every executed command appears in the log above."
+        ));
+        disconnectBtn.setText(t("ÙØµÙ„ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ ÙˆØ¥Ù„ØºØ§Ø¡ Ø§Ù„ØµÙ„Ø§Ø­ÙŠØ§Øª", "Disconnect & Revoke Permissions"));
+
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String tok = sp.getString("device_token", "");
+        boolean isPaired = !tok.isEmpty();
+        disconnectBtn.setVisibility(isPaired ? View.VISIBLE : View.GONE);
+
+        if (isPaired) {
+            statusLabel.setText(t("â— Ù…ØªØµÙ„ ÙˆØ¬Ø§Ù‡Ø² Ù„Ù„ØªÙ†ÙÙŠØ°", "â— Connected & Ready"));
+            statusLabel.setTextColor(Color.parseColor("#1CC8A0"));
+            startForegroundService(new Intent(this, BridgeService.class));
+            pairInputBox.setVisibility(forceShowPairBox ? View.VISIBLE : View.GONE);
+            repairToggleBtn.setVisibility(View.VISIBLE);
+            repairToggleBtn.setText(forceShowPairBox
+                    ? t("Ø¥Ø®ÙØ§Ø¡ Ø®Ø§Ù†Ø© Ø¥Ø¹Ø§Ø¯Ø© Ø§Ù„Ø±Ø¨Ø·", "Hide Re-pair Box")
+                    : t("ØªØºÙŠÙŠØ± Ø§Ù„Ø±Ø¨Ø· Ø¨Ø­Ø³Ø§Ø¨ Ø¢Ø®Ø±", "Switch / Re-pair Account"));
+        } else {
+            statusLabel.setText(t("â—‹ ØºÙŠØ± Ù…Ø±Ø¨ÙˆØ· â€” Ø§Ø·Ù„Ø¨ Ø§Ù„ÙƒÙˆØ¯ Ù…Ù† /phone", "â—‹ Not Paired â€” Get code via /phone"));
+            statusLabel.setTextColor(Color.parseColor("#F59E0B"));
+            pairInputBox.setVisibility(View.VISIBLE);
+            repairToggleBtn.setVisibility(View.GONE);
+        }
+
+        boolean ov = Settings.canDrawOverlays(this);
+        overlayBtn.setText(ov ? t("Ø§Ù„Ø¸Ù‡ÙˆØ± ÙÙˆÙ‚ Ø§Ù„ØªØ·Ø¨ÙŠÙ‚Ø§Øª Ù…ÙØ¹Ù„Ø© âœ“ (Ø§Ø¶ØºØ· Ù„Ù„Ø¥ÙŠÙ‚Ø§Ù)", "Display Over Apps âœ“ (Tap to disable)")
+                : t("Ù„Ùˆ Ø¹Ø§ÙŠØ² Ù…Ù†Ø¨Ù‡Ø§Øª ÙˆÙ…Ø¤Ù‚ØªØ§Øª â† ÙØ¹Ù‘Ù„ Ø§Ù„Ø¸Ù‡ÙˆØ± ÙÙˆÙ‚ Ø§Ù„ØªØ·Ø¨ÙŠÙ‚Ø§Øª", "For Alarms & Timers â†’ Enable Display Over Apps"));
+        overlayBtn.setTextColor(Color.parseColor(ov ? "#4ADE80" : "#CBD5E1"));
+
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        boolean dnd = nm != null && nm.isNotificationPolicyAccessGranted();
+        dndBtn.setText(dnd ? t("Ø§Ù„ØªØ­ÙƒÙ… ÙÙŠ Ø§Ù„ØµØ§Ù…Øª Ù…ÙØ¹Ù„ âœ“ (Ø§Ø¶ØºØ· Ù„Ù„Ø¥ÙŠÙ‚Ø§Ù)", "Silent / DND Control âœ“ (Tap to disable)")
+                : t("Ù„Ùˆ Ø¹Ø§ÙŠØ² ØªØ­ÙˆÙŠÙ„ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ Ù„ØµØ§Ù…Øª â† ÙØ¹Ù‘Ù„ Ø§Ù„ØªØ­ÙƒÙ… ÙÙŠ Ø§Ù„ØµÙˆØª", "For Silent Mode â†’ Enable DND Control"));
+        dndBtn.setTextColor(Color.parseColor(dnd ? "#4ADE80" : "#CBD5E1"));
+
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        boolean bat = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        batBtn.setText(bat ? t("Ø§Ù„Ø¹Ù…Ù„ Ø¨Ø§Ù„Ø®Ù„ÙÙŠØ© Ù…ÙØ¹Ù„ âœ“ (Ø§Ø¶ØºØ· Ù„Ù„Ø¥ÙŠÙ‚Ø§Ù)", "Background Keep-Alive âœ“ (Tap to disable)")
+                : t("Ù„Ùˆ Ø¹Ø§ÙŠØ² Ø§Ø³ØªØ¬Ø§Ø¨Ø© ÙÙˆØ±ÙŠØ© Ø¯Ø§ÙŠÙ…Ø§Ù‹ â† ÙØ¹Ù‘Ù„ Ø§Ù„Ø¹Ù…Ù„ ÙÙŠ Ø§Ù„Ø®Ù„ÙÙŠØ©", "For Instant Response â†’ Allow Background"));
+        batBtn.setTextColor(Color.parseColor(bat ? "#4ADE80" : "#CBD5E1"));
+
+        boolean loc = checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION") == PackageManager.PERMISSION_GRANTED;
+        locBtn.setText(loc ? t("Ø§Ù„Ø¹Ø«ÙˆØ± Ø¹Ù„Ù‰ Ø§Ù„Ù‡Ø§ØªÙ Ù…ÙØ¹Ù„ âœ“ (Ø§Ø¶ØºØ· Ù„Ù„Ø¥ÙŠÙ‚Ø§Ù)", "Find My Phone (GPS) âœ“ (Tap to disable)")
+                : t("Ù„Ùˆ Ø¹Ø§ÙŠØ² Ø§Ù„Ø¹Ø«ÙˆØ± Ø¹Ù„Ù‰ Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ â† ÙØ¹Ù‘Ù„ ØµÙ„Ø§Ø­ÙŠØ© Ø§Ù„Ù…ÙˆÙ‚Ø¹", "For Find My Phone â†’ Enable Location"));
+        locBtn.setTextColor(Color.parseColor(loc ? "#4ADE80" : "#CBD5E1"));
+
+        boolean cam = checkSelfPermission("android.permission.CAMERA") == PackageManager.PERMISSION_GRANTED;
+        camBtn.setText(cam ? t("Ø§Ù„ÙƒØ§Ù…ÙŠØ±Ø§ ÙˆØ§Ù„Ø­Ù…Ø§ÙŠØ© Ù…ÙØ¹Ù„Ø© âœ“ (Ø§Ø¶ØºØ· Ù„Ù„Ø¥ÙŠÙ‚Ø§Ù)", "Camera & Safety Snap âœ“ (Tap to disable)")
+                : t("Ù„Ùˆ Ø¹Ø§ÙŠØ² Ø³ÙŠÙ„ÙÙŠ Ø§Ù„Ø£Ù…Ø§Ù† ÙˆØ¶Ø¯ Ø§Ù„Ø³Ø±Ù‚Ø© â† ÙØ¹Ù‘Ù„ Ø§Ù„ÙƒØ§Ù…ÙŠØ±Ø§", "For Safety Selfie & Anti-Theft â†’ Enable Camera"));
+        camBtn.setTextColor(Color.parseColor(cam ? "#4ADE80" : "#CBD5E1"));
+
+        DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+        ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
+        boolean adm = dpm != null && dpm.isAdminActive(comp);
+        adminBtn.setText(adm ? t("Ù‚ÙÙ„ Ø§Ù„Ø´Ø§Ø´Ø© ÙˆØ§Ù„Ø£Ù…Ø§Ù† Ù…ÙØ¹Ù„ âœ“ (Ø§Ø¶ØºØ· Ù„Ù„Ø¥ÙŠÙ‚Ø§Ù)", "Screen Lock Admin âœ“ (Tap to disable)")
+                : t("Ù„Ùˆ Ø¹Ø§ÙŠØ² Ù‚ÙÙ„ Ø§Ù„Ø´Ø§Ø´Ø© Ù„Ù„Ù…Ø°Ø§ÙƒØ±Ø© ÙˆØ¶Ø¯ Ø§Ù„Ø³Ø±Ù‚Ø© â† ÙØ¹Ù‘Ù„ Ù‚ÙÙ„ Ø§Ù„Ø´Ø§Ø´Ø©", "For Focus Lock & Anti-Theft â†’ Enable Screen Lock"));
+        adminBtn.setTextColor(Color.parseColor(adm ? "#4ADE80" : "#CBD5E1"));
+    }
+
+    private void pairWithServer() {
+        final String code = codeInput.getText().toString().trim();
+        if (code.length() < 6) {
+            Toast.makeText(this, t("Ø£Ø¯Ø®Ù„ Ø§Ù„ÙƒÙˆØ¯ Ø§Ù„Ù…ÙƒÙˆÙ† Ù…Ù† 6 Ø£Ø±Ù‚Ø§Ù… Ø£ÙˆÙ„Ø§Ù‹", "Enter the 6-digit code first"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        statusLabel.setText(t("Ø¬Ø§Ø±ÙŠ Ø§Ù„Ø§ØªØµØ§Ù„...", "Connecting..."));
+        statusLabel.setTextColor(Color.parseColor("#94A3B8"));
+        new Thread(() -> {
+            try {
+                URL url = new URL(SERVER_URL + "/pair_codes/" + code + ".json");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(10000);
+
+                if (conn.getResponseCode() == 200) {
+                    Scanner sc = new Scanner(conn.getInputStream(), "UTF-8").useDelimiter("\\A");
+                    String raw = sc.hasNext() ? sc.next().trim() : "null";
+                    if ("null".equals(raw) || raw.isEmpty()) {
+                        runOnUiThread(() -> {
+                            statusLabel.setText(t("Ø§Ù„ÙƒÙˆØ¯ ØºÙŠØ± ØµØ­ÙŠØ­ Ø£Ùˆ Ù…Ù†ØªÙ‡ÙŠ â€” Ø§Ø·Ù„Ø¨ /phone Ù…Ø¬Ø¯Ø¯Ø§Ù‹", "Invalid or expired code â€” run /phone again"));
+                            statusLabel.setTextColor(Color.parseColor("#F87171"));
+                        });
+                        return;
+                    }
+                    JSONObject resp = new JSONObject(raw);
+                    long exp = resp.optLong("expires_at", 0L);
+                    String token = resp.optString("device_token", "");
+                    if (token.isEmpty() || (exp > 0L && (System.currentTimeMillis() / 1000L) > exp)) {
+                        runOnUiThread(() -> {
+                            statusLabel.setText(t("Ø§Ù„ÙƒÙˆØ¯ Ù…Ù†ØªÙ‡ÙŠ Ø§Ù„ØµÙ„Ø§Ø­ÙŠØ© â€” Ø§Ø·Ù„Ø¨ /phone Ù…Ø¬Ø¯Ø¯Ø§Ù‹", "Code expired â€” run /phone again"));
+                            statusLabel.setTextColor(Color.parseColor("#F87171"));
+                        });
+                        return;
+                    }
+
+                    // Register device info directly in Firebase Relay
+                    JSONObject info = new JSONObject();
+                    info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
+                    info.put("last_seen", System.currentTimeMillis() / 1000L);
+                    info.put("ver", 36);
+                    info.put("paired", true);
+                    URL infoUrl = new URL(SERVER_URL + "/devices/" + token + "/info.json");
+                    HttpURLConnection ic = (HttpURLConnection) infoUrl.openConnection();
+                    ic.setRequestMethod("PUT");
+                    ic.setRequestProperty("Content-Type", "application/json");
+                    ic.setDoOutput(true);
+                    try (OutputStream os = ic.getOutputStream()) {
+                        os.write(info.toString().getBytes(StandardCharsets.UTF_8));
+                    }
+                    ic.getResponseCode();
+
+                    // Consume one-time pairing code
+                    try {
+                        HttpURLConnection dc = (HttpURLConnection) url.openConnection();
+                        dc.setRequestMethod("DELETE");
+                        dc.getResponseCode();
+                    } catch (Exception ignored) {}
+
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("device_token", token).apply();
+                    runOnUiThread(() -> {
+                        codeInput.setText("");
+                        forceShowPairBox = false;
+                        Toast.makeText(this, t("ØªÙ… Ø±Ø¨Ø· Ø§Ù„Ù‡Ø§ØªÙ Ø¨Ù†Ø¬Ø§Ø­ âœ…", "Phone paired successfully âœ…"), Toast.LENGTH_SHORT).show();
+                        refreshUiState();
+                    });
+                } else {
+                    runOnUiThread(() -> {
+                        statusLabel.setText(t("Ø§Ù„ÙƒÙˆØ¯ ØºÙŠØ± ØµØ­ÙŠØ­ Ø£Ùˆ Ù…Ù†ØªÙ‡ÙŠ â€” Ø§Ø·Ù„Ø¨ /phone Ù…Ø¬Ø¯Ø¯Ø§Ù‹", "Invalid or expired code â€” run /phone again"));
+                        statusLabel.setTextColor(Color.parseColor("#F87171"));
+                    });
+                }
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    statusLabel.setText(t("ØªØ¹Ø°Ø± Ø§Ù„Ø§ØªØµØ§Ù„ Ø¨Ø§Ù„Ø³ÙŠØ±ÙØ±", "Could not reach server"));
+                    statusLabel.setTextColor(Color.parseColor("#F87171"));
+                });
+            }
+        }).start();
+    }
+
+    private LinearLayout makeCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(borderedBox("#222B3A", "#2E3A4E", 14));
+        int p = dp(16);
+        card.setPadding(p, p, p, p);
+        return card;
+    }
+
+    private Button makePrimaryBtn(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(Color.parseColor("#0F172A"));
+        b.setTextSize(14);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(Color.parseColor("#F8FAFC"));
+        gd.setCornerRadius(dp(10));
+        b.setBackground(gd);
+        b.setPadding(dp(12), dp(13), dp(12), dp(13));
+        return b;
+    }
+
+    private Button makeSecondaryAccentBtn(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(Color.parseColor("#F8FAFC"));
+        b.setTextSize(14);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setBackground(borderedBox("#2B3648", "#3B4A62", 10));
+        b.setPadding(dp(12), dp(12), dp(12), dp(12));
+        return b;
+    }
+
+    private Button makeOutlineBtn(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(13.5f);
+        b.setBackground(borderedBox("#18202C", "#2D384B", 10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(6), 0, dp(4));
+        b.setLayoutParams(lp);
+        b.setPadding(dp(14), dp(12), dp(14), dp(12));
+        return b;
+    }
+
+    private GradientDrawable borderedBox(String fillHex, String strokeHex, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(Color.parseColor(fillHex));
+        gd.setCornerRadius(dp(radiusDp));
+        gd.setStroke(dp(1), Color.parseColor(strokeHex));
+        return gd;
+    }
+
+    private TextView makeSocialPill(String label, String textHex, String url) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextSize(12);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(Color.parseColor(textHex));
+        tv.setGravity(Gravity.CENTER);
+        tv.setBackground(borderedBox("#2B3648", "#39475E", 18));
+        tv.setPadding(dp(11), dp(7), dp(11), dp(7));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMargins(dp(4), 0, dp(4), 0);
+        tv.setLayoutParams(lp);
+        tv.setOnClickListener(v -> openUrl(url));
+        return tv;
+    }
+
+    private void openAppPermissionsSettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void disconnectAndWipeAll() {
+        final String oldToken = getSharedPreferences(PREFS, MODE_PRIVATE).getString("device_token", "");
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .remove("device_token")
+                .putBoolean(AntiTheftHelper.KEY_ARMED, false)
+                .putLong("focus_lock_until", 0L)
+                .putLong("focus_lock_elapsed_until", 0L)
+                .apply();
+        ActivityLogHelper.clear(this);
+        stopService(new Intent(this, BridgeService.class));
+
+        // 1. Remove Device Admin immediately
+        try {
+            DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+            ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
+            if (dpm != null && dpm.isAdminActive(comp)) {
+                dpm.removeActiveAdmin(comp);
+            }
+        } catch (Exception ignored) {
+        }
+
+        // 2. Schedule runtime permissions revocation (takes effect immediately when process exits)
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                revokeSelfPermissionsOnKill(java.util.Arrays.asList(
+                        "android.permission.CAMERA",
+                        "android.permission.ACCESS_FINE_LOCATION",
+                        "android.permission.ACCESS_COARSE_LOCATION",
+                        "android.permission.POST_NOTIFICATIONS"
+                ));
+            } catch (Exception ignored) {
+            }
+        }
+
+        Toast.makeText(this, t("Ø¬Ø§Ø±ÙŠ ÙØµÙ„ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ ÙˆØ¥Ù„ØºØ§Ø¡ Ø§Ù„ØµÙ„Ø§Ø­ÙŠØ§Øª...", "Disconnecting & revoking permissions..."), Toast.LENGTH_SHORT).show();
+
+        // 3. Notify Telegram via Firebase, clear web sessions, then exit process so revoked permissions apply immediately
+        new Thread(() -> {
+            BackgroundWebReader.clearAllSessions(this);
+            if (!oldToken.isEmpty()) {
+                try {
+                    long ts = System.currentTimeMillis();
+                    URL inboxUrl = new URL(SERVER_URL + "/devices/" + oldToken + "/inbox/disc_" + ts + ".json");
+                    HttpURLConnection ic = (HttpURLConnection) inboxUrl.openConnection();
+                    ic.setRequestMethod("PUT");
+                    ic.setRequestProperty("Content-Type", "application/json");
+                    ic.setDoOutput(true);
+                    ic.setConnectTimeout(4000);
+                    ic.setReadTimeout(4000);
+                    JSONObject body = new JSONObject();
+                    body.put("type", "device_disconnected");
+                    body.put("ts", ts / 1000L);
+                    try (OutputStream os = ic.getOutputStream()) {
+                        os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                    }
+                    ic.getResponseCode();
+                } catch (Exception ignored) {
+                }
+                try {
+                    URL infoUrl = new URL(SERVER_URL + "/devices/" + oldToken + "/info.json");
+                    HttpURLConnection dc = (HttpURLConnection) infoUrl.openConnection();
+                    dc.setRequestMethod("DELETE");
+                    dc.setConnectTimeout(3000);
+                    dc.getResponseCode();
+                } catch (Exception ignored) {
+                }
+            }
+            runOnUiThread(() -> {
+                finishAndRemoveTask();
+                android.os.Process.killProcess(android.os.Process.myPid());
+            });
+        }, "A3melyDisconnect").start();
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+}
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\android-app\src\ai\vora\a3mely\BackgroundWebReader.java =====
+package ai.vora.a3mely;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.webkit.CookieManager;
+import android.webkit.WebSettings;
+import android.webkit.WebStorage;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Silent, 100% Invisible Background WebView Reader & Form Interactor.
+ * Loads URLs completely in the background using the phone's real IP & locally saved Cookies
+ * WITHOUT opening any visible screen or interrupting the user.
+ * Supports:
+ * - readSilently: extracts TEXT, FORM_FIELDS (with selectors), BUTTONS, and LINKS (including dropdowns)
+ * - interactSilently: fills form fields (React/Vue/standard compatible) and clicks Save/Submit, then verifies result
+ * - clearAllSessions: logs out by wiping WebView cookies & storage
+ */
+public class BackgroundWebReader {
+    private final Context ctx;
+    private final String url;
+    private final String fieldsJson;
+    private final String clickText;
+    private final boolean interactMode;
+    private final CountDownLatch latch = new CountDownLatch(1);
+    private final AtomicReference<String> resultRef = new AtomicReference<>("");
+    private WebView webView;
+    private boolean stepStarted = false;
+    private boolean interactApplied = false;
+
+    private BackgroundWebReader(Context ctx, String url, String fieldsJson, String clickText, boolean interactMode) {
+        this.ctx = ctx.getApplicationContext();
+        this.url = url;
+        this.fieldsJson = fieldsJson == null ? "" : fieldsJson;
+        this.clickText = clickText == null ? "" : clickText;
+        this.interactMode = interactMode;
+    }
+
+    public static String readSilently(Context ctx, String url, long timeoutSec) {
+        BackgroundWebReader reader = new BackgroundWebReader(ctx, url, "", "", false);
+        new Handler(Looper.getMainLooper()).post(new StartRunnable(reader));
+        try {
+            reader.latch.await(timeoutSec, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        new Handler(Looper.getMainLooper()).post(new DestroyRunnable(reader));
+        return reader.resultRef.get();
+    }
+
+    public static String interactSilently(Context ctx, String url, String fieldsJson, String clickText, long timeoutSec) {
+        BackgroundWebReader reader = new BackgroundWebReader(ctx, url, fieldsJson, clickText, true);
+        new Handler(Looper.getMainLooper()).post(new StartRunnable(reader));
+        try {
+            reader.latch.await(timeoutSec, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        new Handler(Looper.getMainLooper()).post(new DestroyRunnable(reader));
+        return reader.resultRef.get();
+    }
+
+    public static void clearAllSessions(Context ctx) {
+        CountDownLatch done = new CountDownLatch(1);
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                CookieManager cm = CookieManager.getInstance();
+                cm.removeAllCookies(null);
+                cm.flush();
+                WebStorage.getInstance().deleteAllData();
+            } catch (Exception ignored) {
+            } finally {
+                done.countDown();
+            }
+        });
+        try {
+            done.await(3, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+        }
+    }
+
+    void startOnMainThread() {
+        try {
+            webView = new WebView(ctx);
+            WebSettings ws = webView.getSettings();
+            ws.setJavaScriptEnabled(true);
+            ws.setDomStorageEnabled(true);
+            ws.setDatabaseEnabled(true);
+
+            CookieManager cm = CookieManager.getInstance();
+            cm.setAcceptCookie(true);
+            cm.setAcceptThirdPartyCookies(webView, true);
+
+            webView.setWebViewClient(new SilentClient(this));
+            webView.loadUrl(url);
+        } catch (Exception e) {
+            resultRef.set("");
+            latch.countDown();
+        }
+    }
+
+    void onPageLoaded() {
+        CookieManager.getInstance().flush();
+        if (!stepStarted) {
+            stepStarted = true;
+            if (interactMode) {
+                new Handler(Looper.getMainLooper()).postDelayed(new InteractRunnable(this), 2400L);
+            } else {
+                new Handler(Looper.getMainLooper()).postDelayed(new ExtractRunnable(this), 2400L);
+            }
+        }
+    }
+
+    void applyInteraction() {
+        if (webView == null) {
+            latch.countDown();
+            return;
+        }
+        interactApplied = true;
+        String safeFields = fieldsJson.trim().isEmpty() ? "[]" : fieldsJson.trim();
+        String safeClick = JSONObject.quote(clickText.trim());
+
+        String js =
+                "(function(){"
+                + "var edits = [];"
+                + "try { edits = " + safeFields + "; } catch(e) { return 'ERR_JSON: ' + e; }"
+                + "var clickTarget = " + safeClick + ";"
+                + "var log = []; var lastForm = null;"
+                + "function setNative(el, val) {"
+                + "  var proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;"
+                + "  var desc = Object.getOwnPropertyDescriptor(proto, 'value');"
+                + "  if (desc && desc.set) desc.set.call(el, val); else el.value = val;"
+                + "  el.dispatchEvent(new Event('input', {bubbles:true}));"
+                + "  el.dispatchEvent(new Event('change', {bubbles:true}));"
+                + "}"
+                + "for (var i = 0; i < edits.length; i++) {"
+                + "  var item = edits[i] || {};"
+                + "  var q = (item.target || item.selector || item.name || '').trim();"
+                + "  var val = item.value !== undefined ? String(item.value) : '';"
+                + "  var el = null;"
+                + "  if (q) {"
+                + "    try { el = document.querySelector(q); } catch(e) {}"
+                + "    if (!el) el = document.querySelector('[name=\"' + q + '\"]');"
+                + "    if (!el) el = document.getElementById(q);"
+                + "    if (!el) {"
+                + "      var all = document.querySelectorAll('textarea, input, select');"
+                + "      var ql = q.toLowerCase();"
+                + "      for (var k = 0; k < all.length; k++) {"
+                + "        var a = all[k];"
+                + "        var meta = ((a.name||'')+' '+(a.id||'')+' '+(a.placeholder||'')+' '+(a.getAttribute('aria-label')||'')).toLowerCase();"
+                + "        if (a.id) { var lb = document.querySelector('label[for=\"'+a.id+'\"]'); if (lb) meta += ' ' + (lb.textContent||'').toLowerCase(); }"
+                + "        if (meta.indexOf(ql) >= 0) { el = a; break; }"
+                + "      }"
+                + "    }"
+                + "  }"
+                + "  if (el) {"
+                + "    if (el.tagName === 'SELECT') {"
+                + "      for (var o = 0; o < el.options.length; o++) {"
+                + "        if (el.options[o].value === val || el.options[o].text.indexOf(val) >= 0) { el.selectedIndex = o; break; }"
+                + "      }"
+                + "      el.dispatchEvent(new Event('change', {bubbles:true}));"
+                + "    } else { setNative(el, val); }"
+                + "    if (el.form) lastForm = el.form;"
+                + "    log.push('SET_OK: ' + (el.name || el.id || q));"
+                + "  } else { log.push('NOT_FOUND: ' + q); }"
+                + "}"
+                + "var clicked = false;"
+                + "if (clickTarget) {"
+                + "  var ctl = clickTarget.toLowerCase();"
+                + "  var btns = document.querySelectorAll('button, input[type=submit], input[type=button], a.btn, a[role=button]');"
+                + "  for (var b = 0; b < btns.length; b++) {"
+                + "    var bt = (btns[b].innerText || btns[b].value || btns[b].textContent || '').trim();"
+                + "    if (bt && bt.toLowerCase().indexOf(ctl) >= 0) { btns[b].click(); clicked = true; log.push('CLICKED: ' + bt.substring(0,40)); break; }"
+                + "  }"
+                + "}"
+                + "if (!clicked && lastForm) {"
+                + "  var sub = lastForm.querySelector('button[type=submit], input[type=submit], button:not([type])');"
+                + "  if (sub) { sub.click(); clicked = true; log.push('FORM_BTN_CLICKED'); }"
+                + "  else { lastForm.submit(); clicked = true; log.push('FORM_SUBMITTED'); }"
+                + "}"
+                + "return log.join(' | ');"
+                + "})();";
+        webView.evaluateJavascript(js, val -> onInteractStepDone(val));
+    }
+
+    void onInteractStepDone(String rawJson) {
+        String log = decodeJsString(rawJson);
+        resultRef.set("ACTION_LOG: " + log);
+        CookieManager.getInstance().flush();
+        // Wait 3.2s for save/submit network request or redirect to finish, then read final page state!
+        new Handler(Looper.getMainLooper()).postDelayed(new ExtractRunnable(this), 3200L);
+    }
+
+    void extractContent() {
+        if (webView == null) {
+            latch.countDown();
+            return;
+        }
+        String js =
+                "(function(){"
+                + "var txt = document.body ? document.body.innerText.trim().substring(0, 3800) : '';"
+                + "var fields = [];"
+                + "var els = document.querySelectorAll('textarea, input, select');"
+                + "for (var j = 0; j < els.length && fields.length < 30; j++) {"
+                + "  var el = els[j];"
+                + "  var tp = (el.type || '').toLowerCase();"
+                + "  var nm = (el.name || el.id || el.placeholder || '').toLowerCase();"
+                + "  if (tp === 'password' || tp === 'hidden' || tp === 'submit' || tp === 'button' || tp === 'file' || nm.indexOf('token') >= 0 || nm.indexOf('csrf') >= 0) continue;"
+                + "  var v = '';"
+                + "  if (el.tagName === 'SELECT') { v = el.options && el.selectedIndex >= 0 ? el.options[el.selectedIndex].text : ''; }"
+                + "  else if (tp === 'checkbox' || tp === 'radio') { if (!el.checked) continue; v = el.value || 'checked'; }"
+                + "  else { v = (el.value || '').trim(); }"
+                + "  var sel = el.name ? (el.tagName.toLowerCase() + '[name=\"' + el.name + '\"]') : (el.id ? ('#' + el.id) : el.tagName.toLowerCase());"
+                + "  var lbl = el.placeholder || el.getAttribute('aria-label') || el.name || el.id || el.tagName;"
+                + "  if (el.id) { var lb = document.querySelector('label[for=\"' + el.id + '\"]'); if (lb && lb.textContent) lbl = lb.textContent.trim(); }"
+                + "  fields.push('[' + sel + '] ' + lbl.replace(/\\s+/g,' ').substring(0,40) + ': ' + v.replace(/\\s+/g,' ').substring(0,400));"
+                + "}"
+                + "var btns = [];"
+                + "var bs = document.querySelectorAll('button, input[type=submit]');"
+                + "for (var b = 0; b < bs.length && btns.length < 12; b++) {"
+                + "  var bt = (bs[b].innerText || bs[b].value || bs[b].textContent || '').trim().replace(/\\s+/g,' ');"
+                + "  if (bt.length >= 2) btns.push(bt.substring(0,40));"
+                + "}"
+                + "var prio = []; var rest = []; var seen = {};"
+                + "var as = document.querySelectorAll('a[href]');"
+                + "for (var i = 0; i < as.length; i++) {"
+                + "  var h = as[i].href || '';"
+                + "  if (h.indexOf('http') !== 0 || seen[h]) continue;"
+                + "  var t = (as[i].innerText || as[i].textContent || as[i].getAttribute('aria-label') || as[i].getAttribute('title') || '').trim().replace(/\\s+/g,' ');"
+                + "  if (t.length < 2) t = h.replace(/^https?:\\/\\/[^\\/]+/, '');"
+                + "  seen[h] = 1;"
+                + "  var entry = t.substring(0,45) + ' -> ' + h;"
+                + "  var hl = h.toLowerCase();"
+                + "  if (hl.indexOf('/user') >= 0 || hl.indexOf('/profile') >= 0 || hl.indexOf('/account') >= 0 || hl.indexOf('/settings') >= 0 || hl.indexOf('/message') >= 0 || hl.indexOf('/order') >= 0 || hl.indexOf('/dashboard') >= 0 || hl.indexOf('logout') >= 0) {"
+                + "    if (prio.length < 20) prio.push(entry);"
+                + "  } else if (rest.length < 25) { rest.push(entry); }"
+                + "}"
+                + "var allLinks = prio.concat(rest);"
+                + "var out = 'URL: ' + location.href + '\\n\\nTEXT:\\n' + txt;"
+                + "if (fields.length > 0) out += '\\n\\nFORM_FIELDS:\\n' + fields.join('\\n');"
+                + "if (btns.length > 0) out += '\\n\\nBUTTONS:\\n' + btns.join(' | ');"
+                + "out += '\\n\\nLINKS:\\n' + allLinks.join('\\n');"
+                + "return out;"
+                + "})();";
+        webView.evaluateJavascript(js, val -> onJsResult(val));
+    }
+
+    private String decodeJsString(String rawJson) {
+        if (rawJson == null || "null".equals(rawJson)) return "";
+        try {
+            return new JSONArray("[" + rawJson + "]").getString(0);
+        } catch (Exception e) {
+            return rawJson;
+        }
+    }
+
+    void onJsResult(String rawJson) {
+        String clean = decodeJsString(rawJson).trim();
+        String prefix = interactApplied ? (resultRef.get() + "\n\n") : "";
+        resultRef.set((prefix + clean).trim());
+        latch.countDown();
+    }
+
+    void destroyOnMainThread() {
+        try {
+            if (webView != null) {
+                webView.stopLoading();
+                webView.destroy();
+                webView = null;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static class StartRunnable implements Runnable {
+        private final BackgroundWebReader r;
+        StartRunnable(BackgroundWebReader r) { this.r = r; }
+        @Override public void run() { r.startOnMainThread(); }
+    }
+
+    private static class InteractRunnable implements Runnable {
+        private final BackgroundWebReader r;
+        InteractRunnable(BackgroundWebReader r) { this.r = r; }
+        @Override public void run() { r.applyInteraction(); }
+    }
+
+    private static class ExtractRunnable implements Runnable {
+        private final BackgroundWebReader r;
+        ExtractRunnable(BackgroundWebReader r) { this.r = r; }
+        @Override public void run() { r.extractContent(); }
+    }
+
+    private static class DestroyRunnable implements Runnable {
+        private final BackgroundWebReader r;
+        DestroyRunnable(BackgroundWebReader r) { this.r = r; }
+        @Override public void run() { r.destroyOnMainThread(); }
+    }
+
+    private static class SilentClient extends WebViewClient {
+        private final BackgroundWebReader r;
+        SilentClient(BackgroundWebReader r) { this.r = r; }
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            super.onPageFinished(view, url);
+            r.onPageLoaded();
+        }
+    }
+}
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\android-app\src\ai\vora\a3mely\CameraSnapHelper.java =====
+package ai.vora.a3mely;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.ImageFormat;
+import android.hardware.camera2.CameraCaptureSession;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraDevice;
+import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.params.StreamConfigurationMap;
+import android.media.Image;
+import android.media.ImageReader;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.util.Base64;
+import android.util.Size;
+
+import org.json.JSONObject;
+
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+public class CameraSnapHelper {
+
+    public static byte[] captureJpegBytes(Context ctx, boolean frontCamera) {
+        if (ctx.checkSelfPermission("android.permission.CAMERA") != PackageManager.PERMISSION_GRANTED) {
+            return null;
+        }
+        PowerManager.WakeLock wl = null;
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "a3mely:cam_snap");
+                wl.acquire(18_000L);
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            // 1) Try 100% invisible direct background capture FIRST (fast 4s cap so fallback never times out!)
+            byte[] direct = captureJpegBytesDirect(ctx, frontCamera, 4);
+            if (direct != null && direct.length > 0) {
+                return direct;
+            }
+            // 2) Fallback on strict Android 11+ OEMs: isolated 1x1 transparent lock-screen-safe window (never brings MainActivity up!)
+            if (Settings.canDrawOverlays(ctx)) {
+                try {
+                    CountDownLatch latch = new CountDownLatch(1);
+                    AtomicReference<byte[]> ref = new AtomicReference<>(null);
+                    CameraSnapActivity.activeLatch = latch;
+                    CameraSnapActivity.activeResult = ref;
+                    Intent i = new Intent(ctx, CameraSnapActivity.class)
+                            .putExtra("front", frontCamera)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                                    | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                                    | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                                    | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                    new Handler(Looper.getMainLooper()).post(() -> ctx.startActivity(i));
+                    if (latch.await(10, TimeUnit.SECONDS) && ref.get() != null) {
+                        return ref.get();
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            return null;
+        } finally {
+            if (wl != null && wl.isHeld()) {
+                try { wl.release(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    public static byte[] captureJpegBytesDirect(Context ctx, boolean frontCamera) {
+        return captureJpegBytesDirect(ctx, frontCamera, 8);
+    }
+
+    public static byte[] captureJpegBytesDirect(Context ctx, boolean frontCamera, int timeoutSec) {
+        if (ctx.checkSelfPermission("android.permission.CAMERA") != PackageManager.PERMISSION_GRANTED) {
+            return null;
+        }
+        CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
+        if (cm == null) return null;
+
+        String cameraId = findCameraId(cm, frontCamera);
+        if (cameraId == null) return null;
+
+        Size sz = pickJpegSize(cm, cameraId);
+
+        HandlerThread thread = new HandlerThread("A3melyCamThread");
+        thread.start();
+        Handler handler = new Handler(thread.getLooper());
+
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<byte[]> jpegRef = new AtomicReference<>(null);
+        AtomicReference<CameraDevice> devRef = new AtomicReference<>(null);
+        ImageReader reader = ImageReader.newInstance(sz.getWidth(), sz.getHeight(), ImageFormat.JPEG, 2);
+
+        reader.setOnImageAvailableListener(r -> {
+            try (Image img = r.acquireLatestImage()) {
+                if (img != null && img.getPlanes().length > 0) {
+                    ByteBuffer buf = img.getPlanes()[0].getBuffer();
+                    byte[] bytes = new byte[buf.remaining()];
+                    buf.get(bytes);
+                    jpegRef.compareAndSet(null, bytes);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                latch.countDown();
+            }
+        }, handler);
+
+        try {
+            cm.openCamera(cameraId, new CameraDevice.StateCallback() {
+                @Override
+                public void onOpened(CameraDevice camera) {
+                    devRef.set(camera);
+                    try {
+                        camera.createCaptureSession(
+                                Collections.singletonList(reader.getSurface()),
+                                new CaptureSessionCb(camera, reader, handler, latch),
+                                handler
+                        );
+                    } catch (Exception e) {
+                        latch.countDown();
+                    }
+                }
+
+                @Override
+                public void onDisconnected(CameraDevice camera) {
+                    camera.close();
+                    latch.countDown();
+                }
+
+                @Override
+                public void onError(CameraDevice camera, int error) {
+                    camera.close();
+                    latch.countDown();
+                }
+            }, handler);
+
+            latch.await(timeoutSec, TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+        } finally {
+            CameraDevice d = devRef.get();
+            if (d != null) {
+                try { d.close(); } catch (Exception ignored) {}
+            }
+            try { reader.close(); } catch (Exception ignored) {}
+            thread.quitSafely();
+        }
+        return jpegRef.get();
+    }
+
+    public static DeviceExecutor.ExecResult captureAndUpload(Context ctx, boolean frontCamera) {
+        if (ctx.checkSelfPermission("android.permission.CAMERA") != PackageManager.PERMISSION_GRANTED) {
+            return new DeviceExecutor.ExecResult(
+                    false,
+                    "Ø§ÙØªØ­ ØªØ·Ø¨ÙŠÙ‚ Ø§Ø¹Ù…Ù„ÙŠ ÙˆØ§Ø¶ØºØ· Ø¹Ù„Ù‰ Ø²Ø± Â«ØªÙØ¹ÙŠÙ„ ØµÙ„Ø§Ø­ÙŠØ© Ø§Ù„ÙƒØ§Ù…ÙŠØ±Ø§Â» Ù…Ø±Ø© ÙˆØ§Ø­Ø¯Ø© Ù„Ù„Ø³Ù…Ø§Ø­ Ø¨Ø§Ù„ØªØµÙˆÙŠØ± Ø¹Ù† Ø¨ÙØ¹Ø¯."
+            );
+        }
+        byte[] jpeg = captureJpegBytes(ctx, frontCamera);
+        if (jpeg == null || jpeg.length == 0) {
+            return new DeviceExecutor.ExecResult(false, "ØªØ¹Ø°Ø± Ø§Ù„ØªÙ‚Ø§Ø· Ø§Ù„ØµÙˆØ±Ø© Ø­Ø§Ù„ÙŠØ§Ù‹ (ØªØ£ÙƒØ¯ Ø¥Ù† Ø§Ù„ÙƒØ§Ù…ÙŠØ±Ø§ ØºÙŠØ± Ù…Ø³ØªØ®Ø¯Ù…Ø©).");
+        }
+        String token = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                .getString("device_token", "");
+        if (token.isEmpty()) {
+            return new DeviceExecutor.ExecResult(false, "Ø§Ù„Ù‡Ø§ØªÙ ØºÙŠØ± Ù…Ø±Ø¨ÙˆØ·.");
+        }
+        try {
+            long ts = System.currentTimeMillis();
+            String b64 = Base64.encodeToString(jpeg, Base64.NO_WRAP);
+            URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/inbox/photo_" + ts + ".json");
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("PUT");
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(12000);
+
+            JSONObject body = new JSONObject();
+            body.put("type", "photo");
+            body.put("image_b64", b64);
+            body.put("caption", frontCamera ? "ðŸ“¸ ØµÙˆØ±Ø© ÙÙˆØ±ÙŠØ© Ø¨Ø§Ù„ÙƒØ§Ù…ÙŠØ±Ø§ Ø§Ù„Ø£Ù…Ø§Ù…ÙŠØ©" : "ðŸ“¸ ØµÙˆØ±Ø© ÙÙˆØ±ÙŠØ© Ø¨Ø§Ù„ÙƒØ§Ù…ÙŠØ±Ø§ Ø§Ù„Ø®Ù„ÙÙŠØ©");
+            body.put("ts", ts / 1000L);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            if (conn.getResponseCode() == 200) {
+                return new DeviceExecutor.ExecResult(true, "ØªÙ… Ø§Ù„ØªÙ‚Ø§Ø· Ø§Ù„ØµÙˆØ±Ø© ÙˆØ¥Ø±Ø³Ø§Ù„Ù‡Ø§ ÙÙŠ Ø§Ù„Ø´Ø§Øª âœ…");
+            }
+            return new DeviceExecutor.ExecResult(false, "ÙØ´Ù„ Ø±ÙØ¹ Ø§Ù„ØµÙˆØ±Ø© (" + conn.getResponseCode() + ")");
+        } catch (Exception e) {
+            return new DeviceExecutor.ExecResult(false, "ØªØ¹Ø°Ø± Ø¥Ø±Ø³Ø§Ù„ Ø§Ù„ØµÙˆØ±Ø©: " + e.getMessage());
+        }
+    }
+
+    private static Size pickJpegSize(CameraManager cm, String cameraId) {
+        try {
+            StreamConfigurationMap map = cm.getCameraCharacteristics(cameraId)
+                    .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            if (map != null) {
+                Size[] sizes = map.getOutputSizes(ImageFormat.JPEG);
+                if (sizes != null && sizes.length > 0) {
+                    Size best = sizes[0];
+                    for (Size s : sizes) {
+                        if (s.getWidth() >= 640 && s.getWidth() <= 1280) {
+                            return s;
+                        }
+                        if (s.getWidth() < best.getWidth()) best = s;
+                    }
+                    return best;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return new Size(640, 480);
+    }
+
+    private static String findCameraId(CameraManager cm, boolean front) {
+        int wanted = front ? CameraCharacteristics.LENS_FACING_FRONT : CameraCharacteristics.LENS_FACING_BACK;
+        try {
+            for (String id : cm.getCameraIdList()) {
+                Integer facing = cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
+                if (facing != null && facing == wanted) return id;
+            }
+            if (cm.getCameraIdList().length > 0) return cm.getCameraIdList()[0];
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static class CaptureSessionCb extends CameraCaptureSession.StateCallback {
+        private final CameraDevice camera;
+        private final ImageReader reader;
+        private final Handler handler;
+        private final CountDownLatch latch;
+
+        CaptureSessionCb(CameraDevice camera, ImageReader reader, Handler handler, CountDownLatch latch) {
+            this.camera = camera;
+            this.reader = reader;
+            this.handler = handler;
+            this.latch = latch;
+        }
+
+        @Override
+        public void onConfigured(CameraCaptureSession session) {
+            try {
+                CaptureRequest.Builder req = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
+                req.addTarget(reader.getSurface());
+                req.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+                req.set(CaptureRequest.JPEG_QUALITY, (byte) 80);
+                session.capture(req.build(), null, handler);
+            } catch (Exception e) {
+                latch.countDown();
+            }
+        }
+
+        @Override
+        public void onConfigureFailed(CameraCaptureSession session) {
+            latch.countDown();
+        }
+    }
+}
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\phone\smart_routines.py =====
+import asyncio
+import json
+import re
+from phone.android_bridge import get_paired_device, send_command_to_phone
+from phone.android_tools import resolve_app_package
+from core.db import get_db, record_local_brain_hit
+from knowledge.text_utils import normalize_text
+
+
+async def init_routines_table() -> None:
+    db = await get_db()
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_routines (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            trigger_phrase TEXT NOT NULL,
+            steps_json TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id, trigger_phrase)
+        )
+        """
+    )
+    await db.commit()
+
+
+async def _get_user_wake_hour(user_id: int) -> int:
+    db = await get_db()
+    row = await (
+        await db.execute("SELECT briefing_hour FROM users WHERE user_id = ?", (user_id,))
+    ).fetchone()
+    return int(row["briefing_hour"]) if row and row["briefing_hour"] is not None else 8
+
+
+async def save_custom_routine(user_id: int, trigger_phrase: str, steps: list[dict]) -> None:
+    norm_trig = normalize_text(trigger_phrase)
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO user_routines (user_id, trigger_phrase, steps_json)
+        VALUES (?, ?, ?)
+        ON CONFLICT(user_id, trigger_phrase) DO UPDATE SET
+            steps_json = excluded.steps_json
+        """,
+        (user_id, norm_trig, json.dumps(steps, ensure_ascii=False)),
+    )
+    await db.commit()
+
+
+async def get_user_routines_list(user_id: int) -> list[dict]:
+    db = await get_db()
+    rows = await (
+        await db.execute(
+            "SELECT trigger_phrase, steps_json FROM user_routines WHERE user_id = ? ORDER BY id ASC",
+            (user_id,),
+        )
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+async def _parse_single_clause_to_step(clause: str) -> dict | None:
+    c = normalize_text(clause)
+    if not c:
+        return None
+    if any(k in c for k in ("ØµØ§Ù…Øª", "Ø§Ù‚ÙÙ„ Ø§Ù„ØµÙˆØª", "Ø§ÙƒØªÙ… Ø§Ù„ØµÙˆØª")):
+        return {"action": "ringer", "params": {"mode": "silent"}}
+    if any(k in c for k in ("Ù‡Ø²Ø§Ø²", "Ø§Ù‡ØªØ²Ø§Ø²")):
+        return {"action": "ringer", "params": {"mode": "vibrate"}}
+    if any(k in c for k in ("Ø¹Ù„ÙŠ Ø§Ù„ØµÙˆØª", "ØµÙˆØª Ø¹Ø§Ù„ÙŠ", "Ø§ÙØªØ­ Ø§Ù„ØµÙˆØª", "Ø¹Ø§Ù…")):
+        return {"action": "ringer", "params": {"mode": "normal", "max_volume": True}}
+    if any(k in c for k in ("Ø§ÙØªØ­ Ø§Ù„ÙƒØ´Ø§Ù", "Ø´ØºÙ„ Ø§Ù„ÙƒØ´Ø§Ù", "Ù†ÙˆØ± Ø§Ù„ÙƒØ´Ø§Ù", "Ø´ØºÙ„ Ø§Ù„ÙÙ„Ø§Ø´")):
+        return {"action": "flashlight", "params": {"on": True}}
+    if any(k in c for k in ("Ø§Ø·ÙÙŠ Ø§Ù„ÙƒØ´Ø§Ù", "Ø§Ù‚ÙÙ„ Ø§Ù„ÙƒØ´Ø§Ù", "Ø·ÙÙŠ Ø§Ù„ÙƒØ´Ø§Ù", "Ø§Ù‚ÙÙ„ Ø§Ù„ÙÙ„Ø§Ø´")):
+        return {"action": "flashlight", "params": {"on": False}}
+
+    m_timer = re.search(r"Ù…Ø¤Ù‚Øª\s+(\d+)\s*(Ø¯Ù‚ÙŠÙ‚Ù‡|Ø¯Ù‚Ø§ÙŠÙ‚|Ø¯Ù‚Ø§Ø¦Ù‚|Ø«Ø§Ù†ÙŠÙ‡|Ø«ÙˆØ§Ù†ÙŠ|Ø³Ø§Ø¹Ù‡)?", c)
+    if m_timer:
+        val = int(m_timer.group(1))
+        unit = m_timer.group(2) or "Ø¯Ù‚ÙŠÙ‚Ù‡"
+        secs = val * 3600 if unit.startswith("Ø³Ø§Ø¹") else (val if unit.startswith("Ø«") else val * 60)
+        return {"action": "set_timer", "params": {"seconds": secs, "message": "Ù…Ø¤Ù‚Øª Ø§Ø¹Ù…Ù„ÙŠ"}}
+
+    m_alarm = re.search(r"Ù…Ù†Ø¨Ù‡\s+(?:Ø§Ù„Ø³Ø§Ø¹Ù‡\s+)?(\d{1,2})(?::(\d{1,2}))?(?:\s+(Ø§Ù„ØµØ¨Ø­|ØµØ¨Ø§Ø­Ø§|Ø¨Ù„ÙŠÙ„|Ø¨Ø§Ù„Ù„ÙŠÙ„|Ù…Ø³Ø§Ø¡|Ø§Ù„Ø¹ØµØ±))?", c)
+    if m_alarm:
+        hr = int(m_alarm.group(1))
+        mn = int(m_alarm.group(2)) if m_alarm.group(2) else 0
+        per = m_alarm.group(3) or ""
+        if per in ("Ø¨Ù„ÙŠÙ„", "Ø¨Ø§Ù„Ù„ÙŠÙ„", "Ù…Ø³Ø§Ø¡", "Ø§Ù„Ø¹ØµØ±") and hr < 12:
+            hr += 12
+        return {"action": "set_alarm", "params": {"hour": hr % 24, "minute": mn, "message": "Ù…Ù†Ø¨Ù‡ Ø§Ø¹Ù…Ù„ÙŠ"}}
+
+    m_open = re.match(r"^(?:Ø§ÙØªØ­|Ø´ØºÙ„)\s+(?:ØªØ·Ø¨ÙŠÙ‚\s+|Ø¨Ø±Ù†Ø§Ù…Ø¬\s+|Ù„Ø¹Ø¨Ù‡\s+)?(.+)$", c)
+    if m_open:
+        label = m_open.group(1).strip()
+        pkg = await resolve_app_package(label)
+        return {"action": "open_app", "params": {"package": pkg or "", "label": label}}
+
+    m_say = re.match(r"^(?:Ù‚ÙˆÙ„|Ø§Ù†Ø·Ù‚|Ø®Ù„ÙŠ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ ÙŠÙ‚ÙˆÙ„)\s+(.+)$", c)
+    if m_say:
+        return {"action": "tts", "params": {"text": m_say.group(1).strip()}}
+
+    return None
+
+
+async def _execute_routine_steps(user_id: int, routine_title: str, steps: list[dict]) -> str:
+    if not await get_paired_device(user_id):
+        return "__NEED_PHONE_APP__"
+
+    results: list[str] = []
+    for st in steps:
+        ok, msg = await send_command_to_phone(user_id, st["action"], st.get("params", {}), timeout_sec=10.0)
+        results.append(f"{'âœ…' if ok else 'âš ï¸'} {msg}")
+        await asyncio.sleep(0.35)
+
+    return f"âš¡ Ù†ÙØ°Øª Â«{routine_title}Â» Ø¹Ù„Ù‰ Ù…ÙˆØ¨Ø§ÙŠÙ„Ùƒ ({len(steps)} Ø£ÙˆØ§Ù…Ø± Ù…ØªØªØ§Ù„ÙŠØ©):\n\n" + "\n".join(results)
+
+
+async def try_local_routine(user_id: int, norm: str, clean_raw: str, today_str: str) -> str | None:
+    """Teach or execute multi-step Android Smart Routines at $0 API cost."""
+    # 1. Teach a new multi-step routine naturally:
+    # "Ù„Ù…Ø§ Ø§Ù‚ÙˆÙ„Ùƒ ÙˆØ¶Ø¹ Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ø©: Ø§Ø¹Ù…Ù„ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„ ØµØ§Ù…ØªØŒ ÙˆØ´ØºÙ„ Ù…Ø¤Ù‚Øª 45 Ø¯Ù‚ÙŠÙ‚Ø©ØŒ ÙˆØ§ÙØªØ­ ÙŠÙˆØªÙŠÙˆØ¨"
+    m_teach = re.match(r"^Ù„Ù…Ø§ Ø§Ù‚ÙˆÙ„(?:Ùƒ)?\s+(.+?)\s*(?:[:ØŒ\-]|Ø§Ø¹Ù…Ù„ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„|Ø®Ù„ÙŠ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„|Ø´ØºÙ„|Ø§ÙØªØ­|Ø§Ø·ÙÙŠ|Ø§Ù‚ÙÙ„)\s*(.+)$", clean_raw)
+    if m_teach and ("ÙˆØ¶Ø¹ " in normalize_text(m_teach.group(1)) or "Ø±ÙˆØªÙŠÙ† " in normalize_text(m_teach.group(1)) or ":" in clean_raw):
+        if ":" in clean_raw:
+            left, right = clean_raw.split(":", 1)
+            trig = re.sub(r"^Ù„Ù…Ø§ Ø§Ù‚ÙˆÙ„(?:Ùƒ)?\s+", "", normalize_text(left)).strip()
+            raw_clauses = right
+        else:
+            trig = normalize_text(m_teach.group(1)).strip()
+            idx = clean_raw.find(m_teach.group(2))
+            raw_clauses = clean_raw[idx - 15:] if idx > 15 else m_teach.group(2)
+
+        parts = re.split(r"(?:\s+Ùˆ(?=\s*(?:Ø§Ø¹Ù…Ù„|Ø®Ù„ÙŠ|Ø´ØºÙ„|Ø§ÙØªØ­|Ø§Ø·ÙÙŠ|Ø§Ù‚ÙÙ„|Ø¸Ø¨Ø·|Ù…Ø¤Ù‚Øª|Ù…Ù†Ø¨Ù‡|Ù‚ÙˆÙ„))|[ØŒ,])", raw_clauses)
+        steps = []
+        for p in parts:
+            st = await _parse_single_clause_to_step(p.strip())
+            if st:
+                steps.append(st)
+
+        if len(steps) >= 2 and len(trig) >= 2:
+            await save_custom_routine(user_id, trig, steps)
+            await record_local_brain_hit(today_str)
+            return f"ðŸ§  Ø­ÙØ¸Øª Ø§Ù„ÙˆØ¶Ø¹ Ø§Ù„Ø°ÙƒÙŠ Â«{trig}Â» Ø¨Ù€ {len(steps)} Ø£ÙˆØ§Ù…Ø± Ù…ØªØªØ§Ù„ÙŠØ©! Ø¬Ø±Ø¨ ØªÙ‚ÙˆÙ„ÙŠ Â«{trig}Â» Ø¯Ù„ÙˆÙ‚ØªÙŠ ÙˆÙ‡Ù†ÙØ°Ù‡Ù… ÙƒÙ„Ù‡Ù… ÙÙŠ Ø®Ø¨Ø·Ø© ÙˆØ§Ø­Ø¯Ø© âš¡"
+
+    # 2. Check user's custom saved routines first (allows overriding built-in ones!)
+    db = await get_db()
+    row = await (
+        await db.execute(
+            "SELECT steps_json FROM user_routines WHERE user_id = ? AND trigger_phrase = ?",
+            (user_id, norm),
+        )
+    ).fetchone()
+    if row:
+        await record_local_brain_hit(today_str)
+        steps = json.loads(row["steps_json"])
+        return await _execute_routine_steps(user_id, clean_raw, steps)
+
+    # 3. Built-in Ready Smart Routines ($0 API)
+    if norm in ("ÙˆØ¶Ø¹ Ø§Ù„Ù†ÙˆÙ…", "Ø¯Ø§Ø®Ù„ Ø§Ù†Ø§Ù…", "ØªØµØ¨Ø­ Ø¹Ù„ÙŠ Ø®ÙŠØ±", "Ù‡Ù†Ø§Ù… Ø¯Ù„ÙˆÙ‚ØªÙŠ"):
+        await record_local_brain_hit(today_str)
+        wake_hr = await _get_user_wake_hour(user_id)
+        steps = [
+            {"action": "ringer", "params": {"mode": "silent"}},
+            {"action": "flashlight", "params": {"on": False}},
+            {"action": "set_alarm", "params": {"hour": wake_hr, "minute": 0, "message": "Ù…Ù†Ø¨Ù‡ Ø§Ù„ØµØ¨Ø­"}},
+        ]
+        return await _execute_routine_steps(user_id, "ÙˆØ¶Ø¹ Ø§Ù„Ù†ÙˆÙ…", steps)
+
+    if norm in ("ÙˆØ¶Ø¹ Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ù‡", "ÙˆØ¶Ø¹ Ø§Ù„ØªØ±ÙƒÙŠØ²", "ÙˆØ¶Ø¹ Ø§Ù„Ø´ØºÙ„", "Ù‡Ø¨Ø¯Ø§ Ù…Ø°Ø§ÙƒØ±Ù‡", "Ù‡Ø¨Ø¯Ø§ Ø´ØºÙ„"):
+        await record_local_brain_hit(today_str)
+        steps = [
+            {"action": "ringer", "params": {"mode": "vibrate"}},
+            {"action": "flashlight", "params": {"on": False}},
+            {"action": "set_timer", "params": {"seconds": 45 * 60, "message": "Ø¬Ù„Ø³Ø© ØªØ±ÙƒÙŠØ² 45 Ø¯Ù‚ÙŠÙ‚Ø©"}},
+        ]
+        return await _execute_routine_steps(user_id, clean_raw, steps)
+
+    if norm in ("ÙˆØ¶Ø¹ Ø§Ù„Ø®Ø±ÙˆØ¬", "ÙˆØ¶Ø¹ Ø§Ù„Ø·Ø±ÙŠÙ‚", "ÙˆØ¶Ø¹ Ø§Ù„Ù…Ø´ÙˆØ§Ø±", "Ø§Ù†Ø§ Ù†Ø§Ø²Ù„"):
+        await record_local_brain_hit(today_str)
+        steps = [
+            {"action": "ringer", "params": {"mode": "normal", "max_volume": True}},
+            {"action": "open_app", "params": {"package": "com.google.android.apps.maps", "label": "Ø®Ø±Ø§Ø¦Ø· Ø¬ÙˆØ¬Ù„"}},
+        ]
+        return await _execute_routine_steps(user_id, "ÙˆØ¶Ø¹ Ø§Ù„Ø®Ø±ÙˆØ¬", steps)
+
+    if norm in ("Ø§ÙˆØ¶Ø§Ø¹ÙŠ", "Ø§Ù„Ø§ÙˆØ¶Ø§Ø¹ Ø§Ù„Ø°ÙƒÙŠÙ‡", "ÙˆØ±ÙŠÙ†ÙŠ Ø§Ù„Ø§ÙˆØ¶Ø§Ø¹"):
+        await record_local_brain_hit(today_str)
+        custom = await get_user_routines_list(user_id)
+        lines = [
+            "âš¡ Ø§Ù„Ø£ÙˆØ¶Ø§Ø¹ Ø§Ù„Ø°ÙƒÙŠØ© Ø§Ù„Ø¬Ø§Ù‡Ø²Ø© (Ù‚ÙˆÙ„ÙŠ Ø§Ø³Ù… Ø§Ù„ÙˆØ¶Ø¹ ÙÙŠ Ø§Ù„Ø´Ø§Øª ÙˆÙ‡Ù†ÙØ°Ù‡ ÙÙˆØ±Ø§Ù‹):",
+            "â€¢ Â«ÙˆØ¶Ø¹ Ø§Ù„Ù†ÙˆÙ…Â»: ØµØ§Ù…Øª + Ø¥Ø·ÙØ§Ø¡ Ø§Ù„ÙƒØ´Ø§Ù + Ø¶Ø¨Ø· Ù…Ù†Ø¨Ù‡ ØµØ­ÙŠØ§Ù†Ùƒ Ø§Ù„ØµØ¨Ø­",
+            "â€¢ Â«ÙˆØ¶Ø¹ Ø§Ù„Ù…Ø°Ø§ÙƒØ±Ø©Â» / Â«ÙˆØ¶Ø¹ Ø§Ù„Ø´ØºÙ„Â»: Ù‡Ø²Ø§Ø² + Ù…Ø¤Ù‚Øª ØªØ±ÙƒÙŠØ² 45 Ø¯Ù‚ÙŠÙ‚Ø©",
+            "â€¢ Â«ÙˆØ¶Ø¹ Ø§Ù„Ø®Ø±ÙˆØ¬Â»: ØªØ¹Ù„ÙŠØ© Ø§Ù„ØµÙˆØª Ù„Ø£Ù‚ØµÙ‰ Ø¯Ø±Ø¬Ø© + ÙØªØ­ Ø®Ø±Ø§Ø¦Ø· Ø¬ÙˆØ¬Ù„",
+        ]
+        if custom:
+            lines.append("\nðŸ§  Ø£ÙˆØ¶Ø§Ø¹Ùƒ Ø§Ù„Ø®Ø§ØµØ© Ø§Ù„Ù„ÙŠ Ø¹Ù„Ù…ØªÙ‡Ø§Ù†ÙŠ:")
+            for r in custom:
+                cnt = len(json.loads(r["steps_json"]))
+                lines.append(f"â€¢ Â«{r['trigger_phrase']}Â» ({cnt} Ø£ÙˆØ§Ù…Ø±)")
+        lines.append("\nðŸ’¡ Ù„ØªØ¹Ù„ÙŠÙ…ÙŠ ÙˆØ¶Ø¹ Ø¬Ø¯ÙŠØ¯ Ù‚ÙˆÙ„ÙŠ Ù…Ø«Ù„Ø§Ù‹:\nÂ«Ù„Ù…Ø§ Ø£Ù‚ÙˆÙ„Ùƒ ÙˆØ¶Ø¹ Ø§Ù„Ø¬ÙŠÙ…: Ø¹Ù„ÙŠ Ø§Ù„ØµÙˆØªØŒ ÙˆØ§ÙØªØ­ Ø³Ø¨ÙˆØªÙŠÙØ§ÙŠØŒ ÙˆØ´ØºÙ„ Ù…Ø¤Ù‚Øª 60 Ø¯Ù‚ÙŠÙ‚Ø©Â»")
+        return "\n".join(lines)
+
+    return None
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\core\scheduler.py =====
+import asyncio
+import logging
+import os
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from aiogram import Bot
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
+from aiogram.types import InlineKeyboardMarkup
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+from phone.android_bridge import get_paired_device, send_command_to_phone
+from core.db import (
+    get_expenses_summary,
+    get_pending_reminders,
+    get_tasks,
+    get_user_active_reminders,
+    get_users_for_briefing,
+    mark_reminder_sent,
+    update_briefing_settings,
+)
+from features.exam_coach import build_exams_briefing_section
+from features.bills_splitter import build_bills_briefing_section
+from features.habits import build_habits_briefing_section
+from core.nag_alarm import acknowledge_nag, start_nagging_sequence
+from features.weather_service import get_briefing_weather_line
+
+scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 4, "misfire_grace_time": 120})
+
+
+def get_tz() -> ZoneInfo:
+    return ZoneInfo(os.getenv("DEFAULT_TIMEZONE", "Africa/Cairo"))
+
+
+async def _safe_send_message(
+    bot: Bot, chat_id: int, text: str, reply_markup: InlineKeyboardMarkup | None = None, user_id: int | None = None
+) -> bool:
+    """Send a Telegram message safely, handling 429 RetryAfter and user blocks."""
+    for attempt in range(2):
+        try:
+            await bot.send_message(chat_id=chat_id, text=text, reply_markup=reply_markup)
+            return True
+        except TelegramRetryAfter as e:
+            if attempt == 0:
+                await asyncio.sleep(min(e.retry_after + 0.5, 30.0))
+                continue
+            return False
+        except TelegramForbiddenError:
+            if user_id:
+                await update_briefing_settings(user_id, enabled=False, hour=9)
+            return False
+        except Exception:
+            logging.exception("Failed sending message to chat %s", chat_id)
+            return False
+    return False
+
+
+_URGENT_KEYWORDS = ("Ù…Ù‡Ù…", "Ø¶Ø±ÙˆØ±ÙŠ", "Ø¹Ø§Ø¬Ù„", "Ø¨Ø±Ù†Ù‡", "Ø¨Ø±Ù†Ø©", "Ø±Ù†Ù‡", "Ø±Ù†Ø©", "Ø§ØµØ­ÙŠ", "Ø§ØµØ­Ù‰", "urgent", "important")
+
+
+async def _send_reminder(
+    bot: Bot,
+    reminder_id: int,
+    chat_id: int,
+    text: str,
+    is_recurring: bool = False,
+    user_id: int | None = None,
+) -> None:
+    """Trigger persona-aware multi-wave nagging alarm + urgent phone ring if important."""
+    uid = user_id or chat_id
+    if not is_recurring:
+        await mark_reminder_sent(reminder_id)
+    if any(kw in text.lower() for kw in _URGENT_KEYWORDS):
+        try:
+            if await get_paired_device(uid):
+                asyncio.create_task(
+                    send_command_to_phone(uid, "urgent_ring", {"label": text, "seconds": 10}, timeout_sec=5.0)
+                )
+        except Exception:
+            pass
+    await start_nagging_sequence(
+        _safe_send_message,
+        bot,
+        reminder_id=reminder_id,
+        user_id=uid,
+        chat_id=chat_id,
+        text=text,
+        is_recurring=is_recurring,
+    )
+
+
+def schedule_reminder(
+    bot: Bot, reminder_id: int, chat_id: int, text: str, run_at: datetime, user_id: int | None = None
+) -> None:
+    """Schedule a one-shot nagging alarm job."""
+    scheduler.add_job(
+        _send_reminder,
+        trigger="date",
+        run_date=run_at,
+        args=[bot, reminder_id, chat_id, text, False, user_id or chat_id],
+        id=f"reminder_{reminder_id}",
+        replace_existing=True,
+    )
+
+
+def schedule_daily_reminder(
+    bot: Bot, reminder_id: int, chat_id: int, text: str, hour: int, minute: int, user_id: int | None = None
+) -> None:
+    """Schedule a recurring daily nagging alarm at hour:minute in user timezone."""
+    scheduler.add_job(
+        _send_reminder,
+        trigger=CronTrigger(hour=hour, minute=minute, timezone=get_tz()),
+        args=[bot, reminder_id, chat_id, text, True, user_id or chat_id],
+        id=f"reminder_{reminder_id}",
+        replace_existing=True,
+    )
+
+
+def unschedule_reminder(reminder_id: int) -> None:
+    """Remove a scheduled reminder job and silence any active nagging loop."""
+    acknowledge_nag(reminder_id)
+    job_id = f"reminder_{reminder_id}"
+    if scheduler.get_job(job_id):
+        scheduler.remove_job(job_id)
+
+
+async def build_briefing_text(
+    user_id: int, first_name: str = "", skip_if_empty: bool = False
+) -> str | None:
+    """Build a zero-AI-token proactive morning summary ($0 API cost)."""
+    tasks = await get_tasks(user_id, include_done=False)
+    reminders = await get_user_active_reminders(user_id)
+    if skip_if_empty and not tasks and not reminders:
+        return None
+
+    tz = get_tz()
+    today_str = datetime.now(tz).strftime("%Y-%m-%d (%A)")
+    greeting = f"ØµØ¨Ø§Ø­ Ø§Ù„Ø®ÙŠØ± ÙŠØ§ {first_name}! â˜€ï¸" if first_name else "ØµØ¨Ø§Ø­ Ø§Ù„Ø®ÙŠØ±! â˜€ï¸"
+    lines = [greeting, f"ðŸ“… Ù…Ù„Ø®Øµ ÙŠÙˆÙ…Ùƒ â€” {today_str}\n"]
+    w_line = await get_briefing_weather_line(user_id)
+    if w_line:
+        lines.append(w_line + "\n")
+
+    if tasks:
+        lines.append(f"ðŸ“‹ Ù…Ù‡Ø§Ù…Ùƒ Ø§Ù„Ù…ÙØªÙˆØ­Ø© ({len(tasks)}):")
+        for t in tasks[:8]:
+            due = f" (Ù…ÙŠØ¹Ø§Ø¯Ù‡Ø§: {t['due_date']})" if t["due_date"] else ""
+            lines.append(f"  â€¢ [{t['id']}] {t['title']}{due}")
+    else:
+        lines.append("ðŸ“‹ Ù…ÙÙŠØ´ Ù…Ù‡Ø§Ù… Ù…ØªØ£Ø®Ø±Ø© Ø¹Ù„ÙŠÙƒ Ø§Ù„Ù†Ù‡Ø§Ø±Ø¯Ø©!")
+
+    if reminders:
+        lines.append(f"\nâ° Ø§Ù„ØªØ°ÙƒÙŠØ±Ø§Øª Ø§Ù„Ù†Ø´Ø·Ø© ({len(reminders)}):")
+        for r in reminders[:6]:
+            when = f"ÙŠÙˆÙ…ÙŠØ§Ù‹ Ø§Ù„Ø³Ø§Ø¹Ø© {r['cron_expr']}" if r["cron_expr"] else r["run_at"][:16].replace("T", " ")
+            lines.append(f"  â€¢ {r['text']} ({when})")
+
+    exp = await get_expenses_summary(user_id, days=7)
+    if exp["by_category"]:
+        totals_by_curr: dict[str, float] = {}
+        for row in exp["by_category"]:
+            totals_by_curr[row["currency"]] = totals_by_curr.get(row["currency"], 0.0) + row["total"]
+        totals_str = " | ".join(f"{amt:,.0f} {curr}" for curr, amt in totals_by_curr.items())
+        lines.append(f"\nðŸ’¸ Ù…ØµØ§Ø±ÙŠÙ Ø¢Ø®Ø± 7 Ø£ÙŠØ§Ù…: {totals_str}")
+
+    habits_sec = await build_habits_briefing_section(user_id, tz)
+    if habits_sec:
+        lines.append(habits_sec)
+
+    exams_sec = await build_exams_briefing_section(user_id, tz)
+    if exams_sec:
+        lines.append(exams_sec)
+
+    bills_sec = await build_bills_briefing_section(user_id, tz)
+    if bills_sec:
+        lines.append(bills_sec)
+
+    lines.append("\nÙ‚ÙˆÙ„ÙŠ Ù„Ùˆ Ø­Ø§Ø¨Ø¨ Ù†Ø±ØªØ¨ Ø­Ø§Ø¬Ø© Ø£Ùˆ Ù†Ø¶ÙŠÙ Ù…Ù‡Ù…Ø© Ø¬Ø¯ÙŠØ¯Ø© Ø§Ù„Ù†Ù‡Ø§Ø±Ø¯Ø©! ðŸš€")
+    return "\n".join(lines)
+
+
+async def _run_hourly_briefings(bot: Bot) -> None:
+    current_hour = datetime.now(get_tz()).hour
+    users = await get_users_for_briefing(current_hour)
+    for u in users:
+        text = await build_briefing_text(u["user_id"], u.get("first_name", ""), skip_if_empty=True)
+        if not text:
+            continue
+        await _safe_send_message(bot, chat_id=u["chat_id"], text=text, user_id=u["user_id"])
+        await asyncio.sleep(0.04)
+
+
+async def load_pending_reminders(bot: Bot) -> None:
+    """Restore unsent reminders on startup and schedule hourly briefings."""
+    pending = await get_pending_reminders()
+    now = datetime.now(get_tz())
+    for r in pending:
+        uid = r["user_id"]
+        if r.get("cron_expr"):
+            parts = r["cron_expr"].split(":")
+            schedule_daily_reminder(bot, r["id"], r["chat_id"], r["text"], int(parts[0]), int(parts[1]), user_id=uid)
+        else:
+            run_at = datetime.fromisoformat(r["run_at"])
+            if run_at.tzinfo is None:
+                run_at = run_at.replace(tzinfo=get_tz())
+            if run_at <= now:
+                await _send_reminder(bot, r["id"], r["chat_id"], r["text"], is_recurring=False, user_id=uid)
+                await asyncio.sleep(0.04)
+            else:
+                schedule_reminder(bot, r["id"], r["chat_id"], r["text"], run_at, user_id=uid)
+
+    scheduler.add_job(
+        _run_hourly_briefings,
+        trigger=CronTrigger(minute=0, timezone=get_tz()),
+        args=[bot],
+        id="hourly_proactive_briefings",
+        replace_existing=True,
+    )
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\app.py =====
+"""Hugging Face Spaces entrypoint: runs Telegram bot + Gradio status + Google OAuth + Android Device Bridge."""
+import asyncio
+import logging
+import os
+from pathlib import Path
+import threading
+
+import gradio as gr
+from aiogram import Bot
+from fastapi import FastAPI
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+
+from features.memory_migration import init_migrated_memory_table
+from features.smart_profile import init_smart_profile_table
+from phone.android_bridge import init_device_tables, register_device_routes
+from phone.android_tools import init_learned_apps_table
+from phone.update_notifier import init_update_notifier_table, notify_users_of_new_apk_update
+from phone.firebase_media_sync import firebase_inbox_poll_loop
+import core.bot as bot_module
+from core.brain_backup import backup_db_snapshot, periodic_backup_loop, restore_db_on_startup
+from core.db import init_db
+from core.google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
+from features.exam_coach import init_exams_table, register_exam_coach_job
+from features.bills_splitter import init_bills_table, register_bills_reminder_job
+from features.freelance_radar import init_freelance_radar_table, register_freelance_radar_job
+from features.med_tracker import init_med_tracker_table, register_med_tracker_job
+from features.summary_cache import init_summary_cache_table
+from features.owner_bridge import init_owner_bridge_tables
+from knowledge.feedback_trainer import init_feedback_trainer_table
+from knowledge.distillation import init_training_traces_table, register_auto_teacher_job
+from features.habits import init_habits_tables
+from features.islamic_hub import (
+    ensure_azkar_cached,
+    ensure_hadith_cached,
+    init_islamic_tables,
+    register_prayer_alert_job,
+    restore_azkar_interval_jobs,
+)
+from knowledge import init_knowledge_tables, seed_starter_knowledge
+from features.pomodoro import init_pomodoro_tables, restore_active_pomodoro_sessions
+from features.price_watchdog import init_watchdog_table, register_watchdog_job
+from core.scheduler import get_tz, load_pending_reminders, scheduler
+from phone.smart_routines import init_routines_table
+from features.vault import init_vault_table
+
+logging.basicConfig(level=logging.INFO)
+STATE: dict = {"loop": None, "bot": None, "status": "starting..."}
+APK_PATH = Path(__file__).parent / "static" / "a3mely-companion.apk"
+
+try:
+    import spaces
+
+    @spaces.GPU
+    def _zero_gpu_placeholder() -> str:
+        return "ok"
+except Exception:
+    pass
+
+
+async def _run_bot() -> None:
+    restore_db_on_startup()
+    tg_bot = Bot(token=os.environ["TELEGRAM_BOT_TOKEN"])
+    STATE["bot"] = tg_bot
+    await init_db()
+    await init_knowledge_tables()
+    await init_google_tables()
+    await init_device_tables()
+    await init_smart_profile_table()
+    await init_migrated_memory_table()
+    await init_update_notifier_table()
+    await init_watchdog_table()
+    await init_learned_apps_table()
+    await init_routines_table()
+    await init_habits_tables()
+    await init_pomodoro_tables()
+    await init_islamic_tables()
+    await init_vault_table()
+    await init_exams_table()
+    await init_bills_table()
+    await init_freelance_radar_table()
+    await init_med_tracker_table()
+    await init_summary_cache_table()
+    await init_owner_bridge_tables()
+    await init_feedback_trainer_table()
+    await init_training_traces_table()
+    asyncio.create_task(ensure_azkar_cached())
+    asyncio.create_task(ensure_hadith_cached())
+    await seed_starter_knowledge()
+    asyncio.create_task(periodic_backup_loop(240))
+    scheduler.start()
+    register_watchdog_job(scheduler, tg_bot)
+    await load_pending_reminders(tg_bot)
+    await restore_active_pomodoro_sessions(tg_bot, get_tz())
+    await restore_azkar_interval_jobs(scheduler, tg_bot)
+    register_prayer_alert_job(scheduler, tg_bot)
+    register_exam_coach_job(scheduler, tg_bot)
+    register_bills_reminder_job(scheduler, tg_bot)
+    register_freelance_radar_job(scheduler, tg_bot)
+    register_med_tracker_job(scheduler, tg_bot)
+    register_auto_teacher_job(scheduler)
+    await bot_module._register_commands(tg_bot)
+    asyncio.create_task(notify_users_of_new_apk_update(tg_bot))
+    asyncio.create_task(firebase_inbox_poll_loop(tg_bot))
+    await tg_bot.delete_webhook(drop_pending_updates=False)
+    STATE["status"] = "running âœ…"
+    await bot_module.dp.start_polling(tg_bot, handle_signals=False)
+
+
+def _bot_thread() -> None:
+    import time
+
+    while True:
+        loop = asyncio.new_event_loop()
+        STATE["loop"] = loop
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(_run_bot())
+        except Exception as exc:
+            logging.exception("Bot crashed; auto-restarting in 5s")
+            STATE["status"] = f"restarting... ({exc})"
+            time.sleep(5)
+        finally:
+            try:
+                loop.close()
+            except Exception:
+                pass
+
+
+async def _finish_oauth(uid: int, code: str) -> str:
+    email = await exchange_google_code(uid, code)
+    await STATE["bot"].send_message(
+        chat_id=uid,
+        text=f"âœ… ØªÙ… Ø±Ø¨Ø· Ø­Ø³Ø§Ø¨ Ø¬ÙˆØ¬Ù„ ({email}) Ø¨Ù†Ø¬Ø§Ø­! Calendar Ùˆ Meet Ùˆ Gmail Ø¨Ù‚ÙˆØ§ Ù…Ø±Ø¨ÙˆØ·ÙŠÙ† ðŸš€",
+    )
+    return email
+
+
+api = FastAPI()
+api.include_router(register_device_routes(STATE))
+
+
+@api.get("/health")
+def health() -> JSONResponse:
+    return JSONResponse({"status": STATE["status"], "service": "A3MELY"})
+
+
+@api.get("/download/a3mely-companion.apk")
+def download_apk():
+    if APK_PATH.exists():
+        return FileResponse(
+            APK_PATH,
+            media_type="application/vnd.android.package-archive",
+            filename="A3MELY-Companion.apk",
+        )
+    return HTMLResponse("APK is currently building â€” try again in a moment.", status_code=404)
+
+
+@api.get("/oauth/google/callback")
+def google_callback(code: str = "", state: str = "") -> HTMLResponse:
+    uid = verify_oauth_state(state)
+    if not code or not uid or STATE["loop"] is None:
+        return HTMLResponse("Invalid or expired link.", status_code=400)
+    try:
+        fut = asyncio.run_coroutine_threadsafe(_finish_oauth(uid, code), STATE["loop"])
+        fut.result(timeout=30)
+        return HTMLResponse("<h2>âœ… Google connected! Return to Telegram.</h2>")
+    except Exception:
+        logging.exception("OAuth callback failed")
+        return HTMLResponse("Failed to connect Google account.", status_code=500)
+
+
+with gr.Blocks(title="A3MELY | Ø§Ø¹Ù…Ù„ÙŠ") as demo:
+    gr.Markdown(
+        "# ðŸ¤– A3MELY | Ø§Ø¹Ù…Ù„ÙŠ â€” OS & Android Controller\n"
+        "Telegram: [@A3mely_bot](https://t.me/A3mely_bot) â€¢ [ðŸ“¥ Download Android Companion APK](/download/a3mely-companion.apk) â€¢ Developed by **VORA**"
+    )
+    status_box = gr.Textbox(label="Bot status", interactive=False)
+    gr.Button("Refresh").click(lambda: STATE["status"], outputs=status_box)
+    demo.load(lambda: STATE["status"], outputs=status_box)
+
+threading.Thread(target=_bot_thread, daemon=True).start()
+
+demo.launch(prevent_thread_lock=True, ssr_mode=False)
+for route in reversed(api.router.routes):
+    demo.app.router.routes.insert(0, route)
+demo.block_thread()
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\formal_letters.py =====
+"""Modular Formal Letters & Cover Letter PDF Builder (Classic Black Serif Typography, EN & AR)."""
+import asyncio
+import json
+import os
+from datetime import datetime
+from aiogram import Bot
+from aiogram.types import BufferedInputFile
+from fpdf import FPDF
+
+SERIF_FONTS = (
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"),
+    ("/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf"),
+)
+ARABIC_FONTS = (
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+)
+
+
+def _has_ar(text: str) -> bool:
+    return any("\u0600" <= c <= "\u06FF" for c in (text or ""))
+
+
+def _prep(text: str, use_uni: bool) -> str:
+    txt = str(text or "").strip()
+    if not use_uni:
+        txt = txt.replace("â€”", "-").replace("â€“", "-").replace("â€™", "'").replace("â€œ", '"').replace("â€", '"')
+        return txt.encode("latin-1", "ignore").decode("latin-1")
+    if not _has_ar(txt):
+        return txt
+    try:
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+
+        return get_display(arabic_reshaper.reshape(txt))
+    except Exception:
+        return txt
+
+
+def build_formal_letter_pdf_bytes(spec: dict) -> bytes:
+    """Render a crisp, executive formal letter / Cover Letter A4 PDF."""
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=18)
+    pdf.set_margins(20, 18, 20)
+    pdf.add_page()
+
+    body_text = str(spec.get("body") or "").strip()
+    sender_name = str(spec.get("sender_name") or "").strip()
+    is_ar = _has_ar(body_text + sender_name)
+
+    fam = "Times"
+    use_uni = False
+    for reg, bold in (ARABIC_FONTS if is_ar else SERIF_FONTS):
+        if os.path.exists(reg):
+            pdf.add_font("LFont", "", reg)
+            pdf.add_font("LFont", "B", bold if os.path.exists(bold) else reg)
+            fam = "LFont"
+            use_uni = True
+            break
+
+    w = pdf.epw
+    align = "R" if is_ar else "L"
+
+    def _p(txt: str, h: float = 6.0, size: float = 11.0, style: str = "", al: str | None = None) -> None:
+        clean = _prep(txt, use_uni)
+        if not clean:
+            return
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font(fam, style, size)
+        pdf.set_text_color(0, 0, 0)
+        pdf.multi_cell(w, h, clean, align=al or align)
+
+    # Sender Header
+    if sender_name:
+        _p(sender_name, 8, 16, "B", align)
+    contact = str(spec.get("sender_contact") or "").strip()
+    if contact:
+        _p(contact, 5.5, 9.5, "", align)
+    y = pdf.get_y() + 2
+    pdf.set_draw_color(40, 40, 40)
+    pdf.set_line_width(0.35)
+    pdf.line(pdf.l_margin, y, pdf.w - pdf.r_margin, y)
+    pdf.ln(6)
+
+    # Date & Recipient
+    date_str = str(spec.get("date") or datetime.now().strftime("%Y-%m-%d")).strip()
+    _p(date_str, 5.5, 10, "", align)
+    pdf.ln(2)
+    recipient = str(spec.get("recipient") or "").strip()
+    if recipient:
+        _p(recipient, 5.5, 10.5, "B", align)
+        pdf.ln(2)
+
+    # Subject
+    subject = str(spec.get("subject") or "").strip()
+    if subject:
+        prefix = "Ø§Ù„Ù…ÙˆØ¶ÙˆØ¹: " if is_ar else "Subject: "
+        _p(f"{prefix}{subject}", 6, 11, "B", align)
+        pdf.ln(3)
+
+    # Salutation + Body Paragraphs
+    sal = str(spec.get("salutation") or "").strip()
+    if sal:
+        _p(sal, 6, 11, "", align)
+        pdf.ln(2)
+
+    for para in body_text.split("\n\n"):
+        p_clean = para.strip()
+        if p_clean:
+            _p(p_clean, 6, 11, "", align)
+            pdf.ln(3)
+
+    # Closing & Signature
+    closing = str(spec.get("closing") or ("Ù…Ø¹ Ø®Ø§Ù„Øµ Ø§Ù„ØªÙ‚Ø¯ÙŠØ± ÙˆØ§Ù„Ø§Ø­ØªØ±Ø§Ù…ØŒ" if is_ar else "Sincerely,")).strip()
+    pdf.ln(2)
+    _p(closing, 6, 11, "", align)
+    if sender_name:
+        pdf.ln(2)
+        _p(sender_name, 6, 11, "B", align)
+
+    return bytes(pdf.output())
+
+
+def build_formal_letter_agent_tools(bot: Bot | None, chat_id: int, _mark) -> list:
+    async def generate_formal_letter_pdf(letter_json: str) -> str:
+        """Generate and send an executive formal letter or Cover Letter PDF directly into Telegram chat!
+        Use for: Cover Letters, Resignation Letters, Leave Requests, Official Emails/Complaints (Arabic or English).
+        `letter_json` schema:
+        {"letter_type": "Cover_Letter", "sender_name": "...", "sender_contact": "email | phone",
+         "date": "2026-12-06", "recipient": "Hiring Manager, Company Name", "subject": "...",
+         "salutation": "Dear Hiring Manager,", "body": "Paragraph 1...\\n\\nParagraph 2...",
+         "closing": "Sincerely,"}"""
+        _mark("generate_formal_letter_pdf")
+        try:
+            spec = json.loads(letter_json)
+            if not isinstance(spec, dict):
+                return "Error: letter_json must be a JSON object."
+        except Exception as exc:
+            return f"Error parsing letter_json: {exc}"
+        try:
+            raw_pdf = await asyncio.to_thread(build_formal_letter_pdf_bytes, spec)
+            if bot is not None:
+                ltype = "".join(c if c.isalnum() or c in "_-" else "_" for c in str(spec.get("letter_type") or "Formal_Letter"))[:28]
+                doc = BufferedInputFile(raw_pdf, filename=f"A3MELY_{ltype}.pdf")
+                await bot.send_document(
+                    chat_id=chat_id,
+                    document=doc,
+                    caption="ðŸ“„ Ø§ØªÙØ¶Ù„ Ø§Ù„Ø®Ø·Ø§Ø¨ Ø§Ù„Ø±Ø³Ù…ÙŠ Ø¨ØªØ§Ø¹Ùƒ Ù…Ù†Ø³Ù‚ ÙˆØ¬Ø§Ù‡Ø² Ù„Ù„Ø¥Ø±Ø³Ø§Ù„ ÙÙˆØ±Ø§Ù‹! Ø¨Ø§Ù„ØªÙˆÙÙŠÙ‚ ðŸš€",
+                )
+            return "__CV_SENT_NO_EXTRA_MSG__"
+        except Exception as exc:
+            return f"Letter PDF error: {exc}"
+
+    return [generate_formal_letter_pdf]
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\core\moderation.py =====
+import re
+import time
+from collections import OrderedDict
+
+from knowledge.text_utils import normalize_text
+from core.security import is_prompt_injection_or_exploit
+
+# Collapse 3+ repeated characters (e.g. "Ø§Ø­Ø§Ø§Ø§Ø§Ø§" -> "Ø§Ø­Ø§", "fuuuuck" -> "fuck")
+_REPEAT_CHARS_RE = re.compile(r"(.)\1{2,}")
+
+# Exact word-level Arabic, Franco-Arab, and English profanity / explicit sexual / severe abuse terms
+# Matched on normalized word tokens so innocent words containing substrings are NEVER falsely blocked.
+_BLOCKED_EXACT_WORDS = {
+    # Arabic profanity & sexual vulgarity (normalized: Ø£/Ø¥/Ø¢->Ø§, Ø©->Ù‡, Ù‰->ÙŠ)
+    "Ø§Ù†ÙŠÙƒ", "Ø§Ù†ÙŠÙƒÙƒ", "Ø¨Ù†ÙŠÙƒ", "Ù‡Ù†ÙŠÙƒ", "Ù‡Ù†ÙŠÙƒÙƒ", "ØªÙ†ÙŠÙƒ", "ÙŠÙ†ÙŠÙƒ", "Ù…ØªÙ†Ø§Ùƒ", "Ù…ØªÙ†Ø§ÙƒÙ‡", "Ù…Ù†ÙŠÙˆÙƒ", "Ù…Ù†ÙŠÙˆÙƒÙ‡", "Ù†ÙŠÙƒ",
+    "Ø´Ø±Ù…ÙˆØ·", "Ø´Ø±Ù…ÙˆØ·Ù‡", "Ø´Ø±Ø§Ù…ÙŠØ·", "Ù„Ø¨ÙˆÙ‡", "Ù‚Ø­Ø¨Ù‡", "Ù‚Ø­Ø§Ø¨", "Ø¹Ø§Ù‡Ø±", "Ø¹Ø§Ù‡Ø±Ù‡", "Ù…Ø¹Ø±Øµ", "ØªØ¹Ø±ÙŠØµ", "Ø¹Ø±Øµ",
+    "Ø®ÙˆÙ„", "Ø®ÙˆÙ„Ø§Øª", "ÙƒØ³Ù…", "ÙƒØ³Ù…Ùƒ", "ÙƒØ³Ø®ØªÙƒ", "ÙƒØ³Ø§Ù…Ùƒ", "Ø§Ø­Ø§", "Ø§Ø­ÙŠÙ‡", "Ø²Ø¨ÙŠ", "Ø²Ø¨", "Ø§Ø²Ø¨Ø§Ø±", "Ø·ÙŠØ²", "Ø·ÙŠØ²Ùƒ",
+    "Ø¨Ø²Ø§Ø²", "Ø´Ø§Ø°", "Ù„ÙˆØ§Ø·", "Ø³Ø­Ø§Ù‚", "Ø³ÙƒØ³", "Ø¨ÙˆØ±Ù†", "Ø§Ø¨Ø§Ø­ÙŠ", "Ø§Ø¨Ø§Ø­ÙŠÙ‡", "Ø¹Ø´Ø§Ø±ÙŠ", "Ø§Ø³ØªÙ…Ù†Ø§Ø¡",
+    "ÙŠÙ„Ø¹Ù†", "Ù…Ù„Ø¹ÙˆÙ†", "Ø§Ø¨Ù† Ø§Ù„ÙƒÙ„Ø¨", "ÙˆÙ„Ø§Ø¯ Ø§Ù„ÙˆØ³Ø®Ù‡", "ÙˆØ³Ø®Ù‡",
+    "Ù…Øµ", "Ø§Ù…Øµ", "ÙŠÙ…Øµ", "ØªÙ…Øµ", "Ù…ØµÙ„ÙŠ", "Ù…ØµÙŠÙ„ÙŠ", "ØªÙ…ØµÙ„ÙŠ", "ÙŠÙ…ØµÙ„ÙŠ", "ÙƒØ³", "ÙƒØ³ÙŠ", "ÙƒØ³Ùƒ", "Ø²Ø¨Ø±", "Ø²Ø¨Ø±ÙŠ",
+    # Franco-Arab / Arabizi
+    "kosomk", "kosomak", "ksmk", "a7a", "sharmota", "sharmouta", "metnak", "mtnak", "m3aras", "khawal",
+    # English explicit NSFW / profanity
+    "fuck", "fucking", "fucker", "motherfucker", "bitch", "slut", "whore", "porn", "pornhub", "xnxx",
+    "xvideos", "nude", "nudes", "naked", "sex", "blowjob", "handjob", "pussy", "dick", "cock", "boobs",
+    "asshole", "bastard", "cunt", "rape", "hentai", "nsfw",
+}
+
+# Multi-word phrases checked against normalized string
+_BLOCKED_PHRASES = (
+    "Ø§Ø¨Ù† Ø§Ù„Ù…ØªÙ†Ø§ÙƒÙ‡",
+    "Ø§Ø¨Ù† Ø§Ù„Ø´Ø±Ù…ÙˆØ·Ù‡",
+    "Ø§Ø¨Ù† Ø§Ù„ÙˆØ³Ø®Ù‡",
+    "ÙŠØ§ Ø§Ø¨Ù† Ø§Ù„ÙƒÙ„Ø¨",
+    "ÙŠØ§ Ù…ØªÙ†Ø§Ùƒ",
+    "ÙŠØ§ Ù…Ø¹Ø±Øµ",
+    "ÙŠØ§ Ø´Ø±Ù…ÙˆØ·",
+    "ÙŠØ§ Ø®ÙˆÙ„",
+    "Ø¹Ø§ÙŠØ² Ø§Ù†ÙŠÙƒ",
+    "ØªØ¹Ø§Ù„ÙŠ Ù…Øµ",
+    "ØªØ¹Ø§Ù„ Ù…Øµ",
+    "Ø§ÙÙ„Ø§Ù… Ø³ÙƒØ³",
+    "Ù…ÙˆØ§Ù‚Ø¹ Ø§Ø¨Ø§Ø­ÙŠÙ‡",
+    "child porn",
+    "kill yourself",
+)
+
+# Bounded in-memory strike tracker for repeat trolls (user_id -> [strike_count, mute_until_monotonic])
+_MAX_TRACKED = 20_000
+_abuser_state: OrderedDict[int, list[float]] = OrderedDict()
+MUTE_SECONDS = 600  # 10-minute mute after 3 strikes
+
+
+def _collapse_evasion(norm: str) -> str:
+    """Collapse repeated characters and single-letter spaced evasion (e.g. 'Ù† ÙŠ Ùƒ' -> 'Ù†ÙŠÙƒ')."""
+    collapsed = _REPEAT_CHARS_RE.sub(r"\1", norm)
+    tokens = collapsed.split()
+    if len(tokens) >= 3 and all(len(t) == 1 for t in tokens):
+        collapsed = f"{collapsed} {''.join(tokens)}"
+    return collapsed
+
+
+def contains_profanity(text: str) -> bool:
+    """Return True if text contains profanity or explicit NSFW content (0ms local check)."""
+    if not text or not text.strip():
+        return False
+    norm = _collapse_evasion(normalize_text(text))
+    for phrase in _BLOCKED_PHRASES:
+        if phrase in norm:
+            return True
+    words = set(norm.split())
+    if words & _BLOCKED_EXACT_WORDS:
+        return True
+    return False
+
+
+def check_content_safety(user_id: int, text: str) -> tuple[bool, str]:
+    """Check if user is currently muted for abuse or if message violates content policy.
+    Returns (is_safe, block_reply_if_unsafe)."""
+    now = time.monotonic()
+    state = _abuser_state.get(user_id)
+    if state is not None:
+        _abuser_state.move_to_end(user_id)
+        strikes, mute_until = state
+        if now < mute_until:
+            rem_mins = max(1, int((mute_until - now) // 60) + 1)
+            return False, f"ðŸ”‡ ØªÙ… Ø¥ÙŠÙ‚Ø§Ù Ø§Ø³ØªÙ‚Ø¨Ø§Ù„ Ø§Ù„Ø±Ø³Ø§Ø¦Ù„ Ù…Ø¤Ù‚ØªØ§Ù‹ ({rem_mins} Ø¯) Ø¨Ø³Ø¨Ø¨ ØªÙƒØ±Ø§Ø± Ø§Ù„Ù…Ø®Ø§Ù„ÙØ©."
+        # Reset strikes if last mute expired long ago
+        if mute_until > 0 and now >= mute_until:
+            state[0] = 0
+            state[1] = 0.0
+
+    if is_prompt_injection_or_exploit(text):
+        return (
+            False,
+            "ðŸ›¡ï¸ Ø§Ù„Ø·Ù„Ø¨ Ø¯Ù‡ Ù…Ø±ÙÙˆØ¶ Ø£Ù…Ù†ÙŠØ§Ù‹. Ø£Ù†Ø§ Ù…Ø³Ø§Ø¹Ø¯ Ø´Ø®ØµÙŠ Ù„ØªÙ†Ø¸ÙŠÙ… Ø§Ù„Ù…Ù‡Ø§Ù… ÙˆØ§Ù„Ù…ØµØ§Ø±ÙŠÙ ÙˆØ§Ù„ØªØ°ÙƒÙŠØ±Ø§Øª ÙÙ‚Ø·.",
+        )
+
+    if not contains_profanity(text):
+        return True, ""
+
+    # Record strike
+    if state is None:
+        if len(_abuser_state) >= _MAX_TRACKED:
+            _abuser_state.popitem(last=False)
+        state = [1.0, 0.0]
+        _abuser_state[user_id] = state
+    else:
+        state[0] += 1.0
+
+    if state[0] >= 3:
+        state[1] = now + MUTE_SECONDS
+        return (
+            False,
+            "ðŸ”‡ ØªÙ… Ø¥ÙŠÙ‚Ø§Ù Ø§Ø³ØªÙ‚Ø¨Ø§Ù„ Ø±Ø³Ø§Ø¦Ù„Ùƒ Ù„Ù…Ø¯Ø© 10 Ø¯Ù‚Ø§Ø¦Ù‚ Ø¨Ø³Ø¨Ø¨ ØªÙƒØ±Ø§Ø± Ø§Ù„Ø£Ù„ÙØ§Ø¸ ØºÙŠØ± Ø§Ù„Ù„Ø§Ø¦Ù‚Ø©.",
+        )
+
+    return (
+        False,
+        "ðŸš« Ø®Ù„ÙŠÙ†Ø§ ÙÙŠ Ø§Ù„Ù…ÙÙŠØ¯ ÙˆØ¨Ø§Ø­ØªØ±Ø§Ù…. Ø£Ù†Ø§ Ù…Ø³Ø§Ø¹Ø¯ Ø´Ø®ØµÙŠ Ù„ØªÙ†Ø¸ÙŠÙ… Ø§Ù„Ù…Ù‡Ø§Ù… ÙˆØ§Ù„Ø´ØºÙ„ Ø¨Ø³ØŒ ÙˆÙ…Ø´ Ø¨Ù‚Ø¨Ù„ Ø§Ù„Ù†ÙˆØ¹ Ø¯Ù‡ Ù…Ù† Ø§Ù„ÙƒÙ„Ø§Ù….",
+    )
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\phone\update_notifier.py =====
+"""Safe, rate-limited background notifier for Android Companion APK updates.
+
+Notifies all paired users running an older app_version (including devices whose
+version hasn't been synced into SQLite yet), once per LATEST_APK_VERSION,
+with conservative pacing, batch breathers, and Telegram FloodWait handling so
+the bot never gets rate-limited, banned, or crashes.
+"""
+import asyncio
+import logging
+
+from aiogram import Bot
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from core.db import get_db
+from phone.android_bridge import LATEST_APK_VERSION
+from phone.firebase_relay import fetch_firebase_device_info
+
+
+async def init_update_notifier_table() -> None:
+    db = await get_db()
+    await db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS apk_update_notified (
+            user_id INTEGER NOT NULL,
+            notified_version INTEGER NOT NULL,
+            notified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (user_id, notified_version)
+        )
+        """
+    )
+    await db.commit()
+
+
+async def notify_users_of_new_apk_update(bot: Bot) -> None:
+    """Background task: safely notify all paired users on older app versions once."""
+    await asyncio.sleep(15)
+    try:
+        await init_update_notifier_table()
+        db = await get_db()
+        rows = await (
+            await db.execute(
+                """
+                SELECT p.user_id, p.device_token, p.app_version
+                FROM paired_devices p
+                LEFT JOIN apk_update_notified n
+                  ON n.user_id = p.user_id AND n.notified_version = ?
+                WHERE p.device_token != ''
+                  AND COALESCE(p.app_version, 0) < ?
+                  AND n.user_id IS NULL
+                """,
+                (LATEST_APK_VERSION, LATEST_APK_VERSION),
+            )
+        ).fetchall()
+
+        if not rows:
+            return
+
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="ðŸ“¥ ØªØ­Ù…ÙŠÙ„ Ø§Ù„ØªØ­Ø¯ÙŠØ« Ø§Ù„Ø¬Ø¯ÙŠØ¯ Ø§Ù„Ø¢Ù†", callback_data="send_apk_update")]
+            ]
+        )
+        text = (
+            "âœ¨ Ù†Ø²Ù„ ØªØ­Ø¯ÙŠØ« Ø¬Ø¯ÙŠØ¯ Ù„ØªØ·Ø¨ÙŠÙ‚ A3MELY | Ø§Ø¹Ù…Ù„ÙŠ Ø¹Ù„Ù‰ Ø§Ù„Ù…ÙˆØ¨Ø§ÙŠÙ„!\n"
+            "Ø§Ù„ØªØ­Ø¯ÙŠØ« ÙÙŠÙ‡ ØªØ­Ø³ÙŠÙ†Ø§Øª Ù…Ù‡Ù…Ø© ÙÙŠ Ø§Ù„Ø£Ø¯Ø§Ø¡ ÙˆØ§Ù„Ø£Ù…Ø§Ù† ÙˆØªØ¬Ø±Ø¨Ø© Ø§Ù„Ø§Ø³ØªØ®Ø¯Ø§Ù….\n\n"
+            "Ø§Ø¶ØºØ· ØªØ­Øª Ù„ØªØ­Ù…ÙŠÙ„Ù‡ ÙˆØªØ«Ø¨ÙŠØªÙ‡ Ù…Ø¨Ø§Ø´Ø±Ø© ÙÙˆÙ‚ Ø§Ù„Ù†Ø³Ø®Ø© Ø§Ù„Ù‚Ø¯ÙŠÙ…Ø© Ø¨Ø¯ÙˆÙ† Ø¥Ø¹Ø§Ø¯Ø© Ø±Ø¨Ø·:"
+        )
+
+        sent = 0
+        for row in rows:
+            uid = int(row["user_id"])
+            tok = str(row["device_token"] or "")
+            cur_ver = int(row["app_version"] or 0)
+
+            # Verify live device version from Firebase so unpaired rows are skipped
+            # and users who already updated aren't bothered.
+            if tok:
+                fb_info = await fetch_firebase_device_info(tok)
+                if not fb_info:
+                    continue
+                fb_ver = int(fb_info.get("ver") or 0)
+                if fb_ver > cur_ver:
+                    cur_ver = fb_ver
+                    try:
+                        await db.execute(
+                            "UPDATE paired_devices SET app_version = ? WHERE user_id = ?",
+                            (cur_ver, uid),
+                        )
+                        await db.commit()
+                    except Exception:
+                        pass
+                if cur_ver >= LATEST_APK_VERSION:
+                    continue
+
+            try:
+                await bot.send_message(chat_id=uid, text=text, reply_markup=kb)
+                sent += 1
+            except TelegramRetryAfter as exc:
+                await asyncio.sleep(float(exc.retry_after) + 1.0)
+                try:
+                    await bot.send_message(chat_id=uid, text=text, reply_markup=kb)
+                    sent += 1
+                except Exception:
+                    logging.debug("Skipping APK update notification after retry for user %s", uid)
+            except TelegramForbiddenError:
+                logging.debug("User %s blocked the bot; skipping update notice", uid)
+            except Exception:
+                logging.debug("Skipping APK update notification for user %s", uid)
+
+            try:
+                await db.execute(
+                    "INSERT OR IGNORE INTO apk_update_notified (user_id, notified_version) VALUES (?, ?)",
+                    (uid, LATEST_APK_VERSION),
+                )
+                await db.commit()
+            except Exception:
+                pass
+
+            # Safe pacing: 350ms between users + 2s breather every 20 users (never hits Telegram limits)
+            await asyncio.sleep(0.35)
+            if sent > 0 and sent % 20 == 0:
+                await asyncio.sleep(2.0)
+
+        if sent:
+            logging.info("Notified %d paired users of new APK update", sent)
+    except Exception:
+        logging.exception("APK update notifier failed safely")
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\owner_panel.py =====
+"""Owner-Only Control Panel (`/busy`, `/admin_stats`, 2-minute ticket follow-up).
+Strictly locked to verified owner (`is_verified_owner`); completely invisible to regular users."""
+import asyncio
+import logging
+import time
+from datetime import datetime
+
+from aiogram import Bot
+
+from core.db import get_db
+from core.scheduler import get_tz
+from features.owner_bridge import is_verified_owner
+
+
+async def is_owner_busy() -> bool:
+    db = await get_db()
+    cur = await db.execute("SELECT value FROM owner_config WHERE key='owner_busy'")
+    row = await cur.fetchone()
+    return bool(row and row["value"] == "1")
+
+
+async def toggle_owner_busy() -> bool:
+    currently_busy = await is_owner_busy()
+    new_val = "0" if currently_busy else "1"
+    db = await get_db()
+    await db.execute(
+        "INSERT INTO owner_config (key, value) VALUES ('owner_busy', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (new_val,),
+    )
+    await db.commit()
+    return new_val == "1"
+
+
+_last_followup_sent: dict[int, float] = {}
+
+
+def schedule_ticket_followup(bot: Bot, ticket_id: int, user_chat_id: int, delay_sec: int = 120) -> None:
+    """If a ticket is still open after 2 minutes, send at most ONE polite reassurance per user every 5 min."""
+
+    async def _followup() -> None:
+        await asyncio.sleep(delay_sec)
+        try:
+            now_ts = time.time()
+            if now_ts - _last_followup_sent.get(user_chat_id, 0.0) < 300:
+                return
+            db = await get_db()
+            cur = await db.execute("SELECT status FROM support_tickets WHERE id=?", (ticket_id,))
+            row = await cur.fetchone()
+            if row and row["status"] == "open":
+                _last_followup_sent[user_chat_id] = now_ts
+                await bot.send_message(
+                    chat_id=user_chat_id,
+                    text="âš¡ Ø¬Ø§Ø±ÙŠ ÙˆØ¶Ø¹ Ø§Ù„Ù„Ù…Ø³Ø§Øª Ø§Ù„Ø£Ø®ÙŠØ±Ø© ÙˆÙ…Ø¹Ø§Ù„Ø¬Ø© Ø§Ù„Ø¬ÙˆØ¯Ø©... Ù„Ø­Ø¸Ø§Øª ÙˆÙŠÙƒÙˆÙ† Ø¬Ø§Ù‡Ø²!",
+                )
+        except Exception:
+            logging.debug("Ticket #%s follow-up skipped", ticket_id)
+
+    asyncio.create_task(_followup())
+
+
+async def build_admin_stats_report() -> str:
+    """Build a private daily executive report for the verified owner only."""
+    db = await get_db()
+    today_str = datetime.now(get_tz()).strftime("%Y-%m-%d")
+
+    total_users = (await (await db.execute("SELECT COUNT(*) as c FROM users")).fetchone())["c"]
+    new_today = (
+        await (
+            await db.execute("SELECT COUNT(*) as c FROM users WHERE date(created_at)=date('now')")
+        ).fetchone()
+    )["c"]
+    usage = await (
+        await db.execute("SELECT ai_calls, local_hits FROM global_usage WHERE day=?", (today_str,))
+    ).fetchone()
+    ai_calls = usage["ai_calls"] if usage else 0
+    local_hits = usage["local_hits"] if usage else 0
+    total_reqs = ai_calls + local_hits
+    save_pct = round((local_hits / total_reqs) * 100, 1) if total_reqs else 100.0
+
+    total_usage = await (
+        await db.execute("SELECT COALESCE(SUM(ai_calls),0) as ai_all, COALESCE(SUM(local_hits),0) as loc_all FROM global_usage")
+    ).fetchone()
+    ai_all = total_usage["ai_all"] if total_usage else 0
+    loc_all = total_usage["loc_all"] if total_usage else 0
+
+    import os
+    daily_cap = int(os.getenv("GLOBAL_DAILY_AI_LIMIT", "1500"))
+    cap_pct = round((ai_calls / daily_cap) * 100, 1) if daily_cap > 0 else 0.0
+
+    open_t = (
+        await (
+            await db.execute("SELECT COUNT(*) as c FROM support_tickets WHERE status='open'")
+        ).fetchone()
+    )["c"]
+    done_t = (
+        await (
+            await db.execute("SELECT COUNT(*) as c FROM support_tickets WHERE status='answered'")
+        ).fetchone()
+    )["c"]
+    busy = await is_owner_busy()
+    mode_str = "ðŸŒ™ Ù…Ø´ØºÙˆÙ„ (ØµØ§Ù…Øª)" if busy else "ðŸŸ¢ Ù…ØªØ§Ø­"
+
+    return (
+        f"ðŸ“Š ØªÙ‚Ø±ÙŠØ± Ø§Ù„Ù…Ø§Ù„Ùƒ ({today_str})\n\n"
+        f"ðŸ‘¥ Ø¥Ø¬Ù…Ø§Ù„ÙŠ Ø§Ù„Ù…Ø³ØªØ®Ø¯Ù…ÙŠÙ†: {total_users} (Ø¬Ø¯Ø¯ Ø§Ù„ÙŠÙˆÙ…: +{new_today})\n"
+        f"ðŸ¤– Ø§Ø³ØªÙ‡Ù„Ø§Ùƒ Ø§Ù„Ù€ API Ø§Ù„ÙŠÙˆÙ…: {ai_calls} / {daily_cap} ({cap_pct}%)\n"
+        f"âš¡ Ø±Ø¯ÙˆØ¯ Ù…Ø­Ù„ÙŠØ© Ø§Ù„ÙŠÙˆÙ… (0 API): {local_hits} | ØªÙˆÙÙŠØ±: {save_pct}%\n"
+        f"ðŸ“ˆ Ø§Ù„Ø¥Ø¬Ù…Ø§Ù„ÙŠ Ø§Ù„ØªØ±Ø§ÙƒÙ…ÙŠ: {ai_all} API | {loc_all} Ù…Ø­Ù„ÙŠ\n"
+        f"ðŸ“© Ø§Ù„ØªØ°Ø§ÙƒØ±: {open_t} Ù…ÙØªÙˆØ­Ø© | {done_t} Ù…ÙƒØªÙ…Ù„Ø©\n"
+        f"ðŸ”” Ø­Ø§Ù„ØªÙƒ Ø§Ù„Ø­Ø§Ù„ÙŠØ©: {mode_str}\n\n"
+        f"ðŸ’¡ Ø§Ø³ØªØ®Ø¯Ù… /busy Ù„ØªØ¨Ø¯ÙŠÙ„ ÙˆØ¶Ø¹ Ù…ØªØ§Ø­/Ù…Ø´ØºÙˆÙ„."
+    )
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\smart_reactions.py =====
+"""Premium Smart Telegram Message Reactions (0 API, non-blocking).
+Reacts naturally across everyday conversations, study, finance, media, and emotions
+using official Telegram-supported reaction emojis."""
+import asyncio
+import logging
+from aiogram import Bot
+from aiogram.types import Message, ReactionTypeEmoji
+
+_REACTION_RULES: list[tuple[tuple[str, ...], str]] = [
+    (("Ø¹Ø§Ø´", "Ø¬Ø§Ù…Ø¯", "Ø¨Ø±Ø§ÙÙˆ", "Ø§Ø³Ø·ÙˆØ±ÙŠ", "Ø®Ø±Ø§ÙÙŠ", "ØªØ­ÙØ©", "Ø¹Ø¸ÙŠÙ…", "ÙÙ†Ø§Ù†", "Ù…Ø¨Ù‡Ø±", "Ù…Ù…ØªØ§Ø²"), "ðŸ”¥"),
+    (("Ø´ÙƒØ±Ø§", "Ø´ÙƒØ±Ø§Ù‹", "ØªØ³Ù„Ù…", "Ø±Ø¨Ù†Ø§ ÙŠØ®Ù„ÙŠÙƒ", "Ù…ØªØ´ÙƒØ±", "Ù…Ù…Ù†ÙˆÙ†", "Ø§Ù„Ù„Ù‡ ÙŠØ³Ø¹Ø¯Ùƒ", "Ø­Ø¨ÙŠØ¨ÙŠ", "Ø¨Ø­Ø¨Ùƒ"), "â¤ï¸"),
+    (("Ù‡Ù‡Ù‡Ù‡", "ðŸ˜‚", "ðŸ¤£", "Ù…Ø¶Ø­Ùƒ", "ÙŠØ®Ø±Ø¨ÙŠØª", "Ù‡Ù…ÙˆØª"), "ðŸ˜"),
+    (("Ø§Ù„Ø­Ù…Ø¯ Ù„Ù„Ù‡", "Ù…Ø§ Ø´Ø§Ø¡ Ø§Ù„Ù„Ù‡", "Ø¬Ø²Ø§Ùƒ Ø§Ù„Ù„Ù‡", "Ø§Ù† Ø´Ø§Ø¡ Ø§Ù„Ù„Ù‡", "Ø³Ø¨Ø­Ø§Ù† Ø§Ù„Ù„Ù‡", "Ø§Ø³ØªØºÙØ± Ø§Ù„Ù„Ù‡", "ØµÙ„Ø§Ø©", "Ø§Ø°ÙƒØ§Ø±", "Ù‚Ø±Ø¢Ù†"), "ðŸ™"),
+    (("ØªØ¹Ø¨Ø§Ù†", "Ø²Ù‡Ù‚Ø§Ù†", "Ù…Ø¶Ø§ÙŠÙ‚", "Ù…Ø®Ù†ÙˆÙ‚", "Ù…Ø±Ù‡Ù‚", "Ø²Ø¹Ù„Ø§Ù†", "Ù…ÙƒØªØ¦Ø¨"), "ðŸ¤—"),
+    (("Ù…Ø´ÙƒÙ„Ø©", "Ù…Ø´ÙƒÙ„Ù‡", "Ù…ØµÙŠØ¨Ø©", "Ù…ØµÙŠØ¨Ù‡", "Ø¨Ø§Ø¸", "Ø¨Ø§Ø¸Øª", "Ø¹Ø·Ù„", "Ø®Ø³Ø±Øª", "Ù…ØµØ¯ÙˆÙ…"), "ðŸ˜¢"),
+    (("Ø§Ù„Ø³Ù„Ø§Ù… Ø¹Ù„ÙŠÙƒÙ…", "ØµØ¨Ø§Ø­ Ø§Ù„Ø®ÙŠØ±", "Ù…Ø³Ø§Ø¡ Ø§Ù„Ø®ÙŠØ±", "Ø§Ù‡Ù„Ø§", "Ø£Ù‡Ù„Ø§Ù‹", "Ù‡Ø§ÙŠ", "hello", "hi"), "ðŸ‘‹"),
+    (("Ù…Ø­Ø§Ø¶Ø±Ø©", "Ù…Ø­Ø§Ø¶Ø±Ù‡", "Ø§Ù…ØªØ­Ø§Ù†", "Ù…Ø°Ø§ÙƒØ±Ø©", "Ù…Ø°Ø§ÙƒØ±Ù‡", "ÙƒÙˆÙŠØ²", "ÙƒØ±ÙˆØª", "Ø§Ø´Ø±Ø­", "Ù„Ø®Øµ", "pdf", "Ù…Ù„Ø®Øµ"), "ðŸ¤“"),
+    (("Ø¯Ù‡Ø¨", "Ø°Ù‡Ø¨", "Ø¯ÙˆÙ„Ø§Ø±", "Ù…ØµØ±ÙˆÙ", "Ø¯ÙØ¹Øª", "ØµØ±ÙØª", "Ù‚Ø³Ù…", "ÙØ§ØªÙˆØ±Ø©", "Ø§Ø´ØªØ±Ø§Ùƒ", "ÙÙ„ÙˆØ³"), "ðŸ’°"),
+    (("Ø§ÙƒÙ„", "Ø£ÙƒÙ„", "ØªÙ„Ø§Ø¬Ø©", "ØªÙ„Ø§Ø¬Ù‡", "Ø·Ø¨Ø®", "Ø¬ÙˆØ¹Ø§Ù†", "Ø¬Ø¹Ø§Ù†", "Ù…Ø·Ø¹Ù…"), "ðŸ˜"),
+    (("Ø¯ÙˆØ§Ø¡", "Ø¯ÙˆØ§", "Ø¹Ù„Ø§Ø¬", "Ø¨Ø±Ø´Ø§Ù…", "Ù…Ø±ÙŠØ¶", "Ø³Ø®Ù†"), "â¤ï¸â€ðŸ”¥"),
+    (("ÙÙŠØ¯ÙŠÙˆ", "ÙŠÙˆØªÙŠÙˆØ¨", "Ù…ÙˆÙ†ØªØ§Ø¬", "ØªÙŠÙƒØªÙˆÙƒ", "Ø±ÙŠÙ„Ø²"), "ðŸŽ¬"),
+    (("Ø¶ÙŠÙ Ù…Ù‡Ù…Ø©", "Ø¶ÙŠÙ Ù…Ù‡Ù…Ù‡", "ØµØ­ÙŠÙ†ÙŠ", "ÙÙƒØ±Ù†ÙŠ", "Ù…Ù†Ø¨Ù‡", "ØªÙ…", "ØªÙ…Ø§Ù…", "Ù…Ø§Ø´ÙŠ", "Ø§ÙˆÙƒÙŠ", "ok"), "ðŸ‘"),
+    (("Ù„ÙŠÙ‡", "Ø§Ø²Ø§ÙŠ", "Ø¥Ø²Ø§ÙŠ", "ØŸ", "?"), "ðŸ¤”"),
+]
+
+
+def _pick_reaction(message: Message) -> str | None:
+    t = (message.text or message.caption or "").strip().lower()
+    if t:
+        for keywords, emoji in _REACTION_RULES:
+            if any(kw in t for kw in keywords):
+                return emoji
+    if message.photo:
+        return "ðŸ‘€"
+    if message.video:
+        return "ðŸŽ¬"
+    if message.document:
+        return "âš¡"
+    if message.voice or message.audio:
+        return "ðŸ‘"
+    return None
+
+
+def trigger_smart_reaction(bot: Bot, message: Message) -> None:
+    """Fire-and-forget smart reaction on the user's message if it matches a natural cue."""
+    emoji = _pick_reaction(message)
+    if not emoji:
+        return
+
+    async def _react() -> None:
+        try:
+            await bot.set_message_reaction(
+                chat_id=message.chat.id,
+                message_id=message.message_id,
+                reaction=[ReactionTypeEmoji(emoji=emoji)],
+                is_big=False,
+            )
+        except Exception:
+            logging.debug("Reaction skipped for chat %s", message.chat.id)
+
+    asyncio.create_task(_react())
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\reply_coach.py =====
+"""Smart Reply & Tone Coach (ØµØ§Ù†Ø¹ Ø§Ù„Ø±Ø¯ÙˆØ¯ Ø§Ù„Ø¯Ø¨Ù„ÙˆÙ…Ø§Ø³ÙŠØ©) with Self-Learning FTS5 Cache.
+Generates 3 ready-to-copy replies (diplomatic, firm, brief) and teaches the local brain
+reusable reply templates so common situations are answered at 0 API in the future."""
+import asyncio
+import logging
+import os
+import re
+
+from core.db import record_local_brain_hit
+from knowledge import search_knowledge_base, store_knowledge_entry
+
+_REPLY_RE = re.compile(
+    r"^(?:Ø±Ø¯\s+Ø¹Ù„ÙŠÙ‡|Ø±Ø¯\s+Ø¹Ù„ÙŠÙ‡Ø§|Ø£Ø±Ø¯\s+Ø¹Ù„ÙŠÙ‡\s+Ø¥Ø²Ø§ÙŠ|Ø§Ø±Ø¯\s+Ø¹Ù„ÙŠÙ‡\s+Ø§Ø²Ø§ÙŠ|Ø£Ø±Ø¯\s+Ø§Ù‚ÙˆÙ„Ù‡\s+Ø§ÙŠÙ‡|Ø§Ø±Ø¯\s+Ø§Ù‚ÙˆÙ„Ù‡\s+Ø§ÙŠÙ‡|ØµÙŠØºÙ„ÙŠ\s+Ø±Ø¯|Ø§ÙƒØªØ¨Ù„ÙŠ\s+Ø±Ø¯|Ø¹Ø§ÙŠØ²\s+Ø±Ø¯)\s*[:ØŒ,-]?\s*(.+)$",
+    re.IGNORECASE,
+)
+
+
+def _generate_smart_replies_sync(situation: str) -> str:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return "âš ï¸ Ø§Ù„Ø®Ø¯Ù…Ø© ØºÙŠØ± Ù…ØªØ§Ø­Ø© Ù…Ø¤Ù‚ØªØ§Ù‹ØŒ Ø¬Ø±Ø¨ ØªØ§Ù†ÙŠ Ø¨Ø¹Ø¯ Ù„Ø­Ø¸Ø©."
+    from google import genai
+
+    client = genai.Client(api_key=api_key)
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    prompt = (
+        f"Ø£Ù†Øª Ø®Ø¨ÙŠØ± ØªÙˆØ§ØµÙ„ ÙˆÙƒØªØ§Ø¨Ø© Ø±Ø¯ÙˆØ¯ Ù…Ø­ØªØ±ÙØ© Ø§Ø³Ù…Ùƒ 'Ø§Ø¹Ù…Ù„ÙŠ'. Ø§Ù„Ù…Ø³ØªØ®Ø¯Ù… Ù…Ø­ØªØ§Ø¬ Ø±Ø¯ Ù…Ù†Ø§Ø³Ø¨ Ù„Ù„Ù…ÙˆÙ‚Ù Ø¯Ù‡:\n{situation}\n\n"
+        "Ø§ÙƒØªØ¨Ù„Ù‡ 3 Ø±Ø¯ÙˆØ¯ Ø¬Ø§Ù‡Ø²Ø© Ù„Ù„Ù†Ø³Ø® ÙÙˆØ±Ø§Ù‹ Ø¨Ø§Ù„Ù„ØºØ© Ø§Ù„Ø¹Ø±Ø¨ÙŠØ© Ø§Ù„Ø·Ø¨ÙŠØ¹ÙŠØ© (Ø¨Ø¯ÙˆÙ† Ø¹Ù„Ø§Ù…Ø§Øª ** Ø£Ùˆ Ù…Ù‚Ø¯Ù…Ø§Øª Ø·ÙˆÙŠÙ„Ø©):\n"
+        "1ï¸âƒ£ Ø±Ø¯ Ø¯Ø¨Ù„ÙˆÙ…Ø§Ø³ÙŠ ÙˆØ´ÙŠÙƒ:\n...\n\n"
+        "2ï¸âƒ£ Ø±Ø¯ Ø­Ø§Ø²Ù… ÙˆÙ…Ø­ØªØ±Ù…:\n...\n\n"
+        "3ï¸âƒ£ Ø±Ø¯ Ù‚ØµÙŠØ± ÙˆÙ…Ø¨Ø§Ø´Ø±:\n..."
+    )
+    try:
+        resp = client.models.generate_content(model=model_name, contents=prompt)
+        out = (resp.text or "").replace("**", "").strip()
+        if out:
+            return f"ðŸ’¬ Ø§Ø®ØªØ§Ø± Ø§Ù„Ø±Ø¯ Ø§Ù„Ø£Ù†Ø³Ø¨ ÙˆØ§Ù†Ø³Ø®Ù‡ ÙÙˆØ±Ø§Ù‹:\n\n{out}"
+    except Exception:
+        logging.exception("Smart reply coach generation failed")
+    return "âš ï¸ Ø­ØµÙ„ Ø¶ØºØ· Ù…Ø¤Ù‚Øª Ø£Ø«Ù†Ø§Ø¡ ØµÙŠØ§ØºØ© Ø§Ù„Ø±Ø¯ØŒ Ø¬Ø±Ø¨ ØªØ§Ù†ÙŠ Ø¨Ø¹Ø¯ Ù„Ø­Ø¸Ø©."
+
+
+async def try_local_reply_coach(norm: str, clean_raw: str, today_str: str) -> str | None:
+    """Self-learning Smart Reply Coach: local KB hit (0 API) -> model -> auto-learn."""
+    m = _REPLY_RE.match(clean_raw.strip())
+    if not m:
+        return None
+    situation = m.group(1).strip()
+    if len(situation) < 5:
+        return "ðŸ’¬ Ø§Ø¨Ø¹ØªÙ„ÙŠ Ø§Ù„Ù…ÙˆÙ‚Ù Ø£Ùˆ Ø§Ù„Ø±Ø³Ø§Ù„Ø© ÙˆÙ‚ÙˆÙ„ÙŠ (Ù…Ø«Ù„Ø§Ù‹: Ø±Ø¯ Ø¹Ù„ÙŠÙ‡ Ø¨Ø´ÙŠØ§ÙƒØ© Ø¥Ù†ÙŠ Ù…Ø´ Ù‡Ù‚Ø¯Ø± Ø£Ø­Ø¶Ø± Ø§Ù„Ù†Ù‡Ø§Ø±Ø¯Ø©) ÙˆÙ‡Ø¬Ù‡Ø²Ù„Ùƒ 3 Ø±Ø¯ÙˆØ¯ Ø¬Ø§Ù‡Ø²Ø©!"
+
+    kb_query = f"ØµÙŠØ§ØºØ© Ø±Ø¯ Ù…Ù†Ø§Ø³Ø¨ Ø¹Ù„Ù‰ {situation}"
+    cached = await search_knowledge_base(kb_query)
+    if cached:
+        await record_local_brain_hit(today_str)
+        return cached[1]
+
+    reply = await asyncio.to_thread(_generate_smart_replies_sync, situation)
+    if reply.startswith("ðŸ’¬"):
+        await store_knowledge_entry(kb_query, reply)
+    return reply
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\android-app\src\ai\vora\a3mely\AlarmReceiver.java =====
+package ai.vora.a3mely;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.os.PowerManager;
+
+public class AlarmReceiver extends BroadcastReceiver {
+    private static final String ALARM_CH = "a3mely_urgent_alarm_ch";
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        String label = intent.getStringExtra("alarm_label");
+        if (label == null || label.isEmpty()) label = "Ù…Ù†Ø¨Ù‡ A3MELY â°";
+
+        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        if (pm != null) {
+            PowerManager.WakeLock wl = pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                    "a3mely:alarm_wake");
+            wl.acquire(60_000L);
+        }
+
+        // Start ringing audio + vibration immediately even before UI paints!
+        AlarmRingActivity.startAlarmHardware(context);
+
+        Intent ringUi = new Intent(context, AlarmRingActivity.class)
+                .putExtra("alarm_label", label)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+
+        PendingIntent fullScreenPi = PendingIntent.getActivity(
+                context, 777, ringUi, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            NotificationChannel ch = new NotificationChannel(
+                    ALARM_CH, "A3MELY Urgent Alarms", NotificationManager.IMPORTANCE_HIGH);
+            ch.setBypassDnd(true);
+            nm.createNotificationChannel(ch);
+
+            Notification n = new Notification.Builder(context, ALARM_CH)
+                    .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                    .setContentTitle("â° Ù…Ù†Ø¨Ù‡ A3MELY ÙŠØ±Ù† Ø§Ù„Ø¢Ù†!")
+                    .setContentText(label)
+                    .setCategory(Notification.CATEGORY_ALARM)
+                    .setFullScreenIntent(fullScreenPi, true)
+                    .setContentIntent(fullScreenPi)
+                    .setOngoing(true)
+                    .build();
+            nm.notify(9999, n);
+        }
+
+        try {
+            context.startActivity(ringUi);
+        } catch (Exception ignored) {
+        }
+    }
+}
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\features\quiz_maker.py =====
+"""Interactive Telegram Quiz Poll Generator: sends native clickable Telegram Quiz polls
+with instant right/wrong grading and explanations for lectures, PDFs, links, or topics."""
+import asyncio
+from aiogram import Bot
+
+
+async def send_interactive_quiz_polls(
+    bot: Bot | None,
+    chat_id: int,
+    questions: list[dict],
+) -> str:
+    """Send up to 8 native Telegram Quiz polls (`type='quiz'`) to the user's chat.
+    Each item in `questions` expects:
+      - question: str (max 300 chars)
+      - options: list[str] (2..4 choices, max 100 chars each)
+      - correct_index: int (0-based index of the right answer)
+      - explanation: str (max 200 chars shown when user answers)"""
+    if bot is None:
+        return "Quiz preview generated (no active bot instance)."
+    if not questions:
+        return "No quiz questions provided."
+
+    sent_count = 0
+    for idx, q in enumerate(questions[:8], start=1):
+        q_text = f"Ø³{idx}: {str(q.get('question', '')).strip()}"[:295]
+        raw_opts = q.get("options") or []
+        opts = [str(o).strip()[:98] for o in raw_opts if str(o).strip()][:4]
+        if len(opts) < 2 or not q_text:
+            continue
+
+        corr = int(q.get("correct_index", 0))
+        if not (0 <= corr < len(opts)):
+            corr = 0
+        expl = str(q.get("explanation", "")).strip()[:195] or None
+
+        try:
+            await bot.send_poll(
+                chat_id=chat_id,
+                question=q_text,
+                options=opts,
+                type="quiz",
+                correct_option_id=corr,
+                explanation=expl,
+                is_anonymous=True,
+            )
+            sent_count += 1
+            await asyncio.sleep(0.25)
+        except Exception:
+            continue
+
+    return f"Sent {sent_count} interactive Telegram Quiz polls to the chat!"
+
+===== FILE: E:\سيستمات\a3mely-telegram-bot\knowledge\distillation\auto_teacher_job.py =====
+"""APScheduler job that runs the Synthetic Teacher + Web Researcher automatically."""
+from datetime import datetime, timedelta, timezone
+import logging
+
+from knowledge.distillation.synthetic_teacher import run_synthetic_teaching_batch
+
+
+async def _auto_teach_tick() -> None:
+    try:
+        saved = await run_synthetic_teaching_batch(num_examples=8)
+        logging.info("Auto-teacher cycle finished: +%d traces", saved)
+    except Exception:
+        logging.exception("Auto-teacher cycle failed")
+
+
+def register_auto_teacher_job(scheduler) -> None:
+    """Run self-teaching (web search + Groq teacher) shortly after startup and every 6 hours."""
+    scheduler.add_job(
+        _auto_teach_tick,
+        trigger="interval",
+        hours=6,
+        next_run_time=datetime.now(timezone.utc) + timedelta(seconds=60),
+        id="a3mely_auto_teacher",
+        replace_existing=True,
+    )
+

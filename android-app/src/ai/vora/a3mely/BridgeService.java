@@ -1,0 +1,492 @@
+package ai.vora.a3mely;
+
+import android.app.KeyguardManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.app.admin.DevicePolicyManager;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.os.BatteryManager;
+import android.os.IBinder;
+import android.os.PowerManager;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Scanner;
+
+public class BridgeService extends Service {
+    private static final String CH_ID = "a3mely_bridge_channel";
+    private static final int APP_VERSION_CODE = 36;
+    public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
+    private int peekTapCount = 0;
+    private long peekFirstTapMs = 0L;
+    private static int volPeekCount = 0;
+    private static long volPeekFirstMs = 0L;
+    private boolean lastNotifLocked = false;
+    private volatile boolean running = false;
+    private volatile HttpURLConnection activeConn;
+    private Thread pollThread;
+    private PowerManager.WakeLock wakeLock;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private DeviceExecutor executor;
+    private BroadcastReceiver unlockReceiver;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        executor = new DeviceExecutor(this);
+        unlockReceiver = new UnlockReceiver();
+        IntentFilter uf = new IntentFilter();
+        uf.addAction(Intent.ACTION_USER_PRESENT);
+        uf.addAction("android.media.VOLUME_CHANGED_ACTION");
+        registerReceiver(unlockReceiver, uf);
+        createChannel();
+        lastNotifLocked = isFocusLockActive(this);
+        startForeground(1001, buildBridgeNotification(lastNotifLocked));
+        acquireWakeLockSafe();
+        registerNetworkCallbackSafe();
+        BridgeKeepAliveReceiver.scheduleNextWatchdog(this, 180_000L);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_EMERGENCY_PEEK.equals(intent.getAction())) {
+            handleEmergencyPeekTap();
+        }
+        if (!running) {
+            running = true;
+            pollThread = new Thread(this::pollLoop, "A3melyPollThread");
+            pollThread.start();
+            new Thread(this::focusLockGuardLoop, "A3melyFocusGuard").start();
+        }
+        return START_STICKY;
+    }
+
+    public static void activateEmergencyPeek(Context ctx) {
+        android.content.SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+        if (!isFocusLockActive(ctx)) return;
+        if (sp.getBoolean("focus_peek_used", false)) {
+            android.widget.Toast.makeText(ctx, "تم استخدام مهلة الطوارئ لهذه الجلسة بالفعل 🔒", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        sp.edit()
+                .putBoolean("focus_peek_used", true)
+                .putLong("focus_peek_until_elapsed", now + 120_000L)
+                .apply();
+        try {
+            android.os.Vibrator vib = (android.os.Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            if (vib != null) vib.vibrate(android.os.VibrationEffect.createOneShot(250, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+        } catch (Exception ignored) {}
+        android.widget.Toast.makeText(ctx, "🚨 مهلة طوارئ دقيقتين — سيعود القفل تلقائياً بعدها!", android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void handleEmergencyPeekTap() {
+        if (!isFocusLockActive(this)) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (peekFirstTapMs == 0L || (now - peekFirstTapMs) > 5000L) {
+            peekFirstTapMs = now;
+            peekTapCount = 1;
+        } else {
+            peekTapCount++;
+        }
+        if (peekTapCount >= 3) {
+            peekTapCount = 0;
+            peekFirstTapMs = 0L;
+            activateEmergencyPeek(this);
+        }
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        BridgeKeepAliveReceiver.scheduleNextWatchdog(this, 2500L);
+        super.onTaskRemoved(rootIntent);
+    }
+
+    private void acquireWakeLockSafe() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "A3mely:BridgeKeepAlive");
+                wakeLock.setReferenceCounted(false);
+                wakeLock.acquire();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void registerNetworkCallbackSafe() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm != null && networkCallback == null) {
+                networkCallback = new ReconnectNetworkCallback(this);
+                cm.registerDefaultNetworkCallback(networkCallback);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    void triggerImmediateReconnect() {
+        try {
+            HttpURLConnection c = activeConn;
+            if (c != null) c.disconnect();
+        } catch (Exception ignored) {
+        }
+        try {
+            Thread t = pollThread;
+            if (t != null) t.interrupt();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static boolean isFocusLockActive(Context ctx) {
+        android.content.SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+        long nowElapsed = android.os.SystemClock.elapsedRealtime();
+        long peekUntil = sp.getLong("focus_peek_until_elapsed", 0L);
+        // Temporary 2-minute emergency peek window — automatically re-locks once expired!
+        if (peekUntil > 0L && nowElapsed < peekUntil) {
+            return false;
+        }
+        long untilWall = sp.getLong("focus_lock_until", 0L);
+        long untilElapsed = sp.getLong("focus_lock_elapsed_until", 0L);
+        long nowWall = System.currentTimeMillis();
+        // Tamper-proof: active if EITHER monotonic hardware clock OR wall clock hasn't expired
+        if (untilElapsed > 0L && untilElapsed > nowElapsed) {
+            return true;
+        }
+        return untilWall > 0L && untilWall > nowWall;
+    }
+
+    private Notification buildBridgeNotification(boolean focusLocked) {
+        Intent openUi = new Intent(this, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, openUi, PendingIntent.FLAG_IMMUTABLE);
+        boolean isEn = "en".equals(getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString("app_lang", "ar"));
+        Notification.Builder nb = new Notification.Builder(this, CH_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentIntent(pi)
+                .setOngoing(true);
+        if (focusLocked) {
+            Intent peekIntent = new Intent(this, BridgeService.class);
+            peekIntent.setAction(ACTION_EMERGENCY_PEEK);
+            PendingIntent peekPi = PendingIntent.getService(
+                    this, 1002, peekIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            nb.setContentTitle(isEn ? "A3MELY | اعملي — Focus Lock 🔒" : "A3MELY | اعملي — وضع التركيز 🔒")
+                    .setContentText(isEn ? "Tap button 3 times quickly for a 2-min emergency peek" : "للطوارئ اضغط الزر 3 مرات سريعة لمهلة دقيقتين")
+                    .addAction(new Notification.Action.Builder(
+                            null,
+                            isEn ? "🚨 Emergency Peek (2m)" : "🚨 مهلة طوارئ (دقيقتين)",
+                            peekPi).build());
+        } else {
+            nb.setContentTitle(isEn ? "A3MELY | اعملي — Connected" : "A3MELY | اعملي — متصل وجاهز")
+                    .setContentText(isEn ? "Ready to execute commands on your phone" : "جاهز لتنفيذ أوامرك على الهاتف");
+        }
+        return nb.build();
+    }
+
+    private void syncNotificationState(boolean focusLocked) {
+        if (focusLocked == lastNotifLocked) return;
+        lastNotifLocked = focusLocked;
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.notify(1001, buildBridgeNotification(focusLocked));
+        }
+    }
+
+    private void focusLockGuardLoop() {
+        DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
+        while (running) {
+            boolean locked = isFocusLockActive(this);
+            syncNotificationState(locked);
+            if (locked) {
+                // Allow Lock Screen to stay visible (so user can see time & tap Emergency Peek),
+                // but slam-lock in 0ms the instant they actually unlock the phone!
+                boolean unlocked = (km == null || !km.isKeyguardLocked());
+                if (pm != null && pm.isInteractive() && unlocked && dpm != null && dpm.isAdminActive(comp)) {
+                    dpm.lockNow();
+                }
+                sleepMs(300);
+            } else {
+                android.content.SharedPreferences sp = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+                if (sp.getLong("focus_lock_until", 0L) > 0L || sp.getLong("focus_lock_elapsed_until", 0L) > 0L) {
+                    long peekUntil = sp.getLong("focus_peek_until_elapsed", 0L);
+                    long nowElapsed = android.os.SystemClock.elapsedRealtime();
+                    if (peekUntil == 0L || nowElapsed >= peekUntil) {
+                        sp.edit().putLong("focus_lock_until", 0L).putLong("focus_lock_elapsed_until", 0L).apply();
+                    }
+                }
+                sleepMs(2000);
+            }
+        }
+    }
+
+    private void pollLoop() {
+        long lastHeartbeatMs = 0L;
+        while (running) {
+            String token = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                    .getString("device_token", "");
+            if (token.isEmpty()) {
+                sleepMs(4000);
+                continue;
+            }
+            try {
+                long nowMs = System.currentTimeMillis();
+                if (nowMs - lastHeartbeatMs > 45_000L) {
+                    sendHeartbeat(token);
+                    lastHeartbeatMs = nowMs;
+                }
+
+                // Short REST GET (closes in ~80ms): scales to 1,000+ phones on $0 Firebase Spark without hitting the 100-SSE cap!
+                URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/cmds.json");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                activeConn = conn;
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+
+                int status = conn.getResponseCode();
+                if (status == 200) {
+                    Scanner sc = new Scanner(conn.getInputStream(), "UTF-8").useDelimiter("\\A");
+                    String raw = sc.hasNext() ? sc.next().trim() : "null";
+                    if (!raw.isEmpty() && !"null".equals(raw)) {
+                        JSONObject obj = new JSONObject(raw);
+                        if (obj.has("cmd_id") && obj.has("action")) {
+                            executeAndReply(token, obj);
+                        } else {
+                            java.util.Iterator<String> keys = obj.keys();
+                            while (keys.hasNext()) {
+                                String k = keys.next();
+                                JSONObject cmd = obj.optJSONObject(k);
+                                if (cmd != null && cmd.has("action")) {
+                                    if (!cmd.has("cmd_id")) cmd.put("cmd_id", k);
+                                    executeAndReply(token, cmd);
+                                }
+                            }
+                        }
+                    }
+                    sleepMs(2500);
+                } else {
+                    sleepMs(3500);
+                }
+            } catch (Exception e) {
+                sleepMs(2000);
+            } finally {
+                activeConn = null;
+            }
+        }
+    }
+
+    private void handleFirebaseEvent(String token, String eventJson) {
+        try {
+            JSONObject ev = new JSONObject(eventJson);
+            Object dataObj = ev.opt("data");
+            if (dataObj == null || dataObj == JSONObject.NULL) return;
+            if (dataObj instanceof JSONObject) {
+                JSONObject obj = (JSONObject) dataObj;
+                if (obj.has("cmd_id") && obj.has("action")) {
+                    executeAndReply(token, obj);
+                } else {
+                    java.util.Iterator<String> keys = obj.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        JSONObject cmd = obj.optJSONObject(k);
+                        if (cmd != null && cmd.has("action")) {
+                            if (!cmd.has("cmd_id")) cmd.put("cmd_id", k);
+                            executeAndReply(token, cmd);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void executeAndReply(String token, JSONObject cmd) {
+        try {
+            String cmdId = cmd.getString("cmd_id");
+            String action = cmd.getString("action");
+            JSONObject params = cmd.optJSONObject("params");
+            if (params == null) params = new JSONObject();
+
+            // Delete command first so it never executes twice
+            try {
+                URL delUrl = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/cmds/" + cmdId + ".json");
+                HttpURLConnection dc = (HttpURLConnection) delUrl.openConnection();
+                dc.setRequestMethod("DELETE");
+                dc.setConnectTimeout(6000);
+                dc.getResponseCode();
+            } catch (Exception ignored) {}
+
+            DeviceExecutor.ExecResult res = executor.execute(action, params);
+            sendResult(token, cmdId, res, getBatteryPercent());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void sendHeartbeat(String token) {
+        try {
+            int bat = getBatteryPercent();
+            int armed = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                    .getBoolean(AntiTheftHelper.KEY_ARMED, false) ? 1 : 0;
+            JSONObject info = new JSONObject();
+            info.put("device_name", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
+            info.put("battery_pct", bat);
+            info.put("ver", APP_VERSION_CODE);
+            info.put("armed", armed);
+            info.put("last_seen", System.currentTimeMillis() / 1000L);
+
+            URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/info.json");
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("PUT");
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(info.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            conn.getResponseCode();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void sendResult(String token, String cmdId, DeviceExecutor.ExecResult res, int bat) {
+        try {
+            URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/results/" + cmdId + ".json");
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("PUT");
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+
+            JSONObject body = new JSONObject();
+            body.put("cmd_id", cmdId);
+            body.put("ok", res.ok);
+            body.put("message", res.message);
+            body.put("battery_pct", bat);
+            body.put("lat", res.lat);
+            body.put("lon", res.lon);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            conn.getResponseCode();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private int getBatteryPercent() {
+        BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+        return bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1;
+    }
+
+    private boolean isDeviceCharging() {
+        BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+        return bm != null && bm.isCharging();
+    }
+
+    private void createChannel() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) {
+            NotificationChannel ch = new NotificationChannel(
+                    CH_ID, "A3MELY Device Controller", NotificationManager.IMPORTANCE_LOW);
+            nm.createNotificationChannel(ch);
+        }
+    }
+
+    private void sleepMs(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        triggerImmediateReconnect();
+        if (networkCallback != null) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                if (cm != null) cm.unregisterNetworkCallback(networkCallback);
+            } catch (Exception ignored) {}
+            networkCallback = null;
+        }
+        if (wakeLock != null && wakeLock.isHeld()) {
+            try { wakeLock.release(); } catch (Exception ignored) {}
+        }
+        if (unlockReceiver != null) {
+            try { unregisterReceiver(unlockReceiver); } catch (Exception ignored) {}
+        }
+        if (executor != null) executor.shutdown();
+        BridgeKeepAliveReceiver.scheduleNextWatchdog(this, 3000L);
+        super.onDestroy();
+    }
+
+    private static class ReconnectNetworkCallback extends ConnectivityManager.NetworkCallback {
+        private final BridgeService svc;
+
+        ReconnectNetworkCallback(BridgeService svc) {
+            this.svc = svc;
+        }
+
+        @Override
+        public void onAvailable(Network network) {
+            svc.triggerImmediateReconnect();
+        }
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private static class UnlockReceiver extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String act = intent.getAction();
+            // 5 rapid Volume button presses within 4s triggers 2-min Emergency Peek
+            // — works even when lock-screen notifications are OFF & NEVER triggers Android SOS!
+            if ("android.media.VOLUME_CHANGED_ACTION".equals(act) && BridgeService.isFocusLockActive(context)) {
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (volPeekFirstMs == 0L || (now - volPeekFirstMs) > 4000L) {
+                    volPeekFirstMs = now;
+                    volPeekCount = 1;
+                } else {
+                    volPeekCount++;
+                }
+                if (volPeekCount >= 5) {
+                    volPeekCount = 0;
+                    volPeekFirstMs = 0L;
+                    BridgeService.activateEmergencyPeek(context);
+                }
+                return;
+            }
+            // Instant 0ms re-lock on unlock during Focus Lock (while keeping Lock Screen usable for Emergency Peek!)
+            if (Intent.ACTION_USER_PRESENT.equals(act) && BridgeService.isFocusLockActive(context)) {
+                try {
+                    DevicePolicyManager dpm = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
+                    ComponentName comp = new ComponentName(context, A3melyDeviceAdminReceiver.class);
+                    if (dpm != null && dpm.isAdminActive(comp)) {
+                        dpm.lockNow();
+                    }
+                } catch (Exception ignored) {}
+                return;
+            }
+        }
+    }
+}

@@ -1,0 +1,10 @@
+.venv/
+.env
+__pycache__/
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+bot.log
+deploy_hf.py
+*.keystore
