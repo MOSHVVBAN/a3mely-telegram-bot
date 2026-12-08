@@ -26,4 +26,8 @@ jobs:
 
           git remote add hf https://moshvvban:$HF_TOKEN@huggingface.co/spaces/moshvvban/a3mely-bot
 
+          git fetch hf main
+
+          git merge hf/main --no-edit --allow-unrelated-histories -X theirs
+
           git push hf HEAD:main
