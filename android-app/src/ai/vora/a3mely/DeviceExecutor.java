@@ -31,7 +31,10 @@ import android.widget.Toast;
 import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class DeviceExecutor {
     public static class ExecResult {
@@ -196,6 +199,14 @@ public class DeviceExecutor {
                     return PhoneNotesHelper.listNotes(ctx);
                 case "read_note":
                     return PhoneNotesHelper.readNote(ctx, params.optString("query", ""));
+                case "open_note":
+                    return PhoneNotesHelper.openNoteOnScreen(
+                            ctx,
+                            params.optString("query", ""),
+                            params.optString("title", ""),
+                            params.optString("content", ""),
+                            params.optBoolean("prefer_external", false)
+                    );
                 case "delete_note":
                     return PhoneNotesHelper.deleteNote(ctx, params.optString("query", ""));
                 default:
@@ -323,24 +334,101 @@ public class DeviceExecutor {
         if (!Settings.canDrawOverlays(ctx)) {
             promptOverlayPermissionNotification();
             return new ExecResult(false,
-                    "⚠️ اضغط على الإشعار الذي ظهر على موبايلك لتفعيل صلاحية «الظهور فوق التطبيقات» لفتح التطبيقات تلقائياً.");
+                    "FAILED: صلاحية «الظهور فوق التطبيقات» غير مفعلة على موبايلك — اضغط على الإشعار اللي ظهر على الموبايل وفعلها عشان التطبيقات تفتح تلقائياً.");
+        }
+        if (i.resolveActivity(ctx.getPackageManager()) == null) {
+            return new ExecResult(false, "FAILED: لا يوجد تطبيق مثبت على موبايلك يدعم فتح هذا الإجراء.");
         }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        new Handler(Looper.getMainLooper()).post(() -> ctx.startActivity(i));
+        final String[] errHolder = new String[1];
+        final CountDownLatch latch = new CountDownLatch(1);
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                ctx.startActivity(i);
+            } catch (Throwable t) {
+                errHolder[0] = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+            } finally {
+                latch.countDown();
+            }
+        });
+        try {
+            if (!latch.await(3, TimeUnit.SECONDS)) {
+                return new ExecResult(false, "FAILED: انتهت مهلة فتح التطبيق على الموبايل — تأكد أن الشاشة مفتوحة وصلاحية الظهور مفعلة.");
+            }
+        } catch (InterruptedException ignored) {
+        }
+        if (errHolder[0] != null) {
+            return new ExecResult(false, "FAILED: تعذر فتح التطبيق على الموبايل: " + errHolder[0]);
+        }
         return new ExecResult(true, successMsg);
     }
 
+    private static String normalizeAppToken(String s) {
+        if (s == null) return "";
+        return s.trim()
+                .toLowerCase(Locale.ROOT)
+                .replace('أ', 'ا')
+                .replace('إ', 'ا')
+                .replace('آ', 'ا')
+                .replace('ة', 'ه')
+                .replace('ى', 'ي')
+                .replaceAll("^(?:تطبيق|برنامج|لعبه|اسمه|اسمها|باسم)\\s+", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    private static String[] expandAppAliases(String normQuery) {
+        if (normQuery.contains("ملاحظ") || normQuery.contains("نوت")) {
+            return new String[] { normQuery, "notes", "note", "keep", "notepad", "ملاحظات" };
+        }
+        if (normQuery.contains("حاسب") || normQuery.contains("اله حاسبه")) {
+            return new String[] { normQuery, "calculator", "calc", "الحاسبة" };
+        }
+        if (normQuery.contains("معرض") || normQuery.contains("صور") || normQuery.contains("استوديو")) {
+            return new String[] { normQuery, "gallery", "photos", "المعرض", "الصور" };
+        }
+        if (normQuery.contains("ساعه") || normQuery.contains("منبه")) {
+            return new String[] { normQuery, "clock", "deskclock", "الساعة" };
+        }
+        if (normQuery.contains("تقويم")) {
+            return new String[] { normQuery, "calendar", "التقويم" };
+        }
+        if (normQuery.contains("ملفات")) {
+            return new String[] { normQuery, "files", "my files", "file manager", "ملفاتي" };
+        }
+        return new String[] { normQuery };
+    }
+
     private Intent findLaunchIntentByLabel(String searchLabel) {
-        if (searchLabel == null || searchLabel.trim().isEmpty()) return null;
-        String q = searchLabel.trim().toLowerCase(Locale.ROOT);
+        String q = normalizeAppToken(searchLabel);
+        if (q.length() < 2) return null;
+        String[] candidates = expandAppAliases(q);
         PackageManager pm = ctx.getPackageManager();
         Intent mainIntent = new Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER);
-        for (ResolveInfo ri : pm.queryIntentActivities(mainIntent, 0)) {
+        List<ResolveInfo> installed = pm.queryIntentActivities(mainIntent, 0);
+
+        // Pass 1: exact label or package match
+        for (ResolveInfo ri : installed) {
             CharSequence lbl = ri.loadLabel(pm);
-            String name = lbl != null ? lbl.toString().toLowerCase(Locale.ROOT) : "";
+            String name = normalizeAppToken(lbl != null ? lbl.toString() : "");
             String pkg = ri.activityInfo.packageName.toLowerCase(Locale.ROOT);
-            if (name.contains(q) || q.contains(name) || pkg.contains(q)) {
-                return pm.getLaunchIntentForPackage(ri.activityInfo.packageName);
+            for (String cand : candidates) {
+                if (cand.length() < 2) continue;
+                if (name.equals(cand) || pkg.equals(cand)) {
+                    return pm.getLaunchIntentForPackage(ri.activityInfo.packageName);
+                }
+            }
+        }
+        // Pass 2: safe substring match (never allow tiny 1-2 char labels to match random names)
+        for (ResolveInfo ri : installed) {
+            CharSequence lbl = ri.loadLabel(pm);
+            String name = normalizeAppToken(lbl != null ? lbl.toString() : "");
+            String pkg = ri.activityInfo.packageName.toLowerCase(Locale.ROOT);
+            for (String cand : candidates) {
+                if (cand.length() < 3) continue;
+                if (name.contains(cand) || (name.length() >= 3 && cand.contains(name)) || pkg.endsWith("." + cand)) {
+                    return pm.getLaunchIntentForPackage(ri.activityInfo.packageName);
+                }
             }
         }
         return null;
@@ -380,6 +468,7 @@ public class DeviceExecutor {
     }
 
     private ExecResult openApp(String pkg, String label) {
+        String displayName = (label != null && !label.trim().isEmpty()) ? label.trim() : (pkg != null ? pkg.trim() : "");
         Intent i = null;
         if ("ST_CAMERA".equals(pkg)) {
             i = new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
@@ -388,13 +477,17 @@ public class DeviceExecutor {
         } else if (pkg != null && !pkg.isEmpty()) {
             i = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
         }
-        if (i == null && label != null && !label.isEmpty()) {
+        if (i == null && label != null && !label.trim().isEmpty()) {
             i = findLaunchIntentByLabel(label);
         }
         if (i == null) {
-            return openPlayStore(pkg, label);
+            // NEVER silently open Google Play when the user asked to OPEN an app that is not installed!
+            return new ExecResult(
+                    false,
+                    "NOT_INSTALLED: التطبيق «" + displayName + "» غير مثبت على موبايلك حالياً. تحب أفتحهولك على متجر Google Play عشان تحمله؟"
+            );
         }
-        return launchActivityFromBg(i, "تم فتح «" + (label.isEmpty() ? pkg : label) + "» على الهاتف ✅");
+        return launchActivityFromBg(i, "تم فتح «" + displayName + "» على الهاتف ✅");
     }
 
     private ExecResult dialNumber(String phone) {

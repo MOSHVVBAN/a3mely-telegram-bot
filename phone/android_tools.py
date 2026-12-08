@@ -236,7 +236,7 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
 
     # 4. Update or Install App/Game via Google Play (ONLY if known app OR explicit app/store cue!)
     m_upd = re.match(
-        r"^(?:عايزك\s+)?(?:تدخل\s+|ادخل\s+)?(?:حدث|حدثلي|تحديث|نزل|نزلي|ثبت|حمل)\s+(?:لعبه\s+|تطبيق\s+|برنامج\s+)?(.+?)(?:\s+علي الموبايل|\s+في الموبايل)?$",
+        r"^(?:عايزك\s+)?(?:تدخل\s+|ادخل\s+)?(?:حدث|حدثلي|تحديث|نزل|نزلي|ثبت|حمل)\s+(?:لعبه\s+|تطبيق\s+|برنامج\s+)?(?:اسمه\s+|اسمها\s+|باسم\s+)?(.+?)(?:\s+علي الموبايل|\s+في الموبايل)?$",
         norm,
     )
     if m_upd:
@@ -261,19 +261,21 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
         return msg
 
     m_open = re.match(
-        r"^(?:عايزك\s+)?(?:افتح|افتحلي|شغل|شغلي)\s+(?:لعبه\s+|تطبيق\s+|برنامج\s+)?(.+?)(?:\s+علي الموبايل|\s+في الموبايل)?$",
+        r"^(?:عايزك\s+)?(?:افتح|افتحلي|شغل|شغلي)\s+(?:لعبه\s+|تطبيق\s+|برنامج\s+)?(?:اسمه\s+|اسمها\s+|باسم\s+)?(.+?)(?:\s+علي الموبايل|\s+في الموبايل)?$",
         norm,
     )
     if m_open:
         app_key = m_open.group(1).strip()
-        if any(w in app_key for w in ("واكتب", "اكتب", "وسجل", "سجل", "واحفظ", "ودون", "قائمه", "نوت")):
+        if any(w in app_key for w in ("واكتب", "اكتب", "وسجل", "سجل", "واحفظ", "ودون", "قائمه", "نوت", "ملاحظه", "الملاحظه")):
             return None
         pkg = await resolve_app_package(app_key)
         if not is_non_app_open_target(app_key) and (pkg or (has_explicit_app_cue(norm) and len(app_key.split()) <= 3)):
             await record_local_brain_hit(today_str)
-            _, msg = await send_command_to_phone(
+            ok, msg = await send_command_to_phone(
                 user_id, "open_app", {"package": pkg or "", "label": app_key}
             )
+            if not ok and msg.startswith("NOT_INSTALLED:"):
+                return msg.replace("NOT_INSTALLED:", "ℹ️", 1).strip()
             return msg
 
     # 6. Instant Clipboard Sync ("انسخ في الموبايل: كذا" / "انسخ ده في الموبايل كذا")
@@ -425,22 +427,30 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
     async def launch_phone_app_or_action(
         intent_type: str, target: str, extra_text: str = "", android_package_id: str = ""
     ) -> str:
-        """Open a visible app, game, YouTube video, Google Maps navigation, phone call, or WhatsApp chat on the phone.
-        ONLY use this when the user explicitly wants to OPEN an app visibly on screen.
-        NEVER use this to open a Notes app and tell the user to paste text — ALWAYS use `manage_phone_notes` instead!
+        """Open an ALREADY-INSTALLED app, game, YouTube search, Google Maps navigation, phone dialer, or WhatsApp chat on the phone.
+        CRITICAL RULES (APPLY TO ALL APPS):
+        - ONLY use this when the user explicitly wants to OPEN an app visibly on screen.
+        - NEVER use this to open a Notes app and tell the user to paste text — use `manage_phone_notes` instead!
+        - If this tool returns `NOT_INSTALLED:`, the app is NOT on the user's phone: DO NOT auto-call `update_or_install_phone_app` / Google Play! Tell the user intelligently that the app isn't installed and ask if they want to open Google Play to download it.
+        - If this tool returns `FAILED:`, NEVER claim you opened the app on screen — report the exact reason honestly!
         `intent_type`: 'app' (target=app name, pass `android_package_id` if known so the bot learns it permanently!),
         'youtube' (target=search query), 'maps' (target=place), 'dial' (target=phone), 'whatsapp' (target=phone, extra_text=msg),
         or 'url' (target=https URL)."""
         _mark("launch_phone_app_or_action")
+        clean_target = re.sub(r"^(?:تطبيق|برنامج|لعبه|لعبة|اسمه|اسمها|باسم)\s+", "", (target or "").strip()).strip()
         if intent_type == "app":
             if android_package_id.strip():
-                await save_learned_app(target, android_package_id.strip())
-            pkg = android_package_id.strip() or (await resolve_app_package(target) or "")
-            _, msg = await send_command_to_phone(user_id, "open_app", {"package": pkg, "label": target})
+                await save_learned_app(clean_target, android_package_id.strip())
+            pkg = android_package_id.strip() or (await resolve_app_package(clean_target) or "")
+            ok, msg = await send_command_to_phone(user_id, "open_app", {"package": pkg, "label": clean_target})
+            if not ok and not msg.startswith(("FAILED:", "NOT_INSTALLED:")):
+                return f"FAILED: {msg}"
             return msg
-        _, msg = await send_command_to_phone(
-            user_id, "intent_action", {"type": intent_type, "target": target, "text": extra_text}
+        ok, msg = await send_command_to_phone(
+            user_id, "intent_action", {"type": intent_type, "target": clean_target, "text": extra_text}
         )
+        if not ok and not msg.startswith(("FAILED:", "NOT_INSTALLED:")):
+            return f"FAILED: {msg}"
         return msg
 
     async def copy_to_phone_clipboard(text_to_copy: str) -> str:

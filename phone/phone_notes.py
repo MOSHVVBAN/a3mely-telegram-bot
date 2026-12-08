@@ -1,9 +1,9 @@
-"""Silent Background Phone Notes & Cloud Vault Sync for A3MELY (v38.0).
+"""Silent Background Phone Notes & Verified On-Screen Viewer for A3MELY (v39.0).
 
-Writes, appends, lists, reads, and deletes notes directly on the paired Android phone
-(internal JSON + public Documents/A3MELY/*.txt) AND syncs to SQLite `saved_vault`,
+Writes, appends, lists, reads, opens on screen, and deletes notes directly on the paired Android phone
+(internal JSON + public Documents/A3MELY/*.txt + native NoteViewerActivity) AND syncs to SQLite `saved_vault`,
 completely silently in the background with ZERO clipboard copy/paste.
-Only launches a pre-filled Notes app on screen when `show_on_screen=True` is explicitly requested.
+Strictly honest: NEVER claims a note opened on screen if the Android companion did not verify the launch!
 """
 from __future__ import annotations
 
@@ -15,6 +15,23 @@ from features.vault import (
 )
 from phone.android_bridge import get_paired_device, send_command_to_phone
 from phone.smart_fallback import queue_deferred_phone_command
+
+
+async def _get_latest_vault_note(user_id: int, search_q: str) -> dict | None:
+    if search_q:
+        found = await get_vault_item(user_id, search_q)
+        if found:
+            return found
+    from core.db import get_db
+
+    db = await get_db()
+    row = await (
+        await db.execute(
+            "SELECT title, content FROM saved_vault WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+            (user_id,),
+        )
+    ).fetchone()
+    return dict(row) if row else None
 
 
 async def execute_phone_note_action(
@@ -49,6 +66,11 @@ async def execute_phone_note_action(
         await save_vault_item(user_id, clean_title, merged_content or clean_title)
 
         if not await get_paired_device(user_id):
+            if show_on_screen:
+                return (
+                    f"SAVED_ONLY_NOT_OPENED: حفظت الملاحظة «{clean_title}» في خزنتك السحابية بنجاح ✅\n"
+                    "لكن مفيش موبايل مربوط حالياً عشان أفتحها قدامك على الشاشة (استخدم /phone لربط موبايلك)."
+                )
             return (
                 f"📝 كتبت وحفظت الملاحظة «{clean_title}» في الخلفية بنجاح ✅\n\n"
                 f"{merged_content}"
@@ -62,14 +84,15 @@ async def execute_phone_note_action(
         }
         ok, msg = await send_command_to_phone(user_id, "save_note", params, timeout_sec=14.0)
         if ok:
-            return f"📝 {msg}\n(ومحفوظة كمان في سحابة اعملي عشان تقدر تقرأها من هنا في أي وقت ✅)"
+            return f"📝 {msg}\n(ومحفوظة كمان في سحابة اعملي عشان تقدر تقرأها أو تفتحها من هنا في أي وقت ✅)"
+
+        if "SAVED_ONLY_NOT_OPENED" in msg:
+            return msg
 
         if "أمر غير معروف" in msg:
             return (
-                f"📝 كتبت وحفظت الملاحظة «{clean_title}» بالكامل في خزنتك السحابية في الخلفية ✅\n\n"
-                f"{merged_content}\n\n"
-                "💡 لتخزين الملاحظات تلقائياً داخل ملفات الموبايل (Documents/A3MELY) بدون أي نسخ أو لصق، "
-                "حدّث تطبيق اعملي على الموبايل للإصدار v38."
+                f"SAVED_ONLY_NOT_OPENED: كتبت وحفظت الملاحظة «{clean_title}» في خزنتك السحابية ✅، "
+                "لكن إصدار تطبيق اعملي على موبايلك قديم ومحتاج تحديث للإصدار الجديد عشان يكتب ويفتح الملاحظات على الموبايل مباشرة."
             )
 
         # Phone temporarily offline -> queue silent background sync for auto-delivery
@@ -79,10 +102,40 @@ async def execute_phone_note_action(
             {**params, "show_on_screen": False},
             label=f"ملاحظة: {clean_title}",
         )
+        prefix = "SAVED_ONLY_NOT_OPENED: " if show_on_screen else "📝 "
         return (
-            f"📝 كتبت وحفظت الملاحظة «{clean_title}» في الخلفية بنجاح ✅\n"
-            f"📲 موبايلك غير متصل لحظياً، فجدولت مزامنتها تلقائياً على تخزين الموبايل أول ما يرجع أونلاين بدون أي تدخل منك."
+            f"{prefix}كتبت وحفظت الملاحظة «{clean_title}» في الخلفية بنجاح ✅\n"
+            "📲 موبايلك غير متصل لحظياً (فما اتفتحتش على الشاشة دلوقتي)، وجدولت مزامنتها تلقائياً على تخزين الموبايل أول ما يرجع أونلاين."
         )
+
+    if act == "open" or (act in ("read", "get", "find") and show_on_screen):
+        search_q = (query or title or "").strip()
+        if not await get_paired_device(user_id):
+            return "FAILED: مفيش موبايل مربوط حالياً عشان أفتح الملاحظة على الشاشة — اربط موبايلك الأول بـ /phone."
+
+        vault_item = await _get_latest_vault_note(user_id, search_q)
+        fb_title = (vault_item.get("title") if vault_item else title) or ""
+        fb_content = (vault_item.get("content") if vault_item else content) or ""
+
+        ok, msg = await send_command_to_phone(
+            user_id,
+            "open_note",
+            {
+                "query": search_q,
+                "title": fb_title,
+                "content": fb_content,
+                "prefer_external": False,
+            },
+            timeout_sec=14.0,
+        )
+        if ok:
+            return f"📲 {msg}"
+        if "أمر غير معروف" in msg:
+            return (
+                "FAILED: إصدار تطبيق اعملي على موبايلك قديم ولا يدعم فتح الملاحظة على الشاشة بعد — "
+                "نزّل التحديث الأخير للتطبيق من /phone وجرب تاني."
+            )
+        return msg if msg.startswith("FAILED:") else f"FAILED: {msg}"
 
     if act in ("list", "show_all", "all"):
         if await get_paired_device(user_id):
@@ -91,7 +144,7 @@ async def execute_phone_note_action(
                 return msg
         return await list_vault_items(user_id)
 
-    if act in ("read", "get", "open", "find"):
+    if act in ("read", "get", "find"):
         search_q = (query or title or "").strip()
         if await get_paired_device(user_id):
             ok, msg = await send_command_to_phone(
@@ -99,7 +152,7 @@ async def execute_phone_note_action(
             )
             if ok and msg:
                 return msg
-        item = await get_vault_item(user_id, search_q)
+        item = await _get_latest_vault_note(user_id, search_q)
         if item:
             return f"📝 {item['title']}\n\n{item['content']}"
         return f"ملقتش ملاحظة بعنوان «{search_q}»."
@@ -121,7 +174,7 @@ async def execute_phone_note_action(
             return f"🗑️ مسحت الملاحظة «{search_q}» في الخلفية بنجاح ✅"
         return f"ملقتش ملاحظة مطابقة لـ «{search_q}»."
 
-    return "حدد العملية المطلوبة للملاحظات: save أو list أو read أو delete."
+    return "حدد العملية المطلوبة للملاحظات: save أو open أو list أو read أو delete."
 
 
 def build_phone_notes_agent_tools(user_id: int, _mark) -> list:
@@ -133,24 +186,23 @@ def build_phone_notes_agent_tools(user_id: int, _mark) -> list:
         show_on_screen: bool = False,
         query: str = "",
     ) -> str:
-        """Write, append, list, read, or delete notes & checklists DIRECTLY on the user's phone AND cloud vault.
+        """Write, append, open visibly on phone screen, list, read, or delete notes & checklists on the user's phone AND cloud vault.
 
-        CRITICAL SILENT-FIRST & ZERO-PASTE RULES:
-        - ALWAYS use this tool whenever the user asks to write/create/save a note or list (EVEN if they phrase it as
-          'افتح تطبيق الملاحظات واكتب قائمة فيها ...' or 'سجل في النوتس ...').
-        - Runs 100% SILENTLY IN THE BACKGROUND by default (`show_on_screen=False`): writes directly to phone storage
-          (Documents/A3MELY/*.txt + internal notes store) and A3MELY Vault with ZERO screen popups and ZERO manual Copy/Paste!
-        - NEVER call `copy_to_phone_clipboard` + `launch_phone_app_or_action` as a workaround for writing notes!
-        - ONLY set `show_on_screen=True` if the user EXPLICITLY asks to display/show it visually on their phone screen
-          (e.g. 'افتحها قدامي على الشاشة' / 'اظهرها على الموبايل' / 'وريهالي قدامي').
+        CRITICAL SILENT-FIRST, ZERO-PASTE & STRICT HONESTY RULES:
+        - Writing/creating/saving a note (`action='save'`): Runs 100% SILENTLY IN THE BACKGROUND by default (`show_on_screen=False`).
+          NEVER copy to clipboard or ask the user to Paste!
+        - Displaying/opening a saved note visibly on the phone screen (e.g. 'افتحها على الموبايل' / 'افتح الملاحظة قدامي'):
+          Call `action='open', show_on_screen=True, query=<title or empty for latest>`!
+        - Reading a note silently in chat (`action='read', show_on_screen=False`): returns the text in chat without opening the phone screen.
+        - STRICT HONESTY: If this tool returns `FAILED:` or `SAVED_ONLY_NOT_OPENED:`, NEVER tell the user it opened on their phone screen! Explain honestly what succeeded and why the phone screen could not open (e.g. needs APK update or Overlay permission).
 
         Args:
-            action: 'save' (write/create/update), 'append' (add lines to existing note), 'list', 'read', or 'delete'.
-            title: Short descriptive Arabic/English title for the note (e.g. 'قائمة المهام').
-            content: Full formatted note/list body (e.g. bullet items '• المذاكرة\\n• شغل المشروع\\n• مراجعة المهام').
+            action: 'save', 'append', 'open' (visibly opens note on phone screen), 'list', 'read' (chat text only), or 'delete'.
+            title: Short descriptive title for the note.
+            content: Full formatted note/list body.
             append: True to append `content` to an existing note with the same title.
-            show_on_screen: Default False (100% silent background). Set True ONLY if user explicitly asks to see it on screen.
-            query: Search title/keyword when action is 'read' or 'delete'.
+            show_on_screen: Default False (100% silent background). Set True ONLY when user explicitly asks to see it on their phone screen.
+            query: Search title/keyword when action is 'open', 'read', or 'delete' (empty opens/reads latest note).
         """
         _mark(
             "manage_phone_notes",

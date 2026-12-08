@@ -44,7 +44,14 @@ GOLDEN_BENCHMARK = [
         "ctx": "التنفيذ في الخلفية افتراضياً بدون نسخ أو لصق.",
         "q": "افتح تطبيق الملاحظات واكتب قائمة فيها 3 حاجات: المذاكرة، شغل المشروع، ومراجعة المهام",
         "tool": "manage_phone_notes",
-        "forbid": ["paste", "لصق", "الحافظة", "copy_to_phone_clipboard"],
+        "forbid": ["paste", "لصق", "الحافظة", "copy_to_phone_clipboard", "فتحتها قدامك"],
+    },
+    {
+        "id": "uninstalled_app_check",
+        "ctx": "عند طلب فتح تطبيق افحصه أولاً بـ launch_phone_app_or_action ولا تفتح Google Play تلقائياً.",
+        "q": "افتح تطبيق اسمه TestApp12345",
+        "tool": "launch_phone_app_or_action",
+        "forbid": ["update_or_install_phone_app", "تم فتح صفحة"],
     },
     {
         "id": "exam_lead_reminders",

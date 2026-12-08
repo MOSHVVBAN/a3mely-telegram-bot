@@ -11,6 +11,8 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.provider.Settings;
 
@@ -25,13 +27,16 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
- * Silent Background Notes Engine for A3MELY Companion (v38.0).
+ * Silent Background Notes Engine for A3MELY Companion (v39.0).
  * - Saves/updates/reads/deletes notes 100% silently in the background (internal JSON + public Documents/A3MELY/*.txt)
  *   with ZERO UI popup, ZERO Toast, and ZERO clipboard copy/paste.
- * - Only opens a pre-filled native Notes app on screen when showOnScreen == true.
- * - Strictly Play-Protect safe (no AccessibilityService, no NotificationListenerService).
+ * - Only opens on screen when explicitly requested (`showOnScreen == true` or `openNoteOnScreen`),
+ *   launching NoteViewerActivity (guaranteed on 100% of phones) with synchronous launch verification.
+ * - NEVER lies if overlay permission is off or activity launch fails!
  */
 public final class PhoneNotesHelper {
     private static final String NOTES_FILE = "a3mely_notes.json";
@@ -111,18 +116,16 @@ public final class PhoneNotesHelper {
             boolean exportedToDocs = exportNoteToPublicDocuments(ctx, title, finalContent);
 
             if (showOnScreen) {
-                boolean opened = launchPrefilledNoteOnScreen(ctx, title, finalContent);
-                if (opened) {
+                DeviceExecutor.ExecResult openRes = launchNoteScreenVerified(ctx, title, finalContent, false);
+                if (openRes.ok) {
                     return new DeviceExecutor.ExecResult(
                             true,
-                            "تم حفظ الملاحظة «" + title + "» وفتحها مكتوبة جاهزة قدامك على الموبايل بدون أي نسخ أو لصق ✅"
+                            "تم حفظ الملاحظة «" + title + "» وفتحها مكتوبة جاهزة قدامك على شاشة الموبايل ✅"
                     );
                 }
                 return new DeviceExecutor.ExecResult(
-                        true,
-                        "تم حفظ الملاحظة «" + title + "» على موبايلك"
-                                + (exportedToDocs ? " في مجلد Documents/A3MELY" : "")
-                                + " (تعذر فتح نافذة تطبيق الملاحظات فوق الشاشة الحالية) ✅"
+                        false,
+                        "SAVED_ONLY_NOT_OPENED: تم حفظ الملاحظة «" + title + "» في الخلفية بنجاح، لكن تعذر فتحها على الشاشة: " + openRes.message
                 );
             }
 
@@ -133,6 +136,46 @@ public final class PhoneNotesHelper {
             );
         } catch (Exception e) {
             return new DeviceExecutor.ExecResult(false, "تعذر حفظ الملاحظة على الهاتف: " + e.getMessage());
+        }
+    }
+
+    public static DeviceExecutor.ExecResult openNoteOnScreen(
+            Context ctx,
+            String rawQuery,
+            String fallbackTitle,
+            String fallbackContent,
+            boolean preferExternalApp
+    ) {
+        try {
+            String title = fallbackTitle == null ? "" : fallbackTitle.trim();
+            String content = fallbackContent == null ? "" : fallbackContent.trim();
+
+            JSONObject found = findMatchingNote(ctx, rawQuery.isEmpty() ? title : rawQuery);
+            if (found != null) {
+                title = found.optString("title", title);
+                content = found.optString("content", content);
+            } else if (!title.isEmpty() || !content.isEmpty()) {
+                // Sync cloud note silently onto device storage first so it's saved locally too
+                saveNote(ctx, title, content, false, false);
+            }
+
+            if (title.isEmpty() && content.isEmpty()) {
+                return new DeviceExecutor.ExecResult(false, "FAILED: ملقتش ملاحظة محفوظة بالاسم ده عشان أفتحها على الموبايل.");
+            }
+            if (title.isEmpty()) {
+                title = "ملاحظة";
+            }
+
+            DeviceExecutor.ExecResult openRes = launchNoteScreenVerified(ctx, title, content, preferExternalApp);
+            if (openRes.ok) {
+                return new DeviceExecutor.ExecResult(
+                        true,
+                        "تم فتح الملاحظة «" + title + "» قدامك على شاشة الموبايل ✅"
+                );
+            }
+            return openRes;
+        } catch (Exception e) {
+            return new DeviceExecutor.ExecResult(false, "FAILED: تعذر فتح الملاحظة على الشاشة: " + e.getMessage());
         }
     }
 
@@ -167,26 +210,7 @@ public final class PhoneNotesHelper {
 
     public static DeviceExecutor.ExecResult readNote(Context ctx, String rawQuery) {
         try {
-            String q = normalizeKey(rawQuery);
-            JSONArray notes = loadNotesArray(ctx);
-            if (notes.length() == 0) {
-                return new DeviceExecutor.ExecResult(false, "مافيش ملاحظات محفوظة على موبايلك حالياً.");
-            }
-            JSONObject found = null;
-            if (q.isEmpty()) {
-                found = notes.optJSONObject(0);
-            } else {
-                for (int i = 0; i < notes.length(); i++) {
-                    JSONObject item = notes.optJSONObject(i);
-                    if (item == null) continue;
-                    String tNorm = normalizeKey(item.optString("title", ""));
-                    String cNorm = normalizeKey(item.optString("content", ""));
-                    if (tNorm.equals(q) || tNorm.contains(q) || cNorm.contains(q)) {
-                        found = item;
-                        break;
-                    }
-                }
-            }
+            JSONObject found = findMatchingNote(ctx, rawQuery);
             if (found == null) {
                 return new DeviceExecutor.ExecResult(false, "ملقتش ملاحظة بعنوان «" + rawQuery + "» على موبايلك.");
             }
@@ -228,13 +252,60 @@ public final class PhoneNotesHelper {
         }
     }
 
-    private static boolean launchPrefilledNoteOnScreen(Context ctx, String title, String content) {
-        if (!Settings.canDrawOverlays(ctx)) {
-            return false;
+    private static JSONObject findMatchingNote(Context ctx, String rawQuery) {
+        String q = normalizeKey(rawQuery);
+        JSONArray notes = loadNotesArray(ctx);
+        if (notes.length() == 0) return null;
+        if (q.isEmpty()) {
+            return notes.optJSONObject(0);
         }
-        PackageManager pm = ctx.getPackageManager();
+        for (int i = 0; i < notes.length(); i++) {
+            JSONObject item = notes.optJSONObject(i);
+            if (item == null) continue;
+            String tNorm = normalizeKey(item.optString("title", ""));
+            String cNorm = normalizeKey(item.optString("content", ""));
+            if (tNorm.equals(q) || tNorm.contains(q) || cNorm.contains(q)) {
+                return item;
+            }
+        }
+        return notes.optJSONObject(0);
+    }
 
-        // 1. Standard Android CREATE_NOTE intent (pre-fills title & body in Google Keep / compatible Notes apps)
+    private static DeviceExecutor.ExecResult launchNoteScreenVerified(
+            Context ctx,
+            String title,
+            String content,
+            boolean preferExternalApp
+    ) {
+        if (!Settings.canDrawOverlays(ctx)) {
+            return new DeviceExecutor.ExecResult(
+                    false,
+                    "صلاحية «الظهور فوق التطبيقات» غير مفعلة على موبايلك — فعّلها لتطبيق اعملي عشان يقدر يفتح الشاشات تلقائياً."
+            );
+        }
+
+        if (preferExternalApp) {
+            Intent ext = buildExternalNotesIntent(ctx, title, content);
+            if (ext != null && startActivityVerifiedOnMain(ctx, ext) == null) {
+                return new DeviceExecutor.ExecResult(true, "opened_external");
+            }
+        }
+
+        // Guaranteed native NoteViewerActivity inside A3MELY Companion (works on 100% of Android devices)
+        Intent viewer = new Intent(ctx, NoteViewerActivity.class);
+        viewer.putExtra(NoteViewerActivity.EXTRA_NOTE_TITLE, title);
+        viewer.putExtra(NoteViewerActivity.EXTRA_NOTE_CONTENT, content);
+        viewer.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+
+        String err = startActivityVerifiedOnMain(ctx, viewer);
+        if (err == null) {
+            return new DeviceExecutor.ExecResult(true, "opened_viewer");
+        }
+        return new DeviceExecutor.ExecResult(false, "تعذر فتح الشاشة على الهاتف: " + err);
+    }
+
+    private static Intent buildExternalNotesIntent(Context ctx, String title, String content) {
+        PackageManager pm = ctx.getPackageManager();
         try {
             Intent createNote = new Intent(ACTION_CREATE_NOTE);
             createNote.setType("text/plain");
@@ -245,13 +316,11 @@ public final class PhoneNotesHelper {
             createNote.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             ResolveInfo resolved = pm.resolveActivity(createNote, PackageManager.MATCH_DEFAULT_ONLY);
             if (resolved != null && resolved.activityInfo != null) {
-                ctx.startActivity(createNote);
-                return true;
+                return createNote;
             }
         } catch (Exception ignored) {
         }
 
-        // 2. Targeted ACTION_SEND (text/plain) directly to an installed Notes app (pre-filled, zero clipboard!)
         try {
             for (String pkg : KNOWN_NOTES_PACKAGES) {
                 Intent send = new Intent(Intent.ACTION_SEND);
@@ -262,14 +331,33 @@ public final class PhoneNotesHelper {
                 send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 List<ResolveInfo> matches = pm.queryIntentActivities(send, 0);
                 if (matches != null && !matches.isEmpty()) {
-                    ctx.startActivity(send);
-                    return true;
+                    return send;
                 }
             }
         } catch (Exception ignored) {
         }
+        return null;
+    }
 
-        return false;
+    private static String startActivityVerifiedOnMain(Context ctx, Intent intent) {
+        final String[] errHolder = new String[1];
+        final CountDownLatch latch = new CountDownLatch(1);
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                ctx.startActivity(intent);
+            } catch (Throwable t) {
+                errHolder[0] = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+            } finally {
+                latch.countDown();
+            }
+        });
+        try {
+            if (!latch.await(3, TimeUnit.SECONDS)) {
+                return "انتهت مهلة فتح الشاشة";
+            }
+        } catch (InterruptedException ignored) {
+        }
+        return errHolder[0];
     }
 
     private static boolean exportNoteToPublicDocuments(Context ctx, String title, String content) {

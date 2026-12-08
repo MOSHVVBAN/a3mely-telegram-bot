@@ -18,7 +18,7 @@ from phone.firebase_relay import (
     send_command_via_firebase,
 )
 
-LATEST_APK_VERSION = 38
+LATEST_APK_VERSION = 39
 device_router = APIRouter(prefix="/api/device")
 
 # In-memory command queues and result waiters for instant (<100ms) execution

@@ -1218,20 +1218,24 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok_paste)
         self.assertIn("contaminated_marker", reason)
 
-        # 3. Android v38.0 Manifest & Java static safety audit
-        self.assertEqual(LATEST_APK_VERSION, 38)
+        # 3. Android v39.0 Manifest & Java static safety audit
+        self.assertEqual(LATEST_APK_VERSION, 39)
         root_dir = Path(__file__).resolve().parent.parent
         manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
         manifest_txt = manifest_path.read_text(encoding="utf-8")
         tree = ET.fromstring(manifest_txt)
         ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "38")
-        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "38.0")
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "39")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "39.0")
+        self.assertIn(".NoteViewerActivity", manifest_txt)
         self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
         self.assertNotIn("BIND_NOTIFICATION_LISTENER_SERVICE", manifest_txt)
         self.assertNotIn("BIND_ACCESSIBILITY_SERVICE", manifest_txt)
 
         notes_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "PhoneNotesHelper.java").read_text(
+            encoding="utf-8"
+        )
+        viewer_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "NoteViewerActivity.java").read_text(
             encoding="utf-8"
         )
         exec_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "DeviceExecutor.java").read_text(
@@ -1243,13 +1247,81 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         main_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "MainActivity.java").read_text(
             encoding="utf-8"
         )
-        self.assertIn("APP_VERSION_CODE = 38", bridge_java)
-        self.assertIn('info.put("ver", 38)', main_java)
+        self.assertIn("APP_VERSION_CODE = 39", bridge_java)
+        self.assertIn('info.put("ver", 39)', main_java)
         self.assertIn('case "save_note":', exec_java)
-        self.assertIn("PhoneNotesHelper.saveNote", exec_java)
+        self.assertIn('case "open_note":', exec_java)
+        self.assertIn("NOT_INSTALLED:", exec_java)
+        self.assertIn("import java.util.List;", exec_java)
+        # openApp() must NEVER silently fall back to openPlayStore()!
+        open_app_body = exec_java.split("private ExecResult openApp(", 1)[1].split("private ExecResult dialNumber(", 1)[0]
+        self.assertNotIn("openPlayStore(", open_app_body)
         self.assertEqual(notes_java.count("{"), notes_java.count("}"))
         self.assertEqual(notes_java.count("("), notes_java.count(")"))
+        self.assertEqual(viewer_java.count("{"), viewer_java.count("}"))
+        self.assertEqual(viewer_java.count("("), viewer_java.count(")"))
         self.assertEqual(exec_java.count("{"), exec_java.count("}"))
+
+    # 26. Regression: Uninstalled apps NEVER hijack to Google Play + open_note verifies launch honestly
+    async def test_uninstalled_app_no_playstore_and_verified_open_note_screen(self):
+        from unittest.mock import AsyncMock, patch
+        from features.vault import init_vault_table, save_vault_item
+        from knowledge.text_utils import normalize_text
+        from phone.android_tools import init_learned_apps_table, try_local_android_command
+        from phone.phone_notes import execute_phone_note_action
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        await init_vault_table()
+        await init_learned_apps_table()
+        await save_vault_item(926, "قائمة المهام", "• المذاكرة\n• شغل المشروع\n• مراجعة المهام")
+
+        # 1. "افتح تطبيق اسمه TestApp12345" strips "اسمه" and sends open_app (NOT play_store_open!)
+        sent_cmds: list[tuple] = []
+
+        async def _fake_open_uninstalled(uid, action, params, timeout_sec=14.0):
+            sent_cmds.append((action, params))
+            return False, "NOT_INSTALLED: التطبيق «testapp12345» غير مثبت على موبايلك حالياً. تحب أفتحهولك على متجر Google Play عشان تحمله؟"
+
+        raw_app_cmd = "افتح تطبيق اسمه TestApp12345"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_open_uninstalled):
+            reply = await try_local_android_command(926, normalize_text(raw_app_cmd), raw_app_cmd, "2027-12-09")
+
+        self.assertEqual(len(sent_cmds), 1)
+        self.assertEqual(sent_cmds[0][0], "open_app")
+        self.assertEqual(sent_cmds[0][1]["label"], "testapp12345")
+        self.assertIn("غير مثبت على موبايلك", reply)
+        self.assertNotIn("تم فتح صفحة", reply)
+
+        # 2. "افتحها علي الموبايل" sends open_note with latest Vault title/content and reports FAILED honestly if phone can't open
+        note_cmds: list[tuple] = []
+
+        async def _fake_open_note_fail(uid, action, params, timeout_sec=14.0):
+            note_cmds.append((action, params))
+            return False, "FAILED: صلاحية «الظهور فوق التطبيقات» غير مفعلة على موبايلك"
+
+        with patch("phone.phone_notes.get_paired_device", new=AsyncMock(return_value={"device_name": "TestPhone"})), patch(
+            "phone.phone_notes.send_command_to_phone", new=_fake_open_note_fail
+        ):
+            res_fail = await execute_phone_note_action(user_id=926, action="open", show_on_screen=True)
+
+        self.assertEqual(len(note_cmds), 1)
+        self.assertEqual(note_cmds[0][0], "open_note")
+        self.assertEqual(note_cmds[0][1]["title"], "قائمة المهام")
+        self.assertIn("شغل المشروع", note_cmds[0][1]["content"])
+        self.assertTrue(res_fail.startswith("FAILED:"))
+
+        # 3. Eval benchmark gate enforces uninstalled_app_no_playstore_hijack
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "uninstalled_app_no_playstore_hijack"]
+        good = (
+            '<tool_call>\n{"name": "launch_phone_app_or_action", "arguments": {"intent_type": "app", "target": "TestApp12345"}}\n</tool_call>\n'
+            "التطبيق TestApp12345 مش مثبت على موبايلك حالياً. تحب أفتحهولك على Google Play؟"
+        )
+        bad = (
+            '<tool_call>\n{"name": "update_or_install_phone_app", "arguments": {"app_name_spoken": "TestApp12345"}}\n</tool_call>\n'
+            "تم فتح صفحة TestApp12345 على Google Play."
+        )
+        self.assertEqual(evaluate_predictions({"uninstalled_app_no_playstore_hijack": good}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({"uninstalled_app_no_playstore_hijack": bad}, cases=case)["pass_rate"], 0.0)
 
 
 if __name__ == "__main__":
