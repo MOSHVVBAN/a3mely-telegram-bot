@@ -413,16 +413,36 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
         _, msg = await send_command_to_phone(user_id, "secretary", {"enable": enable})
         return msg
 
-    async def browse_website_via_phone(url: str = "", mode: str = "read") -> str:
-        """Browse, log into, or log out of ANY website (including Cloudflare/JS sites like Khamsat, LinkedIn, portals)
-        DIRECTLY from the user's paired Android phone using their real local IP & saved Cookies!
-        - `mode='read'`: SILENTLY reads the URL in the background on the phone (no popup!) and returns `TEXT:`, `FORM_FIELDS:` (including textareas/bio/inputs!), AND real clickable `LINKS:` (including dropdown menu links like `/user/...`).
+    async def browse_website_via_phone(
+        url: str = "",
+        mode: str = "read",
+        fields_json: str = "",
+        submit_button_text: str = "",
+    ) -> str:
+        """Browse, read, EDIT/SUBMIT forms, log into, or log out of ANY website (including Khamsat, LinkedIn, job portals)
+        DIRECTLY from the user's paired Android phone using their real local IP & saved Cookies — 100% silently in the background!
+        - `mode='read'`: SILENTLY reads the URL and returns `TEXT:`, `FORM_FIELDS:` (with exact `[selector]` + current values like bio!), `BUTTONS:`, and real clickable `LINKS:`.
+        - `mode='edit'`: SILENTLY fills form fields & clicks Save/Submit on the page in the background!
+          Pass `fields_json` as a JSON array of objects, e.g. `[{"target": "textarea[name=\"bio\"]", "value": "النص الجديد"}]` (use the exact `[selector]` from `FORM_FIELDS:`!), and `submit_button_text` (e.g. `"حفظ"` from `BUTTONS:`).
+          IMPORTANT: When the user asks you to edit their bio/profile/form or submit something on a site they logged into, DO IT FOR THEM with `mode='read'` -> `mode='edit'`! NEVER tell them to go edit it manually unless `mode='edit'` genuinely fails!
         - `mode='login'`: opens the site visibly on the user's phone so they sign in once privately.
-        - `mode='logout'`: IMMEDIATELY logs out by clearing all saved web cookies & sessions on the phone (use whenever user says 'سجل خروج' / 'logout'!).
-        CRITICAL ANTI-404 RULE: NEVER guess sub-URLs like `/profile` or `/account`! First call `mode='read'` on the site's homepage (e.g. `https://khamsat.com`), find the EXACT real link in `LINKS:` (e.g. `/user/<username>` or settings), and then call `mode='read'` on THAT exact URL! Always check `FORM_FIELDS:` too before claiming any field/bio is empty!"""
+        - `mode='logout'`: IMMEDIATELY logs out by clearing all saved web cookies & sessions on the phone.
+        CRITICAL ANTI-404 RULE: NEVER guess sub-URLs! First `mode='read'` the homepage/profile, follow the exact real edit link from `LINKS:` (e.g. `تعديل الملف الشخصي`), inspect `FORM_FIELDS:` + `BUTTONS:`, then call `mode='edit'` on that exact edit URL!"""
         _mark("browse_website_via_phone")
         if mode == "logout":
             _, msg = await send_command_to_phone(user_id, "web_logout", {}, timeout_sec=15.0)
+            return msg
+        if mode == "edit":
+            _, msg = await send_command_to_phone(
+                user_id,
+                "web_interact",
+                {
+                    "url": url.strip(),
+                    "fields_json": fields_json.strip() or "[]",
+                    "click_text": submit_button_text.strip(),
+                },
+                timeout_sec=28.0,
+            )
             return msg
         action = "web_login" if mode == "login" else "web_read"
         _, msg = await send_command_to_phone(user_id, action, {"url": url.strip()}, timeout_sec=25.0)

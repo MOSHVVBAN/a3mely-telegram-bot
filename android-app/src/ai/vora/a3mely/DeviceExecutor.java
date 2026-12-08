@@ -123,6 +123,12 @@ public class DeviceExecutor {
                     return openWebPortal(params.optString("url", ""), "login");
                 case "web_read":
                     return openWebPortal(params.optString("url", ""), "read");
+                case "web_interact":
+                    return interactWebPortal(
+                            params.optString("url", ""),
+                            params.optString("fields_json", "[]"),
+                            params.optString("click_text", "")
+                    );
                 case "web_logout":
                     BackgroundWebReader.clearAllSessions(ctx);
                     return new ExecResult(true, "تم تسجيل الخروج ومسح جلسات التصفح المحفوظة على موبايلك بالكامل ✅");
@@ -491,6 +497,21 @@ public class DeviceExecutor {
             return new ExecResult(true, "فتحتلك صفحة الدخول الآمن على موبايلك! سجّل دخولك بإيدك واضغط «تم التسجيل ✓» وهبلغك تلقائياً أول ما يخلص.");
         } catch (Exception e) {
             return new ExecResult(false, "تعذر فتح المتصفح على الموبايل: " + e.getMessage());
+        }
+    }
+
+    private ExecResult interactWebPortal(String url, String fieldsJson, String clickText) {
+        if (url == null || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+            return new ExecResult(false, "رابط غير صالح.");
+        }
+        try {
+            String result = BackgroundWebReader.interactSilently(ctx, url, fieldsJson, clickText, 22L);
+            if (result != null && !result.trim().isEmpty()) {
+                return new ExecResult(true, result);
+            }
+            return new ExecResult(false, "تعذر تنفيذ التعديل في الخلفية حالياً — جرب تاني بعد لحظة.");
+        } catch (Exception e) {
+            return new ExecResult(false, "تعذر تنفيذ التعديل: " + e.getMessage());
         }
     }
 
