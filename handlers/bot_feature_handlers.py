@@ -311,7 +311,7 @@ async def handle_security_action_cb(callback: CallbackQuery) -> None:
         ok, msg = await send_command_to_phone(uid, "anti_theft", {"enable": True})
         if ok:
             await set_anti_theft_state(uid, True)
-            _, kb = await render_phone_hub_view(uid)
+            _, kb = await render_phone_hub_view(uid, generate_code=False)
             try:
                 await callback.message.edit_reply_markup(reply_markup=kb)
             except Exception:
@@ -322,7 +322,7 @@ async def handle_security_action_cb(callback: CallbackQuery) -> None:
         ok, msg = await send_command_to_phone(uid, "anti_theft", {"enable": False})
         if ok:
             await set_anti_theft_state(uid, False)
-            _, kb = await render_phone_hub_view(uid)
+            _, kb = await render_phone_hub_view(uid, generate_code=False)
             try:
                 await callback.message.edit_reply_markup(reply_markup=kb)
             except Exception:

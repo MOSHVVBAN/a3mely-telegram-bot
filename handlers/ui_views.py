@@ -39,17 +39,20 @@ def kb_feedback_keyboard(cache_id: int) -> InlineKeyboardMarkup:
     )
 
 
-async def render_phone_hub_view(user_id: int, base_url: str = "") -> tuple[str, InlineKeyboardMarkup]:
+async def render_phone_hub_view(
+    user_id: int, base_url: str = "", generate_code: bool = True
+) -> tuple[str, InlineKeyboardMarkup]:
     dev = await get_paired_device(user_id)
-    code = await create_pairing_code(user_id)
+    code = await create_pairing_code(user_id) if (generate_code or not dev) else ""
     apk_url = f"{base_url.rstrip('/')}/download/a3mely-companion.apk" if base_url else "https://moshvvban-a3mely-bot.hf.space/download/a3mely-companion.apk"
 
     if dev:
         state_icon = "🟢 متصل الآن" if dev["online"] else "🟡 مربوط (في الخلفية)"
         bat = f" | 🔋 {dev['battery_pct']}%" if dev["battery_pct"] >= 0 else ""
-        status_block = f"📱 جهازك: {dev['device_name']} ({state_icon}{bat})\n🔑 كود إعادة الربط (اضغط للنسخ): <code>{code}</code>"
+        code_line = f"\n🔑 كود إعادة الربط (اضغط للنسخ): <code>{code}</code>" if code else ""
+        status_block = f"📱 جهازك: {dev['device_name']} ({state_icon}{bat}){code_line}"
     else:
-        status_block = f"📲 موبايلك لسه مش مربوط!\n🔑 كود الربط السريع (اضغط للنسخ — صالح 10 دقائق): <code>{code}</code>"
+        status_block = f"📲 موبايلك لسه مش مربوط!\n🔑 كود الربط السريع (اضغط للنسخ — صالح 3 دقائق): <code>{code}</code>"
 
     text = (
         "📱 ربط والتحكم في الهاتف:\n\n"

@@ -71,7 +71,7 @@ async def send_command_via_firebase(
 
     ok_put = await asyncio.to_thread(_fb_put, cmd_path, payload)
     if not ok_put:
-        return False, "FAILED: تعذر الاتصال بخادم المزامنة حالياً — جرب تاني بعد لحظات."
+        return False, "⚠️ تعذر الاتصال حالياً — جرب تاني بعد لحظات."
 
     deadline = time.monotonic() + timeout_sec
     try:
@@ -82,9 +82,9 @@ async def send_command_via_firebase(
                 msg = str(res.get("message") or "")
                 if ok:
                     return True, msg or "تم التنفيذ على الموبايل ✅"
-                return False, f"FAILED: {msg or 'تعذر التنفيذ على الموبايل ⚠️'}"
+                return False, msg or "تعذر التنفيذ على الموبايل ⚠️"
             await asyncio.sleep(0.35)
-        return False, "FAILED: 📴 موبايلك مش متصل حالياً — افتح تطبيق A3MELY | اعملي على الموبايل وجرب تاني."
+        return False, "📴 موبايلك مش متصل حالياً — افتح تطبيق A3MELY | اعملي على الموبايل وجرب تاني."
     finally:
         asyncio.create_task(asyncio.to_thread(_fb_delete, cmd_path))
         asyncio.create_task(asyncio.to_thread(_fb_delete, res_path))

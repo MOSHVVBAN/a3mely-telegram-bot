@@ -99,28 +99,45 @@ async def init_device_tables() -> None:
     await db.commit()
 
 
-async def create_pairing_code(user_id: int) -> str:
-    """Generate a 6-digit one-time pairing code valid for 3 minutes (synced to Firebase Relay)."""
+async def create_pairing_code(user_id: int, rotate_token: bool = False) -> str:
+    """Generate a 6-digit one-time pairing code valid for 3 minutes (synced to Firebase Relay).
+
+    Reuses the existing `device_token` for already-paired users so opening `/phone`
+    never breaks an active phone connection.
+    """
     code = f"{secrets.randbelow(900000) + 100000}"
     expires = int(time.time()) + 180
-    token = secrets.token_urlsafe(32)
     db = await get_db()
+    existing_token = ""
+    if not rotate_token:
+        row = await (
+            await db.execute(
+                "SELECT device_token FROM paired_devices WHERE user_id = ?",
+                (user_id,),
+            )
+        ).fetchone()
+        if row and row["device_token"]:
+            existing_token = str(row["device_token"])
+
+    token = existing_token or secrets.token_urlsafe(32)
     await db.execute("DELETE FROM pairing_codes WHERE user_id = ? OR expires_at < ?", (user_id, int(time.time())))
     await db.execute(
         "INSERT INTO pairing_codes (code, user_id, expires_at) VALUES (?, ?, ?)",
         (code, user_id, expires),
     )
-    await db.execute(
-        """
-        INSERT INTO paired_devices (user_id, device_token, device_name, last_seen)
-        VALUES (?, ?, 'Android Phone', 0)
-        ON CONFLICT(user_id) DO UPDATE SET device_token = excluded.device_token
-        """,
-        (user_id, token),
-    )
+    if not existing_token:
+        await db.execute(
+            """
+            INSERT INTO paired_devices (user_id, device_token, device_name, last_seen)
+            VALUES (?, ?, 'Android Phone', 0)
+            ON CONFLICT(user_id) DO UPDATE SET device_token = excluded.device_token
+            """,
+            (user_id, token),
+        )
     await db.commit()
     await publish_pairing_code_to_firebase(code, user_id, token, expires)
-    asyncio.create_task(backup_db_snapshot())
+    if not existing_token:
+        asyncio.create_task(backup_db_snapshot())
     return code
 
 
