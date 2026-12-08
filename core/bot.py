@@ -11,6 +11,7 @@ from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_applicati
 from dotenv import load_dotenv
 
 from core.agent import run_agent
+from features.smart_profile import init_smart_profile_table, render_smart_profile_view
 from phone.android_bridge import init_device_tables
 from phone.android_tools import init_learned_apps_table
 from phone.update_notifier import init_update_notifier_table, notify_users_of_new_apk_update
@@ -27,6 +28,7 @@ from core.db import clear_messages, close_db, get_memories, init_db, save_messag
 from core.google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
 from features.exam_coach import init_exams_table, register_exam_coach_job
 from features.bills_splitter import init_bills_table, register_bills_reminder_job
+from features.freelance_radar import init_freelance_radar_table, register_freelance_radar_job
 from features.med_tracker import init_med_tracker_table, register_med_tracker_job
 from features.owner_bridge import (
     escalate_to_owner,
@@ -111,14 +113,19 @@ async def handle_start(message: Message) -> None:
     hide_isl = await is_islamic_hub_hidden(user.id)
     await message.answer(
         f"أهلاً يا {user.first_name or 'صديقي'}! 👋\n"
-        "أنا A3MELY | اعملي — مساعدك الذكي على تليجرام ✨\n\n"
-        "بقدر أعملك إيه؟\n"
-        "🎙️ ابعت صوت أو كتابة لأي ميعاد أو مهمة أو مصروف\n"
-        "📸 ابعت صورة فاتورة أو جدول وهحلله وأنظمهولك\n"
-        "📱 تحكم في موبايلك، عاداتك، مذاكرتك، وأدواتك اليومية\n"
-        "☀️ ملخص يومي الصبح على حسب وقت صحيانك!",
+        "معاك <b>A3MELY | اعملي</b> ✨\n\n"
+        "هتلاقي هنا أدوات كتير تساعدك في يومك، من تنظيم المهام والمذاكرة لحد التحكم في موبايلك والتعامل مع الملفات.\n\n"
+        "جرّب بنفسك واكتشف كل اللي موجود! 🚀",
+        parse_mode="HTML",
         reply_markup=main_menu_keyboard(hide_islamic=hide_isl),
     )
+
+
+@dp.message(Command("profile"))
+async def handle_profile_cmd(message: Message) -> None:
+    await _touch_user(message)
+    text, kb = await render_smart_profile_view(message.from_user.id)
+    await message.answer(text, reply_markup=kb if kb.inline_keyboard else None)
 
 
 @dp.message(Command("briefing"))
@@ -457,6 +464,7 @@ async def main() -> None:
     await init_training_traces_table()
     await init_google_tables()
     await init_device_tables()
+    await init_smart_profile_table()
     await init_update_notifier_table()
     await init_watchdog_table()
     await init_learned_apps_table()
@@ -467,6 +475,7 @@ async def main() -> None:
     await init_vault_table()
     await init_exams_table()
     await init_bills_table()
+    await init_freelance_radar_table()
     await init_med_tracker_table()
     await init_summary_cache_table()
     await init_owner_bridge_tables()
@@ -479,6 +488,7 @@ async def main() -> None:
     register_prayer_alert_job(scheduler, bot)
     register_exam_coach_job(scheduler, bot)
     register_bills_reminder_job(scheduler, bot)
+    register_freelance_radar_job(scheduler, bot)
     register_med_tracker_job(scheduler, bot)
     register_auto_teacher_job(scheduler)
     await _register_commands(bot)

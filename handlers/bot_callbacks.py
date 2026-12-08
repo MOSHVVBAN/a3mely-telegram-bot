@@ -9,6 +9,7 @@ from core.calendar_ics import build_ics_file
 from core.db import add_reminder, cancel_reminder, complete_task, get_reminder_by_id
 from features.habits import render_habits_view
 from features.islamic_hub import render_islamic_hub_view
+from features.smart_profile import clear_smart_profile, render_smart_profile_view
 from knowledge import vote_knowledge_entry
 from core.nag_alarm import acknowledge_nag
 from features.pomodoro import render_pomodoro_view
@@ -62,7 +63,20 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
     elif action == "islamic":
         text, kb = await render_islamic_hub_view(uid)
         await callback.message.answer(text, reply_markup=kb)
+    elif action == "profile":
+        text, kb = await render_smart_profile_view(uid)
+        await callback.message.answer(text, reply_markup=kb if kb.inline_keyboard else None)
     await callback.answer()
+
+
+@callbacks_router.callback_query(F.data == "profile:clear")
+async def handle_profile_clear_cb(callback: CallbackQuery) -> None:
+    await clear_smart_profile(callback.from_user.id)
+    await callback.answer("تم مسح ملفي الذكي ✅")
+    try:
+        await callback.message.edit_text("🗑️ تم مسح بيانات «ملفي الذكي» بنجاح.\nلو حبيت تسجلها تاني في أي وقت ابعتلي نبذة عنك أو الـ CV بتاعك!", reply_markup=None)
+    except Exception:
+        pass
 
 
 @callbacks_router.callback_query(F.data.in_({"send_apk", "send_apk_update"}))

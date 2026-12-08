@@ -23,7 +23,12 @@ def main_menu_keyboard(hide_islamic: bool = False) -> InlineKeyboardMarkup:
     ]
     if not hide_islamic:
         rows.append([InlineKeyboardButton(text="🕌 المركز الإسلامي (أذكار/صلاة)", callback_data="menu:islamic")])
-    rows.append([InlineKeyboardButton(text="📱 التحكم في الموبايل", callback_data="menu:phone")])
+    rows.append(
+        [
+            InlineKeyboardButton(text="📱 التحكم في الموبايل", callback_data="menu:phone"),
+            InlineKeyboardButton(text="👤 ملفي الذكي", callback_data="menu:profile"),
+        ]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
