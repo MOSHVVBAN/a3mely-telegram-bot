@@ -35,7 +35,7 @@ async def _deliver_inbox_item(bot: Bot, user_id: int, item: dict) -> None:
         reason = str(item.get("reason") or "تم رصد حركة أو محاولة فتح!")[:200]
         bat = int(item.get("battery_pct", -1))
         bat_str = f"\n🔋 البطارية: {bat}%" if bat >= 0 else ""
-        caption = f"🚨 تنبيه أمان فوري (Anti-Theft)!\n{reason}{bat_str}"
+        caption = f"🚨 تنبيه أمان فوري (وضع ضد السرقة)!\n{reason}{bat_str}"
         if raw_img:
             await bot.send_photo(
                 chat_id=user_id,

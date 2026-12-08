@@ -28,7 +28,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 30;
+    private static final int APP_VERSION_CODE = 31;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
@@ -486,13 +486,6 @@ public class BridgeService extends Service {
                     }
                 } catch (Exception ignored) {}
                 return;
-            }
-            if (Intent.ACTION_USER_PRESENT.equals(act)) {
-                boolean armed = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
-                        .getBoolean(AntiTheftHelper.KEY_ARMED, false);
-                if (armed) {
-                    AntiTheftHelper.triggerSecurityAlert(context, "تم فتح قفل الهاتف أثناء تفعيل وضع الأمان! 🔓");
-                }
             }
         }
     }
