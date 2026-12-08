@@ -6,6 +6,7 @@ import logging
 from aiogram import Bot
 from aiogram.types import BufferedInputFile
 
+from core.brain_backup import backup_db_snapshot
 from core.db import get_db
 from phone.firebase_relay import _fb_delete, _fb_get
 
@@ -21,6 +22,18 @@ async def _deliver_inbox_item(bot: Bot, user_id: int, item: dict) -> None:
             raw_img = base64.b64decode(img_b64)
         except Exception:
             raw_img = b""
+
+    if kind == "device_disconnected":
+        db = await get_db()
+        await db.execute("DELETE FROM paired_devices WHERE user_id = ?", (user_id,))
+        await db.execute("DELETE FROM pairing_codes WHERE user_id = ?", (user_id,))
+        await db.commit()
+        asyncio.create_task(backup_db_snapshot())
+        await bot.send_message(
+            chat_id=user_id,
+            text="🔓 تم فصل موبايلك ومسح كل الجلسات بنجاح.\nلو حبيت تربطه تاني في أي وقت ابعت /phone.",
+        )
+        return
 
     if kind == "web_login_done":
         url_str = str(item.get("url") or "")[:140]

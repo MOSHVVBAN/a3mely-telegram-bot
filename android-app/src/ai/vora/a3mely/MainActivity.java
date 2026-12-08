@@ -499,7 +499,7 @@ public class MainActivity extends Activity {
                     JSONObject info = new JSONObject();
                     info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
                     info.put("last_seen", System.currentTimeMillis() / 1000L);
-                    info.put("ver", 35);
+                    info.put("ver", 36);
                     info.put("paired", true);
                     URL infoUrl = new URL(SERVER_URL + "/devices/" + token + "/info.json");
                     HttpURLConnection ic = (HttpURLConnection) infoUrl.openConnection();
@@ -623,6 +623,7 @@ public class MainActivity extends Activity {
     }
 
     private void disconnectAndWipeAll() {
+        final String oldToken = getSharedPreferences(PREFS, MODE_PRIVATE).getString("device_token", "");
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .remove("device_token")
                 .putBoolean(AntiTheftHelper.KEY_ARMED, false)
@@ -631,9 +632,8 @@ public class MainActivity extends Activity {
                 .apply();
         ActivityLogHelper.clear(this);
         stopService(new Intent(this, BridgeService.class));
-        new Thread(() -> BackgroundWebReader.clearAllSessions(this)).start();
 
-        // Remove Device Admin immediately
+        // 1. Remove Device Admin immediately
         try {
             DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
             ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
@@ -643,20 +643,57 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
 
-        // Revoke runtime permissions programmatically on Android 13+ (API 33+)
+        // 2. Schedule runtime permissions revocation (takes effect immediately when process exits)
         if (Build.VERSION.SDK_INT >= 33) {
             try {
                 revokeSelfPermissionsOnKill(java.util.Arrays.asList(
                         "android.permission.CAMERA",
                         "android.permission.ACCESS_FINE_LOCATION",
-                        "android.permission.ACCESS_COARSE_LOCATION"
+                        "android.permission.ACCESS_COARSE_LOCATION",
+                        "android.permission.POST_NOTIFICATIONS"
                 ));
             } catch (Exception ignored) {
             }
         }
 
-        Toast.makeText(this, t("تم فصل الموبايل وإلغاء الصلاحيات ومسح الجلسات ✓", "Disconnected, permissions revoked & sessions wiped ✓"), Toast.LENGTH_LONG).show();
-        refreshUiState();
+        Toast.makeText(this, t("جاري فصل الموبايل وإلغاء الصلاحيات...", "Disconnecting & revoking permissions..."), Toast.LENGTH_SHORT).show();
+
+        // 3. Notify Telegram via Firebase, clear web sessions, then exit process so revoked permissions apply immediately
+        new Thread(() -> {
+            BackgroundWebReader.clearAllSessions(this);
+            if (!oldToken.isEmpty()) {
+                try {
+                    long ts = System.currentTimeMillis();
+                    URL inboxUrl = new URL(SERVER_URL + "/devices/" + oldToken + "/inbox/disc_" + ts + ".json");
+                    HttpURLConnection ic = (HttpURLConnection) inboxUrl.openConnection();
+                    ic.setRequestMethod("PUT");
+                    ic.setRequestProperty("Content-Type", "application/json");
+                    ic.setDoOutput(true);
+                    ic.setConnectTimeout(4000);
+                    ic.setReadTimeout(4000);
+                    JSONObject body = new JSONObject();
+                    body.put("type", "device_disconnected");
+                    body.put("ts", ts / 1000L);
+                    try (OutputStream os = ic.getOutputStream()) {
+                        os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                    }
+                    ic.getResponseCode();
+                } catch (Exception ignored) {
+                }
+                try {
+                    URL infoUrl = new URL(SERVER_URL + "/devices/" + oldToken + "/info.json");
+                    HttpURLConnection dc = (HttpURLConnection) infoUrl.openConnection();
+                    dc.setRequestMethod("DELETE");
+                    dc.setConnectTimeout(3000);
+                    dc.getResponseCode();
+                } catch (Exception ignored) {
+                }
+            }
+            runOnUiThread(() -> {
+                finishAndRemoveTask();
+                android.os.Process.killProcess(android.os.Process.myPid());
+            });
+        }, "A3melyDisconnect").start();
     }
 
     private void openUrl(String url) {
