@@ -29,6 +29,7 @@ from core.db import clear_messages, close_db, get_memories, init_db, save_messag
 from core.google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
 from features.exam_coach import init_exams_table, register_exam_coach_job
 from features.bills_splitter import init_bills_table, register_bills_reminder_job
+from features.freelance_radar import init_freelance_radar_table, register_freelance_radar_job
 from features.med_tracker import init_med_tracker_table, register_med_tracker_job
 from features.owner_bridge import (
     escalate_to_owner,
@@ -478,6 +479,7 @@ async def main() -> None:
     await init_vault_table()
     await init_exams_table()
     await init_bills_table()
+    await init_freelance_radar_table()
     await init_med_tracker_table()
     await init_summary_cache_table()
     await init_owner_bridge_tables()
@@ -490,6 +492,7 @@ async def main() -> None:
     register_prayer_alert_job(scheduler, bot)
     register_exam_coach_job(scheduler, bot)
     register_bills_reminder_job(scheduler, bot)
+    register_freelance_radar_job(scheduler, bot)
     register_med_tracker_job(scheduler, bot)
     register_auto_teacher_job(scheduler)
     await _register_commands(bot)

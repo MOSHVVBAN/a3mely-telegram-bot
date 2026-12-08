@@ -16,6 +16,8 @@ from features.avatar_maker import send_avatar_photo
 from features.bills_splitter import delete_subscription, render_subscriptions_view
 from features.flashcards import handle_flashcard_action
 from features.med_tracker import list_medications_view, mark_med_taken, stop_medication
+from features.owner_bridge import is_verified_owner_async
+from features.owner_panel import build_admin_stats_report, toggle_owner_busy
 from features.smart_summarizer import (
     extract_youtube_url,
     summarize_pdf_bytes,
@@ -241,6 +243,7 @@ async def handle_habit_toggle_cb(callback: CallbackQuery) -> None:
         pass
 
 
+
 @feature_router.callback_query(F.data.startswith("pomo_start:"))
 async def handle_pomo_start_cb(callback: CallbackQuery, bot: Bot) -> None:
     mins_str = callback.data.split(":", 1)[1]
@@ -372,6 +375,7 @@ async def handle_pdf_cancel_cb(callback: CallbackQuery) -> None:
         pass
 
 
+
 @feature_router.callback_query(F.data.startswith("vm:"))
 async def handle_video_montage_cb(callback: CallbackQuery, bot: Bot) -> None:
     act = callback.data.split(":", 1)[1]
@@ -411,6 +415,7 @@ async def handle_pdf_merge_cancel_cb(callback: CallbackQuery) -> None:
         pass
 
 
+
 @feature_router.callback_query(F.data.startswith("pw_gen:"))
 async def handle_pw_gen_cb(callback: CallbackQuery) -> None:
     len_s = callback.data.split(":", 1)[1]
@@ -425,6 +430,7 @@ async def handle_pw_gen_cb(callback: CallbackQuery) -> None:
         )
     except Exception:
         pass
+
 
 
 @feature_router.callback_query(F.data.startswith("av:"))
@@ -442,6 +448,25 @@ async def handle_avatar_style_cb(callback: CallbackQuery, bot: Bot) -> None:
 async def handle_bills_cmd(message: Message) -> None:
     text, kb = await render_subscriptions_view(message.from_user.id)
     await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+
+@feature_router.message(Command("busy"))
+async def handle_owner_busy_cmd(message: Message) -> None:
+    if not message.from_user or not await is_verified_owner_async(message.from_user.id, message.from_user.username):
+        return
+    now_busy = await toggle_owner_busy()
+    if now_busy:
+        await message.answer("🌙 تم تفعيل وضع مشغول (صامت) — الطلبات هتتسجل من غير ما أزعجك لحد ما ترجع.")
+    else:
+        await message.answer("🟢 تم تفعيل وضع متاح — أي طلب تحويل هيوصلك فوراً.")
+
+
+@feature_router.message(Command("admin_stats"))
+async def handle_admin_stats_cmd(message: Message) -> None:
+    if not message.from_user or not await is_verified_owner_async(message.from_user.id, message.from_user.username):
+        return
+    report = await build_admin_stats_report()
+    await message.answer(report)
 
 
 @feature_router.callback_query(F.data.startswith("bill_del:"))

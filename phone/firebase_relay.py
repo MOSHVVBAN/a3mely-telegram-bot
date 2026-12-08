@@ -8,23 +8,16 @@ import logging
 import os
 import time
 import requests
-from requests.adapters import HTTPAdapter
 
 FIREBASE_RELAY_URL = os.getenv(
     "FIREBASE_RELAY_URL",
     "https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay",
 ).rstrip("/")
 
-# Shared Keep-Alive HTTP Session for connection pooling (avoids repeated TCP/TLS handshakes)
-_FB_SESSION = requests.Session()
-_FB_ADAPTER = HTTPAdapter(pool_connections=20, pool_maxsize=30)
-_FB_SESSION.mount("https://", _FB_ADAPTER)
-_FB_SESSION.mount("http://", _FB_ADAPTER)
-
 
 def _fb_put(path: str, data: dict) -> bool:
     try:
-        r = _FB_SESSION.put(f"{FIREBASE_RELAY_URL}/{path}.json", json=data, timeout=8)
+        r = requests.put(f"{FIREBASE_RELAY_URL}/{path}.json", json=data, timeout=8)
         return r.ok
     except Exception:
         logging.debug("Firebase PUT failed for %s", path, exc_info=True)
@@ -33,7 +26,7 @@ def _fb_put(path: str, data: dict) -> bool:
 
 def _fb_get(path: str):
     try:
-        r = _FB_SESSION.get(f"{FIREBASE_RELAY_URL}/{path}.json", timeout=8)
+        r = requests.get(f"{FIREBASE_RELAY_URL}/{path}.json", timeout=8)
         if r.ok:
             return r.json()
     except Exception:
@@ -43,7 +36,7 @@ def _fb_get(path: str):
 
 def _fb_delete(path: str) -> None:
     try:
-        _FB_SESSION.delete(f"{FIREBASE_RELAY_URL}/{path}.json", timeout=6)
+        requests.delete(f"{FIREBASE_RELAY_URL}/{path}.json", timeout=6)
     except Exception:
         pass
 

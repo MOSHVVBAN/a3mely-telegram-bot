@@ -2,7 +2,6 @@
 import json
 import random
 from datetime import datetime
-from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 from core.db import get_db, record_local_brain_hit
@@ -166,29 +165,6 @@ async def try_local_exam_command(user_id: int, norm: str, tz: ZoneInfo, today_st
     return None
 
 
-async def _safe_httpx_request(client, method: str, url: str, data: dict | None = None, max_redirects: int = 3):
-    """Execute an httpx request while validating the initial URL and every redirect target against SSRF."""
-    from core.tools import _is_safe_public_url
-
-    current_url = url.strip()
-    for _ in range(max_redirects + 1):
-        safe, reason = _is_safe_public_url(current_url)
-        if not safe:
-            raise ValueError(f"Blocked URL: {reason}")
-        if method == "POST":
-            resp = await client.post(current_url, data=data)
-        else:
-            resp = await client.get(current_url)
-        if resp.is_redirect and resp.headers.get("location"):
-            current_url = urljoin(str(resp.url), resp.headers["location"])
-            method = "GET"
-            data = None
-            continue
-        resp.raise_for_status()
-        return resp
-    raise ValueError("Too many redirects.")
-
-
 def build_exam_agent_tools(user_id: int, chat_id: int, tz: ZoneInfo, _mark) -> list:
     async def submit_web_form_and_read(url: str, input_value: str) -> str:
         """Open a webpage containing a search/lookup form (e.g. university exam schedule ASP.NET/HTML form),
@@ -196,14 +172,16 @@ def build_exam_agent_tools(user_id: int, chat_id: int, tz: ZoneInfo, _mark) -> l
         _mark("submit_web_form_and_read")
         import httpx
         from bs4 import BeautifulSoup
+        from urllib.parse import urljoin
 
         try:
             async with httpx.AsyncClient(
                 timeout=18.0,
-                follow_redirects=False,
+                follow_redirects=True,
                 headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
             ) as client:
-                r1 = await _safe_httpx_request(client, "GET", url)
+                r1 = await client.get(url.strip())
+                r1.raise_for_status()
                 soup = BeautifulSoup(r1.text, "html.parser")
                 form = soup.find("form")
                 if not form:
@@ -228,7 +206,8 @@ def build_exam_agent_tools(user_id: int, chat_id: int, tz: ZoneInfo, _mark) -> l
                     if btn.get("name") and (btn.get("type") or "submit").lower() == "submit":
                         data[btn["name"]] = btn.get("value") or ""
 
-                r2 = await _safe_httpx_request(client, "POST", action_url, data=data)
+                r2 = await client.post(action_url, data=data)
+                r2.raise_for_status()
                 soup2 = BeautifulSoup(r2.text, "html.parser")
                 for tag in soup2(["script", "style", "noscript"]):
                     tag.decompose()

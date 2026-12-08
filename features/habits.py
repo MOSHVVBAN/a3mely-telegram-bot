@@ -44,7 +44,6 @@ async def init_habits_tables() -> None:
     )
     await db.execute("CREATE INDEX IF NOT EXISTS idx_habits_user ON habits(user_id)")
     await db.execute("CREATE INDEX IF NOT EXISTS idx_habit_logs_lookup ON habit_logs(habit_id, done_date)")
-    await db.execute("CREATE INDEX IF NOT EXISTS idx_habit_logs_user_date ON habit_logs(user_id, done_date)")
     await db.commit()
 
 
@@ -143,7 +142,15 @@ async def toggle_habit_today(user_id: int, habit_id: int, today_str: str) -> tup
     return is_done, streak
 
 
-def _calc_streak_from_dates(dates: set[str], today_str: str) -> int:
+async def _compute_streak(habit_id: int, today_str: str) -> int:
+    db = await get_db()
+    rows = await (
+        await db.execute(
+            "SELECT done_date FROM habit_logs WHERE habit_id = ? ORDER BY done_date DESC LIMIT 365",
+            (habit_id,),
+        )
+    ).fetchall()
+    dates = {r["done_date"] for r in rows}
     if not dates:
         return 0
     cursor_dt = datetime.strptime(today_str, "%Y-%m-%d").date()
@@ -156,51 +163,22 @@ def _calc_streak_from_dates(dates: set[str], today_str: str) -> int:
     return streak
 
 
-async def _compute_streak(habit_id: int, today_str: str) -> int:
-    db = await get_db()
-    rows = await (
-        await db.execute(
-            "SELECT done_date FROM habit_logs WHERE habit_id = ? ORDER BY done_date DESC LIMIT 365",
-            (habit_id,),
-        )
-    ).fetchall()
-    dates = {r["done_date"] for r in rows}
-    return _calc_streak_from_dates(dates, today_str)
-
-
 async def get_user_habits_with_streaks(user_id: int, today_str: str) -> list[dict]:
-    """Fetch all user habits and compute today's status + streaks in 2 queries total (zero N+1)."""
     db = await get_db()
     rows = await (
         await db.execute("SELECT id, name FROM habits WHERE user_id = ? ORDER BY id ASC LIMIT 20", (user_id,))
     ).fetchall()
-    if not rows:
-        return []
-
-    cutoff_str = (datetime.strptime(today_str, "%Y-%m-%d").date() - timedelta(days=366)).strftime("%Y-%m-%d")
-    log_rows = await (
-        await db.execute(
-            "SELECT habit_id, done_date FROM habit_logs WHERE user_id = ? AND done_date >= ?",
-            (user_id, cutoff_str),
-        )
-    ).fetchall()
-
-    logs_by_habit: dict[int, set[str]] = {}
-    for lr in log_rows:
-        logs_by_habit.setdefault(int(lr["habit_id"]), set()).add(str(lr["done_date"]))
-
     result = []
     for r in rows:
-        hid = int(r["id"])
-        dates = logs_by_habit.get(hid, set())
-        result.append(
-            {
-                "id": hid,
-                "name": r["name"],
-                "done_today": today_str in dates,
-                "streak": _calc_streak_from_dates(dates, today_str),
-            }
-        )
+        hid = r["id"]
+        done_row = await (
+            await db.execute(
+                "SELECT 1 FROM habit_logs WHERE habit_id = ? AND done_date = ?",
+                (hid, today_str),
+            )
+        ).fetchone()
+        streak = await _compute_streak(hid, today_str)
+        result.append({"id": hid, "name": r["name"], "done_today": bool(done_row), "streak": streak})
     return result
 
 
@@ -266,6 +244,8 @@ async def try_local_habit_command(
 
     m_add = re.match(r"^(?:ضيف|اضف|سجل|اعمل)\s+عاده\s+(.+)$", norm)
     if m_add:
+        # If the user included a time, schedule, or multi-step intent (e.g., "الساعه 7 الصبح كل يوم"),
+        # let the AI Agent think and handle BOTH the clean habit name AND the daily reminder!
         _TIME_CUES = ("الساعه", "الساعة", "ساعه", "ساعة", "الصبح", "صباح", "مساء", "بليل", "الظهر", "العصر", "المغرب", "العشاء", "كل يوم", "فكرني", "منبه")
         if any(k in norm for k in _TIME_CUES) or re.search(r"\d", norm):
             return None

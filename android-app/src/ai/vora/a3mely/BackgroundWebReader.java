@@ -124,26 +124,13 @@ public class BackgroundWebReader {
             return;
         }
         interactApplied = true;
-        String validatedFieldsJson = "[]";
-        String trimmedFields = fieldsJson.trim();
-        if (!trimmedFields.isEmpty()) {
-            try {
-                JSONArray parsedArr = new JSONArray(trimmedFields);
-                validatedFieldsJson = parsedArr.toString();
-            } catch (Exception e) {
-                resultRef.set("ACTION_LOG: ERR_INVALID_FIELDS_JSON");
-                latch.countDown();
-                return;
-            }
-        }
-        String quotedFields = JSONObject.quote(validatedFieldsJson);
+        String safeFields = fieldsJson.trim().isEmpty() ? "[]" : fieldsJson.trim();
         String safeClick = JSONObject.quote(clickText.trim());
 
         String js =
                 "(function(){"
                 + "var edits = [];"
-                + "try { edits = JSON.parse(" + quotedFields + "); } catch(e) { return 'ERR_JSON: ' + e; }"
-                + "if (!Array.isArray(edits)) return 'ERR_JSON: not_array';"
+                + "try { edits = " + safeFields + "; } catch(e) { return 'ERR_JSON: ' + e; }"
                 + "var clickTarget = " + safeClick + ";"
                 + "var log = []; var lastForm = null;"
                 + "function setNative(el, val) {"

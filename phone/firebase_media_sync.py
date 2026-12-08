@@ -73,35 +73,28 @@ async def _deliver_inbox_item(bot: Bot, user_id: int, item: dict) -> None:
             pass
 
 
-async def _poll_single_device(bot: Bot, uid: int, tok: str, sem: asyncio.Semaphore) -> None:
-    async with sem:
-        inbox = await asyncio.to_thread(_fb_get, f"devices/{tok}/inbox")
-        if not isinstance(inbox, dict):
-            return
-        for item_key, item_val in list(inbox.items()):
-            await asyncio.to_thread(_fb_delete, f"devices/{tok}/inbox/{item_key}")
-            if isinstance(item_val, dict):
-                try:
-                    await _deliver_inbox_item(bot, uid, item_val)
-                except Exception:
-                    logging.debug("Failed delivering inbox item %s for %s", item_key, uid, exc_info=True)
-
-
 async def firebase_inbox_poll_loop(bot: Bot, interval_sec: int = 8) -> None:
-    """Poll Firebase Relay inbox concurrently (bounded Semaphore) and forward photos/alerts to Telegram."""
+    """Poll Firebase Relay inbox for paired devices and forward photos/alerts to Telegram."""
     await asyncio.sleep(5)
-    sem = asyncio.Semaphore(15)
     while True:
         try:
             db = await get_db()
             rows = await (
                 await db.execute("SELECT user_id, device_token FROM paired_devices WHERE device_token != ''")
             ).fetchall()
-            if rows:
-                await asyncio.gather(
-                    *(_poll_single_device(bot, int(r["user_id"]), str(r["device_token"]), sem) for r in rows),
-                    return_exceptions=True,
-                )
+            for row in rows:
+                uid = int(row["user_id"])
+                tok = str(row["device_token"])
+                inbox = await asyncio.to_thread(_fb_get, f"devices/{tok}/inbox")
+                if not isinstance(inbox, dict):
+                    continue
+                for item_key, item_val in list(inbox.items()):
+                    await asyncio.to_thread(_fb_delete, f"devices/{tok}/inbox/{item_key}")
+                    if isinstance(item_val, dict):
+                        try:
+                            await _deliver_inbox_item(bot, uid, item_val)
+                        except Exception:
+                            logging.debug("Failed delivering inbox item %s for %s", item_key, uid, exc_info=True)
         except Exception:
             logging.debug("Firebase inbox sync tick error", exc_info=True)
         await asyncio.sleep(interval_sec)

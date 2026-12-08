@@ -2,7 +2,6 @@
 Strictly locked to verified owner (`is_verified_owner`); completely invisible to regular users."""
 import asyncio
 import logging
-import os
 import time
 from datetime import datetime
 
@@ -85,7 +84,8 @@ async def build_admin_stats_report() -> str:
     ai_all = total_usage["ai_all"] if total_usage else 0
     loc_all = total_usage["loc_all"] if total_usage else 0
 
-    daily_cap = int(os.getenv("GLOBAL_DAILY_API_CAP", os.getenv("GLOBAL_DAILY_AI_LIMIT", "50000")))
+    import os
+    daily_cap = int(os.getenv("GLOBAL_DAILY_AI_LIMIT", "1500"))
     cap_pct = round((ai_calls / daily_cap) * 100, 1) if daily_cap > 0 else 0.0
 
     open_t = (

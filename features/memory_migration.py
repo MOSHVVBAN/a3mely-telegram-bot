@@ -169,12 +169,7 @@ def _distill_with_groq_sync(clean_md: str) -> dict:
         "`core_digest` (max 1500 chars) must be dense bullet points covering: Identity, Profession/Skills, "
         "Communication Rules/Dislikes, Active Projects (with exact names/details), and Key Constraints."
     )
-    raw = groq_chat_sync(
-        user_prompt=clean_md[:14000],
-        system_prompt=sys_prompt,
-        max_tokens=900,
-        temperature=0.1,
-    )
+    raw = groq_chat_sync(sys_prompt, clean_md[:14000], max_tokens=900, temperature=0.1)
     if not raw:
         return {}
     m = re.search(r"\{[\s\S]*\}", raw)

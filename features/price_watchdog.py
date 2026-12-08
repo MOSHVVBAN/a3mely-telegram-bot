@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import logging
 import re
-from urllib.parse import urljoin
 from aiogram import Bot
 from apscheduler.triggers.interval import IntervalTrigger
 from bs4 import BeautifulSoup
@@ -41,28 +40,26 @@ async def init_watchdog_table() -> None:
     await db.commit()
 
 
-def _fetch_page_snapshot(url: str, max_redirects: int = 3) -> tuple[str, str, str]:
+def _fetch_page_snapshot(url: str) -> tuple[str, str, str]:
     """Return (title, signature_hash, detected_price_str) safely for public HTTP/HTTPS pages."""
-    headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile Safari/537.36"}
-    current_url = url.strip()
-    resp = None
-    for _ in range(max_redirects + 1):
-        safe, reason = _is_safe_public_url(current_url)
-        if not safe:
-            raise ValueError(reason)
-        resp = requests.get(current_url, headers=headers, timeout=10, allow_redirects=False)
-        if (resp.is_redirect or resp.is_permanent_redirect) and resp.headers.get("Location"):
-            current_url = urljoin(current_url, resp.headers["Location"])
-            continue
-        resp.raise_for_status()
-        break
-    else:
-        raise ValueError("Too many redirects.")
+    safe, reason = _is_safe_public_url(url)
+    if not safe:
+        raise ValueError(reason)
+    resp = requests.get(
+        url.strip(),
+        headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile Safari/537.36"},
+        timeout=10,
+        allow_redirects=True,
+    )
+    resp.raise_for_status()
+    safe_final, reason_f = _is_safe_public_url(resp.url)
+    if not safe_final:
+        raise ValueError(reason_f)
 
     soup = BeautifulSoup(resp.text[:200_000], "html.parser")
     for tag in soup(["script", "style", "noscript", "svg", "footer", "nav"]):
         tag.decompose()
-    title = (soup.title.string.strip() if soup.title and soup.title.string else current_url)[:80]
+    title = (soup.title.string.strip() if soup.title and soup.title.string else url)[:80]
     body_text = " ".join(soup.get_text(separator=" ").split())[:15_000]
 
     m_price = _PRICE_RE.search(body_text)
@@ -137,9 +134,11 @@ async def add_watch_item_by_name(
     user_id: int, chat_id: int, product_name: str, target_keyword: str = ""
 ) -> tuple[bool, str]:
     """Automatically search Egyptian stores for `product_name`, pick the cheapest/best URL, and watch it."""
+    from features.price_hunter import hunt_best_egypt_price
     clean_name = product_name.strip()
     if len(clean_name) < 2:
         return False, "اكتب اسم المنتج اللي عايزني أراقب سعره."
+    # Find offers using price_hunter's sync search
     from features.price_hunter import _sync_hunt_prices
     try:
         offers = await asyncio.to_thread(_sync_hunt_prices, clean_name)
@@ -173,6 +172,7 @@ async def try_local_watchdog_command(
         if m_url:
             _, msg = await add_watch_item(user_id, chat_id, m_url.group(0))
             return msg
+        # No URL provided -> extract product name and auto-discover cheapest store URL!
         prod = re.sub(r"^(?:راقبلي|راقب|تابع)\s+(?:سعر\s+)?", "", clean_raw.strip(), flags=re.IGNORECASE).strip()
         if len(prod) >= 2:
             _, msg = await add_watch_item_by_name(user_id, chat_id, prod)
@@ -186,6 +186,7 @@ async def _run_watchdog_checks(bot: Bot) -> None:
     for r in rows:
         try:
             _, new_sig, new_price = await asyncio.to_thread(_fetch_page_snapshot, r["url"])
+            kw = r["target_keyword"]
             changed = False
             detail = ""
 
