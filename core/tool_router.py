@@ -68,6 +68,8 @@ TOOL_DOMAINS: dict[str, set[str]] = {
     "study": {
         "create_interactive_telegram_quiz",
         "save_exam_schedule",
+        "update_exam_or_quiz",
+        "delete_exam_or_quiz",
         "list_upcoming_exams",
         "submit_web_form_and_read",
         "start_pomodoro_timer",
@@ -109,9 +111,9 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     ),
     "alarms": (
         "منبه", "فكرن", "ذكرن", "تذكير", "مؤقت", "تايمر", "اصح", "صحي",
-        "ميعاد", "موعد", "مواعيد", "الساعه", "ساعه", "دقيقه", "بكره", "يوميا", "ملخص الصبح",
-        "كويز", "كويزات", "امتحان", "امتحانات", "عليا", "ورايا",
-        "alarm", "timer", "remind", "wake", "briefing", "deadline", "schedule",
+        "ميعاد", "معاد", "موعد", "مواعيد", "الساعه", "ساعه", "دقيقه", "بكره", "يوميا", "ملخص الصبح",
+        "كويز", "كويزات", "امتحان", "امتحانات", "عليا", "ورايا", "حدث", "عدل", "اجل", "اتاجل", "الغي",
+        "alarm", "timer", "remind", "wake", "briefing", "deadline", "schedule", "reschedule", "postpone",
     ),
     "phone_hw": (
         "موبايل", "فون", "تليفون", "هاتف", "شاشه", "كشاف", "فلاش", "صامت",
@@ -137,8 +139,11 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     "study": (
         "امتحان", "امتحانات", "مذاكر", "محاضر", "جدول", "كويز", "كويزات", "كويزاتي",
         "ميدترم", "فاينل", "اختبار", "اسئله", "مواعيد", "عليا", "ورايا",
+        "حدث", "تحديث", "عدل", "تعديل", "اجل", "اتاجل", "تاجيل", "خليه", "الاسبوع", "الغي", "امسح",
+        "بروبابيلتي", "احتمالات", "احصاء", "داتابيز", "قواعد البيانات", "سوفتوير", "برمجيات", "شبكات",
         "بومودورو", "عاده", "عادات", "ستريك", "طالب", "كليه", "جامعه", "ماده", "تخصص",
         "quiz", "quizzes", "exam", "exams", "midterm", "final", "study", "pomodoro", "habit", "streak", "lecture",
+        "probability", "statistics", "database", "software", "reschedule", "postpone",
     ),
     "documents": (
         "pdf", "excel", "xlsx", "cv", "resume", "سيره ذاتيه", "سي في", "اكسيل",

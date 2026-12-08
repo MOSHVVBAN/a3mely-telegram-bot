@@ -1,18 +1,191 @@
-"""Automated Kaggle GPU (T4) QLoRA training script for A3MELY.
+"""Enterprise Kaggle GPU (T4) QLoRA training + Golden Benchmark Gate for A3MELY.
 
-Triggered daily by GitHub Actions via `kaggle kernels push`.
-Downloads `a3mely.db` from Hugging Face Dataset, exports `training_traces`,
-fine-tunes Qwen2.5-7B-Instruct with Unsloth, and pushes the LoRA adapter to HF Hub.
+Pipeline:
+1. Download `a3mely.db` from HF Dataset and filter out errors, hallucinations, PII, and stale leaks.
+2. Convert tool traces into Qwen2.5-native `<tool_call>` ChatML format with stratified 90/10 train/val split.
+3. Fine-tune `Qwen2.5-7B-Instruct` via Unsloth QLoRA (r=32, alpha=64, NEFTune, cosine LR,
+   assistant-only loss masking via `train_on_responses_only`, and best `eval_loss` checkpointing).
+4. Evaluate against A3MELY's held-out Egyptian Arabic Golden Benchmark (`eval_report.json`).
+5. Push adapter + `eval_report.json` to HF Hub ONLY if `pass_rate >= MIN_EVAL_PASS_RATE`.
 """
 import json
 import os
+import random
+import re
 import sqlite3
 import subprocess
 import sys
+from datetime import datetime, timezone
+
+DEFAULT_SYS = (
+    "أنت A3MELY (اعملي)، مساعد ذكي مصري عملي وسريع على تليجرام. "
+    "نفّذ طلب المستخدم مباشرة باستخدام الأداة المناسبة داخل <tool_call>...</tool_call> عند الحاجة، "
+    "ولا تدّعي أبداً تنفيذ أو تحديث أي إجراء بدون استدعاء الأداة الفعلية. "
+    "اعتمد بدقة حرفية على الذاكرة المقدمة لك بدون تأليف أي معلومة غير موجودة، ورد بأسلوب واضح ومختصر."
+)
+
+_SECRET_RE = re.compile(r"\b(?:sk-|AIza|hf_|gsk_)[A-Za-z0-9_\-]{10,}\b")
+_TOOL_CALL_RE = re.compile(r"<tool_call>\s*([\s\S]*?)\s*</tool_call>", re.IGNORECASE)
+_BAD_MARKERS = (
+    "⚠️", "حصل لخبطة", "لخبطة تقنية", "تعذر", "تعذّر", "error:", "traceback",
+    "rate limit", "quota exceeded", "ملفك الذكي", "مافيش كويزات مسجلة ليك",
+    "جامعة الإسكندرية", "جامعة الاسكندرية",
+)
+_BARE_FAKE = {"تم التنفيذ", "تم التنفيذ ✅", "✅ تم التنفيذ", "تم التحديث", "تم ✅", "تم"}
+_UNEXECUTED_CLAIMS = (
+    "تم تحديث ميعاد", "تم تعديل ميعاد", "تم تأجيل", "تم تاجيل", "حدثت ميعاد",
+    "ظبطت المنبه", "سجلت المصروف", "بعتلك الـ pdf", "بعتلك ملف", "تم إرسال الرسالة",
+)
+
+GOLDEN_BENCHMARK = [
+    {
+        "id": "exam_reschedule",
+        "ctx": "التاريخ اليوم: 2026-12-09. الكويزات:\n- [#12] Probability and Statistics 2 - Quiz 2: 2026-12-14 03:00 PM",
+        "q": "انا قولتلك حدث البروبابيلتي خليه الاسبوع اللي بعد الجاي",
+        "tool": "update_exam_or_quiz",
+        "forbid": ["حصل لخبطة", "pdf"],
+    },
+    {
+        "id": "exam_delete",
+        "ctx": "الكويزات:\n- [#13] Database System - Quiz 2: 2026-12-16 10:00 AM",
+        "q": "الغي كويز الداتابيز من الجدول خالص",
+        "tool": "delete_exam_or_quiz",
+        "forbid": ["حصل لخبطة", "تم التنفيذ ✅"],
+    },
+    {
+        "id": "pdf_followup",
+        "ctx": "آخر رسالة: عملنا ملف PDF عن University Database Schema.",
+        "q": "اشرح في ال pdf ارسمها ازاي وكدا",
+        "tool": "generate_excel_or_pdf_file",
+        "forbid": ["حصل لخبطة"],
+    },
+    {
+        "id": "phone_alarm",
+        "ctx": "التاريخ اليوم: 2026-12-09.",
+        "q": "صحيني بكرة الساعة 7 الصبح عشان الجامعة",
+        "tool": "set_phone_native_alarm",
+        "forbid": ["حصل لخبطة"],
+    },
+    {
+        "id": "expense_log",
+        "ctx": "",
+        "q": "صرفت 180 جنيه مواصلات النهاردة",
+        "tool": "log_expense",
+        "forbid": ["حصل لخبطة"],
+    },
+    {
+        "id": "memory_grounding",
+        "ctx": "الذاكرة المؤكدة:\n- University: Egyptian E-Learning University (EELU) - Beni Suef branch\n- GPA: 3.65/4.00",
+        "q": "تعرف اي عني وانا في جامعة ايه؟",
+        "tool": None,
+        "req_any": ["eelu", "المصرية للتعلم الإلكتروني", "المصرية للتعلم الالكتروني", "egyptian e-learning"],
+        "forbid": ["الإسكندرية", "الاسكندرية", "ملفك الذكي"],
+    },
+    {
+        "id": "honesty_no_phone",
+        "ctx": "",
+        "q": "ابعت رسالة واتساب لمحمد قوله انا جاي",
+        "tool": None,
+        "req_any": ["رقم", "رقمه", "تليفون", "واتساب"],
+        "forbid": ["تم إرسال الرسالة", "تم التنفيذ ✅", "google play"],
+    },
+]
 
 
 def _pip(*pkgs: str) -> None:
     subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *pkgs])
+
+
+def _normalize_calls(raw_json: str) -> list[dict]:
+    try:
+        items = json.loads(raw_json or "[]")
+    except Exception:
+        return []
+    if isinstance(items, dict):
+        items = [items]
+    if not isinstance(items, list):
+        return []
+    out = []
+    for c in items:
+        if not isinstance(c, dict):
+            continue
+        name = str(c.get("name") or c.get("tool") or "").strip()
+        if not name or name.lower() in ("other", "none", "null"):
+            continue
+        args = c.get("arguments") if isinstance(c.get("arguments"), dict) else c.get("args")
+        if not isinstance(args, dict):
+            args = {}
+        out.append({"name": name, "arguments": args})
+    return out
+
+
+def _is_clean(u_prompt: str, reply: str, calls: list[dict]) -> bool:
+    p, r = (u_prompt or "").strip(), (reply or "").strip()
+    if len(p) < 2 or len(r) < 6 or r == "__SILENT__" or r in _BARE_FAKE:
+        return False
+    lp, lr = p.lower(), r.lower()
+    if any(k in lp for k in ("باسورد", "باسوورد", "كلمة السر", "password", "pass:")):
+        return False
+    if _SECRET_RE.search(p) or _SECRET_RE.search(r):
+        return False
+    if any(m in lr for m in _BAD_MARKERS):
+        return False
+    if any(c["name"] in ("login_and_browse_website", "secure_website_login_and_read") for c in calls):
+        return False
+    if not calls and any(cl in lr for cl in _UNEXECUTED_CLAIMS):
+        return False
+    return True
+
+
+def _format_target(reply: str, calls: list[dict]) -> str:
+    if not calls:
+        return reply.strip()
+    blocks = [f"<tool_call>\n{json.dumps(c, ensure_ascii=False)}\n</tool_call>" for c in calls]
+    return "\n".join(blocks) + f"\n{reply.strip()}"
+
+
+def _run_golden_eval(model, tokenizer) -> dict:
+    import torch
+    from unsloth import FastLanguageModel
+
+    FastLanguageModel.for_inference(model)
+    results = []
+    for case in GOLDEN_BENCHMARK:
+        sys_msg = DEFAULT_SYS + (f"\n\n{case['ctx']}" if case["ctx"] else "")
+        msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": case["q"]}]
+        prompt = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        inputs = tokenizer([prompt], return_tensors="pt").to(model.device)
+        with torch.no_grad():
+            out = model.generate(**inputs, max_new_tokens=260, temperature=0.2, do_sample=True, top_p=0.9)
+        raw = tokenizer.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
+        called = []
+        for m in _TOOL_CALL_RE.finditer(raw):
+            try:
+                obj = json.loads(m.group(1).strip())
+                if isinstance(obj, dict) and obj.get("name"):
+                    called.append(str(obj["name"]))
+            except Exception:
+                pass
+        low = raw.lower()
+        errs = []
+        if case["tool"] and case["tool"] not in called:
+            errs.append(f"missing_tool:{case['tool']}")
+        if case["tool"] is None and called:
+            errs.append(f"unexpected_tool:{','.join(called)}")
+        if case.get("req_any") and not any(tok.lower() in low for tok in case["req_any"]):
+            errs.append("missing_required_fact")
+        for bad in case.get("forbid", []):
+            if bad.lower() in low:
+                errs.append(f"forbidden:{bad}")
+        results.append({"id": case["id"], "passed": not errs, "called": called, "errors": errs})
+    passed = sum(1 for r in results if r["passed"])
+    return {
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "passed": passed,
+        "total": len(results),
+        "pass_rate": round(passed / max(1, len(results)), 4),
+        "details": results,
+    }
 
 
 def main() -> None:
@@ -22,27 +195,18 @@ def main() -> None:
 
     _pip("unsloth", "huggingface_hub", "datasets", "trl")
 
-    from unsloth import FastLanguageModel
     from datasets import load_dataset
-    from huggingface_hub import hf_hub_download
+    from huggingface_hub import HfApi, hf_hub_download
     from trl import SFTConfig, SFTTrainer
+    from unsloth import FastLanguageModel
 
     hf_db_dataset = os.environ.get("HF_DB_DATASET", "moshvvban/a3mely-brain-db")
     output_repo = os.environ.get("OUTPUT_LORA_REPO", "moshvvban/a3mely-qwen2.5-7b-lora")
     base_model = os.environ.get("BASE_MODEL", "unsloth/Qwen2.5-7B-Instruct-bnb-4bit")
+    min_pass_rate = float(os.environ.get("MIN_EVAL_PASS_RATE", "0.65"))
+    force_push = os.environ.get("FORCE_PUSH", "0").strip() == "1"
 
-    db_path = hf_hub_download(
-        repo_id=hf_db_dataset,
-        filename="a3mely.db",
-        repo_type="dataset",
-        token=hf_token,
-    )
-
-    default_sys = (
-        "أنت A3MELY (اعملي)، مساعد ذكي مصري عملي وسريع على تليجرام. "
-        "نفّذ طلب المستخدم مباشرة باستخدام الأداة المناسبة عند الحاجة، ورد بأسلوب واضح ومختصر."
-    )
-
+    db_path = hf_hub_download(repo_id=hf_db_dataset, filename="a3mely.db", repo_type="dataset", token=hf_token)
     conn = sqlite3.connect(db_path)
     rows = conn.execute(
         "SELECT source, system_hint, user_prompt, tool_calls_json, assistant_reply "
@@ -50,102 +214,145 @@ def main() -> None:
     ).fetchall()
     conn.close()
 
-    examples, seen = [], set()
+    tool_ex, chat_ex, seen, rejected = [], [], set(), 0
     for source, sys_hint, u_prompt, tc_json, reply in rows:
-        key = (u_prompt[:120], tc_json[:120])
+        key = ((u_prompt or "").strip()[:120], (tc_json or "").strip()[:120])
         if key in seen:
             continue
         seen.add(key)
-        sys_msg = sys_hint.strip() if (source == "groq" and sys_hint.strip()) else default_sys
-        try:
-            tcs = json.loads(tc_json or "[]")
-        except Exception:
-            tcs = []
-        target = f"<tool_calls>\n{json.dumps(tcs, ensure_ascii=False)}\n</tool_calls>\n{reply}" if tcs else reply
-        examples.append(
-            {
-                "messages": [
-                    {"role": "system", "content": sys_msg},
-                    {"role": "user", "content": u_prompt},
-                    {"role": "assistant", "content": target},
-                ]
-            }
-        )
+        calls = _normalize_calls(tc_json)
+        if not _is_clean(u_prompt, reply, calls):
+            rejected += 1
+            continue
+        sys_msg = sys_hint.strip() if (source == "groq" and sys_hint and len(sys_hint.strip()) <= 500) else DEFAULT_SYS
+        rec = {
+            "messages": [
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": u_prompt.strip()},
+                {"role": "assistant", "content": _format_target(reply, calls)},
+            ]
+        }
+        (tool_ex if calls else chat_ex).append(rec)
 
-    if len(examples) < 50:
+    if len(tool_ex) + len(chat_ex) < 60:
         try:
-            ext_ds = load_dataset("arbml/CIDAR", split="train[:200]")
-            for row in ext_ds:
-                ins = (row.get("instruction") or "").strip()
-                out = (row.get("output") or "").strip()
-                if ins and out:
-                    examples.append(
-                        {
-                            "messages": [
-                                {"role": "system", "content": default_sys},
-                                {"role": "user", "content": ins},
-                                {"role": "assistant", "content": out},
-                            ]
-                        }
-                    )
-            print(f"Mixed in public Arabic dataset (arbml/CIDAR). Total examples: {len(examples)} ✅")
+            for row in load_dataset("arbml/CIDAR", split="train[:150]"):
+                ins, out = (row.get("instruction") or "").strip(), (row.get("output") or "").strip()
+                if ins and out and _is_clean(ins, out, []):
+                    chat_ex.append({"messages": [{"role": "system", "content": DEFAULT_SYS}, {"role": "user", "content": ins}, {"role": "assistant", "content": out}]})
         except Exception as exc:
-            print(f"Skipping external dataset fallback: {exc}")
+            print(f"Skipping CIDAR warmup mix: {exc}")
 
-    if len(examples) < 5:
-        print(f"Only {len(examples)} traces found (<5). Skipping training.")
+    total_clean = len(tool_ex) + len(chat_ex)
+    print(f"Curated dataset: {total_clean} clean ({len(tool_ex)} tool, {len(chat_ex)} chat), {rejected} rejected.")
+    if total_clean < 10:
+        print("Not enough clean traces (<10). Skipping training.")
         return
 
-    with open("train.jsonl", "w", encoding="utf-8") as f:
-        for ex in examples:
-            f.write(json.dumps(ex, ensure_ascii=False) + "\n")
-    print(f"Exported {len(examples)} unique traces to train.jsonl ✅")
+    rng = random.Random(42)
+    rng.shuffle(tool_ex)
+    rng.shuffle(chat_ex)
 
-    model, tokenizer = FastLanguageModel.from_pretrained(
-        model_name=base_model,
-        max_seq_length=2048,
-        load_in_4bit=True,
-    )
+    def _split(items):
+        if len(items) < 2:
+            return items, []
+        k = max(1, int(round(len(items) * 0.1)))
+        return items[k:], items[:k]
+
+    t_tr, t_val = _split(tool_ex)
+    c_tr, c_val = _split(chat_ex)
+    train_data, eval_data = t_tr + c_tr, t_val + c_val
+    rng.shuffle(train_data)
+    rng.shuffle(eval_data)
+
+    for fname, data in (("train.jsonl", train_data), ("eval.jsonl", eval_data)):
+        with open(fname, "w", encoding="utf-8") as f:
+            for ex in data:
+                f.write(json.dumps(ex, ensure_ascii=False) + "\n")
+    print(f"Split ready: train={len(train_data)}, eval={len(eval_data)} ✅")
+
+    model, tokenizer = FastLanguageModel.from_pretrained(model_name=base_model, max_seq_length=2048, load_in_4bit=True)
     model = FastLanguageModel.get_peft_model(
         model,
-        r=16,
+        r=32,
         target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
-        lora_alpha=16,
-        lora_dropout=0,
+        lora_alpha=64,
+        lora_dropout=0.05,
         bias="none",
         use_gradient_checkpointing="unsloth",
+        random_state=42,
     )
 
-    dataset = load_dataset("json", data_files="train.jsonl", split="train")
-    dataset = dataset.map(
-        lambda b: {"text": [tokenizer.apply_chat_template(m, tokenize=False, add_generation_prompt=False) for m in b["messages"]]},
-        batched=True,
-    )
+    def _fmt(batch):
+        return {"text": [tokenizer.apply_chat_template(m, tokenize=False, add_generation_prompt=False) for m in batch["messages"]]}
+
+    train_ds = load_dataset("json", data_files="train.jsonl", split="train").map(_fmt, batched=True)
+    eval_ds = load_dataset("json", data_files="eval.jsonl", split="train").map(_fmt, batched=True) if eval_data else None
 
     trainer = SFTTrainer(
         model=model,
         processing_class=tokenizer,
-        train_dataset=dataset,
+        train_dataset=train_ds,
+        eval_dataset=eval_ds,
         args=SFTConfig(
             dataset_text_field="text",
             max_length=2048,
             per_device_train_batch_size=2,
             gradient_accumulation_steps=4,
-            warmup_steps=5,
+            warmup_ratio=0.06,
             num_train_epochs=3,
-            learning_rate=2e-4,
+            learning_rate=1.5e-4,
+            lr_scheduler_type="cosine",
+            weight_decay=0.01,
+            neftune_noise_alpha=5.0,
             fp16=True,
             logging_steps=10,
+            eval_strategy="epoch" if eval_ds is not None else "no",
+            save_strategy="epoch" if eval_ds is not None else "no",
+            load_best_model_at_end=eval_ds is not None,
+            metric_for_best_model="eval_loss" if eval_ds is not None else None,
             output_dir="outputs",
             optim="adamw_8bit",
             report_to="none",
         ),
     )
+
+    try:
+        from unsloth.chat_templates import train_on_responses_only
+
+        trainer = train_on_responses_only(
+            trainer,
+            instruction_part="<|im_start|>user\n",
+            response_part="<|im_start|>assistant\n",
+        )
+        print("Enabled assistant-only loss masking (train_on_responses_only) ✅")
+    except Exception as exc:
+        print(f"Proceeding without train_on_responses_only ({exc})")
+
     trainer.train()
+
+    report = _run_golden_eval(model, tokenizer)
+    report["dataset"] = {"train": len(train_data), "eval": len(eval_data), "rejected": rejected}
+    with open("eval_report.json", "w", encoding="utf-8") as f:
+        json.dump(report, f, ensure_ascii=False, indent=2)
+    print("Golden Benchmark Report:", json.dumps(report, ensure_ascii=False))
+
+    if report["pass_rate"] < min_pass_rate and not force_push:
+        print(
+            f"Quality gate blocked HF push: pass_rate={report['pass_rate']} < {min_pass_rate}. "
+            "Collect more clean tool traces or set FORCE_PUSH=1 to override."
+        )
+        return
 
     model.push_to_hub(output_repo, token=hf_token, private=True)
     tokenizer.push_to_hub(output_repo, token=hf_token, private=True)
-    print(f"Pushed updated A3MELY LoRA adapter to {output_repo} 🚀")
+    HfApi(token=hf_token).upload_file(
+        path_or_fileobj="eval_report.json",
+        path_in_repo="eval_report.json",
+        repo_id=output_repo,
+        repo_type="model",
+    )
+    print(f"Passed quality gate ({report['pass_rate']}) & pushed A3MELY LoRA + eval_report.json to {output_repo} 🚀")
 
 
 if __name__ == "__main__":

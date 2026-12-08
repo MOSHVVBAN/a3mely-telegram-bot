@@ -68,6 +68,7 @@ Rules:
 8. STRICT PERSONAL FACT GROUNDING & FULL-SCHEDULE RECALL:
    - NEVER invent, guess, paraphrase, or substitute the user's university, faculty, branch, city, GPA, major, name, or personal facts! Always quote exact institution and place names verbatim from `Verified Migrated User Memory`, `User Smart Profile`, or `User Facts`. If any older chat message or isolated note conflicts with `Verified Migrated User Memory`, ALWAYS trust `Verified Migrated User Memory` as the single source of truth.
    - NEVER say "مفيش كويزات/امتحانات/مهام/تذكيرات مسجلة" before carefully checking EVERY injected section (`Upcoming Exams & Quizzes`, `Active Reminders`, `Open Tasks`, `User Facts`, and recent chat history) — students frequently save quizzes/deadlines as reminders, tasks, or exams. List every matching upcoming item clearly with dates and times!
+   - REAL DB MUTATIONS ONLY: NEVER say "تم تحديث الميعاد" or "تم التعديل/الحذف" unless you ACTUALLY called `update_exam_or_quiz`, `delete_exam_or_quiz`, `cancel_user_reminder`, or the matching DB tool and received `OK:`! If a user says a quiz/exam was postponed to "الأسبوع الجاي" or "الأسبوع اللي بعد الجاي" (e.g., moving a Monday 2026-12-14 quiz one week later to Monday 2026-12-21), call `update_exam_or_quiz` with the computed `YYYY-MM-DD` date immediately AND state the exact new date in your reply so they can adjust the exact day if needed.
 9. NATURAL COLLOQUIAL FLEXIBILITY (UNDERSTAND INTENT, NOT RIGID COMMANDS):
    - Understand diverse Egyptian Arabic phrasings, typos, mixed Arabic/English, and short conversational follow-ups naturally without expecting exact command words.
    - If the user follows up on a previous PDF/topic (e.g. "اشرح ف ال pdf ارسمها ازاي وكدا" or "ابعتهولي pdf تاني بشرح الرسم"), IMMEDIATELY call `generate_excel_or_pdf_file(file_format='pdf', ...)` with clear, structured step-by-step content and send the real PDF file — NEVER reply with empty text or claim you executed it without actually calling the tool!"""
@@ -143,7 +144,7 @@ def resolve_agent_reply(raw_text: str, tool_calls: list[dict]) -> tuple[str, boo
         return cleaned, False
     if not tool_calls:
         return "", True
-    called_names = {str(c.get("tool") or "") for c in tool_calls}
+    called_names = {str(c.get("name") or c.get("tool") or "") for c in tool_calls}
     if "generate_ats_cv_pdf" in called_names:
         return "__SILENT__", False
     if called_names & {"generate_excel_or_pdf_file", "generate_formal_letter_pdf", "create_qr_code"}:
@@ -215,7 +216,7 @@ async def _build_dynamic_system_prompt(
             except Exception:
                 pass
             t_part = f" at {ex['exam_time']}" if ex.get("exam_time") else ""
-            exam_lines.append(f"- {ex['subject']}: {ex['exam_date']}{t_part}{rem_label}")
+            exam_lines.append(f"- [#{ex['id']}] {ex['subject']}: {ex['exam_date']}{t_part}{rem_label}")
         sections.append("Upcoming Exams & Quizzes (authoritative DB schedule):\n" + "\n".join(exam_lines))
     if active_reminders:
         rem_lines: list[str] = []
@@ -350,13 +351,12 @@ async def run_agent(
             resolved, needs_retry = resolve_agent_reply(raw_text, tool_tracker["calls"])
             if needs_retry:
                 # Model returned empty text without calling ANY tool (e.g. truncated tool call).
-                # Retry once with an explicit recovery instruction before falling back honestly.
+                # Retry once with a clean, user-invisible recovery instruction before falling back honestly.
                 try:
                     retry_resp = await chat.send_message(
-                        "SYSTEM: Your previous turn produced empty text and executed ZERO tools. "
-                        "Do NOT return empty text. If the user asked for a PDF/file/action (like explaining how to draw a diagram in a PDF), "
-                        "call `generate_excel_or_pdf_file` (or the appropriate tool) with concise, well-structured content RIGHT NOW, "
-                        "and write a short, helpful reply in the user's language."
+                        "SYSTEM: Your previous turn produced empty text without calling any tool. "
+                        "Execute the exact tool matching the user's latest request right now (or answer directly in the user's language). "
+                        "NEVER mention system glitches, internal tools, or unrelated features."
                     )
                     retry_text = _extract_response_text(retry_resp)
                     resolved, still_empty = resolve_agent_reply(retry_text, tool_tracker["calls"])
@@ -367,18 +367,21 @@ async def run_agent(
 
             clean_reply = "__SILENT__" if resolved == "__SILENT__" else _clean_telegram_text(resolved)
 
-            # Anti-hallucination guard: if model claimed a phone action or sending a PDF/file without calling ANY tool, force a real tool call!
+            # Anti-hallucination guard: if model claimed a phone/DB/file mutation without calling ANY tool, force a real tool call!
             _CLAIM_KWS = (
                 "ظبطت", "ضبطت", "عدلت", "منبهك", "المنبه", "الكشاف", "صامت", "قفلت الشاشه", "قفلت الموبايل",
                 "بعتلك ال pdf", "بعتلك الملف", "بعتّهولك", "جهزتلك ال pdf", "جهزتلك الملف", "ارسلت الملف",
                 "sent the pdf", "generated and sent", "sent you the file",
+                "تم تحديث", "تم تعديل", "تم تاجيل", "تم تأجيل", "تم حذف", "تم الغاء", "تم إلغاء",
+                "حدثت ميعاد", "عدلت ميعاد", "اجلت كويز", "أجلت كويز", "وبقى الأسبوع", "وبقي الاسبوع",
             )
             if not tool_tracker["calls"] and any(k in clean_reply.lower() for k in _CLAIM_KWS):
                 try:
                     retry_resp = await chat.send_message(
-                        "SYSTEM: You claimed you executed an action or sent a file in text WITHOUT calling ANY tool! "
-                        "Call the real tool (`generate_excel_or_pdf_file`, `set_phone_native_alarm`, `control_phone_screen_or_hardware`, etc.) RIGHT NOW, "
-                        "or honestly tell the user it was not executed."
+                        "SYSTEM: You claimed in text that you updated/executed/sent something WITHOUT calling ANY tool! "
+                        "Call the exact tool needed for the user's latest request RIGHT NOW (for example `update_exam_or_quiz` to update an exam/quiz date), "
+                        "and then give a brief, natural confirmation in the user's language. "
+                        "STRICTLY NEVER mention system glitches, internal tools, or unrelated actions!"
                     )
                     retry_text = _extract_response_text(retry_resp)
                     retry_resolved, still_empty = resolve_agent_reply(retry_text, tool_tracker["calls"])

@@ -190,6 +190,131 @@ async def try_local_exam_command(user_id: int, norm: str, tz: ZoneInfo, today_st
     return await render_exams_view(user_id, tz)
 
 
+_SUBJECT_ALIAS_GROUPS: tuple[tuple[str, ...], ...] = (
+    ("probability", "statistics", "stats", "prob", "بروبابيلتي", "البروبابيلتي", "بروبابلتي", "احتمالات", "الاحتمالات", "احصاء", "الاحصاء"),
+    ("database", "db", "sql", "داتابيز", "الداتابيز", "قواعد البيانات", "قاعده البيانات", "قواعد بيانات"),
+    ("software", "se", "سوفتوير", "السوفتوير", "هندسه البرمجيات", "هندسة البرمجيات", "برمجيات"),
+    ("network", "networks", "networking", "شبكات", "الشبكات", "نتورك"),
+    ("algorithm", "algorithms", "data structure", "خوارزميات", "هياكل البيانات"),
+    ("math", "mathematics", "calculus", "رياضه", "رياضيات", "تفاضل", "جبر"),
+    ("programming", "python", "java", "cpp", "برمجه", "بايثون", "جافا"),
+    ("ai", "machine learning", "ml", "ذكاء اصطناعي", "تعلم الاله"),
+    ("operating system", "os", "نظم التشغيل", "انظمه التشغيل"),
+)
+
+
+def _norm_subject(text: str) -> str:
+    s = (text or "").lower().strip()
+    s = (
+        s.replace("أ", "ا")
+        .replace("إ", "ا")
+        .replace("آ", "ا")
+        .replace("ة", "ه")
+        .replace("ى", "ي")
+        .replace("ؤ", "و")
+        .replace("ئ", "ي")
+    )
+    return re.sub(r"[\u064b-\u065f\u0670]", "", s)
+
+
+def _subject_match_score(query: str, candidate_subject: str) -> int:
+    qn = _norm_subject(query)
+    cn = _norm_subject(candidate_subject)
+    if not qn or not cn:
+        return 0
+    if qn == cn:
+        return 100
+    score = 0
+    if qn in cn or cn in qn:
+        score += 40
+    q_tokens = [t for t in re.findall(r"\w{2,}", qn) if t not in ("كويز", "امتحان", "ماده", "quiz", "exam", "ال")]
+    for tok in q_tokens:
+        if tok in cn:
+            score += 18
+    for group in _SUBJECT_ALIAS_GROUPS:
+        q_hit = any(alias in qn for alias in group)
+        c_hit = any(alias in cn for alias in group)
+        if q_hit and c_hit:
+            score += 55
+    return score
+
+
+async def _find_matching_exam(user_id: int, exam_id: int | None, subject_query: str) -> dict | None:
+    db = await get_db()
+    if exam_id and int(exam_id) > 0:
+        row = await (
+            await db.execute(
+                "SELECT id, subject, exam_date, exam_time FROM user_exams WHERE id = ? AND user_id = ?",
+                (int(exam_id), user_id),
+            )
+        ).fetchone()
+        if row:
+            return dict(row)
+    rows = await (
+        await db.execute(
+            "SELECT id, subject, exam_date, exam_time FROM user_exams WHERE user_id = ? ORDER BY exam_date ASC LIMIT 30",
+            (user_id,),
+        )
+    ).fetchall()
+    best: tuple[int, dict | None] = (0, None)
+    for r in rows:
+        d = dict(r)
+        sc = _subject_match_score(subject_query, d["subject"])
+        if sc > best[0]:
+            best = (sc, d)
+    return best[1] if best[0] >= 18 else None
+
+
+async def update_exam_in_db(
+    user_id: int,
+    new_date: str,
+    subject_query: str = "",
+    new_time: str = "",
+    new_subject: str = "",
+    exam_id: int = 0,
+) -> tuple[bool, str]:
+    """Update an existing exam/quiz date, time, or title in SQLite and reset alert flags."""
+    clean_date = (new_date or "").strip()[:10]
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", clean_date):
+        return False, f"Invalid new_date '{new_date}'. Must be YYYY-MM-DD."
+    target = await _find_matching_exam(user_id, exam_id, subject_query)
+    if not target:
+        return False, f"No saved exam/quiz matched '{subject_query or exam_id}'."
+
+    final_subject = (new_subject or "").strip()[:80] or target["subject"]
+    final_time = (new_time or "").strip()[:20] if new_time.strip() else target["exam_time"]
+    old_date = target["exam_date"]
+
+    db = await get_db()
+    # Avoid UNIQUE(user_id, subject, exam_date) conflict if another row already has the exact same target date
+    await db.execute(
+        "DELETE FROM user_exams WHERE user_id = ? AND subject = ? AND exam_date = ? AND id != ?",
+        (user_id, final_subject, clean_date, target["id"]),
+    )
+    await db.execute(
+        """
+        UPDATE user_exams
+        SET subject = ?, exam_date = ?, exam_time = ?, notified_eve = 0, notified_day = 0
+        WHERE id = ? AND user_id = ?
+        """,
+        (final_subject, clean_date, final_time, target["id"], user_id),
+    )
+    await db.commit()
+    t_str = f" at {final_time}" if final_time else ""
+    return True, f"Updated [#{target['id']}] {final_subject}: {old_date} -> {clean_date}{t_str} (alerts reset)."
+
+
+async def delete_exam_in_db(user_id: int, subject_query: str = "", exam_id: int = 0) -> tuple[bool, str]:
+    """Delete an existing exam/quiz from SQLite."""
+    target = await _find_matching_exam(user_id, exam_id, subject_query)
+    if not target:
+        return False, f"No saved exam/quiz matched '{subject_query or exam_id}'."
+    db = await get_db()
+    await db.execute("DELETE FROM user_exams WHERE id = ? AND user_id = ?", (target["id"], user_id))
+    await db.commit()
+    return True, f"Deleted [#{target['id']}] {target['subject']} ({target['exam_date']})."
+
+
 def build_exam_agent_tools(user_id: int, chat_id: int, tz: ZoneInfo, _mark) -> list:
     async def submit_web_form_and_read(url: str, input_value: str) -> str:
         """Open a webpage containing a search/lookup form (e.g. university exam schedule ASP.NET/HTML form),
@@ -241,7 +366,7 @@ def build_exam_agent_tools(user_id: int, chat_id: int, tz: ZoneInfo, _mark) -> l
             return f"Form submit error: {exc}"
 
     async def save_exam_schedule(exams_json: str) -> str:
-        """Save the student's exam schedule extracted from a webpage, photo, PDF, or text so the bot proactively motivates & reminds them before every exam!
+        """Save the student's exam/quiz schedule extracted from a webpage, photo, PDF, or text so the bot proactively motivates & reminds them before every exam/quiz!
         `exams_json`: JSON array of `[{"subject": "Machine Learning", "exam_date": "2027-01-15", "exam_time": "09:00 AM"}]`."""
         _mark("save_exam_schedule")
         try:
@@ -260,9 +385,37 @@ def build_exam_agent_tools(user_id: int, chat_id: int, tz: ZoneInfo, _mark) -> l
             return f"NOTE: Today is {today_str}, so all {past} exams in this schedule have ALREADY PASSED! Tell the student clearly that these exams are already finished (old schedule) and congratulate them."
         return f"Saved {len(upcoming)} upcoming exams (and skipped {past} past exams; today is {today_str}). Proactive alerts are active for upcoming exams only."
 
+    async def update_exam_or_quiz(
+        subject_query: str,
+        new_date: str,
+        new_time: str = "",
+        exam_id: int = 0,
+    ) -> str:
+        """Reschedule / update an existing saved exam or quiz date/time in the database!
+        ALWAYS call this tool whenever the user says an exam or quiz was postponed, moved, or rescheduled.
+        - `subject_query`: Subject name (Arabic or English, e.g. 'Probability', 'البروبابيلتي', 'Database').
+        - `new_date`: Exact new date in `YYYY-MM-DD` format (e.g. if a Monday 2026-12-14 quiz moved to the week after next, pass '2026-12-21').
+        - `new_time`: Optional new time string (leave empty to keep current time).
+        - `exam_id`: Optional numeric exam ID shown as `[#id]` in Upcoming Exams & Quizzes."""
+        _mark("update_exam_or_quiz", {"subject_query": subject_query, "new_date": new_date, "new_time": new_time, "exam_id": exam_id})
+        ok, msg = await update_exam_in_db(
+            user_id=user_id,
+            new_date=new_date,
+            subject_query=subject_query,
+            new_time=new_time,
+            exam_id=exam_id,
+        )
+        return f"OK: {msg}" if ok else f"FAILED: {msg}"
+
+    async def delete_exam_or_quiz(subject_query: str = "", exam_id: int = 0) -> str:
+        """Delete / cancel an existing saved exam or quiz from the database."""
+        _mark("delete_exam_or_quiz", {"subject_query": subject_query, "exam_id": exam_id})
+        ok, msg = await delete_exam_in_db(user_id=user_id, subject_query=subject_query, exam_id=exam_id)
+        return f"OK: {msg}" if ok else f"FAILED: {msg}"
+
     async def list_upcoming_exams() -> str:
-        """List the student's upcoming saved exams with countdown days."""
+        """List the student's upcoming saved exams and quizzes with countdown days."""
         _mark("list_upcoming_exams")
         return await render_exams_view(user_id, tz)
 
-    return [submit_web_form_and_read, save_exam_schedule, list_upcoming_exams]
+    return [submit_web_form_and_read, save_exam_schedule, update_exam_or_quiz, delete_exam_or_quiz, list_upcoming_exams]

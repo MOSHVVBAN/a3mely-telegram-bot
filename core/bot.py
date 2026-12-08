@@ -62,7 +62,11 @@ from features.islamic_hub import (
 )
 from knowledge import init_knowledge_tables, seed_starter_knowledge
 from knowledge.feedback_trainer import init_feedback_trainer_table
-from knowledge.distillation import init_training_traces_table, register_auto_teacher_job
+from knowledge.distillation import (
+    init_training_traces_table,
+    purge_low_quality_traces,
+    register_auto_teacher_job,
+)
 from core.limiter import authorize_ai_request, mark_inflight
 from core.local_brain import try_local_brain
 from core.moderation import check_content_safety
@@ -471,6 +475,7 @@ async def main() -> None:
     await init_knowledge_tables()
     await init_feedback_trainer_table()
     await init_training_traces_table()
+    await purge_low_quality_traces()
     await init_google_tables()
     await init_device_tables()
     await init_smart_profile_table()

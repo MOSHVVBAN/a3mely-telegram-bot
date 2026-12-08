@@ -6,6 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from core.db import get_db
+from knowledge.distillation.quality_filter import is_clean_training_example, normalize_tool_calls
 
 _DB_PATH = Path(__file__).resolve().parents[2] / "a3mely.db"
 
@@ -54,20 +55,21 @@ async def record_training_trace(
     model_name: str = "",
     system_hint: str = "",
     quality_score: int = 1,
-) -> None:
-    """Safely record a successful teacher trajectory for future LoRA distillation."""
+) -> bool:
+    """Safely validate and record a clean teacher trajectory for LoRA distillation."""
+    norm_calls = normalize_tool_calls(tool_calls)
+    ok, reason = is_clean_training_example(user_prompt, assistant_reply, norm_calls)
+    if not ok:
+        logging.debug("Rejected training trace (%s)", reason)
+        return False
+
     clean_prompt = _sanitize_text(user_prompt, 2000)
     clean_reply = _sanitize_text(assistant_reply, 3500)
-    if not clean_prompt or not clean_reply or clean_reply == "__SILENT__":
-        return
-    # NEVER store user credentials/passwords in training_traces!
-    low_p = clean_prompt.lower()
-    if any(k in low_p for k in ("باسورد", "باسوورد", "كلمة السر", "كلمه السر", "password", "pass:")):
-        return
-    if any("login_and_browse_website" in str(c) or "secure_website_login_and_read" in str(c) for c in (tool_calls or [])):
-        return
+    if not clean_prompt or not clean_reply:
+        return False
+
     try:
-        tools_json = json.dumps(tool_calls or [], ensure_ascii=False, default=str)[:4000]
+        tools_json = json.dumps(norm_calls, ensure_ascii=False, default=str)[:4000]
         db = await get_db()
         await db.execute(
             """
@@ -86,8 +88,10 @@ async def record_training_trace(
             ),
         )
         await db.commit()
+        return True
     except Exception:
         logging.debug("Skipping training trace insert", exc_info=True)
+        return False
 
 
 def record_groq_trace_sync(
@@ -95,12 +99,15 @@ def record_groq_trace_sync(
     assistant_reply: str,
     model_name: str = "",
     system_prompt: str = "",
-) -> None:
-    """Lightweight sync recorder used inside `core/groq_client.py`."""
+) -> bool:
+    """Lightweight sync recorder used inside `core/groq_client.py` (gated by quality filter)."""
+    ok, _ = is_clean_training_example(user_prompt, assistant_reply, [])
+    if not ok or not _DB_PATH.exists():
+        return False
     clean_prompt = _sanitize_text(user_prompt, 2000)
     clean_reply = _sanitize_text(assistant_reply, 4000)
-    if not clean_prompt or not clean_reply or not _DB_PATH.exists():
-        return
+    if not clean_prompt or not clean_reply:
+        return False
     try:
         conn = sqlite3.connect(str(_DB_PATH), timeout=3.0)
         try:
@@ -113,17 +120,43 @@ def record_groq_trace_sync(
                 (model_name[:80], _sanitize_text(system_prompt, 600), clean_prompt, clean_reply),
             )
             conn.commit()
+            return True
         finally:
             conn.close()
     except Exception:
         logging.debug("Skipping sync groq trace insert", exc_info=True)
+        return False
+
+
+async def purge_low_quality_traces() -> int:
+    """Remove any historical error, hallucinated, or leaked traces from `training_traces`."""
+    db = await get_db()
+    bad_ids: list[int] = []
+    cur = await db.execute(
+        "SELECT id, user_prompt, tool_calls_json, assistant_reply FROM training_traces"
+    )
+    rows = await cur.fetchall()
+    for row in rows:
+        row_id, u_prompt, tc_json, reply = row[0], row[1], row[2], row[3]
+        ok, _ = is_clean_training_example(u_prompt or "", reply or "", tc_json or "[]")
+        if not ok:
+            bad_ids.append(int(row_id))
+    if not bad_ids:
+        return 0
+    for i in range(0, len(bad_ids), 200):
+        chunk = bad_ids[i : i + 200]
+        placeholders = ",".join("?" for _ in chunk)
+        await db.execute(f"DELETE FROM training_traces WHERE id IN ({placeholders})", chunk)
+    await db.commit()
+    return len(bad_ids)
 
 
 async def get_trace_stats() -> dict[str, int]:
     db = await get_db()
     stats: dict[str, int] = {"total": 0, "gemini_tool": 0, "gemini_chat": 0, "groq": 0}
-    async with db.execute("SELECT source, COUNT(*) FROM training_traces GROUP BY source") as cur:
-        async for src, cnt in cur:
-            stats[src] = int(cnt)
-            stats["total"] += int(cnt)
+    cur = await db.execute("SELECT source, COUNT(*) FROM training_traces GROUP BY source")
+    for row in await cur.fetchall():
+        src, cnt = row[0], int(row[1])
+        stats[src] = cnt
+        stats["total"] += cnt
     return stats

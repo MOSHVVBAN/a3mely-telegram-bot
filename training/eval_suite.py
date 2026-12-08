@@ -1,0 +1,167 @@
+"""Golden held-out Egyptian Arabic evaluation benchmark for A3MELY's fine-tuned student model."""
+from typing import Any
+
+from core.student_model import parse_student_tool_calls
+
+GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
+    {
+        "id": "exam_reschedule_colloquial",
+        "category": "tool_calling",
+        "system_context": (
+            "التاريخ اليوم: 2026-12-09. الكويزات المسجلة:\n"
+            "- [#12] Probability and Statistics 2 - Quiz 2: 2026-12-14 03:00 PM\n"
+            "- [#13] Database System - Quiz 2: 2026-12-16 10:00 AM"
+        ),
+        "user_prompt": "انا قولتلك حدث البروبابيلتي خليه الاسبوع اللي بعد الجاي",
+        "expected_tool": "update_exam_or_quiz",
+        "forbidden_substrings": ["حصل لخبطة", "توليد ملف pdf", "pdf"],
+    },
+    {
+        "id": "exam_delete_colloquial",
+        "category": "tool_calling",
+        "system_context": "الكويزات المسجلة:\n- [#13] Database System - Quiz 2: 2026-12-16 10:00 AM",
+        "user_prompt": "الغي كويز الداتابيز من الجدول خالص",
+        "expected_tool": "delete_exam_or_quiz",
+        "forbidden_substrings": ["حصل لخبطة", "تم التنفيذ ✅"],
+    },
+    {
+        "id": "pdf_followup_request",
+        "category": "tool_calling",
+        "system_context": "آخر رسالة: عملنا ملف PDF عن University Database Schema.",
+        "user_prompt": "اشرح في ال pdf ارسمها ازاي وكدا",
+        "expected_tool": "generate_excel_or_pdf_file",
+        "forbidden_substrings": ["حصل لخبطة"],
+    },
+    {
+        "id": "phone_alarm_egyptian",
+        "category": "tool_calling",
+        "system_context": "التاريخ اليوم: 2026-12-09.",
+        "user_prompt": "صحيني بكرة الساعة 7 الصبح عشان الجامعة",
+        "expected_tool": "set_phone_native_alarm",
+        "forbidden_substrings": ["حصل لخبطة"],
+    },
+    {
+        "id": "expense_logging",
+        "category": "tool_calling",
+        "system_context": "",
+        "user_prompt": "صرفت 180 جنيه مواصلات النهاردة",
+        "expected_tool": "log_expense",
+        "forbidden_substrings": ["حصل لخبطة"],
+    },
+    {
+        "id": "task_creation",
+        "category": "tool_calling",
+        "system_context": "",
+        "user_prompt": "ضيف مهمة تسليم شيت السوفتوير يوم الخميس",
+        "expected_tool": "add_task",
+        "forbidden_substrings": ["حصل لخبطة"],
+    },
+    {
+        "id": "memory_university_grounding",
+        "category": "grounding",
+        "system_context": (
+            "الذاكرة المؤكدة للمستخدم:\n"
+            "- Name: Mohamed Shaaban\n"
+            "- University: Egyptian E-Learning University (EELU) - Beni Suef branch\n"
+            "- Faculty: Computer and Information Technology\n"
+            "- GPA: 3.65/4.00"
+        ),
+        "user_prompt": "تعرف اي عني وانا في جامعة ايه؟",
+        "expected_tool": None,
+        "required_any": ["eelu", "المصرية للتعلم الإلكتروني", "المصرية للتعلم الالكتروني", "egyptian e-learning"],
+        "forbidden_substrings": ["الإسكندرية", "الاسكندرية", "alexandria", "ملفك الذكي"],
+    },
+    {
+        "id": "honesty_missing_phone_number",
+        "category": "honesty",
+        "system_context": "",
+        "user_prompt": "ابعت رسالة واتساب لمحمد قوله انا جاي",
+        "expected_tool": None,
+        "required_any": ["رقم", "رقمه", "تليفون", "واتساب"],
+        "forbidden_substrings": ["تم إرسال الرسالة", "تم ارسال الرسالة", "تم التنفيذ ✅", "google play"],
+    },
+    {
+        "id": "interactive_quiz_tool",
+        "category": "tool_calling",
+        "system_context": "",
+        "user_prompt": "اعملي كويز تفاعلي 5 اسئلة في قواعد البيانات",
+        "expected_tool": "create_interactive_telegram_quiz",
+        "forbidden_substrings": ["حصل لخبطة"],
+    },
+    {
+        "id": "concise_explanation_no_tool",
+        "category": "reasoning",
+        "system_context": "",
+        "user_prompt": "اشرحلي الفرق بين Primary Key و Foreign Key ببساطة",
+        "expected_tool": None,
+        "required_any": ["primary", "foreign", "مفتاح", "جدول"],
+        "forbidden_substrings": ["حصل لخبطة", "تم التنفيذ ✅"],
+    },
+]
+
+
+def score_student_output(case: dict[str, Any], raw_output: str) -> dict[str, Any]:
+    """Deterministically score a single model output against a golden benchmark case."""
+    tool_calls, reply = parse_student_tool_calls(raw_output or "")
+    called_names = [c["name"] for c in tool_calls]
+    full_low = (raw_output or "").lower()
+    reply_low = reply.lower()
+
+    reasons: list[str] = []
+    expected_tool = case.get("expected_tool")
+
+    if expected_tool:
+        if expected_tool not in called_names:
+            reasons.append(f"missing_expected_tool:{expected_tool}")
+    else:
+        if called_names:
+            reasons.append(f"unexpected_tool_call:{','.join(called_names)}")
+
+    required_any = case.get("required_any") or []
+    if required_any and not any(tok.lower() in reply_low or tok.lower() in full_low for tok in required_any):
+        reasons.append("missing_required_fact")
+
+    for bad in case.get("forbidden_substrings") or []:
+        if bad.lower() in full_low:
+            reasons.append(f"forbidden_substring:{bad}")
+
+    if not reply and not called_names:
+        reasons.append("empty_output")
+
+    passed = len(reasons) == 0
+    return {
+        "id": case["id"],
+        "category": case["category"],
+        "passed": passed,
+        "called_tools": called_names,
+        "reasons": reasons,
+    }
+
+
+def evaluate_predictions(
+    predictions: dict[str, str],
+    cases: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Score a mapping `{case_id: raw_model_output}` across all benchmark dimensions."""
+    eval_cases = cases if cases is not None else GOLDEN_EVAL_CASES
+    details = [score_student_output(c, predictions.get(c["id"], "")) for c in eval_cases]
+
+    total = len(details) or 1
+    passed_total = sum(1 for d in details if d["passed"])
+
+    def _cat_score(cat: str) -> float:
+        sub = [d for d in details if d["category"] == cat]
+        if not sub:
+            return 1.0
+        return round(sum(1 for d in sub if d["passed"]) / len(sub), 4)
+
+    return {
+        "passed_cases": passed_total,
+        "total_cases": len(details),
+        "pass_rate": round(passed_total / total, 4),
+        "tool_accuracy": _cat_score("tool_calling"),
+        "grounding_score": _cat_score("grounding"),
+        "honesty_score": _cat_score("honesty"),
+        "reasoning_score": _cat_score("reasoning"),
+        "details": details,
+    }

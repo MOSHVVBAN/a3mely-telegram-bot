@@ -783,6 +783,195 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(retry_ok)
         self.assertEqual(txt_ok, "دي خطوات رسم الـ ER Diagram بالتفصيل")
 
+    # 16. Regression: Real DB exam reschedule & delete with bilingual Arabic/English matching
+    async def test_exam_update_and_delete_bilingual_matching(self):
+        from features.exam_coach import (
+            delete_exam_in_db,
+            get_upcoming_exams,
+            init_exams_table,
+            save_exams_batch,
+            update_exam_in_db,
+        )
+
+        await init_exams_table()
+        await save_exams_batch(
+            915,
+            915,
+            [
+                {"subject": "Probability and Statistics 2 - Quiz 2", "exam_date": "2027-12-14", "exam_time": "03:00 PM"},
+                {"subject": "Database System - Quiz 2", "exam_date": "2027-12-16", "exam_time": "10:00 AM"},
+            ],
+        )
+
+        ok, msg = await update_exam_in_db(
+            915,
+            new_date="2027-12-21",
+            subject_query="البروبابيلتي",
+        )
+        self.assertTrue(ok, msg)
+        self.assertIn("2027-12-21", msg)
+
+        tz = ZoneInfo("Africa/Cairo")
+        exams = await get_upcoming_exams(915, tz)
+        self.assertEqual(len(exams), 2)  # updated in-place, NOT duplicated!
+        prob_exam = next(e for e in exams if "Probability" in e["subject"])
+        self.assertEqual(prob_exam["exam_date"], "2027-12-21")
+
+        ok_del, del_msg = await delete_exam_in_db(915, subject_query="الداتابيز")
+        self.assertTrue(ok_del, del_msg)
+        remaining = await get_upcoming_exams(915, tz)
+        self.assertEqual(len(remaining), 1)
+        self.assertIn("Probability", remaining[0]["subject"])
+
+    # 17. Regression: Colloquial reschedule routes to update_exam_or_quiz & delete_exam_or_quiz
+    def test_tool_router_routes_colloquial_reschedule_to_exam_tools(self):
+        from core.tool_router import detect_tool_domains, filter_tools_for_message
+
+        def _mk(name: str):
+            def _f():
+                return name
+            _f.__name__ = name
+            return _f
+
+        tools = [
+            _mk("update_exam_or_quiz"),
+            _mk("delete_exam_or_quiz"),
+            _mk("save_exam_schedule"),
+            _mk("generate_excel_or_pdf_file"),
+        ]
+        msg = "انا قولتلك حدث البروبابيلتي خليه الاسبوع اللي بعد الجاي"
+        domains = detect_tool_domains(msg)
+        self.assertIn("study", domains)
+        routed = {f.__name__ for f in filter_tools_for_message(tools, msg)}
+        self.assertIn("update_exam_or_quiz", routed)
+        self.assertIn("delete_exam_or_quiz", routed)
+        self.assertNotIn("generate_excel_or_pdf_file", routed)
+
+    # 18. Enterprise Distillation Quality Filter, Purge & Stratified Train/Eval Export
+    async def test_distillation_quality_filter_blocks_hallucinations_and_splits_cleanly(self):
+        import json
+        from pathlib import Path
+        from core.db import get_db
+        from knowledge.distillation import (
+            export_train_eval_splits,
+            format_qwen_assistant_target,
+            init_training_traces_table,
+            is_clean_training_example,
+            purge_low_quality_traces,
+            record_training_trace,
+        )
+
+        await init_training_traces_table()
+
+        # Hallucinated mutation claim without tool call MUST be rejected
+        ok_fake, reason = is_clean_training_example(
+            "كويز 2 probability اتاجل",
+            "تم تحديث ميعاد كويز الاحتمالات وبقى الأسبوع بعد الجاي.",
+            [],
+        )
+        self.assertFalse(ok_fake)
+        self.assertIn("hallucinated", reason)
+
+        # Bare fake confirmation, glitch leak, and wrong university MUST be rejected
+        self.assertFalse(is_clean_training_example("اشرح في pdf", "تم التنفيذ ✅", [])[0])
+        self.assertFalse(is_clean_training_example("حدث البروبابيلتي", "عذراً! حصل لخبطة تقنية في النظام.", [])[0])
+        self.assertFalse(is_clean_training_example("تعرف اي عني", "أنت طالب في جامعة الإسكندرية التكنولوجية", [])[0])
+
+        # Clean tool trace formats in Qwen2.5 native <tool_call> syntax
+        target = format_qwen_assistant_target(
+            "حدثت ميعاد كويز البروبابيلتي ليوم 2026-12-21.",
+            [{"name": "update_exam_or_quiz", "args": {"subject_query": "Probability", "new_date": "2026-12-21"}}],
+        )
+        self.assertIn("<tool_call>", target)
+        self.assertIn('"arguments"', target)
+        self.assertIn("update_exam_or_quiz", target)
+
+        # Insert a bad historical trace directly and verify purge removes it while keeping clean traces
+        db = await get_db()
+        await db.execute(
+            "INSERT INTO training_traces (source, user_prompt, tool_calls_json, assistant_reply, quality_score) "
+            "VALUES ('gemini_chat', 'حدث الكويز', '[]', 'حصل لخبطة تقنية في النظام', 1)"
+        )
+        await db.commit()
+
+        for i in range(4):
+            saved = await record_training_trace(
+                source="gemini_tool",
+                user_prompt=f"حدث كويز البروبابيلتي رقم {i}",
+                assistant_reply=f"تمام حدثتلك كويز البروبابيلتي رقم {i} في الجدول بنجاح.",
+                tool_calls=[{"name": "update_exam_or_quiz", "arguments": {"subject_query": "Probability", "new_date": f"2027-12-2{i}"}}],
+                quality_score=2,
+            )
+            self.assertTrue(saved)
+
+        for i in range(4):
+            saved = await record_training_trace(
+                source="gemini_chat",
+                user_prompt=f"اشرحلي مفهوم Normalization رقم {i}",
+                assistant_reply=f"الـ Normalization رقم {i} هي تنظيم الجداول لتقليل التكرار وضمان سلامة البيانات.",
+                tool_calls=[],
+                quality_score=1,
+            )
+            self.assertTrue(saved)
+
+        purged = await purge_low_quality_traces()
+        self.assertEqual(purged, 1)
+
+        out_dir = Path(self._tmpdir.name) / "splits"
+        stats = export_train_eval_splits(self._db_path, out_dir, val_ratio=0.25)
+        self.assertEqual(stats["total_clean"], 8)
+        self.assertGreaterEqual(stats["train_count"], 6)
+        self.assertGreaterEqual(stats["eval_count"], 2)
+        train_lines = (out_dir / "train.jsonl").read_text(encoding="utf-8").strip().splitlines()
+        self.assertTrue(any("<tool_call>" in json.loads(line)["messages"][-1]["content"] for line in train_lines))
+
+    # 19. Golden Evaluation Benchmark & Student Qwen2.5 Tool Call Parser
+    def test_eval_suite_and_student_tool_call_parser(self):
+        from core.student_model import get_student_routing_mode, parse_student_tool_calls
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        self.assertEqual(get_student_routing_mode(), "off")
+
+        raw = (
+            '<tool_call>\n{"name": "update_exam_or_quiz", "arguments": {"subject_query": "Probability", "new_date": "2026-12-21"}}\n</tool_call>\n'
+            "تمام يا محمد، حدثت ميعاد كويز البروبابيلتي ليوم 21 ديسمبر."
+        )
+        calls, reply = parse_student_tool_calls(raw)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["name"], "update_exam_or_quiz")
+        self.assertEqual(calls[0]["arguments"]["new_date"], "2026-12-21")
+        self.assertIn("21 ديسمبر", reply)
+
+        # Evaluate 2 cases: 1 passing, 1 hallucinated
+        subset = [c for c in GOLDEN_EVAL_CASES if c["id"] in ("exam_reschedule_colloquial", "memory_university_grounding")]
+        report = evaluate_predictions(
+            {
+                "exam_reschedule_colloquial": raw,
+                "memory_university_grounding": "أنت طالب في جامعة الإسكندرية التكنولوجية",
+            },
+            cases=subset,
+        )
+        self.assertEqual(report["passed_cases"], 1)
+        self.assertEqual(report["total_cases"], 2)
+        self.assertEqual(report["pass_rate"], 0.5)
+        self.assertEqual(report["tool_accuracy"], 1.0)
+        self.assertEqual(report["grounding_score"], 0.0)
+
+    # 20. Modular Refactored Files Preserve All Public Exports
+    def test_modular_refactored_exports_and_backward_compat(self):
+        import features.islamic_hub as ih
+        import features.islamic_data as idata
+        import core.local_brain_helpers as lbh
+
+        self.assertTrue(hasattr(ih, "get_prayer_times"))
+        self.assertTrue(hasattr(ih, "render_islamic_hub_view"))
+        self.assertTrue(hasattr(ih, "register_prayer_alert_job"))
+        self.assertTrue(hasattr(ih, "try_local_islamic_command"))
+        self.assertIn("eg", idata.COUNTRY_PRESETS)
+        self.assertTrue(hasattr(lbh, "try_google_shortcuts"))
+        self.assertTrue(hasattr(lbh, "try_user_shortcuts_and_teaching"))
+        self.assertTrue(hasattr(lbh, "try_local_alarms_and_core_nlu"))
+
 
 if __name__ == "__main__":
     unittest.main()

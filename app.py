@@ -27,7 +27,11 @@ from features.med_tracker import init_med_tracker_table, register_med_tracker_jo
 from features.summary_cache import init_summary_cache_table
 from features.owner_bridge import init_owner_bridge_tables
 from knowledge.feedback_trainer import init_feedback_trainer_table
-from knowledge.distillation import init_training_traces_table, register_auto_teacher_job
+from knowledge.distillation import (
+    init_training_traces_table,
+    purge_low_quality_traces,
+    register_auto_teacher_job,
+)
 from features.habits import init_habits_tables
 from features.islamic_hub import (
     ensure_azkar_cached,
@@ -89,6 +93,7 @@ async def _run_bot() -> None:
     await init_owner_bridge_tables()
     await init_feedback_trainer_table()
     await init_training_traces_table()
+    await purge_low_quality_traces()
     await init_action_confirmations_table()
     await init_deferred_commands_table()
     await init_web_workflows_table()

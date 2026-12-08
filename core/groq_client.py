@@ -16,6 +16,7 @@ def groq_chat_sync(
     model: str | None = None,
     temperature: float = 0.2,
     max_tokens: int = 4096,
+    record_trace: bool = True,
 ) -> str | None:
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
@@ -42,11 +43,12 @@ def groq_chat_sync(
                 if choices:
                     txt = (choices[0].get("message", {}).get("content") or "").strip()
                     if txt:
-                        try:
-                            from knowledge.distillation import record_groq_trace_sync
-                            record_groq_trace_sync(user_prompt, txt, model_name=m, system_prompt=system_prompt)
-                        except Exception:
-                            pass
+                        if record_trace:
+                            try:
+                                from knowledge.distillation import record_groq_trace_sync
+                                record_groq_trace_sync(user_prompt, txt, model_name=m, system_prompt=system_prompt)
+                            except Exception:
+                                pass
                         return txt
             logging.warning("Groq model %s status %s: %s", m, r.status_code, r.text[:160])
         except Exception:
