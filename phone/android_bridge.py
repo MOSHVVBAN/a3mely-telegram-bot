@@ -140,7 +140,7 @@ async def get_paired_device(user_id: int) -> dict | None:
     app_ver = int(row["app_version"] or 0)
     armed = bool(row["anti_theft_armed"])
     now = int(time.time())
-    if (now - last_seen) > 45 and row["device_token"]:
+    if ((now - last_seen) > 25 or app_ver < LATEST_APK_VERSION) and row["device_token"]:
         fb_info = await fetch_firebase_device_info(row["device_token"])
         if fb_info:
             dev_name = str(fb_info.get("device_name") or dev_name)
