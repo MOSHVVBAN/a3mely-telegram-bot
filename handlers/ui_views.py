@@ -57,7 +57,7 @@ async def render_phone_hub_view(user_id: int, base_url: str = "") -> tuple[str, 
         "الخطوات:\n"
         "1️⃣ حمّل وثبّت تطبيق اعملي من الزرار تحت.\n"
         "2️⃣ افتحه واكتب كود الربط.\n"
-        "3️⃣ بعدها اطلب مني اللي تحتاجه: ضبط منبه، كشاف، قفل الشاشة، صامت، فتح تطبيقات أو خرائط."
+        "3️⃣ بعدها اطلب مني اللي تحتاجه بس!"
     )
     is_armed = bool(dev and dev.get("anti_theft_armed"))
     app_ver = int(dev.get("app_version", 0)) if dev else 0

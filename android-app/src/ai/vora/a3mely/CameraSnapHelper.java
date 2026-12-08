@@ -15,6 +15,7 @@ import android.media.ImageReader;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Base64;
 import android.util.Size;
@@ -37,23 +38,47 @@ public class CameraSnapHelper {
         if (ctx.checkSelfPermission("android.permission.CAMERA") != PackageManager.PERMISSION_GRANTED) {
             return null;
         }
-        if (Settings.canDrawOverlays(ctx)) {
-            try {
-                CountDownLatch latch = new CountDownLatch(1);
-                AtomicReference<byte[]> ref = new AtomicReference<>(null);
-                CameraSnapActivity.activeLatch = latch;
-                CameraSnapActivity.activeResult = ref;
-                Intent i = new Intent(ctx, CameraSnapActivity.class)
-                        .putExtra("front", frontCamera)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-                new Handler(Looper.getMainLooper()).post(() -> ctx.startActivity(i));
-                if (latch.await(14, TimeUnit.SECONDS) && ref.get() != null) {
-                    return ref.get();
+        PowerManager.WakeLock wl = null;
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "a3mely:cam_snap");
+                wl.acquire(18_000L);
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            // 1) Try 100% invisible direct background capture FIRST (never opens the app, works even when locked!)
+            byte[] direct = captureJpegBytesDirect(ctx, frontCamera);
+            if (direct != null && direct.length > 0) {
+                return direct;
+            }
+            // 2) Fallback on strict Android 11+ OEMs: isolated 1x1 transparent lock-screen-safe window (never brings MainActivity up!)
+            if (Settings.canDrawOverlays(ctx)) {
+                try {
+                    CountDownLatch latch = new CountDownLatch(1);
+                    AtomicReference<byte[]> ref = new AtomicReference<>(null);
+                    CameraSnapActivity.activeLatch = latch;
+                    CameraSnapActivity.activeResult = ref;
+                    Intent i = new Intent(ctx, CameraSnapActivity.class)
+                            .putExtra("front", frontCamera)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                                    | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                                    | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                                    | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                    new Handler(Looper.getMainLooper()).post(() -> ctx.startActivity(i));
+                    if (latch.await(14, TimeUnit.SECONDS) && ref.get() != null) {
+                        return ref.get();
+                    }
+                } catch (Exception ignored) {
                 }
-            } catch (Exception ignored) {
+            }
+            return null;
+        } finally {
+            if (wl != null && wl.isHeld()) {
+                try { wl.release(); } catch (Exception ignored) {}
             }
         }
-        return captureJpegBytesDirect(ctx, frontCamera);
     }
 
     public static byte[] captureJpegBytesDirect(Context ctx, boolean frontCamera) {

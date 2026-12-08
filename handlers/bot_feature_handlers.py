@@ -273,9 +273,35 @@ async def handle_security_action_cb(callback: CallbackQuery) -> None:
     act = callback.data.split(":", 1)[1]
     uid = callback.from_user.id
     if act == "snap_front":
-        await callback.answer("جاري التقاط صورة بالكاميرا الأمامية 📸")
+        await callback.answer()
+        confirm_kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(text="✅ تأكيد التصوير", callback_data="sec_action:snap_front_confirm"),
+                    InlineKeyboardButton(text="❌ إلغاء", callback_data="sec_action:snap_cancel"),
+                ]
+            ]
+        )
+        await callback.message.answer(
+            "📸 <b>تأكيد سيلفي الأمان</b>\n\n"
+            "لحماية خصوصيتك: بالضغط على <b>«تأكيد التصوير»</b> سيتم التقاط صورة بالكاميرا الأمامية "
+            "لموبايلك المرتبط في الخلفية وإرسالها لك هنا فقط (حتى لو الشاشة مقفولة).",
+            reply_markup=confirm_kb,
+        )
+    elif act == "snap_front_confirm":
+        try:
+            await callback.message.edit_text("📸 تم التأكيد — جاري التقاط سيلفي الأمان في الخلفية...", reply_markup=None)
+        except Exception:
+            pass
+        await callback.answer("جاري التقاط الصورة 📸")
         _, msg = await send_command_to_phone(uid, "take_photo", {"camera": "front"}, timeout_sec=22.0)
         await callback.message.answer(f"📸 {msg}")
+    elif act == "snap_cancel":
+        try:
+            await callback.message.edit_text("❌ تم إلغاء طلب سيلفي الأمان.", reply_markup=None)
+        except Exception:
+            pass
+        await callback.answer("تم الإلغاء")
     elif act == "snap_back":
         await callback.answer("جاري التقاط صورة بالكاميرا الخلفية 📸")
         _, msg = await send_command_to_phone(uid, "take_photo", {"camera": "back"}, timeout_sec=22.0)

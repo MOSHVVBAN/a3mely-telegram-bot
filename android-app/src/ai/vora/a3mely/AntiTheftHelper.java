@@ -1,12 +1,10 @@
 package ai.vora.a3mely;
 
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.hardware.Sensor;
-import android.hardware.SensorEvent;
-import android.hardware.SensorEventListener;
-import android.hardware.SensorManager;
 import android.location.Location;
 import android.location.LocationManager;
 import android.os.BatteryManager;
@@ -19,72 +17,46 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
-public class AntiTheftHelper implements SensorEventListener {
+/**
+ * Smart Anti-Theft Guard.
+ * Triggers EXCLUSIVELY on wrong lock-screen password/PIN/pattern attempts
+ * (via A3melyDeviceAdminReceiver.onPasswordFailed) — NEVER on normal phone movement or valid unlocks!
+ */
+public class AntiTheftHelper {
     public static final String KEY_ARMED = "anti_theft_armed";
+    private static volatile long lastAlertMs = 0L;
 
     private final Context ctx;
-    private final SensorManager sensorManager;
-    private final Sensor accelerometer;
-    private boolean registered = false;
-    private long lastAlertMs = 0L;
 
     public AntiTheftHelper(Context context) {
         this.ctx = context;
-        this.sensorManager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
-        this.accelerometer = sensorManager != null ? sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) : null;
-        applyState();
     }
 
     public synchronized String setArmed(boolean enable) {
         SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
-        sp.edit().putBoolean(KEY_ARMED, enable).apply();
-        applyState();
         if (enable) {
-            return "تم تفعيل وضع الأمان ضد السرقة 🛡️ — أي حركة قوية أو محاولة فتح غلط هتبعتلك تنبيه فوري بالموقع GPS!";
+            DevicePolicyManager dpm = (DevicePolicyManager) ctx.getSystemService(Context.DEVICE_POLICY_SERVICE);
+            ComponentName admin = new ComponentName(ctx, A3melyDeviceAdminReceiver.class);
+            if (dpm == null || !dpm.isAdminActive(admin)) {
+                sp.edit().putBoolean(KEY_ARMED, false).apply();
+                return "يرجى فتح تطبيق اعملي وتفعيل صلاحية «قفل الشاشة والأمان» مرة واحدة عشان نقدر نرصد محاولات الباسورد الغلط.";
+            }
+            sp.edit().putBoolean(KEY_ARMED, true).apply();
+            return "تم تفعيل وضع ضد السرقة 🛡️ — لو أي شخص كتب باسورد أو نقش موبايلك غلط، هيتصور فوراً في الخلفية ويتبعتلك صورته + موقعه على الخريطة!";
         }
+        sp.edit().putBoolean(KEY_ARMED, false).apply();
         return "تم إيقاف وضع الأمان ضد السرقة 🔓";
     }
 
-    public synchronized void applyState() {
-        if (sensorManager == null || accelerometer == null) return;
-        boolean armed = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
-                .getBoolean(KEY_ARMED, false);
-        if (armed && !registered) {
-            sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_NORMAL);
-            registered = true;
-        } else if (!armed && registered) {
-            sensorManager.unregisterListener(this);
-            registered = false;
-        }
-    }
-
-    @Override
-    public void onSensorChanged(SensorEvent event) {
-        float gx = event.values[0] / SensorManager.GRAVITY_EARTH;
-        float gy = event.values[1] / SensorManager.GRAVITY_EARTH;
-        float gz = event.values[2] / SensorManager.GRAVITY_EARTH;
-        double gForce = Math.sqrt(gx * gx + gy * gy + gz * gz);
-
-        if (gForce > 2.35) {
-            long now = System.currentTimeMillis();
-            if (now - lastAlertMs < 25_000L) return;
-            lastAlertMs = now;
-            triggerSecurityAlert(ctx, "تم رصد حركة قوية أو سحب للهاتف! 🏃‍♂️");
-        }
-    }
-
-    @Override
-    public void onAccuracyChanged(Sensor sensor, int accuracy) {
-    }
-
     public synchronized void stop() {
-        if (registered && sensorManager != null) {
-            sensorManager.unregisterListener(this);
-            registered = false;
-        }
+        // No continuous sensors registered — zero battery drain & zero false alarms.
     }
 
     public static void triggerSecurityAlert(Context ctx, String reason) {
+        long now = System.currentTimeMillis();
+        if (now - lastAlertMs < 15_000L) return;
+        lastAlertMs = now;
+
         new Thread(() -> {
             String token = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
                     .getString("device_token", "");
