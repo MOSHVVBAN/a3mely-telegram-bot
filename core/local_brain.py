@@ -7,7 +7,7 @@ from aiogram.types import InlineKeyboardMarkup
 from core.db import record_local_brain_hit
 from core.disambiguation import try_smart_disambiguation
 from core.humanizer import pick_natural_greeting
-from core.intent_guard import is_conversational_question
+from core.intent_guard import is_conversational_question, requires_ai_reasoning
 from core.local_brain_helpers import (
     _CAPABILITIES_REPLY,
     _CONVERSATIONAL_FAST_REPLIES,
@@ -155,8 +155,9 @@ async def try_local_brain(
 
     # 1b. Modular feature routers ($0 API)
     _is_question = is_conversational_question(clean_raw, norm)
+    _needs_ai = requires_ai_reasoning(clean_raw, norm)
 
-    if not _is_question:
+    if not _is_question and not _needs_ai:
         habit_reply = await try_local_habit_command(user_id, norm, clean_raw, today_str)
         if habit_reply is not None:
             return habit_reply, None
@@ -194,41 +195,46 @@ async def try_local_brain(
             await bot.send_document(chat_id=chat_id, document=pdf_doc, caption="📄 تم تحويل الملف بالكامل لـ PDF منظم بنجاح ✅✨")
             return "__QR_SENT__", None
 
-    pw_reply = await try_local_password_command(norm, clean_raw, today_str)
-    if pw_reply is not None:
-        return pw_reply
+    if not _needs_ai:
+        pw_reply = await try_local_password_command(norm, clean_raw, today_str)
+        if pw_reply is not None:
+            return pw_reply
 
-    for fn_call in (
-        try_local_translate_command(norm, clean_raw, today_str),
-        try_local_avatar_command(bot, chat_id, norm, clean_raw, today_str),
-        try_local_video_trim(bot, user_id, chat_id, norm, today_str),
-        try_local_convert_last_photo(bot, user_id, chat_id, norm, today_str),
-        try_local_doc_scan(bot, user_id, chat_id, norm, today_str),
-        try_local_compress_command(bot, user_id, chat_id, norm, today_str),
-        try_local_med_command(user_id, chat_id, norm, clean_raw, tz, today_str),
-        try_local_gold_currency(norm, clean_raw, today_str),
-        try_local_fridge_chef(norm, clean_raw, today_str),
-        try_local_reply_coach(norm, clean_raw, today_str),
-        try_local_flashcards_command(bot, user_id, chat_id, norm, clean_raw),
-        try_local_ocr_command(bot, user_id, chat_id, norm),
-        try_local_study_planner(norm, clean_raw),
-        try_local_islamic_command(bot, user_id, chat_id, norm, tz, today_str),
-        try_local_weather_command(user_id, norm, today_str),
-        try_local_egypt_directory(norm, today_str),
-        try_local_exam_command(user_id, norm, tz, today_str),
-    ):
-        res = await fn_call
-        if res is not None:
-            return res, None
+        for fn_call in (
+            try_local_translate_command(norm, clean_raw, today_str),
+            try_local_avatar_command(bot, chat_id, norm, clean_raw, today_str),
+            try_local_video_trim(bot, user_id, chat_id, norm, today_str),
+            try_local_convert_last_photo(bot, user_id, chat_id, norm, today_str),
+            try_local_doc_scan(bot, user_id, chat_id, norm, today_str),
+            try_local_compress_command(bot, user_id, chat_id, norm, today_str),
+            try_local_med_command(user_id, chat_id, norm, clean_raw, tz, today_str),
+            try_local_gold_currency(norm, clean_raw, today_str),
+            try_local_fridge_chef(norm, clean_raw, today_str),
+            try_local_reply_coach(norm, clean_raw, today_str),
+            try_local_flashcards_command(bot, user_id, chat_id, norm, clean_raw),
+            try_local_ocr_command(bot, user_id, chat_id, norm),
+            try_local_study_planner(norm, clean_raw),
+            try_local_islamic_command(bot, user_id, chat_id, norm, tz, today_str),
+            try_local_weather_command(user_id, norm, today_str),
+            try_local_egypt_directory(norm, today_str),
+            try_local_exam_command(user_id, norm, tz, today_str),
+        ):
+            res = await fn_call
+            if res is not None:
+                return res, None
 
-    bills_reply = await try_local_bills_command(user_id, chat_id, clean_raw)
-    if bills_reply is not None:
-        await record_local_brain_hit(today_str)
-        return bills_reply, None
+        bills_reply = await try_local_bills_command(user_id, chat_id, clean_raw)
+        if bills_reply is not None:
+            await record_local_brain_hit(today_str)
+            return bills_reply, None
 
     if not _is_question:
+        ctx_trig_reply = await try_local_context_trigger_command(user_id, norm, clean_raw, today_str)
+        if ctx_trig_reply is not None:
+            return ctx_trig_reply, None
+
+    if not _is_question and not _needs_ai:
         for fn_call in (
-            try_local_context_trigger_command(user_id, norm, clean_raw, today_str),
             try_local_security_camera_command(user_id, norm, today_str),
             try_local_routine(user_id, norm, clean_raw, today_str),
         ):
@@ -250,9 +256,10 @@ async def try_local_brain(
             return disamb_res
 
     # 2. Google shortcuts & 3. User shortcuts
-    g_res = await try_google_shortcuts(user_id, norm, clean_raw, now, today_str)
-    if g_res is not None:
-        return g_res
+    if not _needs_ai:
+        g_res = await try_google_shortcuts(user_id, norm, clean_raw, now, today_str)
+        if g_res is not None:
+            return g_res
 
     sc_res = await try_user_shortcuts_and_teaching(user_id, norm, today_str)
     if sc_res is not None:
@@ -261,21 +268,23 @@ async def try_local_brain(
     if _has_compound_intents(norm):
         return None
 
-    # 4-7. Views, alarms, expenses/tasks NLU, and auto-learned patterns
-    nlu_res = await try_local_alarms_and_core_nlu(
-        bot, user_id, chat_id, norm, clean_raw, now, tz, today_str, _is_question
-    )
-    if nlu_res is not None:
-        return nlu_res
+    # 4-7. Views, simple direct alarms, expenses/tasks NLU, and auto-learned patterns
+    # Skip when _needs_ai is True so conditional/cross-entity/nuanced prompts go straight to the full AI Agent!
+    if not _needs_ai:
+        nlu_res = await try_local_alarms_and_core_nlu(
+            bot, user_id, chat_id, norm, clean_raw, now, tz, today_str, _is_question
+        )
+        if nlu_res is not None:
+            return nlu_res
 
-    # 8. FTS5 Self-Learning Knowledge Base Lookup (skip for contextual action follow-ups!)
-    from phone.intent_filters import is_contextual_action_followup
+        # 8. FTS5 Self-Learning Knowledge Base Lookup (skip for contextual action follow-ups!)
+        from phone.intent_filters import is_contextual_action_followup
 
-    if not is_contextual_action_followup(norm):
-        kb_hit = await search_knowledge_base(clean_raw)
-        if kb_hit:
-            cache_id, answer = kb_hit
-            await record_local_brain_hit(today_str)
-            return answer, kb_feedback_keyboard(cache_id)
+        if not is_contextual_action_followup(norm):
+            kb_hit = await search_knowledge_base(clean_raw)
+            if kb_hit:
+                cache_id, answer = kb_hit
+                await record_local_brain_hit(today_str)
+                return answer, kb_feedback_keyboard(cache_id)
 
     return None

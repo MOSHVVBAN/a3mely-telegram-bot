@@ -6,18 +6,27 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from core.db import get_db, record_local_brain_hit
+from features.exam_reminders import (
+    get_exam_reminder_pref,
+    init_exam_prefs_table,
+    process_custom_lead_exam_alerts,
+    set_exam_lead_reminders,
+)
 
 _EXAM_SCHEDULE_QUERY_RE = re.compile(
     r"(?:"
     r"^(?:امتحاناتي|كويزاتي|جدول امتحاناتي|جدول الامتحانات|جدول الكويزات|الامتحانات|الكويزات|مواعيد الامتحانات|مواعيد الكويزات)$"
-    r"|(?:امتحان|امتحانات|كويز|كويزات|ميدترم|فاينل|exam|exams|quiz|quizzes).{0,35}(?:عليا|عندي|جدول|مواعيد|امتي|الجاي|الجايه|القادم|القادمه|بتاعتي|الاسبوع|الشهر|ايه|اي|upcoming|schedule|when)"
-    r"|(?:اي|ايه|امتي|فين|وريني|قولي|عرض|جدول|مواعيد|عندي|عليا|ورايا|what|when|list|show|my).{0,30}(?:امتحان|امتحانات|كويز|كويزات|ميدترم|فاينل|exam|exams|quiz|quizzes)"
+    r"|(?:^|\s)(?:امتحان|امتحانات|كويز|كويزات|ميدترم|فاينل|exam|exams|quiz|quizzes).{0,35}(?:^|\s)(?:عليا|عندي|جدول|مواعيد|امتي|الجاي|الجايه|القادم|القادمه|بتاعتي|الاسبوع|الشهر|ايه|اي|upcoming|schedule|when)(?:\s|$)"
+    r"|(?:^|\s)(?:اي|ايه|امتي|فين|وريني|قولي|عرض|جدول|مواعيد|عندي|عليا|ورايا|what|when|list|show|my)\s+.{0,25}(?:امتحان|امتحانات|كويز|كويزات|ميدترم|فاينل|exam|exams|quiz|quizzes)"
     r")",
     re.IGNORECASE,
 )
 
-_CREATE_PRACTICE_QUIZ_RE = re.compile(
-    r"(?:اعمل|اعملي|سوي|سويلي|جهز|انشئ|اختبرني|اسالني|اسئله\s+عن|كويز\s+عن|كويز\s+في|امتحان\s+تجريبي|make|create|generate|test\s+me)",
+_NON_SCHEDULE_ACTION_RE = re.compile(
+    r"(?:اعمل|اعملي|سوي|سويلي|جهز|انشئ|اختبرني|اسالني|اسئله\s+عن|كويز\s+عن|كويز\s+في|امتحان\s+تجريبي|"
+    r"فكرني|تفكرني|ذكرني|تذكرني|نبهني|تنبهني|قبل\s+كل|بعد\s+كل|قبل\s+كويز|قبل\s+امتحان|"
+    r"حدث|عدل|اجل|اتاجل|الغي|امسح|احذف|خليه|ذاكر|اذاكر|مذاكر|خطه|عايزك|محتاجك|"
+    r"make|create|generate|test\s+me|remind|notify|update|reschedule|postpone|delete|cancel)",
     re.IGNORECASE,
 )
 
@@ -51,6 +60,7 @@ async def init_exams_table() -> None:
     )
     await db.execute("CREATE INDEX IF NOT EXISTS idx_exams_user_date ON user_exams(user_id, exam_date)")
     await db.commit()
+    await init_exam_prefs_table()
 
 
 async def save_exams_batch(user_id: int, chat_id: int, exams: list[dict]) -> int:
@@ -160,6 +170,7 @@ async def _exam_coach_tick(bot) -> None:
                 await db.commit()
             except Exception:
                 pass
+    await process_custom_lead_exam_alerts(bot, now)
 
 
 def register_exam_coach_job(scheduler, bot) -> None:
@@ -178,7 +189,7 @@ async def try_local_exam_command(user_id: int, norm: str, tz: ZoneInfo, today_st
     otherwise fall through to the AI Agent so quizzes saved in reminders/tasks/memories are found too."""
     if not norm or len(norm) > 90:
         return None
-    if _CREATE_PRACTICE_QUIZ_RE.search(norm):
+    if _NON_SCHEDULE_ACTION_RE.search(norm):
         return None
     if not _EXAM_SCHEDULE_QUERY_RE.search(norm):
         return None
@@ -315,7 +326,7 @@ async def delete_exam_in_db(user_id: int, subject_query: str = "", exam_id: int 
     return True, f"Deleted [#{target['id']}] {target['subject']} ({target['exam_date']})."
 
 
-def build_exam_agent_tools(user_id: int, chat_id: int, tz: ZoneInfo, _mark) -> list:
+def build_exam_agent_tools(user_id: int, chat_id: int, tz: ZoneInfo, _mark, bot=None) -> list:
     async def submit_web_form_and_read(url: str, input_value: str) -> str:
         """Open a webpage containing a search/lookup form (e.g. university exam schedule ASP.NET/HTML form),
         fill the input field with `input_value` (like a Student ID), submit the form, and return the resulting page text/table!"""
@@ -413,9 +424,52 @@ def build_exam_agent_tools(user_id: int, chat_id: int, tz: ZoneInfo, _mark) -> l
         ok, msg = await delete_exam_in_db(user_id=user_id, subject_query=subject_query, exam_id=exam_id)
         return f"OK: {msg}" if ok else f"FAILED: {msg}"
 
+    async def configure_exam_lead_reminders(
+        days_before: int,
+        remind_hour: int = 18,
+        custom_note: str = "",
+    ) -> str:
+        """Schedule automatic study reminders N days BEFORE EVERY upcoming & future exam/quiz!
+        ALWAYS call this tool when the user asks to be reminded before every exam/quiz (e.g. 'فكرني قبل كل كويز بيومين اذاكرله').
+        - `days_before`: Number of days before each exam/quiz (e.g. 2 for 'قبل كل كويز بيومين').
+        - `remind_hour`: Local hour 0-23 (default 18 = 6:00 PM; use 9/10 if user says morning).
+        - `custom_note`: Optional study note (e.g. 'مذاكرة ومراجعة الكويز')."""
+        _mark(
+            "configure_exam_lead_reminders",
+            {"days_before": days_before, "remind_hour": remind_hour, "custom_note": custom_note},
+        )
+        res = await set_exam_lead_reminders(
+            user_id=user_id,
+            chat_id=chat_id,
+            tz=tz,
+            days_before=days_before,
+            remind_hour=remind_hour,
+            custom_note=custom_note,
+            bot=bot,
+        )
+        lines = [
+            f"OK: Saved permanent rule — remind {res['lead_days']} day(s) before every exam/quiz at {res['remind_hour']:02d}:00 (applies to future exams too)."
+        ]
+        if res["scheduled"]:
+            lines.append("Scheduled active reminders:")
+            for item in res["scheduled"]:
+                lines.append(f"- #{item['reminder_id']} {item['subject']} (exam {item['exam_date']}) -> alert on {item['remind_at']}")
+        if res["skipped_past"]:
+            lines.append("Already closer than lead window (remind today/ASAP):")
+            for item in res["skipped_past"]:
+                lines.append(f"- {item['subject']} (exam {item['exam_date']})")
+        return "\n".join(lines)
+
     async def list_upcoming_exams() -> str:
         """List the student's upcoming saved exams and quizzes with countdown days."""
         _mark("list_upcoming_exams")
         return await render_exams_view(user_id, tz)
 
-    return [submit_web_form_and_read, save_exam_schedule, update_exam_or_quiz, delete_exam_or_quiz, list_upcoming_exams]
+    return [
+        submit_web_form_and_read,
+        save_exam_schedule,
+        update_exam_or_quiz,
+        delete_exam_or_quiz,
+        configure_exam_lead_reminders,
+        list_upcoming_exams,
+    ]

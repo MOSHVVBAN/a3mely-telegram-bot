@@ -56,7 +56,7 @@ def build_user_tools(
         *__import__("features.qr_maker", fromlist=["*"]).build_qr_agent_tools(bot, chat_id, _mark),
         *__import__("features.cv_builder", fromlist=["*"]).build_cv_agent_tools(bot, chat_id, _mark),
         *__import__("features.formal_letters", fromlist=["*"]).build_formal_letter_agent_tools(bot, chat_id, _mark),
-        *__import__("features.exam_coach", fromlist=["*"]).build_exam_agent_tools(user_id, chat_id, tz, _mark),
+        *__import__("features.exam_coach", fromlist=["*"]).build_exam_agent_tools(user_id, chat_id, tz, _mark, bot=bot),
         *__import__("features.med_tracker", fromlist=["*"]).build_med_agent_tools(user_id, chat_id, tz, _mark),
         *__import__("features.vault", fromlist=["*"]).build_vault_agent_tools(user_id, _mark),
         *__import__("features.web_workflows", fromlist=["*"]).build_web_workflow_agent_tools(user_id, chat_id, _mark),

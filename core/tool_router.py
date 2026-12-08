@@ -31,6 +31,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "list_active_reminders",
         "cancel_user_reminder",
         "configure_daily_briefing",
+        "configure_exam_lead_reminders",
         "set_phone_native_alarm",
         "set_phone_native_timer",
     },
@@ -70,6 +71,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "save_exam_schedule",
         "update_exam_or_quiz",
         "delete_exam_or_quiz",
+        "configure_exam_lead_reminders",
         "list_upcoming_exams",
         "submit_web_form_and_read",
         "start_pomodoro_timer",
@@ -110,10 +112,10 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "راقب", "عروض", "امازون", "نون", "جوميا", "بي تك", "expense", "price", "budget", "buy",
     ),
     "alarms": (
-        "منبه", "فكرن", "ذكرن", "تذكير", "مؤقت", "تايمر", "اصح", "صحي",
-        "ميعاد", "معاد", "موعد", "مواعيد", "الساعه", "ساعه", "دقيقه", "بكره", "يوميا", "ملخص الصبح",
+        "منبه", "فكرن", "تفكرن", "ذكرن", "تذكرن", "نبهن", "تنبهن", "تذكير", "مؤقت", "تايمر", "اصح", "صحي",
+        "ميعاد", "معاد", "موعد", "مواعيد", "الساعه", "ساعه", "دقيقه", "بكره", "يومين", "ايام", "قبل كل", "يوميا", "ملخص الصبح",
         "كويز", "كويزات", "امتحان", "امتحانات", "عليا", "ورايا", "حدث", "عدل", "اجل", "اتاجل", "الغي",
-        "alarm", "timer", "remind", "wake", "briefing", "deadline", "schedule", "reschedule", "postpone",
+        "alarm", "timer", "remind", "notify", "wake", "briefing", "deadline", "schedule", "reschedule", "postpone", "before",
     ),
     "phone_hw": (
         "موبايل", "فون", "تليفون", "هاتف", "شاشه", "كشاف", "فلاش", "صامت",
@@ -137,7 +139,7 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "جدول يومي", "كل يوم ادخل", "search", "web", "site", "url", "login", "logout", "mostaql", "apply",
     ),
     "study": (
-        "امتحان", "امتحانات", "مذاكر", "محاضر", "جدول", "كويز", "كويزات", "كويزاتي",
+        "امتحان", "امتحانات", "مذاكر", "اذاكر", "ذاكر", "محاضر", "جدول", "كويز", "كويزات", "كويزاتي",
         "ميدترم", "فاينل", "اختبار", "اسئله", "مواعيد", "عليا", "ورايا",
         "حدث", "تحديث", "عدل", "تعديل", "اجل", "اتاجل", "تاجيل", "خليه", "الاسبوع", "الغي", "امسح",
         "بروبابيلتي", "احتمالات", "احصاء", "داتابيز", "قواعد البيانات", "سوفتوير", "برمجيات", "شبكات",

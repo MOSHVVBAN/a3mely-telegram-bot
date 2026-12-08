@@ -972,6 +972,125 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(hasattr(lbh, "try_user_shortcuts_and_teaching"))
         self.assertTrue(hasattr(lbh, "try_local_alarms_and_core_nlu"))
 
+    # 21. Regression: Universal semantic guard prevents rigid keyword hijacking across ALL domains
+    def test_universal_semantic_guard_prevents_keyword_hijacking_across_domains(self):
+        from core.intent_guard import requires_ai_reasoning
+        from knowledge.text_utils import normalize_text
+
+        nuanced_prompts = (
+            "عايزك تفكرني قبل كل كويز ب يومين ان اذاكرله",
+            "فكرني قبل كل امتحان ب 3 ايام الصبح",
+            "عايزك تفكرني قبل صلاة الفجر بنص ساعة",
+            "لو صرفت 200 جنيه كل يوم هصرف كام في الشهر",
+            "انا قولتلك حدث البروبابيلتي خليه الاسبوع اللي بعد الجاي",
+            "ممكن تساعدني اعمل خطة مذاكرة عشان عندي 3 كويزات الأسبوع الجاي",
+            "عايزك تنبهني قبل كل فاتورة ب 3 ايام عشان مادفعش غرامة",
+        )
+        for p in nuanced_prompts:
+            self.assertTrue(requires_ai_reasoning(p, normalize_text(p)), f"Should require AI reasoning: {p}")
+
+        simple_direct_cmds = (
+            "اي الكويزات اللي عليا",
+            "جدول امتحاناتي",
+            "مواقيت الصلاة",
+            "فكرني بعد 10 دقايق اشرب ميه",
+            "صرفت 50 جنيه قهوة",
+        )
+        for p in simple_direct_cmds:
+            self.assertFalse(requires_ai_reasoning(p, normalize_text(p)), f"Simple command should stay $0 local: {p}")
+
+    # 22. Regression: Exam coach never hijacks study-reminder requests & schedules real lead-day reminders
+    async def test_exam_coach_no_hijack_and_proactive_lead_day_reminders(self):
+        from core.db import get_user_active_reminders
+        from core.tool_router import filter_tools_for_message
+        from features.exam_coach import (
+            init_exams_table,
+            save_exams_batch,
+            try_local_exam_command,
+        )
+        from features.exam_reminders import (
+            get_exam_reminder_pref,
+            process_custom_lead_exam_alerts,
+            set_exam_lead_reminders,
+        )
+        from knowledge.text_utils import normalize_text
+
+        await init_exams_table()
+        tz = ZoneInfo("Africa/Cairo")
+        today_str = datetime.now(tz).strftime("%Y-%m-%d")
+
+        await save_exams_batch(
+            922,
+            922,
+            [
+                {"subject": "Software Engineering - Quiz 2", "exam_date": "2027-12-13", "exam_time": "12:00 PM"},
+                {"subject": "Database System - Quiz 2", "exam_date": "2027-12-16", "exam_time": "10:00 AM"},
+                {"subject": "Probability and Statistics 2 - Quiz 2", "exam_date": "2027-12-21", "exam_time": "03:00 PM"},
+            ],
+        )
+
+        # Exact user phrasing from screenshot MUST NOT be hijacked into static schedule table!
+        prompt = "عايزك تفكرني قبل كل كويز ب يومين ان اذاكرله"
+        self.assertIsNone(await try_local_exam_command(922, normalize_text(prompt), tz, today_str))
+
+        # Dynamic tool router exposes configure_exam_lead_reminders + create_reminder
+        def _mk(name: str):
+            def _f():
+                return name
+            _f.__name__ = name
+            return _f
+
+        routed = {
+            f.__name__
+            for f in filter_tools_for_message(
+                [_mk("configure_exam_lead_reminders"), _mk("create_reminder"), _mk("generate_ats_cv_pdf")],
+                prompt,
+            )
+        }
+        self.assertIn("configure_exam_lead_reminders", routed)
+        self.assertIn("create_reminder", routed)
+        self.assertNotIn("generate_ats_cv_pdf", routed)
+
+        # Scheduling 2-day lead reminders creates real DB reminders for ALL 3 upcoming quizzes + persists pref
+        bot = _FakeBot()
+        res = await set_exam_lead_reminders(922, 922, tz, days_before=2, remind_hour=18, custom_note="ذاكر الكويز", bot=None)
+        self.assertEqual(res["lead_days"], 2)
+        self.assertEqual(len(res["scheduled"]), 3)
+        self.assertEqual(res["scheduled"][0]["remind_at"], "2027-12-11 18:00")
+        self.assertEqual(res["scheduled"][1]["remind_at"], "2027-12-14 18:00")
+        self.assertEqual(res["scheduled"][2]["remind_at"], "2027-12-19 18:00")
+
+        active_rems = await get_user_active_reminders(922)
+        self.assertEqual(len(active_rems), 3)
+
+        pref = await get_exam_reminder_pref(922)
+        self.assertIsNotNone(pref)
+        self.assertEqual(pref["lead_days"], 2)
+
+        # Newly added future quiz automatically triggers proactive lead alert 2 days before!
+        await save_exams_batch(922, 922, [{"subject": "Networks - Quiz 3", "exam_date": "2027-12-25", "exam_time": "11:00 AM"}])
+        sent = await process_custom_lead_exam_alerts(bot, datetime(2027, 12, 23, 19, 0, tzinfo=tz))
+        self.assertEqual(sent, 1)
+        self.assertTrue(any("Networks - Quiz 3" in m["text"] for m in bot.sent_messages))
+
+    # 23. Regression: Golden eval suite enforces semantic lead-reminder tool choice over static schedule list
+    def test_eval_suite_enforces_semantic_lead_reminder_tool(self):
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "exam_lead_reminders_colloquial"]
+        self.assertEqual(len(case), 1)
+
+        good_out = (
+            '<tool_call>\n{"name": "configure_exam_lead_reminders", "arguments": {"days_before": 2}}\n</tool_call>\n'
+            "تمام يا محمد! ظبطتلك تذكير قبل كل كويز بيومين."
+        )
+        bad_out = (
+            '<tool_call>\n{"name": "list_upcoming_exams", "arguments": {}}\n</tool_call>\n'
+            "جدول امتحاناتك وكويزاتك القادمة (3)"
+        )
+        self.assertEqual(evaluate_predictions({"exam_lead_reminders_colloquial": good_out}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({"exam_lead_reminders_colloquial": bad_out}, cases=case)["pass_rate"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

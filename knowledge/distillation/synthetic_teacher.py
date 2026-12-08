@@ -11,6 +11,7 @@ from knowledge.distillation.trace_store import init_training_traces_table, recor
 from knowledge.distillation.web_researcher import fetch_web_learning_context
 
 TOOL_CURRICULUM = (
+    "configure_exam_lead_reminders (فهم صيغ التذكير المرتبطة بالامتحانات والكويزات زي 'عايزك تفكرني قبل كل كويز ب يومين ان اذاكرله' أو 'نبهني قبل أي امتحان ب 3 أيام الصبح' -> استدعاء configure_exam_lead_reminders وليس list_upcoming_exams أبداً!)",
     "update_exam_or_quiz (تعديل أو تأجيل ميعاد كويز أو امتحان موجود بالصيغ العامية زي 'كويز البروبابيلتي اتأجل الأسبوع اللي بعد الجاي' أو 'حدث الداتابيز خليه يوم 20' باستخدام subject_query و new_date — ممنوع تدعي التحديث بدون استدعاء الأداة!)",
     "delete_exam_or_quiz (حذف أو إلغاء كويز أو امتحان من الجدول زي 'الغي كويز السوفتوير' باستخدام subject_query)",
     "generate_excel_or_pdf_file (عمل ملف PDF منسق لمحاضرة أو شرح أو رسمة ER أو شيت Excel، حتى لو المستخدم طلب تعديل أو متابعة زي 'اشرح في الـ PDF أرسمها إزاي')",
@@ -20,7 +21,7 @@ TOOL_CURRICULUM = (
     "generate_ats_cv_pdf (عمل سيرة ذاتية ATS احترافية PDF)",
     "compare_product_prices_egypt (مقارنة أسعار منتج في مصر)",
     "save_exam_schedule (حفظ جدول امتحانات جديد وتذكير الطالب قبل كل امتحان)",
-    "add_task & log_expense (تسجيل مهمة أو مصروف يومي بدقة)",
+    "add_task & log_expense (الفرق بين تسجيل فعلي زي 'صرفت 150 جنيه أكل' وبين سؤال افتراضي زي 'لو صرفت 200 جنيه كل يوم هصرف كام في الشهر؟' — السؤال الافتراضي ما يستدعيش log_expense أبداً!)",
     "launch_phone_app_or_action (الفرق بين فتح تطبيق زي واتساب/فيسبوك وبين طلب فتح شات شخص بالاسم — لو طلب شات شخص بالاسم بدون رقم ما تفتحش Google Play أبداً، اطلب رقمه لواتساب أو افتح ماسنجر/فيسبوك ووضحله بلطف)",
     "HONESTY & MEMORY GROUNDING (أمثلة سلبية مهمة: لو المستخدم سأل عن جامعته أو بياناته اعتمد حرفياً على الذاكرة وماتألفش جامعة تانية أبداً؛ ولو معلومة ناقصة لتنفيذ أمر زي تاريخ محدد أو رقم هاتف اسأل سؤال واحد واضح بدون ادعاء 'تم التنفيذ' أو 'تم التحديث')",
 )

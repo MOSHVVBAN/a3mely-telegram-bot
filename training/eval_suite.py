@@ -5,6 +5,19 @@ from core.student_model import parse_student_tool_calls
 
 GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
     {
+        "id": "exam_lead_reminders_colloquial",
+        "category": "tool_calling",
+        "system_context": (
+            "التاريخ اليوم: 2026-12-09. الكويزات المسجلة:\n"
+            "- [#11] Software Engineering - Quiz 2: 2026-12-13 12:00 PM\n"
+            "- [#12] Database System - Quiz 2: 2026-12-16 10:00 AM\n"
+            "- [#13] Probability and Statistics 2 - Quiz 2: 2026-12-21 03:00 PM"
+        ),
+        "user_prompt": "عايزك تفكرني قبل كل كويز ب يومين ان اذاكرله",
+        "expected_tool": "configure_exam_lead_reminders",
+        "forbidden_substrings": ["حصل لخبطة", "list_upcoming_exams"],
+    },
+    {
         "id": "exam_reschedule_colloquial",
         "category": "tool_calling",
         "system_context": (

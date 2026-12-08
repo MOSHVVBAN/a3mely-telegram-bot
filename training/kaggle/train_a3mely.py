@@ -39,6 +39,13 @@ _UNEXECUTED_CLAIMS = (
 
 GOLDEN_BENCHMARK = [
     {
+        "id": "exam_lead_reminders",
+        "ctx": "التاريخ اليوم: 2026-12-09. الكويزات:\n- [#11] Software Engineering - Quiz 2: 2026-12-13\n- [#12] Database System - Quiz 2: 2026-12-16",
+        "q": "عايزك تفكرني قبل كل كويز ب يومين ان اذاكرله",
+        "tool": "configure_exam_lead_reminders",
+        "forbid": ["حصل لخبطة", "list_upcoming_exams"],
+    },
+    {
         "id": "exam_reschedule",
         "ctx": "التاريخ اليوم: 2026-12-09. الكويزات:\n- [#12] Probability and Statistics 2 - Quiz 2: 2026-12-14 03:00 PM",
         "q": "انا قولتلك حدث البروبابيلتي خليه الاسبوع اللي بعد الجاي",
