@@ -241,6 +241,42 @@ public class MainActivity extends Activity {
         permCard.addView(adminBtn);
 
         rootLayout.addView(permCard);
+
+        LinearLayout footerBox = new LinearLayout(this);
+        footerBox.setOrientation(LinearLayout.VERTICAL);
+        footerBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
+        flp.setMargins(0, dp(22), 0, dp(8));
+        footerBox.setLayoutParams(flp);
+
+        TextView poweredLbl = new TextView(this);
+        poweredLbl.setText("Powered by VORA");
+        poweredLbl.setTextSize(13);
+        poweredLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        poweredLbl.setTextColor(Color.parseColor("#CBD5E1"));
+        poweredLbl.setGravity(Gravity.CENTER);
+        poweredLbl.setOnClickListener(v -> openUrl("https://vora-portfolio.vercel.app"));
+        footerBox.addView(poweredLbl);
+
+        TextView handleLbl = new TextView(this);
+        handleLbl.setText("@voracoded");
+        handleLbl.setTextSize(11);
+        handleLbl.setTextColor(Color.parseColor("#64748B"));
+        handleLbl.setGravity(Gravity.CENTER);
+        handleLbl.setPadding(0, dp(2), 0, dp(10));
+        footerBox.addView(handleLbl);
+
+        LinearLayout socialRow = new LinearLayout(this);
+        socialRow.setOrientation(LinearLayout.HORIZONTAL);
+        socialRow.setGravity(Gravity.CENTER);
+        socialRow.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        socialRow.addView(makeSocialPill("Facebook", "#60A5FA", "https://facebook.com/voracoded"));
+        socialRow.addView(makeSocialPill("TikTok", "#F8FAFC", "https://tiktok.com/@voracoded"));
+        socialRow.addView(makeSocialPill("Instagram", "#F472B6", "https://instagram.com/voracoded"));
+        socialRow.addView(makeSocialPill("WhatsApp", "#34D399", "https://wa.me/201098290657"));
+        footerBox.addView(socialRow);
+
+        rootLayout.addView(footerBox);
         scroll.addView(rootLayout);
         setContentView(scroll);
     }
@@ -392,7 +428,7 @@ public class MainActivity extends Activity {
                     JSONObject info = new JSONObject();
                     info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
                     info.put("last_seen", System.currentTimeMillis() / 1000L);
-                    info.put("ver", 31);
+                    info.put("ver", 32);
                     info.put("paired", true);
                     URL infoUrl = new URL(SERVER_URL + "/devices/" + token + "/info.json");
                     HttpURLConnection ic = (HttpURLConnection) infoUrl.openConnection();
@@ -491,6 +527,29 @@ public class MainActivity extends Activity {
         gd.setCornerRadius(dp(radiusDp));
         gd.setStroke(dp(1), Color.parseColor(strokeHex));
         return gd;
+    }
+
+    private TextView makeSocialPill(String label, String textHex, String url) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextSize(12);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(Color.parseColor(textHex));
+        tv.setGravity(Gravity.CENTER);
+        tv.setBackground(borderedBox("#2B3648", "#39475E", 18));
+        tv.setPadding(dp(11), dp(7), dp(11), dp(7));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMargins(dp(4), 0, dp(4), 0);
+        tv.setLayoutParams(lp);
+        tv.setOnClickListener(v -> openUrl(url));
+        return tv;
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception ignored) {
+        }
     }
 
     private int dp(int v) {
