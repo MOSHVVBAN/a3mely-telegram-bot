@@ -46,6 +46,13 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
         base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
         text, kb = await render_phone_hub_view(uid, base_url=base)
         await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
+    elif action == "phone_code":
+        base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
+        text, kb = await render_phone_hub_view(uid, base_url=base, generate_code=True)
+        try:
+            await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
+        except Exception:
+            await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
     elif action == "habits":
         text, kb = await render_habits_view(uid, get_tz())
         await callback.message.answer(text, reply_markup=kb)

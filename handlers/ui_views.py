@@ -40,31 +40,34 @@ def kb_feedback_keyboard(cache_id: int) -> InlineKeyboardMarkup:
 
 
 async def render_phone_hub_view(
-    user_id: int, base_url: str = "", generate_code: bool = True
+    user_id: int, base_url: str = "", generate_code: bool = False
 ) -> tuple[str, InlineKeyboardMarkup]:
     dev = await get_paired_device(user_id)
-    code = await create_pairing_code(user_id) if (generate_code or not dev) else ""
-    apk_url = f"{base_url.rstrip('/')}/download/a3mely-companion.apk" if base_url else "https://moshvvban-a3mely-bot.hf.space/download/a3mely-companion.apk"
+    is_connected = bool(dev and int(dev.get("last_seen") or 0) > 0)
+    code = await create_pairing_code(user_id) if (generate_code or not is_connected) else ""
 
-    if dev:
+    if is_connected:
         state_icon = "🟢 متصل الآن" if dev["online"] else "🟡 مربوط (في الخلفية)"
         bat = f" | 🔋 {dev['battery_pct']}%" if dev["battery_pct"] >= 0 else ""
         code_line = f"\n🔑 كود إعادة الربط (اضغط للنسخ): <code>{code}</code>" if code else ""
-        status_block = f"📱 جهازك: {dev['device_name']} ({state_icon}{bat}){code_line}"
+        text = (
+            "📱 ربط والتحكم في الهاتف:\n\n"
+            f"📱 جهازك: {dev['device_name']} ({state_icon}{bat}){code_line}\n\n"
+            "اطلب مني اللي تحتاجه في الشات وهنفذه على موبايلك فوراً!"
+        )
     else:
-        status_block = f"📲 موبايلك لسه مش مربوط!\n🔑 كود الربط السريع (اضغط للنسخ — صالح 3 دقائق): <code>{code}</code>"
-
-    text = (
-        "📱 ربط والتحكم في الهاتف:\n\n"
-        f"{status_block}\n\n"
-        "الخطوات:\n"
-        "1️⃣ حمّل وثبّت تطبيق اعملي من الزرار تحت.\n"
-        "2️⃣ افتحه واكتب كود الربط.\n"
-        "3️⃣ بعدها اطلب مني اللي تحتاجه بس!"
-    )
+        status_block = f"📲 موبايلك لسه مش مربوط!\n🔑 كود الربط السريع (اضغط للنسخ — صالح 10 دقائق): <code>{code}</code>"
+        text = (
+            "📱 ربط والتحكم في الهاتف:\n\n"
+            f"{status_block}\n\n"
+            "الخطوات:\n"
+            "1️⃣ حمّل وثبّت تطبيق اعملي من الزرار تحت.\n"
+            "2️⃣ افتحه واكتب كود الربط.\n"
+            "3️⃣ بعدها اطلب مني اللي تحتاجه بس!"
+        )
     is_armed = bool(dev and dev.get("anti_theft_armed"))
     app_ver = int(dev.get("app_version", 0)) if dev else 0
-    is_latest = bool(dev and app_ver >= LATEST_APK_VERSION)
+    is_latest = bool(is_connected and app_ver >= LATEST_APK_VERSION)
 
     apk_btn = (
         InlineKeyboardButton(text="✅ التطبيق على أحدث إصدار", callback_data="apk_up_to_date")
@@ -77,9 +80,12 @@ async def render_phone_hub_view(
         else InlineKeyboardButton(text="🛡️ تفعيل وضع ضد السرقة", callback_data="sec_action:antitheft_on")
     )
     rows = [[apk_btn]]
-    if dev:
+    if is_connected:
         rows.append([InlineKeyboardButton(text="📸 سيلفي أمان", callback_data="sec_action:snap_front"), theft_btn])
-    rows.append([InlineKeyboardButton(text="🔄 كود ربط جديد", callback_data="menu:phone")])
+        if not code:
+            rows.append([InlineKeyboardButton(text="🔗 إظهار كود إعادة الربط", callback_data="menu:phone_code")])
+    else:
+        rows.append([InlineKeyboardButton(text="🔄 تحديث حالة الربط", callback_data="menu:phone")])
     kb = InlineKeyboardMarkup(inline_keyboard=rows)
     return text, kb
 

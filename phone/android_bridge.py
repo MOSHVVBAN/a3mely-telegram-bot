@@ -101,15 +101,19 @@ async def init_device_tables() -> None:
     await db.commit()
 
 
-async def create_pairing_code(user_id: int, rotate_token: bool = False) -> str:
-    """Generate a 6-digit one-time pairing code valid for 3 minutes (synced to Firebase Relay).
+async def create_pairing_code(
+    user_id: int, force_new: bool = False, rotate_token: bool = False
+) -> str:
+    """Return a 6-digit pairing code valid for 10 minutes (synced to Firebase Relay).
 
-    Reuses the existing `device_token` for already-paired users so opening `/phone`
-    never breaks an active phone connection.
+    - Reuses the existing `device_token` for already-paired users so opening `/phone`
+      never breaks an active phone connection.
+    - Reuses an existing unexpired pairing code for the same user unless `force_new=True`.
     """
-    code = f"{secrets.randbelow(900000) + 100000}"
-    expires = int(time.time()) + 180
+    now = int(time.time())
+    expires = now + 600
     db = await get_db()
+
     existing_token = ""
     if not rotate_token:
         row = await (
@@ -122,7 +126,22 @@ async def create_pairing_code(user_id: int, rotate_token: bool = False) -> str:
             existing_token = str(row["device_token"])
 
     token = existing_token or secrets.token_urlsafe(32)
-    await db.execute("DELETE FROM pairing_codes WHERE user_id = ? OR expires_at < ?", (user_id, int(time.time())))
+
+    code = ""
+    if not force_new:
+        code_row = await (
+            await db.execute(
+                "SELECT code FROM pairing_codes WHERE user_id = ? AND expires_at > ?",
+                (user_id, now + 30),
+            )
+        ).fetchone()
+        if code_row and code_row["code"]:
+            code = str(code_row["code"])
+
+    if not code:
+        code = f"{secrets.randbelow(900000) + 100000}"
+
+    await db.execute("DELETE FROM pairing_codes WHERE user_id = ? OR expires_at < ?", (user_id, now))
     await db.execute(
         "INSERT INTO pairing_codes (code, user_id, expires_at) VALUES (?, ?, ?)",
         (code, user_id, expires),

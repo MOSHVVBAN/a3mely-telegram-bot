@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import shutil
+import sqlite3
 from pathlib import Path
 
 from huggingface_hub import HfApi, hf_hub_download
@@ -52,8 +53,13 @@ async def backup_db_snapshot() -> bool:
     snap_path = DB_PATH.parent / "a3mely_snapshot.db"
     try:
         db = await get_db()
-        await db.execute("PRAGMA wal_checkpoint(PASSIVE)")
-        shutil.copy2(DB_PATH, snap_path)
+        await db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+        def _make_atomic_snapshot() -> None:
+            with sqlite3.connect(str(DB_PATH), timeout=10) as src, sqlite3.connect(str(snap_path)) as dst:
+                src.backup(dst)
+
+        await asyncio.to_thread(_make_atomic_snapshot)
 
         def _upload() -> None:
             api = HfApi(token=token)
