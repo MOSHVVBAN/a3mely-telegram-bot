@@ -5,7 +5,13 @@ from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from phone.android_bridge import LATEST_APK_VERSION, send_command_to_phone, set_anti_theft_state
+from phone.android_bridge import (
+    LATEST_APK_VERSION,
+    is_snap_confirmed,
+    mark_snap_confirmed,
+    send_command_to_phone,
+    set_anti_theft_state,
+)
 from features.avatar_maker import send_avatar_photo
 from features.bills_splitter import delete_subscription, render_subscriptions_view
 from features.flashcards import handle_flashcard_action
@@ -273,6 +279,12 @@ async def handle_security_action_cb(callback: CallbackQuery) -> None:
     act = callback.data.split(":", 1)[1]
     uid = callback.from_user.id
     if act == "snap_front":
+        if await is_snap_confirmed(uid):
+            await callback.answer("جاري التقاط الصورة... 📸")
+            ok, msg = await send_command_to_phone(uid, "take_photo", {"camera": "front"}, timeout_sec=22.0)
+            if not ok:
+                await callback.message.answer(f"📸 {msg}")
+            return
         await callback.answer()
         confirm_kb = InlineKeyboardMarkup(
             inline_keyboard=[
@@ -285,27 +297,40 @@ async def handle_security_action_cb(callback: CallbackQuery) -> None:
         await callback.message.answer(
             "📸 <b>تأكيد سيلفي الأمان</b>\n\n"
             "لحماية خصوصيتك: بالضغط على <b>«تأكيد التصوير»</b> سيتم التقاط صورة بالكاميرا الأمامية "
-            "لموبايلك المرتبط في الخلفية وإرسالها لك هنا فقط (حتى لو الشاشة مقفولة).",
+            "لموبايلك المرتبط في الخلفية وإرسالها لك هنا فقط (حتى لو الشاشة مقفولة).\n"
+            "<i>التأكيد ده بيظهر أول مرة بس.</i>",
+            parse_mode="HTML",
             reply_markup=confirm_kb,
         )
     elif act == "snap_front_confirm":
+        await mark_snap_confirmed(uid)
         try:
-            await callback.message.edit_text("📸 تم التأكيد — جاري التقاط سيلفي الأمان في الخلفية...", reply_markup=None)
+            await callback.message.edit_text("📸 جاري التقاط سيلفي الأمان...", reply_markup=None)
         except Exception:
             pass
-        await callback.answer("جاري التقاط الصورة 📸")
-        _, msg = await send_command_to_phone(uid, "take_photo", {"camera": "front"}, timeout_sec=22.0)
-        await callback.message.answer(f"📸 {msg}")
+        await callback.answer("جاري التقاط الصورة... 📸")
+        ok, msg = await send_command_to_phone(uid, "take_photo", {"camera": "front"}, timeout_sec=22.0)
+        if ok:
+            try:
+                await callback.message.delete()
+            except Exception:
+                pass
+        else:
+            try:
+                await callback.message.edit_text(f"📸 {msg}", reply_markup=None)
+            except Exception:
+                await callback.message.answer(f"📸 {msg}")
     elif act == "snap_cancel":
         try:
-            await callback.message.edit_text("❌ تم إلغاء طلب سيلفي الأمان.", reply_markup=None)
+            await callback.message.delete()
         except Exception:
             pass
         await callback.answer("تم الإلغاء")
     elif act == "snap_back":
-        await callback.answer("جاري التقاط صورة بالكاميرا الخلفية 📸")
-        _, msg = await send_command_to_phone(uid, "take_photo", {"camera": "back"}, timeout_sec=22.0)
-        await callback.message.answer(f"📸 {msg}")
+        await callback.answer("جاري التقاط الصورة... 📸")
+        ok, msg = await send_command_to_phone(uid, "take_photo", {"camera": "back"}, timeout_sec=22.0)
+        if not ok:
+            await callback.message.answer(f"📸 {msg}")
     elif act == "antitheft_on":
         await callback.answer("جاري تفعيل وضع الأمان ضد السرقة 🛡️")
         ok, msg = await send_command_to_phone(uid, "anti_theft", {"enable": True})

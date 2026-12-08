@@ -75,6 +75,7 @@ async def init_device_tables() -> None:
             last_seen INTEGER DEFAULT 0,
             app_version INTEGER DEFAULT 0,
             anti_theft_armed INTEGER DEFAULT 0,
+            snap_confirmed INTEGER DEFAULT 0,
             paired_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """
@@ -82,6 +83,7 @@ async def init_device_tables() -> None:
     for col_sql in (
         "ALTER TABLE paired_devices ADD COLUMN app_version INTEGER DEFAULT 0",
         "ALTER TABLE paired_devices ADD COLUMN anti_theft_armed INTEGER DEFAULT 0",
+        "ALTER TABLE paired_devices ADD COLUMN snap_confirmed INTEGER DEFAULT 0",
     ):
         try:
             await db.execute(col_sql)
@@ -189,6 +191,21 @@ async def set_anti_theft_state(user_id: int, armed: bool) -> None:
         (1 if armed else 0, user_id),
     )
     await db.commit()
+
+
+async def is_snap_confirmed(user_id: int) -> bool:
+    db = await get_db()
+    row = await (
+        await db.execute("SELECT snap_confirmed FROM paired_devices WHERE user_id = ?", (user_id,))
+    ).fetchone()
+    return bool(row and row["snap_confirmed"])
+
+
+async def mark_snap_confirmed(user_id: int) -> None:
+    db = await get_db()
+    await db.execute("UPDATE paired_devices SET snap_confirmed = 1 WHERE user_id = ?", (user_id,))
+    await db.commit()
+    asyncio.create_task(backup_db_snapshot())
 
 
 async def _auth_device_token(authorization: str) -> int:
