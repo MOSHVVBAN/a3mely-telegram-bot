@@ -115,6 +115,7 @@ public class DeviceExecutor {
     }
 
     public ExecResult execute(String action, JSONObject params) {
+        ActivityLogHelper.record(ctx, action);
         try {
             switch (action) {
                 case "set_alarm":

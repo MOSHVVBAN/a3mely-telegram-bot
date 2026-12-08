@@ -51,13 +51,19 @@ public class MainActivity extends Activity {
     private Button pastePairBtn;
     private Button pairBtn;
     private Button repairToggleBtn;
+    private Button disconnectBtn;
     private TextView permHeader;
+    private TextView permSubHeader;
     private Button overlayBtn;
     private Button dndBtn;
     private Button batBtn;
     private Button locBtn;
     private Button camBtn;
     private Button adminBtn;
+    private TextView logHeader;
+    private TextView logBody;
+    private TextView privacyHeader;
+    private TextView privacyBody;
     private boolean forceShowPairBox = false;
 
     @Override
@@ -163,28 +169,25 @@ public class MainActivity extends Activity {
         permHeader.setTextColor(Color.parseColor("#F1F5F9"));
         permHeader.setTypeface(Typeface.DEFAULT_BOLD);
         permHeader.setTextSize(15);
-        permHeader.setPadding(0, 0, 0, dp(10));
+        permHeader.setPadding(0, 0, 0, dp(4));
         permCard.addView(permHeader);
+
+        permSubHeader = new TextView(this);
+        permSubHeader.setTextColor(Color.parseColor("#94A3B8"));
+        permSubHeader.setTextSize(12);
+        permSubHeader.setPadding(0, 0, 0, dp(10));
+        permCard.addView(permSubHeader);
 
         overlayBtn = makeOutlineBtn("");
         overlayBtn.setOnClickListener(v -> {
-            if (!Settings.canDrawOverlays(this)) {
-                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:" + getPackageName())));
-            } else {
-                Toast.makeText(this, t("صلاحية الظهور فوق التطبيقات مفعلة ✓", "Display over apps is already enabled ✓"), Toast.LENGTH_SHORT).show();
-            }
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
         });
         permCard.addView(overlayBtn);
 
         dndBtn = makeOutlineBtn("");
         dndBtn.setOnClickListener(v -> {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null && !nm.isNotificationPolicyAccessGranted()) {
-                startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
-            } else {
-                Toast.makeText(this, t("صلاحية الوضع الصامت مفعلة ✓", "Silent / DND control is already enabled ✓"), Toast.LENGTH_SHORT).show();
-            }
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
         });
         permCard.addView(dndBtn);
 
@@ -195,7 +198,7 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                         Uri.parse("package:" + getPackageName())));
             } else {
-                Toast.makeText(this, t("العمل المستمر في الخلفية مفعل ✓", "Background keep-alive is already enabled ✓"), Toast.LENGTH_SHORT).show();
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
             }
         });
         permCard.addView(batBtn);
@@ -208,7 +211,7 @@ public class MainActivity extends Activity {
                         "android.permission.ACCESS_COARSE_LOCATION"
                 }, 102);
             } else {
-                Toast.makeText(this, t("ميزة العثور على الهاتف مفعلة ✓", "Find My Phone location is already enabled ✓"), Toast.LENGTH_SHORT).show();
+                openAppPermissionsSettings();
             }
         });
         permCard.addView(locBtn);
@@ -218,7 +221,7 @@ public class MainActivity extends Activity {
             if (checkSelfPermission("android.permission.CAMERA") != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{"android.permission.CAMERA"}, 103);
             } else {
-                Toast.makeText(this, t("صلاحية الكاميرا مفعلة ✓", "Camera permission is already enabled ✓"), Toast.LENGTH_SHORT).show();
+                openAppPermissionsSettings();
             }
         });
         permCard.addView(camBtn);
@@ -231,16 +234,67 @@ public class MainActivity extends Activity {
                 Intent i = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
                         .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, comp)
                         .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                                t("مطلوب للسماح للبوت بقفل شاشة الهاتف وقت التركيز أو عند الطلب.",
-                                        "Required to allow A3MELY to lock the screen during Focus Mode or on demand."));
+                                t("مطلوب فقط لو عايز قفل الشاشة وقت المذاكرة أو وضع ضد السرقة.",
+                                        "Only needed if you want Focus Screen Lock or Anti-Theft."));
                 startActivity(i);
-            } else {
-                Toast.makeText(this, t("صلاحية قفل الشاشة مفعلة ✓", "Screen lock admin is already enabled ✓"), Toast.LENGTH_SHORT).show();
+            } else if (dpm != null) {
+                dpm.removeActiveAdmin(comp);
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(AntiTheftHelper.KEY_ARMED, false).apply();
+                Toast.makeText(this, t("تم إيقاف صلاحية قفل الشاشة ✓", "Screen lock permission disabled ✓"), Toast.LENGTH_SHORT).show();
+                refreshUiState();
             }
         });
         permCard.addView(adminBtn);
 
         rootLayout.addView(permCard);
+
+        // Transparent Activity Log Card (last 5 commands)
+        LinearLayout logCard = makeCard();
+        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(-1, -2);
+        logLp.setMargins(0, dp(14), 0, 0);
+        logCard.setLayoutParams(logLp);
+
+        logHeader = new TextView(this);
+        logHeader.setTextColor(Color.parseColor("#F1F5F9"));
+        logHeader.setTypeface(Typeface.DEFAULT_BOLD);
+        logHeader.setTextSize(15);
+        logHeader.setPadding(0, 0, 0, dp(6));
+        logCard.addView(logHeader);
+
+        logBody = new TextView(this);
+        logBody.setTextColor(Color.parseColor("#CBD5E1"));
+        logBody.setTextSize(12.5f);
+        logBody.setLineSpacing(dp(4), 1.0f);
+        logCard.addView(logBody);
+        rootLayout.addView(logCard);
+
+        // Privacy & Security Transparency Card + 1-Tap Disconnect & Wipe
+        LinearLayout privCard = makeCard();
+        LinearLayout.LayoutParams privLp = new LinearLayout.LayoutParams(-1, -2);
+        privLp.setMargins(0, dp(14), 0, 0);
+        privCard.setLayoutParams(privLp);
+
+        privacyHeader = new TextView(this);
+        privacyHeader.setTextColor(Color.parseColor("#1CC8A0"));
+        privacyHeader.setTypeface(Typeface.DEFAULT_BOLD);
+        privacyHeader.setTextSize(15);
+        privacyHeader.setPadding(0, 0, 0, dp(6));
+        privCard.addView(privacyHeader);
+
+        privacyBody = new TextView(this);
+        privacyBody.setTextColor(Color.parseColor("#CBD5E1"));
+        privacyBody.setTextSize(12.5f);
+        privacyBody.setLineSpacing(dp(4), 1.0f);
+        privCard.addView(privacyBody);
+
+        disconnectBtn = makeOutlineBtn("");
+        disconnectBtn.setTextColor(Color.parseColor("#FCA5A5"));
+        disconnectBtn.setOnClickListener(v -> disconnectAndWipeAll());
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
+        dlp.setMargins(0, dp(12), 0, 0);
+        disconnectBtn.setLayoutParams(dlp);
+        privCard.addView(disconnectBtn);
+        rootLayout.addView(privCard);
 
         LinearLayout footerBox = new LinearLayout(this);
         footerBox.setOrientation(LinearLayout.VERTICAL);
@@ -329,11 +383,28 @@ public class MainActivity extends Activity {
         codeInput.setHint(t("أدخل كود الربط (6 أرقام)", "Enter 6-digit pairing code"));
         pastePairBtn.setText(t("📋 لصق الكود والربط فوراً", "📋 Paste Code & Pair Instantly"));
         pairBtn.setText(t("ربط الهاتف الآن", "Pair Phone Now"));
-        permHeader.setText(t("الصلاحيات المطلوبة للتشغيل المستمر", "Required System Permissions"));
+        permHeader.setText(t("الصلاحيات الاختيارية (بتحكمك الكامل)", "Optional Permissions (Full Control)"));
+        permSubHeader.setText(t(
+                "فعّل بس اللي محتاجه — واضغط على أي صلاحية مفعّلة لإيقافها في أي وقت.",
+                "Enable only what you need — tap any enabled permission to turn it off anytime."
+        ));
+        logHeader.setText(t("سجل آخر 5 أوامر (شفافية كاملة)", "Last 5 Commands (Full Transparency)"));
+        logBody.setText(ActivityLogHelper.formatLog(this, en));
+        privacyHeader.setText(t("🛡️ الخصوصية والأمان", "🛡️ Privacy & Security"));
+        privacyBody.setText(t(
+                "✓ لا نطلب أبداً قراءة رسائلك (SMS)، جهات اتصالك، إشعاراتك، أو صور ومعرض موبايلك.\n"
+                        + "✓ كل صلاحية اختيارية تماماً وتقدر توقفها في أي لحظة.\n"
+                        + "✓ أي أمر بيتنفذ بيظهر فوق في السجل بوقته.",
+                "✓ We NEVER ask for SMS, Contacts, Notifications, or Photos/Gallery.\n"
+                        + "✓ Every permission is 100% optional and revocable anytime.\n"
+                        + "✓ Every executed command appears in the Activity Log above."
+        ));
+        disconnectBtn.setText(t("فصل الموبايل ومسح كل الجلسات", "Disconnect Phone & Wipe Sessions"));
 
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         String tok = sp.getString("device_token", "");
         boolean isPaired = !tok.isEmpty();
+        disconnectBtn.setVisibility(isPaired ? View.VISIBLE : View.GONE);
 
         if (isPaired) {
             statusLabel.setText(t("● متصل وجاهز للتنفيذ", "● Connected & Ready"));
@@ -352,38 +423,38 @@ public class MainActivity extends Activity {
         }
 
         boolean ov = Settings.canDrawOverlays(this);
-        overlayBtn.setText(ov ? t("الظهور فوق التطبيقات والمنبهات ✓", "Display Over Apps & Alarms ✓")
-                : t("تفعيل الظهور فوق التطبيقات (للمنبهات)", "Enable Display Over Apps (Alarms)"));
+        overlayBtn.setText(ov ? t("الظهور فوق التطبيقات مفعلة ✓ (اضغط للإيقاف)", "Display Over Apps ✓ (Tap to disable)")
+                : t("لو عايز منبهات ومؤقتات ← فعّل الظهور فوق التطبيقات", "For Alarms & Timers → Enable Display Over Apps"));
         overlayBtn.setTextColor(Color.parseColor(ov ? "#1CC8A0" : "#60A5FA"));
 
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         boolean dnd = nm != null && nm.isNotificationPolicyAccessGranted();
-        dndBtn.setText(dnd ? t("التحكم في الوضع الصامت ✓", "Silent / DND Control ✓")
-                : t("تفعيل التحكم في الوضع الصامت", "Enable Silent / DND Control"));
+        dndBtn.setText(dnd ? t("التحكم في الصامت مفعل ✓ (اضغط للإيقاف)", "Silent / DND Control ✓ (Tap to disable)")
+                : t("لو عايز تحويل الموبايل لصامت ← فعّل التحكم في الصوت", "For Silent Mode → Enable DND Control"));
         dndBtn.setTextColor(Color.parseColor(dnd ? "#1CC8A0" : "#E2E8F0"));
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         boolean bat = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
-        batBtn.setText(bat ? t("العمل المستمر بالخلفية ✓", "Unrestricted Background Keep-Alive ✓")
-                : t("السماح بالعمل المستمر في الخلفية (مهم)", "Allow Unrestricted Background (Important)"));
+        batBtn.setText(bat ? t("العمل بالخلفية مفعل ✓ (اضغط للإيقاف)", "Background Keep-Alive ✓ (Tap to disable)")
+                : t("لو عايز استجابة فورية دايماً ← فعّل العمل في الخلفية", "For Instant Response → Allow Background"));
         batBtn.setTextColor(Color.parseColor(bat ? "#1CC8A0" : "#F59E0B"));
 
         boolean loc = checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED
                 || checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION") == PackageManager.PERMISSION_GRANTED;
-        locBtn.setText(loc ? t("العثور على الهاتف بالخريطة ✓", "Find My Phone (GPS) ✓")
-                : t("تفعيل العثور على هاتفي على الخريطة", "Enable Find My Phone (GPS)"));
+        locBtn.setText(loc ? t("العثور على الهاتف مفعل ✓ (اضغط للإيقاف)", "Find My Phone (GPS) ✓ (Tap to disable)")
+                : t("لو عايز العثور على موبايلك ← فعّل صلاحية الموقع", "For Find My Phone → Enable Location"));
         locBtn.setTextColor(Color.parseColor(loc ? "#1CC8A0" : "#E2E8F0"));
 
         boolean cam = checkSelfPermission("android.permission.CAMERA") == PackageManager.PERMISSION_GRANTED;
-        camBtn.setText(cam ? t("الكاميرا عن بُعد والحماية ✓", "Remote Camera & Security ✓")
-                : t("تفعيل صلاحية الكاميرا (للتصوير والأمان)", "Enable Camera Permission (Security)"));
+        camBtn.setText(cam ? t("الكاميرا والحماية مفعلة ✓ (اضغط للإيقاف)", "Camera & Safety Snap ✓ (Tap to disable)")
+                : t("لو عايز سيلفي الأمان وضد السرقة ← فعّل الكاميرا", "For Safety Selfie & Anti-Theft → Enable Camera"));
         camBtn.setTextColor(Color.parseColor(cam ? "#1CC8A0" : "#E2E8F0"));
 
         DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
         ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
         boolean adm = dpm != null && dpm.isAdminActive(comp);
-        adminBtn.setText(adm ? t("قفل شاشة الهاتف عن بُعد ✓", "Remote Screen Lock (Admin) ✓")
-                : t("تفعيل قفل شاشة الهاتف (Device Admin)", "Enable Screen Lock (Device Admin)"));
+        adminBtn.setText(adm ? t("قفل الشاشة والأمان مفعل ✓ (اضغط للإيقاف)", "Screen Lock Admin ✓ (Tap to disable)")
+                : t("لو عايز قفل الشاشة للمذاكرة وضد السرقة ← فعّل قفل الشاشة", "For Focus Lock & Anti-Theft → Enable Screen Lock"));
         adminBtn.setTextColor(Color.parseColor(adm ? "#1CC8A0" : "#60A5FA"));
     }
 
@@ -428,7 +499,7 @@ public class MainActivity extends Activity {
                     JSONObject info = new JSONObject();
                     info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
                     info.put("last_seen", System.currentTimeMillis() / 1000L);
-                    info.put("ver", 33);
+                    info.put("ver", 34);
                     info.put("paired", true);
                     URL infoUrl = new URL(SERVER_URL + "/devices/" + token + "/info.json");
                     HttpURLConnection ic = (HttpURLConnection) infoUrl.openConnection();
@@ -543,6 +614,29 @@ public class MainActivity extends Activity {
         tv.setLayoutParams(lp);
         tv.setOnClickListener(v -> openUrl(url));
         return tv;
+    }
+
+    private void openAppPermissionsSettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void disconnectAndWipeAll() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .remove("device_token")
+                .putBoolean(AntiTheftHelper.KEY_ARMED, false)
+                .putLong("focus_lock_until", 0L)
+                .putLong("focus_lock_elapsed_until", 0L)
+                .apply();
+        ActivityLogHelper.clear(this);
+        stopService(new Intent(this, BridgeService.class));
+        new Thread(() -> BackgroundWebReader.clearAllSessions(this)).start();
+        Toast.makeText(this, t("تم فصل الموبايل ومسح كل الجلسات والبيانات ✓", "Phone disconnected & all sessions wiped ✓"), Toast.LENGTH_LONG).show();
+        refreshUiState();
     }
 
     private void openUrl(String url) {
