@@ -285,10 +285,26 @@ async def handle_document(message: Message, bot: Bot) -> None:
         return
     fname_low = (doc.file_name or "").lower()
     if mime.startswith("text/") or fname_low.endswith((".txt", ".md")):
-        remember_user_text_doc(user_id, doc.file_id, doc.file_name or "notes.txt")
+        from features.memory_migration import (
+            ingest_migrated_memory,
+            is_awaiting_memory_import,
+            looks_like_memory_profile,
+        )
+
+        raw_txt = doc_bytes.decode("utf-8", errors="ignore")
         cap_low = (message.caption or "").lower()
+        if "pdf" not in cap_low and "بي دي اف" not in cap_low and not is_collecting_text_pdf(user_id):
+            if looks_like_memory_profile(raw_txt, awaiting=is_awaiting_memory_import(user_id)):
+                sec_cnt, fact_cnt = await ingest_migrated_memory(user_id, raw_txt)
+                await message.answer(
+                    f"✅ حفظت ذاكرتك الشخصية بالكامل في «ملفي الذكي» ({fact_cnt} معلومة موزعة على {sec_cnt} أقسام)!\n\n"
+                    "من اللحظة دي أنا فاهم شغلك، مشاريعك، أسلوبك المفضل، وكل تفاصيلك من غير ما تعيدها تاني.\n"
+                    "🛡️ بياناتك خاصة بيك لوحدك وتقدر تشوفها أو تمسحها في أي لحظة من `/profile`."
+                )
+                return
+
+        remember_user_text_doc(user_id, doc.file_id, doc.file_name or "notes.txt")
         if is_collecting_text_pdf(user_id):
-            raw_txt = doc_bytes.decode("utf-8", errors="ignore")
             txt, kb = add_text_to_pdf_session(user_id, raw_txt)
             await message.answer(txt, reply_markup=kb)
             return

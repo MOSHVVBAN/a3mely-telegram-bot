@@ -95,9 +95,12 @@ async def upsert_smart_profile(
 
 
 async def clear_smart_profile(user_id: int) -> None:
+    from features.memory_migration import clear_migrated_memory
+
     db = await get_db()
     await db.execute("DELETE FROM user_smart_profiles WHERE user_id = ?", (user_id,))
     await db.commit()
+    await clear_migrated_memory(user_id)
     asyncio.create_task(backup_db_snapshot())
 
 
@@ -123,33 +126,47 @@ async def format_profile_for_agent(user_id: int) -> str:
 
 
 async def render_smart_profile_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    from features.memory_migration import get_migrated_memory_stats
+
     prof = await get_smart_profile(user_id)
-    if not prof:
+    sec_cnt, fact_cnt = await get_migrated_memory_stats(user_id)
+    import_btn = InlineKeyboardButton(
+        text="📥 نقل ذاكرتي من مساعد تاني", callback_data="profile:import_start"
+    )
+
+    if not prof and fact_cnt == 0:
         text = (
             "👤 ملفي الذكي:\n\n"
-            "لسه مسجّلتش بياناتك هنا!\n"
-            "ابعتلي نبذة عنك (مجالك، مهاراتك، لينك بورتفوليوك، أو حتى ملف الـ CV بتاعك) "
-            "وهحفظهم عندي عشان أستخدمهم تلقائياً لما أقدملك على شغل أو أعملك CV أو خطاب رسمي من غير ما تعيدلي الكلام تاني."
+            "خلّي اعملي يعرفك بجد من أول يوم!\n"
+            "• اضغط «📥 نقل ذاكرتي من مساعد تاني» تحت عشان تنقل كل اللي مساعدك القديم يعرفه عنك في دقيقة واحدة وبأمان كامل.\n"
+            "• أو ابعتلي هنا نبذة عن مجالك، مهاراتك، ولينك بورتفوليوك أو ملف الـ CV بتاعك.\n\n"
+            "🛡️ بياناتك خاصة بيك لوحدك، بدون أي باسوردات، وتقدر تمسحها بضغطة واحدة في أي وقت."
         )
-        kb = InlineKeyboardMarkup(inline_keyboard=[])
+        kb = InlineKeyboardMarkup(inline_keyboard=[[import_btn]])
         return text, kb
 
     lines = ["👤 ملفي الذكي المحفوظ:\n"]
-    if prof["full_name"]:
-        lines.append(f"• الاسم: {prof['full_name']}")
-    if prof["role_title"]:
-        lines.append(f"• المجال: {prof['role_title']}")
-    if prof["skills"]:
-        lines.append(f"• المهارات: {prof['skills']}")
-    if prof["portfolio_url"]:
-        lines.append(f"• البورتفوليو: {prof['portfolio_url']}")
-    if prof["proposal_style"]:
-        lines.append(f"• أسلوب العروض: {prof['proposal_style']}")
-    if prof["bio_summary"]:
-        lines.append(f"• النبذة: {prof['bio_summary']}")
-    lines.append("\nلتحديث أي معلومة، ابعتهالي في الشات عادي وهعدّلها فوراً.")
+    if fact_cnt > 0:
+        lines.append(f"🧠 الذاكرة المستوردة: محفوظة بالكامل ({fact_cnt} معلومة في {sec_cnt} أقسام)\n")
+    if prof:
+        if prof["full_name"]:
+            lines.append(f"• الاسم: {prof['full_name']}")
+        if prof["role_title"]:
+            lines.append(f"• المجال: {prof['role_title']}")
+        if prof["skills"]:
+            lines.append(f"• المهارات: {prof['skills']}")
+        if prof["portfolio_url"]:
+            lines.append(f"• البورتفوليو: {prof['portfolio_url']}")
+        if prof["proposal_style"]:
+            lines.append(f"• أسلوب العروض: {prof['proposal_style']}")
+        if prof["bio_summary"]:
+            lines.append(f"• النبذة: {prof['bio_summary']}")
+    lines.append("\nلتحديث أي معلومة ابعتهالي في الشات، أو حدث ذاكرتك الكاملة من الزرار تحت.")
     kb = InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="🗑️ مسح ملفي الذكي", callback_data="profile:clear")]]
+        inline_keyboard=[
+            [import_btn],
+            [InlineKeyboardButton(text="🗑️ مسح ملفي وذاكرتي بالكامل", callback_data="profile:clear")],
+        ]
     )
     return "\n".join(lines), kb
 

@@ -11,6 +11,7 @@ from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_applicati
 from dotenv import load_dotenv
 
 from core.agent import run_agent
+from features.memory_migration import init_migrated_memory_table, try_buffer_memory_paste
 from features.smart_profile import init_smart_profile_table, render_smart_profile_view
 from phone.android_bridge import init_device_tables
 from phone.android_tools import init_learned_apps_table
@@ -278,6 +279,8 @@ async def handle_text(message: Message, bot: Bot) -> None:
         txt, kb = add_text_to_pdf_session(user_id, user_text)
         await message.answer(txt, reply_markup=kb)
         return
+    if await try_buffer_memory_paste(bot, chat_id, user_id, user_text):
+        return
     if await handle_reply_shortcut(message, bot):
         return
 
@@ -465,6 +468,7 @@ async def main() -> None:
     await init_google_tables()
     await init_device_tables()
     await init_smart_profile_table()
+    await init_migrated_memory_table()
     await init_update_notifier_table()
     await init_watchdog_table()
     await init_learned_apps_table()

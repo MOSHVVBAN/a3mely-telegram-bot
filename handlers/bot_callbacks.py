@@ -1,9 +1,10 @@
 """Modular Callback Query Router extracted from `bot.py` to keep every module small and clean."""
+import html
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
 from aiogram import Bot, F, Router
-from aiogram.types import CallbackQuery, FSInputFile
+from aiogram.types import BufferedInputFile, CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 
 from core.calendar_ics import build_ics_file
 from core.db import add_reminder, cancel_reminder, complete_task, get_reminder_by_id
@@ -74,9 +75,57 @@ async def handle_profile_clear_cb(callback: CallbackQuery) -> None:
     await clear_smart_profile(callback.from_user.id)
     await callback.answer("تم مسح ملفي الذكي ✅")
     try:
-        await callback.message.edit_text("🗑️ تم مسح بيانات «ملفي الذكي» بنجاح.\nلو حبيت تسجلها تاني في أي وقت ابعتلي نبذة عنك أو الـ CV بتاعك!", reply_markup=None)
+        await callback.message.edit_text("🗑️ تم مسح بيانات «ملفي الذكي» وذاكرتك بالكامل بنجاح.\nتقدر تضيفها أو تستوردها تاني في أي وقت من `/profile`.", reply_markup=None)
     except Exception:
         pass
+
+
+@callbacks_router.callback_query(F.data == "profile:import_start")
+async def handle_profile_import_start_cb(callback: CallbackQuery) -> None:
+    from features.memory_migration import set_awaiting_memory_import
+    from features.memory_prompt_template import A3MELY_MEMORY_EXTRACTION_PROMPT
+
+    uid = callback.from_user.id
+    set_awaiting_memory_import(uid, True)
+    await callback.answer("جهزتلك نص استخراج الذاكرة 📥")
+
+    guide = (
+        "📥 <b>نقل ذاكرتك الشخصية لـ A3MELY | اعملي</b>\n\n"
+        "عشان ما تبدأش من الصفر، جهزتلك رسالة جاهزة تخلي المساعد اللي كنت بتستخدمه قبل كده (زي ChatGPT أو غيره) يجمعلك كل اللي يعرفه عنك بدقة ومن غير ما يمسّ أي باسوردات أو بيانات حساسة:\n\n"
+        "1️⃣ افتح الملف النصي اللي تحت (أو اضغط الزرار لعرضه هنا في الشات) وانسخ الكلام اللي جواه.\n"
+        "2️⃣ ابعته للمساعد التاني واستنى يطلعلك ملف ذاكرتك.\n"
+        "3️⃣ انسخ النتيجة اللي هتطلعلك وابعتهالي هنا زي ما هي (رسالة أو ملف) — وهحفظها في ملفك الذكي فوراً!\n\n"
+        "🛡️ <i>بياناتك خاصة بيك 100% ومبتتشاركش مع أي حد، وتقدر تمسحها في أي لحظة بضغطة واحدة.</i>"
+    )
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="📋 عرض النص للنسخ المباشر من الشات", callback_data="profile:prompt_chat")]
+        ]
+    )
+    await callback.message.answer(guide, parse_mode="HTML", reply_markup=kb)
+    prompt_bytes = A3MELY_MEMORY_EXTRACTION_PROMPT.encode("utf-8")
+    await callback.message.answer_document(
+        document=BufferedInputFile(prompt_bytes, filename="A3MELY-Memory-Prompt.txt"),
+        caption="📄 افتح الملف ده وانسخ النص كله وابعته لمساعدك التاني، وبعدها ابعتلي رده هنا!",
+    )
+
+
+@callbacks_router.callback_query(F.data == "profile:prompt_chat")
+async def handle_profile_prompt_chat_cb(callback: CallbackQuery) -> None:
+    from features.memory_migration import set_awaiting_memory_import
+    from features.memory_prompt_template import split_prompt_for_telegram
+
+    set_awaiting_memory_import(callback.from_user.id, True)
+    await callback.answer("اتفضل النص جاهز للنسخ 📋")
+    part1, part2 = split_prompt_for_telegram()
+    await callback.message.answer(
+        f"📋 <b>الجزء 1 من 2</b> (اضغط على المربع للنسخ، وادمج معاه الجزء 2 قبل الإرسال):\n<pre>{html.escape(part1)}</pre>",
+        parse_mode="HTML",
+    )
+    await callback.message.answer(
+        f"📋 <b>الجزء 2 من 2</b>:\n<pre>{html.escape(part2)}</pre>",
+        parse_mode="HTML",
+    )
 
 
 @callbacks_router.callback_query(F.data.in_({"send_apk", "send_apk_update"}))

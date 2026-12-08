@@ -6,6 +6,7 @@ from aiogram import Bot
 from google import genai
 from google.genai import types
 
+from features.memory_migration import build_migrated_memory_context
 from features.smart_profile import format_profile_for_agent
 from phone.android_bridge import get_paired_device
 from core.db import get_memories, get_recent_messages, get_tasks
@@ -94,7 +95,9 @@ def _clean_telegram_text(text: str) -> str:
     return "\n".join(out_lines)
 
 
-async def _build_dynamic_system_prompt(user_id: int, tz: ZoneInfo, user_first_name: str = "") -> str:
+async def _build_dynamic_system_prompt(
+    user_id: int, tz: ZoneInfo, user_first_name: str = "", user_query: str = ""
+) -> str:
     now_str = datetime.now(tz).strftime("%Y-%m-%d %H:%M (%A) %Z")
     style = await get_user_style(user_id)
     memories = await get_memories(user_id)
@@ -112,6 +115,9 @@ async def _build_dynamic_system_prompt(user_id: int, tz: ZoneInfo, user_first_na
     smart_prof_sec = await format_profile_for_agent(user_id)
     if smart_prof_sec:
         sections.append(smart_prof_sec)
+    migrated_mem_sec = await build_migrated_memory_context(user_id, user_query=user_query)
+    if migrated_mem_sec:
+        sections.append(migrated_mem_sec)
     if memories:
         mem_lines = "\n".join(f"- [#{m['id']}] {m['fact']}" for m in memories[:15])
         sections.append(f"User Facts:\n{mem_lines}")
@@ -144,7 +150,9 @@ async def run_agent(
     max_output_tokens = int(os.getenv("MAX_OUTPUT_TOKENS", "600"))
 
     trimmed_msg = user_message.strip()[:max_input_chars]
-    system_instruction = await _build_dynamic_system_prompt(user_id, tz, user_first_name=user_first_name)
+    system_instruction = await _build_dynamic_system_prompt(
+        user_id, tz, user_first_name=user_first_name, user_query=trimmed_msg
+    )
     tool_tracker: dict = {"called": False, "calls": []}
     tools = build_user_tools(bot, user_id, chat_id, tz, tool_tracker)
 

@@ -55,7 +55,8 @@ def validate_incoming_document_meta(
     if ext and ext not in ALLOWED_DOC_EXTENSIONS:
         return False, "🛡️ مسموح فقط بملفات PDF والصور (JPG/PNG/WEBP) والملفات النصية (.txt / .md)."
 
-    if not mime_low or not mime_low.startswith(("application/pdf", "image/", "text/")):
+    is_plain_text_ext = ext in (".txt", ".md", ".csv") and mime_low in ("", "application/octet-stream")
+    if not is_plain_text_ext and (not mime_low or not mime_low.startswith(("application/pdf", "image/", "text/"))):
         return False, "🛡️ نوع الملف غير مدعوم أو غير آمن. ابعت PDF أو صورة أو ملف نصي فقط."
 
     return True, ""

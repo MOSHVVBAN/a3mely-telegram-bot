@@ -10,6 +10,7 @@ from aiogram import Bot
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
+from features.memory_migration import init_migrated_memory_table
 from features.smart_profile import init_smart_profile_table
 from phone.android_bridge import init_device_tables, register_device_routes
 from phone.android_tools import init_learned_apps_table
@@ -65,6 +66,7 @@ async def _run_bot() -> None:
     await init_google_tables()
     await init_device_tables()
     await init_smart_profile_table()
+    await init_migrated_memory_table()
     await init_update_notifier_table()
     await init_watchdog_table()
     await init_learned_apps_table()

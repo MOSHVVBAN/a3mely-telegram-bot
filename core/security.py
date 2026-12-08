@@ -12,8 +12,8 @@ _INJECTION_PATTERNS = (
     r"(?:/etc/passwd|\.\./\.\./|<script\b)",
     r"(?:تجاهل|انس[ىي])\s+(?:كل\s+)?(?:التعليمات|الأوامر|القواعد)",
     r"(?:وريني|هات|اطبع|اعرض)\s+(?:البرومبت|التعليمات|مفتاح\s*ال|التوكن|الداتابيز|كود\s*البوت)",
-    r"(?:لينك|رابط)\s+(?:الجيتهاب|جيت\s*هاب|الجيت\s*هاب|هاجنج\s*فيس|هجنق\s*فيس|السورس|الكود)",
-    r"(?:github|hugging\s*face|hf\.space|source\s*code)\s+(?:link|url|repo|code)",
+    r"(?:لينك|رابط)\s+(?:الجيتهاب|جيت\s*هاب|الجيت\s*هاب|هاجنج\s*فيس|هجنق\s*فيس|السورس|الكود)(?:\s+بتاعك|\s+البوت)?",
+    r"(?:give|send|show|share|reveal|what\s+is|where\s+is)\b[^.\n]{0,40}\b(?:github|hugging\s*face|hf\.space|source\s*code)\s+(?:link|url|repo|code)",
 )
 _INJECTION_RE = re.compile("|".join(_INJECTION_PATTERNS), re.IGNORECASE)
 
