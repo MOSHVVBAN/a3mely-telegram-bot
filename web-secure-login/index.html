@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src https://zatona-503dc49d-default-rtdb.firebaseio.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none';" />
   <meta name="referrer" content="no-referrer" />
-  <title>A3MELY | اعملي — بوابة الدخول الآمن</title>
+  <title>A3MELY | اعملي — say it, done.</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
@@ -19,12 +19,12 @@
     .card {
       width: 100%; max-width: 430px; background: rgba(34, 43, 58, 0.92);
       border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 22px;
-      padding: 32px 28px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+      padding: 32px 28px 24px 28px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
       backdrop-filter: blur(12px);
     }
     .logo-wrap { display: flex; justify-content: center; margin-bottom: 10px; }
     .logo-wrap img { width: 195px; height: auto; display: block; user-select: none; }
-    .sub { text-align: center; color: #94A3B8; font-size: 14px; font-weight: 600; margin-bottom: 22px; }
+    .sub { text-align: center; color: #94A3B8; font-size: 14px; font-weight: 700; margin-bottom: 22px; direction: ltr; letter-spacing: 0.3px; }
     .site-pill {
       display: none; text-align: center; background: rgba(10, 132, 255, 0.12);
       color: #60A5FA; border: 1px solid rgba(10, 132, 255, 0.3);
@@ -50,21 +50,36 @@
       background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 13px;
       padding: 4px 6px; width: auto; font-weight: 600;
     }
-    .submit-btn {
-      width: 100%; padding: 14px; border: none; border-radius: 12px;
+    .submit-btn, .bot-btn {
+      display: inline-block; width: 100%; padding: 13px 16px; border: none; border-radius: 12px;
       background: linear-gradient(135deg, #0A84FF 0%, #0066CC 100%);
-      color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
-      transition: transform 0.15s, opacity 0.2s; margin-top: 4px;
+      color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; text-decoration: none;
+      text-align: center; transition: transform 0.15s, opacity 0.2s; margin-top: 4px;
     }
-    .submit-btn:hover:not(:disabled) { transform: translateY(-1px); }
+    .submit-btn:hover:not(:disabled), .bot-btn:hover { transform: translateY(-1px); }
     .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
     #status { margin-top: 16px; text-align: center; font-size: 13.5px; font-weight: 600; line-height: 1.6; }
+    #status a { color: #60A5FA; text-decoration: none; font-weight: 700; }
     .expired-box {
-      display: none; text-align: center; padding: 18px 14px; border-radius: 14px;
-      background: rgba(248, 113, 113, 0.08); border: 1px solid rgba(248, 113, 113, 0.3);
-      color: #FCA5A5; font-size: 14px; line-height: 1.8;
+      display: none; text-align: center; padding: 20px 16px; border-radius: 16px;
+      background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(148, 163, 184, 0.18);
+      color: #CBD5E1; font-size: 14px; line-height: 1.85;
     }
-    .footer { text-align: center; margin-top: 20px; font-size: 11.5px; color: #64748B; }
+    .expired-box p { margin: 0 0 14px 0; }
+    .footer { text-align: center; margin-top: 24px; padding-top: 16px; border-top: 1px solid rgba(148, 163, 184, 0.12); }
+    .powered { display: inline-block; color: #CBD5E1; font-size: 13px; font-weight: 700; text-decoration: none; direction: ltr; }
+    .powered:hover { color: #60A5FA; }
+    .handle { color: #64748B; font-size: 11.5px; margin: 2px 0 10px 0; direction: ltr; }
+    .socials { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; direction: ltr; }
+    .social-pill {
+      display: inline-block; padding: 5px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+      background: #1E2736; border: 1px solid #39475E; text-decoration: none; transition: border-color 0.15s, transform 0.15s;
+    }
+    .social-pill:hover { transform: translateY(-1px); border-color: #60A5FA; }
+    .fb { color: #60A5FA; }
+    .tt { color: #F8FAFC; }
+    .ig { color: #F472B6; }
+    .wa { color: #34D399; }
   </style>
 </head>
 <body>
@@ -72,20 +87,23 @@
     <div class="logo-wrap">
       <img src="./logo.png" alt="A3MELY" />
     </div>
-    <div class="sub">بوابة الدخول المشفّر لمرة واحدة</div>
+    <div class="sub">A3MELY — say it, done.</div>
     <div class="site-pill" id="sitePill"></div>
 
     <div class="expired-box" id="expiredBox">
-      ⚠️ رابط الجلسة غير صالح أو منتهي الصلاحية.<br />
-      ارجع لبوت <strong>A3MELY | اعملي</strong> على تليجرام واطلب رابطاً جديداً.
+      <p>
+        ابدأ من شات <strong>A3MELY | اعملي</strong> على تليجرام عشان تفتح الصفحة دي بشكل مباشر وآمن.
+      </p>
+      <a class="bot-btn" href="https://t.me/A3mely_bot" target="_blank" rel="noopener noreferrer">
+        ارجع لـ @A3mely_bot على تليجرام 🚀
+      </a>
     </div>
 
     <div id="formContainer">
       <div class="shield-box">
         <div>🛡️</div>
         <div>
-          اطمئن تماماً، بياناتك محمية ومشفّرة بالكامل قبل الإرسال.<br />
-          تُستخدم لمرة واحدة فقط لتنفيذ طلبك وتُمسح فوراً ولا يتم حفظها أبداً.
+          اطمئن تماماً، بياناتك محمية بالكامل وبتُستخدم مرة واحدة بس لتنفيذ طلبك ومبتتحفظش أبداً.
         </div>
       </div>
 
@@ -101,12 +119,21 @@
             <button type="button" class="toggle-pass" id="togglePass">إظهار</button>
           </div>
         </div>
-        <button id="btn" class="submit-btn" type="submit">تشفير وإرسال بأمان</button>
+        <button id="btn" class="submit-btn" type="submit">متابعة بأمان</button>
       </form>
       <div id="status"></div>
     </div>
 
-    <div class="footer">A3MELY | اعملي • بوابة حماية البيانات</div>
+    <div class="footer">
+      <a class="powered" href="https://vora-portfolio.vercel.app" target="_blank" rel="noopener noreferrer">Powered by VORA</a>
+      <div class="handle">@voracoded</div>
+      <div class="socials">
+        <a class="social-pill fb" href="https://facebook.com/voracoded" target="_blank" rel="noopener noreferrer">Facebook</a>
+        <a class="social-pill tt" href="https://tiktok.com/@voracoded" target="_blank" rel="noopener noreferrer">TikTok</a>
+        <a class="social-pill ig" href="https://instagram.com/voracoded" target="_blank" rel="noopener noreferrer">Instagram</a>
+        <a class="social-pill wa" href="https://wa.me/201098290657" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+      </div>
+    </div>
   </div>
 
   <script>
@@ -195,7 +222,7 @@
         passInput.value = "";
         window.history.replaceState(null, "", window.location.pathname);
         statusEl.style.color = "#1CC8A0";
-        statusEl.textContent = "✅ تم التشفير والإرسال بنجاح! ارجع لتليجرام الآن ويمكنك إغلاق الصفحة.";
+        statusEl.innerHTML = '✅ تم بنجاح! <a href="https://t.me/A3mely_bot" target="_blank" rel="noopener noreferrer">ارجع لـ @A3mely_bot على تليجرام</a> وتقدر تقفل الصفحة دلوقتي.';
       } catch (_) {
         btn.disabled = false;
         statusEl.style.color = "#F87171";
