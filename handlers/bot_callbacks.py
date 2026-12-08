@@ -58,16 +58,36 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
     await callback.answer()
 
 
-@callbacks_router.callback_query(F.data == "send_apk")
+@callbacks_router.callback_query(F.data.in_({"send_apk", "send_apk_update"}))
 async def handle_send_apk_callback(callback: CallbackQuery) -> None:
+    from phone.android_bridge import LATEST_APK_VERSION, get_paired_device
+
+    msg_text = (callback.message.text or "") if callback.message else ""
+    is_update_notice = callback.data == "send_apk_update" or "نزل تحديث جديد" in msg_text
+
+    if is_update_notice:
+        try:
+            await callback.message.edit_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+        dev = await get_paired_device(callback.from_user.id)
+        if dev and int(dev.get("app_version") or 0) >= LATEST_APK_VERSION:
+            await callback.answer("✅ تطبيقك محدّث بالفعل لآخر نسخة!", show_alert=True)
+            return
+
     apk_file = Path(__file__).resolve().parent.parent / "static" / "a3mely-companion.apk"
     if not apk_file.exists():
         await callback.answer("جاري تجهيز ملف التطبيق...", show_alert=True)
         return
     await callback.answer("جاري إرسال التطبيق 📲")
+    caption = (
+        "📲 ثبت التحديث الجديد فوق النسخة الحالية مباشرة بدون إعادة ربط!"
+        if is_update_notice
+        else "📲 ثبت تطبيق A3MELY على موبايلك الأندرويد، افتحه واكتب كود الربط المكون من 6 أرقام!"
+    )
     await callback.message.answer_document(
         document=FSInputFile(apk_file, filename="A3MELY-Companion.apk"),
-        caption="📲 ثبت تطبيق A3MELY على موبايلك الأندرويد، افتحه واكتب كود الربط المكون من 6 أرقام!",
+        caption=caption,
     )
 
 
