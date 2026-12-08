@@ -159,7 +159,7 @@ async def handle_send_apk_callback(callback: CallbackQuery) -> None:
         await callback.answer("⏳ جاري تجهيز وبناء النسخة الجديدة من التطبيق، جرب بعد دقيقة!", show_alert=True)
         return
 
-    await callback.answer("جاري إرسال أحدث نسخة وتنظيف النسخ القديمة 📲")
+    await callback.answer("جاري إرسال أحدث نسخة من التطبيق 📲")
 
     # Automatically remove ALL previous APK files & old update notices from this user's chat!
     await cleanup_old_apk_chat_messages(callback.bot, uid, msg_types=("update_notice", "apk_file"))
@@ -170,8 +170,7 @@ async def handle_send_apk_callback(callback: CallbackQuery) -> None:
             pass
 
     caption = (
-        "📲 ثبت التحديث الجديد فوق النسخة الحالية مباشرة بدون إعادة ربط!\n"
-        "(تم تنظيف النسخة القديمة من الشات تلقائياً ✨)"
+        "📲 ثبت التحديث الجديد فوق النسخة الحالية مباشرة بدون إعادة ربط!"
         if is_update_notice
         else "📲 ثبت تطبيق A3MELY على موبايلك الأندرويد، افتحه واكتب كود الربط المكون من 6 أرقام!"
     )
