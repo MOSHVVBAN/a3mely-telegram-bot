@@ -1,5 +1,6 @@
 import re
 from phone.android_bridge import get_paired_device, send_command_to_phone
+from phone.intent_filters import extract_whatsapp_phone_from_chat_cmd, is_non_app_open_target
 from core.db import get_db, record_local_brain_hit
 from knowledge.text_utils import normalize_text
 
@@ -246,6 +247,14 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
         return msg
 
     # 5. Open any app (uses learned DB package OR on-device fuzzy search across all installed apps!)
+    wa_phone = extract_whatsapp_phone_from_chat_cmd(clean_raw)
+    if wa_phone:
+        await record_local_brain_hit(today_str)
+        _, msg = await send_command_to_phone(
+            user_id, "intent_action", {"type": "whatsapp", "target": wa_phone, "text": ""}
+        )
+        return msg
+
     m_open = re.match(
         r"^(?:عايزك\s+)?(?:افتح|افتحلي|شغل|شغلي)\s+(?:لعبه\s+|تطبيق\s+|برنامج\s+)?(.+?)(?:\s+علي الموبايل|\s+في الموبايل)?$",
         norm,
@@ -253,9 +262,8 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
     if m_open:
         app_key = m_open.group(1).strip()
         pkg = await resolve_app_package(app_key)
-        if pkg or len(app_key.split()) <= 3:
-            # Skip non-app phrases like "الكشاف", "الموبايل", "الشاشه", or URLs
-            if not any(w in app_key for w in ("لينك", "موقع", "جوجل ميت", "موبايل", "الموبايل", "الفون", "التليفون", "الشاشه", "الشاشة", "قفل", "وضع")):
+        if pkg or (len(app_key.split()) <= 3 and not is_non_app_open_target(app_key)):
+            if not is_non_app_open_target(app_key):
                 await record_local_brain_hit(today_str)
                 _, msg = await send_command_to_phone(
                     user_id, "open_app", {"package": pkg or "", "label": app_key}

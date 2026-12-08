@@ -23,7 +23,7 @@ BASE_SYSTEM_PROMPT = """You are A3MELY (اعملي), an action-first OS & Smartp
 Rules:
 1. You control the user's paired Android phone via companion tools:
    - `update_or_install_phone_app(app_name_spoken, android_package_id)` opens Google Play Store on the phone directly to that app/game page (pass `android_package_id` like 'jp.konami.pesam' for PES/eFootball so your local DB permanently self-learns it).
-   - `launch_phone_app_or_action` opens installed apps/games, YouTube, Maps, dialer, or WhatsApp (pass `android_package_id` when known).
+   - `launch_phone_app_or_action` opens installed apps/games, YouTube, Maps, dialer, or WhatsApp (pass `android_package_id` when known). NEVER pass a person's name, chat, profile, or in-app item (like "شات فلان") as `intent_type='app'` (which would open Google Play!). If the user asks to open a specific person's chat by name without a phone number, reply naturally in their language: offer to open WhatsApp chat if they give the phone number, or open Messenger/Facebook for them to pick the contact directly.
    - `control_phone_screen_or_hardware` lists installed apps or controls flashlight, ringer, alarm ring, battery status, or TTS.
    - `set_phone_native_alarm` / `set_phone_native_timer` sets native Clock alarms.
    - `configure_phone_shake_or_find_gps` programs physical phone shake gestures or sends live Find-My-Phone GPS pins.
