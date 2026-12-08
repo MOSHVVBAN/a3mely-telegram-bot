@@ -325,7 +325,7 @@ public class MainActivity extends Activity {
         boolean en = isEnglish();
         rootLayout.setLayoutDirection(en ? View.LAYOUT_DIRECTION_LTR : View.LAYOUT_DIRECTION_RTL);
         langBtn.setText(en ? "عربي" : "EN");
-        subLabel.setText(t("مساعدك الذكي والتحكم المباشر في الهاتف", "Your AI Phone Companion & Controller"));
+        subLabel.setText("A3MELY — say it, done.");
         codeInput.setHint(t("أدخل كود الربط (6 أرقام)", "Enter 6-digit pairing code"));
         pastePairBtn.setText(t("📋 لصق الكود والربط فوراً", "📋 Paste Code & Pair Instantly"));
         pairBtn.setText(t("ربط الهاتف الآن", "Pair Phone Now"));
@@ -428,7 +428,7 @@ public class MainActivity extends Activity {
                     JSONObject info = new JSONObject();
                     info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
                     info.put("last_seen", System.currentTimeMillis() / 1000L);
-                    info.put("ver", 32);
+                    info.put("ver", 33);
                     info.put("paired", true);
                     URL infoUrl = new URL(SERVER_URL + "/devices/" + token + "/info.json");
                     HttpURLConnection ic = (HttpURLConnection) infoUrl.openConnection();
