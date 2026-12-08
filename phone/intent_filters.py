@@ -73,6 +73,39 @@ def has_explicit_app_cue(norm_text: str) -> bool:
     return any(cue in low for cue in _EXPLICIT_APP_CUES)
 
 
+_ACTION_FOLLOWUP_PREFIXES = (
+    "قدم",
+    "قدمل",
+    "ابعت",
+    "ارسل",
+    "ادخل",
+    "افتح",
+    "عدل",
+    "احفظ",
+    "سجل",
+    "اضف",
+    "ضيف",
+    "امسح",
+    "احذف",
+    "نفذ",
+    "كمل",
+    "يلا",
+    "ابدا",
+    "شوفلي",
+    "شوف ",
+)
+
+
+def is_contextual_action_followup(norm_text: str) -> bool:
+    """Return True for action/follow-up commands that need live chat context instead of static KB cache."""
+    low = (norm_text or "").strip().lower()
+    if not low:
+        return False
+    if len(low.split()) <= 5 and any(low.startswith(p) for p in _ACTION_FOLLOWUP_PREFIXES):
+        return True
+    return False
+
+
 def is_non_app_open_target(app_key: str) -> bool:
     """Return True if the phrase refers to an in-app item (chat/profile/post) or phone state, NOT an app."""
     low = (app_key or "").strip().lower()

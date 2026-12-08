@@ -431,15 +431,15 @@ def build_android_agent_tools(user_id: int, _mark) -> list:
         fields_json: str = "",
         submit_button_text: str = "",
     ) -> str:
-        """Browse, read, EDIT/SUBMIT forms, log into, or log out of ANY website (including Khamsat, LinkedIn, job portals)
+        """Browse, read, EDIT/SUBMIT forms & freelance proposals, log into, or log out of ANY website (including Mostaql, Khamsat, LinkedIn, job portals)
         DIRECTLY from the user's paired Android phone using their real local IP & saved Cookies — 100% silently in the background!
-        - `mode='read'`: SILENTLY reads the URL and returns `TEXT:`, `FORM_FIELDS:` (with exact `[selector]` + current values like bio!), `BUTTONS:`, and real clickable `LINKS:`.
-        - `mode='edit'`: SILENTLY fills form fields & clicks Save/Submit on the page in the background!
-          Pass `fields_json` as a JSON array of objects, e.g. `[{"target": "textarea[name=\"bio\"]", "value": "النص الجديد"}]` (use the exact `[selector]` from `FORM_FIELDS:`!), and `submit_button_text` (e.g. `"حفظ"` from `BUTTONS:`).
-          IMPORTANT: When the user asks you to edit their bio/profile/form or submit something on a site they logged into, DO IT FOR THEM with `mode='read'` -> `mode='edit'`! NEVER tell them to go edit it manually unless `mode='edit'` genuinely fails!
+        - `mode='read'`: SILENTLY reads the URL and returns `TEXT:`, `FORM_FIELDS:` (with exact `[selector]` + current values like bio, period, cost, details!), `BUTTONS:`, and real clickable `LINKS:`.
+        - `mode='edit'`: SILENTLY fills form fields & clicks Save/Submit (including `"أضف عرضك"` / `"أضف عرض"` / `"حفظ"` / `"إرسال"`) on the page in the background!
+          Pass `fields_json` as a JSON array of objects, e.g. `[{"target": "input[name=\"period\"]", "value": "10"}, {"target": "input[name=\"cost\"]", "value": "150"}, {"target": "textarea[name=\"details\"]", "value": "تفاصيل العرض"}]` (use the exact `[selector]` from `FORM_FIELDS:`!), and `submit_button_text` (exact text from `BUTTONS:`).
+          STRICT EXECUTION RULE: When the user asks you to apply/submit a proposal/offer (e.g. on Mostaql/Khamsat) or edit/save a form, ALWAYS call `mode='read'` on the exact project/form URL FIRST to inspect `FORM_FIELDS:` & `BUTTONS:`. If a required field (like budget/cost or delivery days) is missing from the user's message, ask ONLY for that missing value; once you have all fields, IMMEDIATELY call `mode='edit'` to submit it! NEVER refuse or invent fake excuses like "requires security interaction on mobile" — only tell the user to do it manually if `mode='edit'` actually ran and returned a real CAPTCHA/error!
         - `mode='login'`: opens the site visibly on the user's phone so they sign in once privately.
         - `mode='logout'`: IMMEDIATELY logs out by clearing all saved web cookies & sessions on the phone.
-        CRITICAL ANTI-404 RULE: NEVER guess sub-URLs! First `mode='read'` the homepage/profile, follow the exact real edit link from `LINKS:` (e.g. `تعديل الملف الشخصي`), inspect `FORM_FIELDS:` + `BUTTONS:`, then call `mode='edit'` on that exact edit URL!"""
+        CRITICAL ANTI-404 RULE: NEVER guess sub-URLs! First `mode='read'` the homepage/projects list, follow the exact real URL from `LINKS:`, inspect `FORM_FIELDS:` + `BUTTONS:`, then call `mode='edit'` on that exact URL!"""
         _mark("browse_website_via_phone")
         if mode == "logout":
             _, msg = await send_command_to_phone(user_id, "web_logout", {}, timeout_sec=15.0)

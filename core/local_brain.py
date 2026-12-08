@@ -590,11 +590,14 @@ async def try_local_brain(
             eid = await add_expense(user_id, learned_intent["amount"], learned_intent["category"], "", curr, today_str)
             return f"💸 سجلت مصروف (#{eid}): {learned_intent['amount']:g} {curr} — {learned_intent['category']} ✅", None
 
-    # 8. Massive FTS5 Self-Learning Knowledge Base Lookup
-    kb_hit = await search_knowledge_base(clean_raw)
-    if kb_hit:
-        cache_id, answer = kb_hit
-        await record_local_brain_hit(today_str)
-        return answer, kb_feedback_keyboard(cache_id)
+    # 8. Massive FTS5 Self-Learning Knowledge Base Lookup (skip for contextual action follow-ups!)
+    from phone.intent_filters import is_contextual_action_followup
+
+    if not is_contextual_action_followup(norm):
+        kb_hit = await search_knowledge_base(clean_raw)
+        if kb_hit:
+            cache_id, answer = kb_hit
+            await record_local_brain_hit(today_str)
+            return answer, kb_feedback_keyboard(cache_id)
 
     return None
