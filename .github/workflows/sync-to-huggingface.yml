@@ -29,15 +29,36 @@ jobs:
       - name: Check if waiting for Android APK build
         id: apk_gate
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
-            if echo "$CHANGED" | grep -qE '^(android-app/|\.github/workflows/build_apk\.yml)'; then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "Android sources changed in this push — deferring HF sync until Build A3MELY Android APK commits the new APK."
-              exit 0
-            fi
-          fi
-          echo "skip=false" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import os, subprocess, xml.etree.ElementTree as ET
+          from pathlib import Path
+          from phone.apk_version import read_apk_version_code
+
+          if os.environ.get("GITHUB_EVENT_NAME") == "push":
+              changed = subprocess.run(
+                  ["git", "diff", "--name-only", "HEAD~1", "HEAD"],
+                  capture_output=True, text=True
+              ).stdout.splitlines()
+              android_changed = any(
+                  p.startswith("android-app/") or p == ".github/workflows/build_apk.yml"
+                  for p in changed
+              )
+              root = ET.parse("android-app/AndroidManifest.xml").getroot()
+              ns = "{http://schemas.android.com/apk/res/android}"
+              manifest_ver = int(root.attrib.get(f"{ns}versionCode", "0"))
+              apk_path = Path("static/a3mely-companion.apk")
+              apk_ver = read_apk_version_code(apk_path) if apk_path.exists() and apk_path.stat().st_size >= 20000 else 0
+              apk_stale = (apk_ver != manifest_ver) or (not Path("static/apk_meta.json").exists())
+
+              if android_changed or apk_stale:
+                  print(f"Deferring HF sync until APK build finishes (android_changed={android_changed}, apk_ver={apk_ver}, manifest_ver={manifest_ver}).")
+                  with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                      f.write("skip=true\n")
+                  raise SystemExit(0)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write("skip=false\n")
+          PY
 
       - name: Set up Python
         if: steps.apk_gate.outputs.skip != 'true'

@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - "android-app/**"
+      - "static/a3mely-companion.apk"
+      - "phone/android_bridge.py"
       - ".github/workflows/build_apk.yml"
   workflow_dispatch:
 
@@ -23,16 +25,52 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           lfs: true
 
+      - name: Check if APK rebuild is required
+        id: build_gate
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, xml.etree.ElementTree as ET
+          from pathlib import Path
+          from phone.apk_version import read_apk_version_code
+
+          root = ET.parse("android-app/AndroidManifest.xml").getroot()
+          ns = "{http://schemas.android.com/apk/res/android}"
+          manifest_ver = int(root.attrib.get(f"{ns}versionCode", "0"))
+          apk_path = Path("static/a3mely-companion.apk")
+          apk_ver = read_apk_version_code(apk_path) if apk_path.exists() and apk_path.stat().st_size >= 20000 else 0
+          meta_exists = Path("static/apk_meta.json").exists()
+
+          changed = subprocess.run(
+              ["git", "diff", "--name-only", "HEAD~1", "HEAD"],
+              capture_output=True, text=True
+          ).stdout.splitlines()
+          android_changed = any(
+              p.startswith("android-app/") or p == ".github/workflows/build_apk.yml"
+              for p in changed
+          )
+          need_build = (
+              os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+              or android_changed
+              or apk_ver != manifest_ver
+              or not meta_exists
+          )
+          print(f"manifest_ver={manifest_ver} apk_ver={apk_ver} meta_exists={meta_exists} android_changed={android_changed} -> need_build={need_build}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"build={'true' if need_build else 'false'}\n")
+          PY
+
       - name: Set up JDK 21
+        if: steps.build_gate.outputs.build == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Play Protect & Manifest Safety Check
+        if: steps.build_gate.outputs.build == 'true'
         run: |
           set -euo pipefail
           if grep -q "BIND_NOTIFICATION_LISTENER_SERVICE" android-app/AndroidManifest.xml; then
@@ -42,6 +80,7 @@ jobs:
           python3 -c "import xml.etree.ElementTree as ET; ET.parse('android-app/AndroidManifest.xml'); print('AndroidManifest.xml OK')"
 
       - name: Ensure Android SDK 34 & Build-Tools 34.0.0
+        if: steps.build_gate.outputs.build == 'true'
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -52,6 +91,7 @@ jobs:
           fi
 
       - name: Build, Sign & Verify APK
+        if: steps.build_gate.outputs.build == 'true'
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
@@ -131,6 +171,7 @@ jobs:
           ls -lh static/a3mely-companion.apk static/apk_meta.json
 
       - name: Upload Signed APK Artifact
+        if: steps.build_gate.outputs.build == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: a3mely-companion-apk
@@ -138,6 +179,7 @@ jobs:
           retention-days: 30
 
       - name: Commit & Push Updated APK
+        if: steps.build_gate.outputs.build == 'true'
         run: |
           set -euo pipefail
           VER_NAME=$(python3 -c "import xml.etree.ElementTree as ET; r=ET.parse('android-app/AndroidManifest.xml').getroot(); print(r.attrib.get('{http://schemas.android.com/apk/res/android}versionName','latest'))")

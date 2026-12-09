@@ -1,7 +1,8 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from phone.android_bridge import (
+    LATEST_APK_VERSION,
     create_pairing_code,
-    get_effective_latest_apk_version,
+    get_available_apk_info,
     get_paired_device,
 )
 from core.calendar_ics import build_gmail_compose_url
@@ -57,13 +58,20 @@ async def render_phone_hub_view(
 
     is_armed = bool(dev and dev.get("anti_theft_armed"))
     app_ver = int(dev.get("app_version", 0)) if dev else 0
-    effective_latest = get_effective_latest_apk_version()
-    is_latest = bool(is_connected and app_ver >= effective_latest)
+    apk_info = get_available_apk_info()
+    actual_apk_ver = int(apk_info.get("actual_version") or 0)
+    binary_matches_latest = bool(apk_info.get("is_valid_binary") and actual_apk_ver >= LATEST_APK_VERSION)
+    is_latest = bool(is_connected and app_ver >= LATEST_APK_VERSION)
 
     if is_connected:
         state_icon = "🟢 متصل الآن" if dev["online"] else "🟡 مربوط (في الخلفية)"
         bat = f" | 🔋 {dev['battery_pct']}%" if dev["battery_pct"] >= 0 else ""
-        ver_line = "\n✅ حالة التطبيق: على أحدث إصدار" if is_latest else "\n⬆️ يتوفر تحديث جديد للتطبيق"
+        if is_latest:
+            ver_line = "\n✅ حالة التطبيق: على أحدث إصدار"
+        elif binary_matches_latest:
+            ver_line = "\n⬆️ يتوفر تحديث جديد للتطبيق"
+        else:
+            ver_line = "\n⏳ جاري تجهيز التحديث الجديد للتطبيق..."
         code_line = f"\n🔑 كود إعادة الربط (اضغط للنسخ): <code>{code}</code>" if code else ""
         text = (
             "📱 ربط والتحكم في الهاتف:\n\n"
@@ -83,11 +91,12 @@ async def render_phone_hub_view(
             "🛡️ خصوصيتك محفوظة: التطبيق لا يطلب SMS أو صور أو جهات اتصال، وكل صلاحية اختيارية تماماً."
         )
 
-    apk_btn = (
-        InlineKeyboardButton(text="✅ التطبيق على أحدث إصدار", callback_data="apk_up_to_date")
-        if is_latest
-        else InlineKeyboardButton(text="📥 تحميل أحدث نسخة من التطبيق", callback_data="send_apk")
-    )
+    if is_latest:
+        apk_btn = InlineKeyboardButton(text="✅ التطبيق على أحدث إصدار", callback_data="apk_up_to_date")
+    elif binary_matches_latest or not is_connected:
+        apk_btn = InlineKeyboardButton(text="📥 تحميل أحدث نسخة من التطبيق", callback_data="send_apk")
+    else:
+        apk_btn = InlineKeyboardButton(text="⏳ جاري تجهيز التحديث الجديد...", callback_data="send_apk")
     theft_btn = (
         InlineKeyboardButton(text="🔓 إيقاف وضع السرقة (مفعل 🟢)", callback_data="sec_action:antitheft_off")
         if is_armed

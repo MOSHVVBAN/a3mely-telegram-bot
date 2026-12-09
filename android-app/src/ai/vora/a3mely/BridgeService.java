@@ -394,6 +394,16 @@ public class BridgeService extends Service {
         }
     }
 
+    private int getInstalledVersionCode() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            int code = Build.VERSION.SDK_INT >= 28 ? (int) pi.getLongVersionCode() : pi.versionCode;
+            return Math.max(code, APP_VERSION_CODE);
+        } catch (Exception ignored) {
+            return APP_VERSION_CODE;
+        }
+    }
+
     private void sendHeartbeat(String token) {
         try {
             int bat = getBatteryPercent();
@@ -402,7 +412,7 @@ public class BridgeService extends Service {
             JSONObject info = new JSONObject();
             info.put("device_name", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
             info.put("battery_pct", bat);
-            info.put("ver", APP_VERSION_CODE);
+            info.put("ver", getInstalledVersionCode());
             info.put("armed", armed);
             info.put("last_seen", System.currentTimeMillis() / 1000L);
 

@@ -1389,17 +1389,22 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         from handlers.ui_views import render_phone_hub_view
 
         # Build a minimal valid Android binary XML (AXML) declaring android:versionCode = 39
-        res_map = struct.pack("<HHII", 0x0180, 8, 12, 0x0101021B)
-        attr_bytes = struct.pack("<IIIHBBI", 0xFFFFFFFF, 0, 0xFFFFFFFF, 8, 0, 0x10, 39)
-        start_elem_body = struct.pack("<IIHHHHHH", 0xFFFFFFFF, 1, 20, 20, 1, 0, 0, 0) + attr_bytes
-        start_elem = struct.pack("<HHII", 0x0102, 16, 16 + len(start_elem_body), 1) + struct.pack("<I", 0xFFFFFFFF) + start_elem_body
-        axml_payload = struct.pack("<HHI", 0x0003, 8, 8 + len(res_map) + len(start_elem)) + res_map + start_elem
+        def _make_axml(ver_code: int) -> bytes:
+            res_map = struct.pack("<HHII", 0x0180, 8, 12, 0x0101021B)
+            attr_bytes = struct.pack("<IIIHBBI", 0xFFFFFFFF, 0, 0xFFFFFFFF, 8, 0, 0x10, ver_code)
+            start_elem_body = struct.pack("<IIHHHHHH", 0xFFFFFFFF, 1, 20, 20, 1, 0, 0, 0) + attr_bytes
+            start_elem = (
+                struct.pack("<HHII", 0x0102, 16, 16 + len(start_elem_body), 1)
+                + struct.pack("<I", 0xFFFFFFFF)
+                + start_elem_body
+            )
+            return struct.pack("<HHI", 0x0003, 8, 8 + len(res_map) + len(start_elem)) + res_map + start_elem
 
         with tempfile.TemporaryDirectory() as tmp_static:
             tmp_dir = Path(tmp_static)
             apk_zip = tmp_dir / "a3mely-companion.apk"
             with zipfile.ZipFile(apk_zip, "w", compression=zipfile.ZIP_STORED) as zf:
-                zf.writestr("AndroidManifest.xml", axml_payload)
+                zf.writestr("AndroidManifest.xml", _make_axml(39))
                 zf.writestr("classes.dex", b"\x00" * 25_000)
 
             # Even WITHOUT apk_meta.json, binary AXML detects versionCode=39 accurately!
@@ -1409,8 +1414,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(info["binary_version"], 39)
                 self.assertEqual(ab.get_effective_latest_apk_version(), 39)
 
-                # And /phone renders "✅ التطبيق على أحدث إصدار" when user's phone is on 39!
-                fake_dev = {
+                # If phone is on 39 while LATEST_APK_VERSION is 40 and APK binary is still 39 -> honest "building" state!
+                stale_dev = {
                     "device_token": "tok_927_abcdef1234567890",
                     "device_name": "samsung SM-A075F",
                     "battery_pct": 27,
@@ -1419,10 +1424,17 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                     "anti_theft_armed": False,
                     "online": True,
                 }
-                with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=fake_dev)):
-                    txt, kb = await render_phone_hub_view(927)
-                self.assertIn("على أحدث إصدار", txt)
-                self.assertEqual(kb.inline_keyboard[0][0].text, "✅ التطبيق على أحدث إصدار")
+                with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=stale_dev)):
+                    txt_stale, kb_stale = await render_phone_hub_view(927)
+                self.assertIn("جاري تجهيز التحديث", txt_stale)
+                self.assertIn("جاري تجهيز", kb_stale.inline_keyboard[0][0].text)
+
+                # Once phone is on 40 -> renders "✅ التطبيق على أحدث إصدار"!
+                up_dev = {**stale_dev, "app_version": 40}
+                with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=up_dev)):
+                    txt_ok, kb_ok = await render_phone_hub_view(927)
+                self.assertIn("على أحدث إصدار", txt_ok)
+                self.assertEqual(kb_ok.inline_keyboard[0][0].text, "✅ التطبيق على أحدث إصدار")
 
         # 3. Universal Screen Agent tool: open_and_read + run_steps + ACCESSIBILITY_REQUIRED + routing
         sent_ui: list[tuple] = []

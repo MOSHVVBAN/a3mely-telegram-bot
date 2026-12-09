@@ -131,6 +131,7 @@ async def handle_profile_prompt_chat_cb(callback: CallbackQuery) -> None:
 @callbacks_router.callback_query(F.data.in_({"send_apk", "send_apk_update"}))
 async def handle_send_apk_callback(callback: CallbackQuery) -> None:
     from phone.android_bridge import (
+        LATEST_APK_VERSION,
         get_available_apk_info,
         get_effective_latest_apk_version,
         get_paired_device,
@@ -143,7 +144,8 @@ async def handle_send_apk_callback(callback: CallbackQuery) -> None:
     effective_latest = get_effective_latest_apk_version()
 
     dev = await get_paired_device(uid)
-    if dev and int(dev.get("app_version") or 0) >= effective_latest:
+    user_ver = int(dev.get("app_version") or 0) if dev else 0
+    if dev and user_ver >= LATEST_APK_VERSION:
         await cleanup_old_apk_chat_messages(callback.bot, uid, msg_types=("update_notice",))
         if is_update_notice and callback.message:
             try:
@@ -155,8 +157,12 @@ async def handle_send_apk_callback(callback: CallbackQuery) -> None:
 
     apk_info = get_available_apk_info()
     apk_file = apk_info["path"]
+    actual_apk_ver = int(apk_info.get("actual_version") or 0)
     if not apk_info["exists"] or not apk_info["is_valid_binary"]:
         await callback.answer("⏳ جاري تجهيز وبناء النسخة الجديدة من التطبيق، جرب بعد دقيقة!", show_alert=True)
+        return
+    if dev and actual_apk_ver > 0 and actual_apk_ver <= user_ver:
+        await callback.answer("⏳ جاري تجهيز وبناء النسخة الجديدة من التطبيق حالياً، جرب بعد دقيقة!", show_alert=True)
         return
 
     await callback.answer("جاري إرسال أحدث نسخة من التطبيق 📲")
