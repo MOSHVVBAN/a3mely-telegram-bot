@@ -745,16 +745,25 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
         - `mode='logout'`: IMMEDIATELY logs out by clearing all saved web cookies & sessions on the phone.
         AUTONOMOUS MULTI-STEP APPLY RULE (ANY SITE):
         NEVER ask the user to manually open a project/job page or send you the link!
-        1) Check `Recently Browsed Web Context` for the exact project/job URL. If not there yet, call `mode='read'` on the site's listings/search page with `find_text=<project keywords>` (or `web_search`) to find the exact real URL.
-        2) Call `mode='read'` on that exact project/job URL to inspect `FORM_FIELDS:` and `BUTTONS:`.
-        3) Draft a tailored proposal/application using the user's real skills/profile, choose sensible values within any stated budget/duration range if not specified by the user, and IMMEDIATELY call `mode='edit'` so the user confirms with 1 tap and submits live!"""
+        1) Check `Recently Browsed Web Context` for the exact project/job URL. If not there yet, call `mode='read'` on the site's listings/search page with `find_text=<keywords>` (or `web_search`) to find the exact real URL.
+        2) MANDATORY WORKFLOW GATE: ALWAYS call `mode='read'` on that exact project/job URL FIRST to read full project details, budget, duration, `FORM_FIELDS:`, and `BUTTONS:` — code blocks `mode='edit'` if you haven't read the listing first!
+        3) Review the automatic `JOB_APPLICATION_ANALYSIS` (Project Match, Risk Analyzer, Fair Price & Duration Estimate, Duplicate Check). Skip duplicates; warn clearly if weak match or high risk.
+        4) Draft an honest, tailored proposal using ONLY the user's real verified skills/profile (ZERO fabricated skills, years, clients, or fake portfolio links), then call `mode='edit'` so the user receives the full Preview Confirmation Card (with evaluation report) to approve & submit live!"""
         _mark("browse_website_via_phone", mode=mode, url=url[:100])
         from core.web_session_memory import (
             build_canonical_short_url,
             clear_web_session_memory,
+            get_read_page_snapshot,
             record_browsed_output,
             sanitize_and_repair_url,
             score_links_against_query,
+        )
+        from features.job_apply_engine import (
+            check_duplicate_application,
+            evaluate_project_for_user,
+            format_evaluation_for_agent,
+            is_job_listing_url,
+            run_pre_apply_gates,
         )
 
         if mode == "logout":
@@ -773,6 +782,17 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
                 )
             clean_fields = fields_json.strip() or "[]"
             clean_btn = submit_button_text.strip()
+
+            # Enforce permanent 8-gate Job/Freelance Application Guards (Duplicate, Workflow Read Gate, Matcher, Risk, Anti-Fabrication)
+            allowed_apply, block_msg, job_meta = await run_pre_apply_gates(
+                user_id=user_id,
+                url=clean_url,
+                fields_json=clean_fields,
+                click_text=clean_btn,
+            )
+            if not allowed_apply:
+                return block_msg
+
             if bot is not None:
                 from core.action_confirm import create_pending_confirmation, render_confirmation_preview
 
@@ -781,6 +801,8 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
                     "fields_json": clean_fields,
                     "click_text": clean_btn,
                 }
+                if job_meta:
+                    payload.update(job_meta)
                 preview = render_confirmation_preview("web_interact", payload)
                 _, status_msg = await create_pending_confirmation(
                     bot,
@@ -791,6 +813,13 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
                     preview_text=preview,
                 )
                 return status_msg
+
+            # Hard Approval Gate: NEVER silently submit a job/freelance application without interactive user confirmation
+            if job_meta.get("job_apply"):
+                return (
+                    "APPROVAL_GATE_REQUIRED: Job/freelance applications ALWAYS require explicit user confirmation "
+                    "via the Telegram Preview Card before submission."
+                )
             _, msg = await send_command_to_phone(
                 user_id,
                 "web_interact",
@@ -807,14 +836,29 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
         _, msg = await send_command_to_phone(user_id, action, {"url": safe_read_url}, timeout_sec=25.0)
         if action == "web_read" and msg:
             found_links = record_browsed_output(user_id, safe_read_url, msg)
+            prefix_blocks: list[str] = []
+
+            # Auto-run Project Matcher + Risk Analyzer + Estimator + Duplicate Check whenever reading a job/project page!
+            if is_job_listing_url(safe_read_url):
+                snap = get_read_page_snapshot(user_id, safe_read_url)
+                snap_text = str(snap.get("text") or "") if snap else msg
+                snap_title = str(snap.get("title") or "") if snap else ""
+                ev = await evaluate_project_for_user(user_id, safe_read_url, snap_text, project_title=snap_title)
+                prefix_blocks.append(format_evaluation_for_agent(ev))
+
             if find_text.strip() and found_links:
                 top_matches = score_links_against_query(found_links, find_text.strip(), limit=8)
                 if top_matches:
-                    matched_block = "MATCHED_LINKS:\n" + "\n".join(
-                        f"- {t} -> {build_canonical_short_url(u) if ('%d8%' in u.lower() or '%d9%' in u.lower()) else u}"
-                        for t, u in top_matches
-                    )
-                    msg = f"{matched_block}\n\n{msg}"
+                    matched_lines: list[str] = []
+                    for t, u in top_matches:
+                        emit_u = build_canonical_short_url(u) if ("%d8%" in u.lower() or "%d9%" in u.lower()) else u
+                        dup_hit = await check_duplicate_application(user_id, emit_u) if is_job_listing_url(emit_u) else None
+                        dup_tag = " [ALREADY_APPLIED — SKIP!]" if dup_hit else ""
+                        matched_lines.append(f"- {t} -> {emit_u}{dup_tag}")
+                    prefix_blocks.append("MATCHED_LINKS:\n" + "\n".join(matched_lines))
+
+            if prefix_blocks:
+                msg = "\n\n".join(prefix_blocks) + "\n\n" + msg
         return msg
 
     return [

@@ -30,6 +30,7 @@ from core.google_workspace import exchange_google_code, init_google_tables, veri
 from features.exam_coach import init_exams_table, register_exam_coach_job
 from features.bills_splitter import init_bills_table, register_bills_reminder_job
 from features.freelance_radar import init_freelance_radar_table, register_freelance_radar_job
+from features.job_apply_engine import init_job_applications_table
 from features.med_tracker import init_med_tracker_table, register_med_tracker_job
 from features.owner_bridge import (
     escalate_to_owner,
@@ -535,6 +536,7 @@ async def main() -> None:
     await init_exams_table()
     await init_bills_table()
     await init_freelance_radar_table()
+    await init_job_applications_table()
     await init_med_tracker_table()
     await init_summary_cache_table()
     await init_owner_bridge_tables()

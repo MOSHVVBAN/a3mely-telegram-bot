@@ -73,35 +73,65 @@ def _matches_keywords(project: dict, keywords: list[str]) -> bool:
     return any(kw.lower() in hay for kw in keywords)
 
 
-def _generate_proposal_sync(project: dict) -> str:
+def _generate_proposal_sync(project: dict, profile: dict | None = None) -> str:
+    prof = profile or {}
+    smart = prof.get("smart_profile") or {}
+    known_skills = ", ".join(sorted(prof.get("known_skills") or set())) or smart.get("skills", "")
+    portfolio_url = smart.get("portfolio_url", "")
+    role_title = smart.get("role_title", "")
+    profile_block = ""
+    if prof.get("has_profile"):
+        profile_block = (
+            f"\nبيانات المستخدم الحقيقية (التزم بها فقط ولا تخترع أي مهارة أو سنوات خبرة غير موجودة هنا):\n"
+            f"- المجال: {role_title or 'غير محدد'}\n"
+            f"- المهارات الحقيقية: {known_skills or 'غير محددة'}\n"
+            f"- رابط الأعمال: {portfolio_url or 'لا يوجد رابط محفوظ — لا تكتب أي رابط وهمي أو أقواس [رابط]'}\n"
+        )
+    else:
+        profile_block = "\nملاحظة: لا تخترع سنوات خبرة أو أعمال سابقة أو روابط وهمية أو أقواس مثل [رابط معرض أعمالك].\n"
+
     prompt = (
-        f"اكتب عرض عمل (Proposal) احترافي ومقنع جداً باللغة العربية الفصحى البسيطة لمشروع على موقع مستقل:\n"
+        f"اكتب عرض عمل (Proposal) احترافي وصادق باللغة العربية الفصحى البسيطة لمشروع على موقع مستقل:\n"
         f"عنوان المشروع: {project['title']}\n"
-        f"وصف مختصر: {project['snippet']}\n\n"
-        "القواعد:\n"
+        f"وصف مختصر: {project['snippet']}\n"
+        f"{profile_block}\n"
+        "القواعد الصارمة:\n"
         "• ابدأ بتحية احترافية وإظهار فهمك الدقيق للمشروع.\n"
-        "• اذكر خطة تنفيذ واضحة من 3 خطوات.\n"
-        "• اذكر إنك تقدر تشارك نماذج أعمالك السابقة (واكتب [رابط معرض أعمالك] ليضع المستخدم رابطه الخاص).\n"
+        "• اذكر خطة تنفيذ واضحة من 3 خطوات عملية.\n"
+        "• استخدم فقط المهارات الحقيقية المذكورة أعلاه، وممنوع تماماً اختلاق خبرات أو سنوات خبرة أو روابط غير موجودة.\n"
         "• اختم بدعوة لطيفة للتواصل وتحديد التفاصيل.\n"
-        "• بدون علامات ** أو مقدمات خارج العرض (اكتب نص العرض الجاهز للنسخ مباشرة)."
+        "• بدون علامات ** أو مقدمات خارج العرض (اكتب نص العرض الجاهز مباشرة)."
     )
-    out = groq_chat_sync(prompt, system_prompt="You are a top-rated Arab freelance proposal writer.", temperature=0.4, max_tokens=800)
+    out = groq_chat_sync(prompt, system_prompt="You are an honest, top-rated Arab freelance proposal writer who never fabricates experience.", temperature=0.35, max_tokens=800)
     if out:
         return out.replace("**", "").strip()
     return (
         f"مرحباً،\nاطلعت على تفاصيل مشروع «{project['title']}» ومستعد لتنفيذه بأعلى جودة وفي الوقت المحدد.\n"
-        "يمكنني البدء فوراً وتقسيم العمل لمراحل واضحة مع متابعة مستمرة.\n"
-        "يمكنك الاطلاع على نماذج أعمالي: [رابط معرض أعمالك]\n"
+        "يمكنني البدء فوراً وتقسيم العمل لمراحل واضحة مع متابعة مستمرة حتى التسليم النهائي.\n"
         "يسعدني تواصلك لمناقشة التفاصيل!"
     )
 
 
-async def generate_proposal_for_project_id(pid: str) -> str:
+async def generate_proposal_for_project_id(pid: str, user_id: int = 0) -> str:
     proj = _PROJECT_CACHE.get(pid)
     if not proj:
         return "⚠️ بيانات المشروع ده انتهت صلاحيتها، ابعت «مشاريع مستقل» لتحديث القائمة."
-    proposal = await asyncio.to_thread(_generate_proposal_sync, proj)
-    return f"✍️ عرض جاهز للنسخ لمشروع ({proj['title']}):\n\n{proposal}"
+    profile = None
+    header_extra = ""
+    if user_id:
+        from features.job_apply_engine import check_duplicate_application, evaluate_project_for_user
+
+        dup = await check_duplicate_application(user_id, proj["url"])
+        if dup:
+            return f"🛑 أنت قدّمت بالفعل على مشروع ({proj['title']}) بتاريخ {str(dup.get('applied_at') or '')[:10]} — تم منع التكرار تلقائياً."
+        ev = await evaluate_project_for_user(user_id, proj["url"], proj["snippet"], project_title=proj["title"])
+        profile = ev["profile"]
+        header_extra = (
+            f"📊 التوافق: {ev['match']['label_ar']} | الحجم: {ev['estimate']['scope_ar']} | "
+            f"المخاطر: {ev['risk']['label_ar']} | التقدير: {ev['estimate']['summary_ar']}\n\n"
+        )
+    proposal = await asyncio.to_thread(_generate_proposal_sync, proj, profile)
+    return f"✍️ عرض جاهز لمشروع ({proj['title']}):\n{header_extra}{proposal}"
 
 
 async def subscribe_radar(user_id: int, chat_id: int, keywords: str) -> None:
@@ -127,6 +157,8 @@ def register_freelance_radar_job(scheduler, bot: Bot) -> None:
     """Check Mostaql every 10 minutes and notify subscribed users about brand-new matching projects."""
 
     async def _radar_tick() -> None:
+        from features.job_apply_engine import check_duplicate_application
+
         db = await get_db()
         cur = await db.execute("SELECT user_id, chat_id, keywords, last_seen_ids FROM freelance_radar_subs WHERE active=1")
         subs = await cur.fetchall()
@@ -143,6 +175,9 @@ def register_freelance_radar_job(scheduler, bot: Bot) -> None:
             sent_count = 0
             for p in projects:
                 if p["id"] in seen or not _matches_keywords(p, kws):
+                    continue
+                if await check_duplicate_application(s["user_id"], p["url"]):
+                    new_seen.add(p["id"])
                     continue
                 new_seen.add(p["id"])
                 kb = InlineKeyboardMarkup(

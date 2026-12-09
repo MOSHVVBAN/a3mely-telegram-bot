@@ -51,8 +51,13 @@ def render_confirmation_preview(action_type: str, payload: dict, fallback_previe
             f"• الرابط: <a href=\"{safe_href}\">{short_lbl}</a>\n"
             f"• الإجراء: <b>{_html.escape(clean_btn or 'حفظ / إرسال')}</b>"
         )
-        # Telegram HTML message cap is 4096 chars; reserve room for card wrapper & tags
-        remaining_budget = 3350
+        assessment_html = ""
+        if isinstance(payload.get("job_assessment"), dict):
+            from features.job_apply_engine import render_job_assessment_html
+
+            assessment_html = render_job_assessment_html(payload["job_assessment"])
+        # Telegram HTML message cap is 4096 chars; reserve room for card wrapper, assessment & tags
+        remaining_budget = max(1400, 3350 - len(assessment_html))
         fields_lines: list[str] = []
         try:
             parsed_f = json.loads(fields_raw)
@@ -75,6 +80,8 @@ def render_confirmation_preview(action_type: str, payload: dict, fallback_previe
             fields_lines.append("• بيانات النموذج جاهزة للإرسال")
 
         body = "\n".join(fields_lines) if fields_lines else "• جاهز للتنفيذ المباشر"
+        if assessment_html:
+            return f"{header}\n\n{assessment_html}\n\n{body}"
         return f"{header}\n\n{body}"
 
     if action_type == "send_gmail":
@@ -201,6 +208,12 @@ async def update_confirmation_field(
                 return False, None, "⚠️ الخانة المطلوبة غير موجودة."
             parsed_f[idx]["value"] = clean_val
             payload["fields_json"] = json.dumps(parsed_f, ensure_ascii=False)
+            if isinstance(payload.get("job_assessment"), dict):
+                from features.job_apply_engine import extract_proposal_fields
+
+                ext_f = extract_proposal_fields(payload["fields_json"])
+                payload["job_assessment"]["proposed_cost"] = ext_f["proposed_cost"]
+                payload["job_assessment"]["proposed_days"] = ext_f["proposed_days"]
         except Exception:
             return False, None, "⚠️ تعذر تعديل هذه الخانة."
     elif action_type == "send_gmail":
@@ -418,6 +431,8 @@ async def execute_confirmed_action(bot: Bot | None, user_id: int, token: str) ->
             fields_json=str(payload.get("fields_json") or "[]"),
             click_text=str(payload.get("click_text") or ""),
             send_fn=send_command_to_phone,
+            job_apply=bool(payload.get("job_apply")),
+            job_assessment=payload.get("job_assessment") if isinstance(payload.get("job_assessment"), dict) else None,
         )
 
     if action_type == "send_gmail":
@@ -582,6 +597,22 @@ def analyze_web_interact_result(raw_msg: str) -> dict:
             "clicked": False,
         }
 
+    already_applied_cues = (
+        "تقدمت بالفعل", "أضفت عرض", "اضفت عرض", "قدمت عرضك بالفعل",
+        "already applied", "already submitted", "already placed a bid",
+    )
+    if any(cue in low_text for cue in already_applied_cues) and not any(
+        ok_cue in low_text for ok_cue in ("تم إضافة عرضك", "تم إرسال", "بنجاح", "successfully submitted")
+    ):
+        return {
+            "ok": False,
+            "kind": "already_applied",
+            "detail": err_lines[0] if err_lines else "لقد قدّمت عرضاً بالفعل على هذا المشروع مسبقاً",
+            "retryable_url": False,
+            "set_ok": set_ok_count,
+            "clicked": clicked,
+        }
+
     if err_lines and not any(ok_cue in low_text for ok_cue in ("تم إضافة عرضك", "تم إرسال", "بنجاح", "successfully", "submitted", "عرضك")):
         return {
             "ok": False,
@@ -618,8 +649,10 @@ async def _execute_web_interact_with_self_healing(
     fields_json: str,
     click_text: str,
     send_fn,
+    job_apply: bool = False,
+    job_assessment: dict | None = None,
 ) -> tuple[bool, str]:
-    """Run web_interact with automatic URL repair, 1-shot canonical retry on 400/404, and honest Arabic diagnosis."""
+    """Run web_interact with duplicate guard, URL repair, 1-shot canonical retry on 400/404, and honest verification."""
     import html as _html
     from urllib.parse import urlparse
     from core.web_session_memory import (
@@ -629,6 +662,20 @@ async def _execute_web_interact_with_self_healing(
     )
 
     repaired_url = sanitize_and_repair_url(raw_url, user_id=user_id)
+    if job_apply:
+        from features.job_apply_engine import check_duplicate_application
+
+        dup = await check_duplicate_application(user_id, repaired_url)
+        if dup:
+            short_dup = _html.escape(format_short_display_url(repaired_url))
+            href_dup = _html.escape(repaired_url, quote=True)
+            dt_str = _html.escape(str(dup.get("applied_at") or "")[:16])
+            return (
+                False,
+                f"🛑 <b>تم منع التكرار تلقائياً</b> — أنت قدّمت بالفعل على هذا المشروع بتاريخ <code>{dt_str}</code>.\n"
+                f'🔗 <a href="{href_dup}">{short_dup}</a>',
+            )
+
     canon_url = build_canonical_short_url(repaired_url)
     candidate_urls: list[str] = [repaired_url]
     if canon_url and canon_url != repaired_url:
@@ -670,14 +717,49 @@ async def _execute_web_interact_with_self_healing(
 
     if transport_ok and last_diag.get("ok"):
         healed_note = " (تم تصحيح الرابط تلقائياً)" if used_url != raw_url else ""
+        logged_note = ""
+        if job_apply:
+            from features.job_apply_engine import extract_proposal_fields, record_job_application
+
+            ext = extract_proposal_fields(fields_json)
+            ass = job_assessment or {}
+            await record_job_application(
+                user_id=user_id,
+                url=used_url,
+                project_title=str(ass.get("project_title") or ""),
+                proposed_cost=ext["proposed_cost"] or str(ass.get("proposed_cost") or ""),
+                proposed_days=ext["proposed_days"] or str(ass.get("proposed_days") or ""),
+                match_score=int(ass.get("match_score") or 0),
+                risk_level=str(ass.get("risk_level") or "low"),
+                status="submitted",
+            )
+            logged_note = "\n📝 تم التحقق من نجاح التقديم وتسجيله في سجل تقديماتك لمنع التكرار تلقائياً."
         return (
             True,
             f"✅ <b>تم إرسال طلبك بنجاح على الموقع!</b>{healed_note} 🚀\n"
-            f"🔗 {link_html}",
+            f"🔗 {link_html}{logged_note}",
         )
 
     kind = last_diag.get("kind")
     detail = _html.escape(str(last_diag.get("detail") or "")[:200])
+
+    if kind == "already_applied":
+        from features.job_apply_engine import record_job_application
+
+        ass = job_assessment or {}
+        await record_job_application(
+            user_id=user_id,
+            url=used_url,
+            project_title=str(ass.get("project_title") or ""),
+            status="already_on_site",
+            notes="Detected already applied on site",
+        )
+        return (
+            False,
+            f"ℹ️ <b>أنت قدّمت بالفعل على المشروع ده مسبقاً على الموقع!</b>\n"
+            f"🔗 {link_html}\n"
+            "📝 سجّلته في سجل تقديماتك عشان ما نكررش التقديم عليه تاني.",
+        )
 
     if kind == "login_required":
         # Proactively open the login page on phone so user can re-authenticate in 1 step!

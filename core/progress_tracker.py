@@ -43,6 +43,8 @@ _TOOL_PROGRESS_LABELS: dict[str, str] = {
     "add_user_medication": "تسجيل الدواء وجدول الجرعات",
     "save_to_personal_vault": "الحفظ في الخزنة الشخصية",
     "manage_scheduled_web_workflow": "إعداد المتابعة اليومية للموقع",
+    "evaluate_job_opportunity": "تقييم توافق المشروع والمخاطر والسعر",
+    "list_applied_jobs": "مراجعة سجل تقديماتك السابقة",
     "save_personal_memory": "حفظ المعلومة في ذاكرتك",
 }
 

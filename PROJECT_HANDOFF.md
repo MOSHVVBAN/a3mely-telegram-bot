@@ -1,6 +1,6 @@
 # A3MELY | اعملي — Complete Project Handoff & AI Context (Single Source of Truth)
 
-> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (v48.0, 33/33 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`.
+> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (v48.0, 34/34 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`.
 
 ---
 
@@ -9,7 +9,7 @@
 - **Production Host:** Hugging Face Spaces `moshvvban/a3mely-bot` (**100% PRIVATE**, Gradio SDK 6.33.0, Python 3.12, ZeroGPU).
 - **GitHub Repo:** `MOSHVVBAN/a3mely-telegram-bot` (**100% PRIVATE** — push from Codespace with `env -u GITHUB_TOKEN git push origin main`).
 - **Database & Backup:** Async SQLite (`a3mely.db`, WAL mode) via `core/db.py`, backed up to Private HF Dataset `moshvvban/a3mely-brain-db` (`core/brain_backup.py`: restores on startup, syncs every ~4m, and immediately on phone pairing & `/train_on`).
-  - **SQLite Tables (MUST be initialized in BOTH `app.py` AND `core/bot.py`):** core tables + `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`, `user_exam_prefs`.
+  - **SQLite Tables (MUST be initialized in BOTH `app.py` AND `core/bot.py`):** core tables + `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`, `user_exam_prefs`, `job_applications`.
 - **AI Stack:**
   - **$0 Local Brain:** `core/local_brain.py` + `core/local_brain_helpers.py` + `core/intent_guard.py` (runs BEFORE cloud LLMs; `requires_ai_reasoning()` prevents keyword hijacking on conditional/relative/multi-clause requests).
   - **Primary Agent LLM:** `gemini-3.5-flash-lite` (`core/agent.py`) with Dynamic Tool Routing (`core/tool_router.py`), Plan-and-Execute compound loop, Live Progress Tracking (`core/progress_tracker.py`), and Photo-to-Workflow (`features/photo_workflows.py`).
@@ -75,6 +75,7 @@
 - `features/smart_reactions.py` — Context-aware emoji reactions (evaluates full situational intent, NEVER triggers sad reaction on isolated lecture words like `"مشكلة"`).
 - `features/pdf_structurer.py` & `features/rich_pdf_maker.py` — Multi-page WeasyPrint RTL Arabic/English PDF generator preserving 100% of long verbatim pasted lectures without dropping sections.
 - `features/exam_coach.py` & `features/exam_reminders.py` — Bilingual exam CRUD (`update_exam_or_quiz`, `delete_exam_or_quiz`) + proactive lead-day reminders (`configure_exam_lead_reminders`).
+- `features/job_apply_engine.py` — Permanent 8-gate Job & Freelance Application Intelligence Engine (`Project Matcher`, `Risk Analyzer`, `Skills Profile + Anti-Fabrication Validator`, `Fair Price & Duration Estimator`, `Workflow Read Gate`, `Approval Card Assessment`, `Submission Verification`, and SQLite-backed cross-chat `Duplicate Prevention` in `job_applications`).
 - Plus: `daily_negotiator.py`, `web_workflows.py`, `photo_workflows.py`, `med_tracker.py`, `vault.py`, `memory_migration.py`, `smart_profile.py`, `islamic_hub.py` + `islamic_data.py` + `islamic_scheduler.py`, `habits.py`, `pomodoro.py`, `flashcards.py`, `images_to_pdf.py`, `pdf_merger.py`, `doc_exporter.py`, `cv_builder.py`, `freelance_radar.py`, `price_hunter.py`, `price_watchdog.py`, etc.
 
 ### `android-app/` (Companion APK — `v48.0`)

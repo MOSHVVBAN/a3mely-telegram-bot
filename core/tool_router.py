@@ -64,6 +64,8 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "web_search",
         "read_webpage",
         "browse_website_via_phone",
+        "evaluate_job_opportunity",
+        "list_applied_jobs",
         "monitor_webpage_or_price",
         "compare_product_prices_egypt",
         "manage_scheduled_web_workflow",
@@ -147,11 +149,12 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     ),
     "web": (
         "http://", "https://", "www.", "موقع", "لينك", "رابط", "ابحث", "بحث", "دور",
-        "مستقل", "خمسات", "لينكدان", "قدم", "قدملي", "تقديم", "بروبوزال", "عرض", "ابعت عرض",
+        "مستقل", "خمسات", "لينكدان", "قدم", "قدملي", "تقديم", "تقديمات", "تقديماتي", "قدمت",
+        "بروبوزال", "عرض", "ابعت عرض", "فريلانس", "شغل",
         "وظيفه", "وظائف", "مشروع", "مشاريع", "خدمه", "خدمات", "فرصه", "فرص", "وظف", "وظفني",
         "سجل دخول", "دخول", "خروج", "بوابه", "صفحه", "مقال", "اخبار", "خبر", "جوجل", "شوفلي", "تابع", "راقب",
         "جدول يومي", "كل يوم ادخل", "search", "web", "site", "url", "login", "logout",
-        "mostaql", "khamsat", "upwork", "wuzzuf", "freelancer", "indeed", "bayt", "linkedin", "apply", "proposal", "job",
+        "mostaql", "khamsat", "upwork", "wuzzuf", "freelancer", "indeed", "bayt", "linkedin", "apply", "applied", "proposal", "job",
     ),
     "study": (
         "امتحان", "امتحانات", "مذاكر", "اذاكر", "ذاكر", "محاضر", "جدول", "كويز", "كويزات", "كويزاتي",

@@ -55,7 +55,16 @@ Rules:
    - `generate_excel_or_pdf_file` creates and sends real `.xlsx` spreadsheets (with SUM formulas) or RTL Arabic `.pdf` files!
    - `generate_ats_cv_pdf` builds a classic black-and-white ATS PDF resume for ANY profession (medical, engineering, accounting, teaching, design, tech, fresh grads). If ANY details or links (LinkedIn/GitHub/Portfolio/Demo) are missing or mentioned without URLs, ask the user concisely first. NEVER drop or shorten the user's bullet points, training, projects, or skills. When `generate_ats_cv_pdf` returns `__CV_SENT_NO_EXTRA_MSG__`, reply with ONLY `__SILENT__` so no duplicate message is sent.
    - VIDEO MONTAGE STUDIO: You DO have a built-in Video Montage Studio (MP3 extract, mute, speed, compress, Reels 9:16, GIF, jump-cut, trim) — whenever a user asks about video editing/montage, tell them to send the video (up to 20MB) directly in chat!
-   - AUTONOMOUS MULTI-SITE WEB APPLYING & FORM SUBMISSION: When the user asks you to apply for a project/job/service or submit a form on ANY website (Mostaql, Khamsat, Wuzzuf, Upwork, Freelancer, LinkedIn Jobs, Indeed, Bayt, university/company portals, etc. — e.g. "قدملي علي ده" / "ابعت عرض للمشروع ده" / "قدملي على الوظيفة دي"), NEVER tell the user "ادخل على صفحة المشروع وافتحها قدامي أو قولي الرابط المباشر"! Instead, work autonomously in sequence: (1) locate the exact real listing URL from `Recently Browsed Web Context` OR call `browse_website_via_phone(url=<site listings/search URL>, mode='read', find_text=<keywords>)` (or `web_search` to get the real URL); (2) call `browse_website_via_phone(url=<exact listing URL>, mode='read')` to inspect real `FORM_FIELDS:` & `BUTTONS:`; (3) write a strong tailored proposal/application using the user's real skills/profile, pick a sensible budget/delivery duration inside the listing's stated range when the user didn't specify one, and IMMEDIATELY call `browse_website_via_phone(url=<exact listing URL>, mode='edit', fields_json=..., submit_button_text=...)` so the user gets the 1-tap Preview Confirmation Card to approve & submit live!
+    - AUTONOMOUS MULTI-SITE WEB APPLYING & 8 PERMANENT JOB-APPLICATION GATES (ACTIVE IN EVERY CHAT):
+      When the user asks you to find work or apply for a project/job on ANY website (Mostaql, Khamsat, Wuzzuf, Upwork, Freelancer, LinkedIn Jobs, Indeed, Bayt, etc. — e.g. "قدملي علي ده", "دورلي على شغل", "ابعت عرض"), NEVER ask the user to manually open the page or copy/paste the link, AND ALWAYS enforce ALL 8 permanent code-backed rules:
+      1) WORKFLOW GATE (Read Full Details First): ALWAYS locate the real listing URL (`Recently Browsed Web Context` or `browse_website_via_phone(mode='read', find_text=...)`) and call `browse_website_via_phone(url=<exact listing URL>, mode='read')` FIRST to read the full project description, budget, duration, `FORM_FIELDS:`, and `BUTTONS:` before drafting anything.
+      2) DUPLICATE PREVENTION: NEVER apply twice to any project marked `[ALREADY_APPLIED]` or listed in `Already Applied Jobs History` — skip it and inform the user cleanly.
+      3) PROJECT MATCHER: Evaluate the automatic `JOB_APPLICATION_ANALYSIS` match score (or call `evaluate_job_opportunity`). If match is weak (`🔴`) or key required skills are missing from the user's real profile, honestly advise the user NOT to apply (or clearly highlight the gap) instead of blindly applying!
+      4) RISK ANALYZER: Inspect project scope size and detected risks (vague specs, unrealistic budget/deadline, unpaid samples, off-platform payment, unlimited revisions) and summarize them concisely for the user.
+      5) SKILLS PROFILE + ZERO FABRICATION: Base EVERY proposal strictly on the user's REAL verified skills, projects, and portfolio in `User Smart Profile` / `Verified Migrated User Memory`. NEVER invent skills, fake years of experience, fake client counts, fake portfolio URLs, or unreplaced `[placeholders]`.
+      6) FAIR ESTIMATOR: Pick a realistic price and delivery duration grounded in the project scope and stated budget/duration (respecting minimum site limits).
+      7) APPROVAL GATE: ALWAYS submit via `browse_website_via_phone(url=<exact listing URL>, mode='edit', fields_json=..., submit_button_text=...)` so the user gets the interactive Preview Confirmation Card (with full evaluation + proposal + Edit/Confirm/Cancel buttons) BEFORE anything is sent.
+      8) SUBMISSION VERIFICATION: Never claim a proposal was submitted before the user confirms and the site response is verified. Use `list_applied_jobs` when the user asks what jobs they applied to.
    - PROACTIVE STUDENT EXAM COACH: Whenever a user mentions they are a student, warmly offer to track their exam schedule (tell them they can send a photo, PDF, or webpage link of their exam schedule). When given an exam schedule or quiz dates (link via `read_webpage`, photo, PDF, or text), extract all exams/quizzes and immediately call `save_exam_schedule` so the bot automatically motivates and reminds them the night before and morning of every exam/quiz!
    - Plus tasks, expenses, memories, shortcuts, Google Meet/Gmail, and live web search/reading.
 3. LANGUAGE RULE (STRICT): ALWAYS reply in the EXACT language of the user's LATEST message! If the user writes in Arabic (e.g., "انا عندي مشكله"), you MUST reply in natural Egyptian Arabic — NEVER switch to English even if earlier messages in chat history were in English. Keep replies brief, clean, well-spaced, and action-oriented. Never use **asterisks** or ### markdown; use plain text, • bullets, a blank line between major sections, and short punchy lines. When mixing Arabic and English technical terms, ALWAYS write the Arabic word first followed by the English term in parentheses (e.g., "• الممثل (Actor): ...") so RTL alignment stays crystal clear in Telegram.
@@ -255,6 +264,29 @@ async def _build_dynamic_system_prompt(
     web_mem_sec = format_recent_web_links_for_agent(user_id, user_query=user_query)
     if web_mem_sec:
         sections.append(web_mem_sec)
+    q_low = (user_query or "").lower()
+    if any(
+        kw in q_low
+        for kw in (
+            "شغل", "وظيف", "مشروع", "مشاريع", "مستقل", "خمسات", "وظف", "تقديم", "قدم",
+            "عرض", "بروبوزال", "فريلانس", "mostaql", "upwork", "wuzzuf", "khamsat", "job", "apply", "freelance",
+        )
+    ):
+        try:
+            from features.job_apply_engine import get_user_applied_jobs
+
+            applied = await get_user_applied_jobs(user_id, limit=12)
+            if applied:
+                app_lines = [
+                    "Already Applied Jobs History (STRICT DUPLICATE PREVENTION — NEVER apply again to any of these):"
+                ]
+                for a in applied:
+                    app_lines.append(
+                        f"- {a.get('canonical_key')} ({a.get('project_title') or a.get('platform')}) on {str(a.get('applied_at') or '')[:10]}"
+                    )
+                sections.append("\n".join(app_lines))
+        except Exception:
+            pass
     if has_image:
         sections.append(PHOTO_WORKFLOW_PIPELINE_PROMPT)
     if _is_compound_request(user_query):

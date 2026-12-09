@@ -294,6 +294,16 @@ async def handle_flashcards_cb(callback: CallbackQuery) -> None:
         pass
 
 
+@feature_router.callback_query(F.data.startswith("fr_prop:"))
+async def handle_freelance_proposal_cb(callback: CallbackQuery) -> None:
+    from features.freelance_radar import generate_proposal_for_project_id
+
+    pid = callback.data.split(":", 1)[1]
+    await callback.answer("جاري تقييم المشروع وتجهيز العرض... ✍️")
+    res = await generate_proposal_for_project_id(pid, user_id=callback.from_user.id)
+    await callback.message.answer(res)
+
+
 @feature_router.callback_query(F.data == "txtpdf:build")
 async def handle_txtpdf_build_cb(callback: CallbackQuery) -> None:
     await callback.answer("جاري تصميم وتنسيق ملف الـ PDF... 📄✨")

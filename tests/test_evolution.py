@@ -2094,6 +2094,7 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
             format_short_display_url,
             humanize_form_field_label,
             record_browsed_links,
+            record_read_page_snapshot,
             sanitize_and_repair_url,
         )
         from phone.android_tools import build_android_agent_tools
@@ -2123,6 +2124,11 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         # When valid full URL is cached in session memory, garbled LLM URL resolves back to exact cached URL
         valid_full_url = "https://mostaql.com/project/1297704-%D9%85%D9%87%D9%86%D8%AF%D8%B3-ai"
         record_browsed_links(uid, "https://mostaql.com/projects", [("مهندس AI", valid_full_url)])
+        record_read_page_snapshot(
+            uid,
+            valid_full_url,
+            "TITLE: مهندس AI و Backend\nTEXT: مطلوب مهندس AI و Python لبناء API. الميزانية: $1000 - $3000. مدة التنفيذ: 10 أيام.",
+        )
         self.assertEqual(sanitize_and_repair_url(garbled_url, user_id=uid), valid_full_url)
 
         # 3. Preview confirmation card hides CSS selectors, shows short clickable link & clarifies button is in Telegram chat
@@ -2132,7 +2138,10 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         fields_payload = json.dumps([
             {"target": 'input[name="cost"]', "value": "2500"},
             {"target": 'input[name="period"]', "value": "8"},
-            {"target": 'textarea[name="details"]', "value": "السلام عليكم دكتور خالد، أطلعت على مشروعكم"},
+            {
+                "target": 'textarea[name="details"]',
+                "value": "السلام عليكم دكتور خالد، اطلعت على تفاصيل المشروع بالكامل وجاهز لتنفيذ النظام بخطة واضحة ومراحل منظمة.",
+            },
         ], ensure_ascii=False)
         status_msg = await browse_fn(
             url=garbled_url,
@@ -2341,7 +2350,252 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(exec_java.count("{"), exec_java.count("}"))
         self.assertEqual(exec_java.count("("), exec_java.count(")"))
 
+    # 34. Permanent 8-Gate Job Application Engine (Matcher, Risk, Anti-Fabrication, Estimator, Workflow, Approval, Verification, Duplicate Prevention)
+    async def test_job_apply_engine_8_permanent_gates(self):
+        import json
+        from pathlib import Path
+        from core.action_confirm import analyze_web_interact_result, execute_confirmed_action
+        from core.tool_router import filter_tools_for_message
+        from core.web_session_memory import clear_web_session_memory
+        from features.job_apply_engine import (
+            build_job_apply_agent_tools,
+            check_duplicate_application,
+            evaluate_project_for_user,
+            get_user_applied_jobs,
+            init_job_applications_table,
+            validate_proposal_against_profile,
+        )
+        from features.smart_profile import init_smart_profile_table, upsert_smart_profile
+        from phone.android_tools import build_android_agent_tools
+
+        await init_smart_profile_table()
+        await init_job_applications_table()
+
+        uid = 934
+        clear_web_session_memory(uid)
+
+        # Seed user's REAL verified Smart Profile (Python, FastAPI, AI/ML, Telegram Bots, 2 years experience)
+        with patch("features.smart_profile.backup_db_snapshot", new=AsyncMock()), \
+             patch("features.job_apply_engine.backup_db_snapshot", new=AsyncMock()):
+            await upsert_smart_profile(
+                user_id=uid,
+                full_name="محمد شعبان",
+                role_title="مطور بايثون وذكاء اصطناعي",
+                skills="Python, FastAPI, SQLite, AI Agents, Telegram Bots",
+                portfolio_url="https://vora-portfolio.vercel.app",
+                bio_summary="مطور برمجيات بخبرة سنتين في بناء بوتات تليجرام وأنظمة بايثون.",
+            )
+
+            # 1. Project Matcher: Strong match for Python + FastAPI + AI vs Weak match for Flutter + iOS + Swift
+            strong_ev = await evaluate_project_for_user(
+                uid,
+                "https://mostaql.com/project/5501001",
+                "مطلوب مطور Python لبناء بوت تليجرام وخدمة FastAPI مع ذكاء اصطناعي LLM. الميزانية: $150 - $300. مدة التنفيذ: 10 أيام.",
+                project_title="تطوير بوت تليجرام بالذكاء الاصطناعي",
+            )
+            self.assertGreaterEqual(strong_ev["match"]["score"], 75)
+            self.assertEqual(strong_ev["match"]["verdict"], "strong_match")
+            self.assertIn("Python", strong_ev["match"]["matched_skills"])
+            self.assertIn("FastAPI", strong_ev["match"]["matched_skills"])
+            # Estimator parses stated budget & duration accurately
+            self.assertEqual(strong_ev["estimate"]["stated_budget"]["min"], 150)
+            self.assertEqual(strong_ev["estimate"]["stated_budget"]["max"], 300)
+            self.assertEqual(strong_ev["estimate"]["recommended_days"], 10)
+
+            weak_ev = await evaluate_project_for_user(
+                uid,
+                "https://mostaql.com/project/5501002",
+                "مطلوب مطور Flutter و iOS Swift لبناء تطبيق أندرويد وآيفون متكامل ERP مع بوابة دفع وشحن وتتبع خلال 24 ساعة بميزانية $50 مجاناً تجربة أولاً وتعديلات غير محدودة.",
+                project_title="نظام ERP وموبايل متكامل",
+            )
+            self.assertLess(weak_ev["match"]["score"], 45)
+            self.assertEqual(weak_ev["match"]["verdict"], "weak_match")
+            self.assertIn("Flutter", weak_ev["match"]["missing_skills"])
+            # 2. Risk Analyzer catches high-risk red flags (enterprise scope, tiny budget, unpaid sample, unlimited revisions)
+            self.assertEqual(weak_ev["risk"]["level"], "high")
+            self.assertGreaterEqual(len(weak_ev["risk"]["risks"]), 2)
+
+            # 3. Skills Profile + Anti-Fabrication Validation
+            # 3a. Blocks fabricated skills not in profile (Kubernetes / Rust)
+            bad_skill_val = validate_proposal_against_profile(
+                "السلام عليكم، لدي خبرة كبيرة في Kubernetes و Rust ويمكنني تنفيذ مشروعكم بكفاءة عالية وتسليمه في الموعد.",
+                strong_ev["profile"],
+            )
+            self.assertFalse(bad_skill_val["ok"])
+            self.assertTrue(any("ممنوع اختلاق خبرات" in i for i in bad_skill_val["blocking_issues"]))
+
+            # 3b. Blocks exaggerated unverified years of experience (e.g. 8 years when profile has none/2)
+            bad_years_val = validate_proposal_against_profile(
+                "مرحباً، أنا مطور بايثون بخبرة 8 سنوات في هذا المجال وجاهز لتنفيذ المشروع بالكامل مع خطة واضحة.",
+                strong_ev["profile"],
+            )
+            self.assertFalse(bad_years_val["ok"])
+
+            # 3c. Blocks unreplaced placeholders (`[رابط معرض أعمالك]`) and fake invented URLs
+            bad_ph_val = validate_proposal_against_profile(
+                "مرحباً، اطلعت على المشروع ويمكنكم مشاهدة أعمالي هنا [رابط معرض أعمالك] وسأبدأ التنفيذ فوراً.",
+                strong_ev["profile"],
+            )
+            self.assertFalse(bad_ph_val["ok"])
+            bad_url_val = validate_proposal_against_profile(
+                "مرحباً، اطلعت على المشروع ويمكنكم مشاهدة أعمالي في https://fake-invented-site.org وسأبدأ فوراً.",
+                strong_ev["profile"],
+            )
+            self.assertFalse(bad_url_val["ok"])
+
+            # 3d. Passes honest proposal grounded ONLY in user's real skills + real portfolio URL
+            honest_prop = (
+                "السلام عليكم، اطلعت على تفاصيل مشروع بوت التليجرام وخدمة FastAPI بعناية. "
+                "أعمل بـ Python و FastAPI وبناء بوتات تليجرام، وسأنفذ المشروع على 3 مراحل واضحة مع اختبار كامل قبل التسليم. "
+                "يمكنك الاطلاع على أعمالي عبر https://vora-portfolio.vercel.app ."
+            )
+            good_val = validate_proposal_against_profile(
+                honest_prop,
+                strong_ev["profile"],
+                proposed_cost="220",
+                proposed_days="10",
+                estimate=strong_ev["estimate"],
+            )
+            self.assertTrue(good_val["ok"], f"Unexpected validation errors: {good_val}")
+
+            # 4. Workflow Gate: Calling mode='edit' on an UNREAD project URL MUST BE BLOCKED!
+            bot = _FakeBot()
+            tools = build_android_agent_tools(uid, lambda *a, **kw: None, bot=bot, chat_id=uid)
+            browse_fn = next(f for f in tools if f.__name__ == "browse_website_via_phone")
+            proj_url = "https://mostaql.com/project/5501999-%D8%A8%D9%88%D8%AA-%D8%AA%D9%84%D9%8A%D8%AC%D8%B1%D8%A7%D9%85"
+            good_fields = json.dumps([
+                {"target": 'input[name="cost"]', "value": "220"},
+                {"target": 'input[name="period"]', "value": "10"},
+                {"target": 'textarea[name="details"]', "value": honest_prop},
+            ], ensure_ascii=False)
+
+            blocked_unread = await browse_fn(
+                url=proj_url,
+                mode="edit",
+                fields_json=good_fields,
+                submit_button_text="أضف عرضك",
+            )
+            self.assertIn("WORKFLOW_GATE_BLOCKED", blocked_unread)
+            self.assertEqual(len(bot.sent_messages), 0)
+
+            # 5. Read the project first -> automatically attaches JOB_APPLICATION_ANALYSIS!
+            async def _mock_read_project(u, action, params, timeout_sec=25.0):
+                return (
+                    True,
+                    f"URL: {proj_url}\nTITLE: بناء بوت تليجرام و FastAPI\n\n"
+                    "TEXT:\nمطلوب مطور Python لبناء بوت تليجرام وخدمة FastAPI مع ذكاء اصطناعي. الميزانية: $150 - $300. مدة التنفيذ: 10 أيام.\n\n"
+                    'FORM_FIELDS:\n- [input[name="cost"]]\n- [input[name="period"]]\n- [textarea[name="details"]]\n\n'
+                    "BUTTONS:\n- أضف عرضك\n",
+                )
+
+            with patch("phone.android_tools.send_command_to_phone", new=_mock_read_project):
+                read_out = await browse_fn(url=proj_url, mode="read")
+            self.assertIn("JOB_APPLICATION_ANALYSIS", read_out)
+            self.assertIn("PROJECT_MATCH:", read_out)
+            self.assertIn("PRICE_AND_TIME_ESTIMATE:", read_out)
+
+            # 5b. Fabricated proposal is STILL hard-blocked by Anti-Fabrication Gate before confirmation card!
+            bad_fields = json.dumps([
+                {"target": 'input[name="cost"]', "value": "220"},
+                {"target": 'input[name="period"]', "value": "10"},
+                {"target": 'textarea[name="details"]', "value": "السلام عليكم، أنا خبير Rust و Kubernetes منذ 9 سنوات وجاهز فوراً."},
+            ], ensure_ascii=False)
+            blocked_fab = await browse_fn(
+                url=proj_url,
+                mode="edit",
+                fields_json=bad_fields,
+                submit_button_text="أضف عرضك",
+            )
+            self.assertIn("PROPOSAL_VALIDATION_FAILED", blocked_fab)
+            self.assertEqual(len(bot.sent_messages), 0)
+
+            # 5c. Approval Gate: NEVER silently submit when bot is None!
+            tools_no_bot = build_android_agent_tools(uid, lambda *a, **kw: None, bot=None, chat_id=uid)
+            browse_no_bot = next(f for f in tools_no_bot if f.__name__ == "browse_website_via_phone")
+            blocked_no_bot = await browse_no_bot(
+                url=proj_url,
+                mode="edit",
+                fields_json=good_fields,
+                submit_button_text="أضف عرضك",
+            )
+            self.assertIn("APPROVAL_GATE_REQUIRED", blocked_no_bot)
+
+            # 6. Honest proposal AFTER reading -> sends Telegram Confirmation Card WITH Pre-Apply Assessment!
+            status_ok = await browse_fn(
+                url=proj_url,
+                mode="edit",
+                fields_json=good_fields,
+                submit_button_text="أضف عرضك",
+            )
+            self.assertIn("PENDING_USER_CONFIRMATION", status_ok)
+            self.assertEqual(len(bot.sent_messages), 1)
+            card_txt = bot.sent_messages[0]["text"]
+            self.assertIn("تقييم المشروع قبل التقديم", card_txt)
+            self.assertIn("التوافق مع مهاراتك", card_txt)
+            self.assertIn("الحجم والمخاطر", card_txt)
+            self.assertIn("التقدير العادل", card_txt)
+            self.assertIn("التحقق من الصدق", card_txt)
+
+            # Extract confirmation token from card keyboard
+            ok_cb = bot.sent_messages[0]["kwargs"]["reply_markup"].inline_keyboard[0][0].callback_data
+            tok = ok_cb.split(":", 1)[1]
+
+            # 7. Submission Verification -> verified success records permanently in SQLite `job_applications`!
+            async def _mock_submit_ok(u, action, params, timeout_sec=36.0):
+                return (
+                    True,
+                    "ACTION_LOG: SET_OK: cost | SET_OK: period | SET_OK: details | CLICKED: أضف عرضك\n\n"
+                    "URL: https://mostaql.com/project/5501999\n\nTEXT:\nتم إضافة عرضك بنجاح\n",
+                )
+
+            with patch("phone.android_bridge.send_command_to_phone", new=_mock_submit_ok):
+                exec_ok, exec_msg = await execute_confirmed_action(bot, uid, tok)
+            self.assertTrue(exec_ok)
+            self.assertIn("تم التحقق من نجاح التقديم وتسجيله", exec_msg)
+
+            dup_row = await check_duplicate_application(uid, "https://mostaql.com/project/5501999")
+            self.assertIsNotNone(dup_row)
+            self.assertEqual(dup_row["proposed_cost"], "220")
+            self.assertEqual(dup_row["proposed_days"], "10")
+
+            # 7b. Site returning "تقدمت بالفعل" is classified cleanly as `already_applied`
+            diag_dup = analyze_web_interact_result(
+                "ACTION_LOG: SET_OK: cost | CLICKED: أضف عرضك\n\nURL: https://mostaql.com/project/5501999\n\nTEXT:\nلقد تقدمت بالفعل بعرض على هذا المشروع\n"
+            )
+            self.assertFalse(diag_dup["ok"])
+            self.assertEqual(diag_dup["kind"], "already_applied")
+
+            # 8. Duplicate Prevention across brand-new chat (even after clearing ephemeral web memory & using different slug!)
+            clear_web_session_memory(uid)
+            same_proj_other_slug = "https://mostaql.com/project/5501999-different-slug-new-chat"
+            blocked_dup = await browse_fn(
+                url=same_proj_other_slug,
+                mode="edit",
+                fields_json=good_fields,
+                submit_button_text="أضف عرضك",
+            )
+            self.assertIn("DUPLICATE_APPLICATION_BLOCKED", blocked_dup)
+
+            # Applied jobs history tool returns persisted record across chats
+            job_tools = build_job_apply_agent_tools(uid, lambda *a, **kw: None)
+            list_fn = next(f for f in job_tools if f.__name__ == "list_applied_jobs")
+            hist_txt = await list_fn()
+            self.assertIn("5501999", hist_txt)
+            self.assertEqual(len(await get_user_applied_jobs(uid)), 1)
+
+            # Router exposes evaluate_job_opportunity & list_applied_jobs for job queries
+            eval_fn = next(f for f in job_tools if f.__name__ == "evaluate_job_opportunity")
+            routed_names = [f.__name__ for f in filter_tools_for_message([eval_fn, list_fn], "دورلي على شغل على مستقل")]
+            self.assertIn("evaluate_job_opportunity", routed_names)
+            self.assertIn("list_applied_jobs", routed_names)
+
+            # Invariant check: init_job_applications_table wired in BOTH app.py AND core/bot.py
+            root_dir = Path(__file__).resolve().parent.parent
+            self.assertIn("init_job_applications_table", (root_dir / "app.py").read_text(encoding="utf-8"))
+            self.assertIn("init_job_applications_table", (root_dir / "core" / "bot.py").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
+
 

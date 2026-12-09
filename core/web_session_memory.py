@@ -281,10 +281,103 @@ def extract_links_from_tool_output(raw_text: str) -> list[tuple[str, str]]:
     return found
 
 
+def _canonical_snapshot_key(url: str) -> str:
+    u = _repair_percent_encoding(url)
+    if not u.startswith(("http://", "https://")):
+        return ""
+    canon = build_canonical_short_url(u)
+    parsed = urlparse(canon)
+    host = (parsed.netloc or "").lower().removeprefix("www.")
+    path = (parsed.path or "").rstrip("/")
+    q_keep = ""
+    if parsed.query:
+        for param in parsed.query.split("&"):
+            k = param.split("=", 1)[0].lower()
+            if k in ("jk", "jobid", "job_id", "id", "vjk", "currentjobid"):
+                q_keep = f"?{param}"
+                break
+    return f"{host}{path}{q_keep}".lower()
+
+
+def _extract_page_title_and_body(raw_text: str) -> tuple[str, str]:
+    txt = raw_text or ""
+    title = ""
+    m_title = re.search(r"^(?:TITLE|Title):\s*(.+)$", txt, re.MULTILINE)
+    if m_title:
+        title = m_title.group(1).strip()[:180]
+    body = txt
+    if "TEXT:" in txt:
+        body = txt.split("TEXT:", 1)[1]
+        for stop_hdr in ("\n\nFORM_FIELDS:", "\n\nBUTTONS:", "\n\nLINKS:"):
+            if stop_hdr in body:
+                body = body.split(stop_hdr, 1)[0]
+    elif "\n\nLINKS:" in txt:
+        body = txt.split("\n\nLINKS:", 1)[0]
+    body = body.strip()
+    if not title and body:
+        for ln in body.splitlines():
+            s = ln.strip()
+            if len(s) >= 6 and not s.lower().startswith(("url:", "http")):
+                title = s[:140]
+                break
+    return title, body[:6000]
+
+
+def record_read_page_snapshot(user_id: int, page_url: str, raw_text: str) -> None:
+    """Record that `user_id` actually read the full content of `page_url` (used by Workflow Gate & Job Analyzer)."""
+    clean_u = _repair_percent_encoding(page_url)
+    ckey = _canonical_snapshot_key(clean_u)
+    if not ckey or not (raw_text or "").strip():
+        return
+    title, body = _extract_page_title_and_body(raw_text)
+    if len(body) < 15:
+        return
+    now = time.monotonic()
+    entry = _prune_if_expired(user_id) or {"updated_at": now, "last_url": clean_u, "links": [], "read_pages": {}}
+    entry["updated_at"] = now
+    read_pages: dict[str, dict] = dict(entry.get("read_pages") or {})
+    read_pages[ckey] = {
+        "url": clean_u,
+        "canonical_key": ckey,
+        "title": title,
+        "text": body,
+        "read_at": now,
+    }
+    # Keep latest 25 read pages per user
+    if len(read_pages) > 25:
+        oldest = sorted(read_pages.items(), key=lambda kv: float(kv[1].get("read_at") or 0.0))
+        for k, _ in oldest[:-25]:
+            read_pages.pop(k, None)
+    entry["read_pages"] = read_pages
+    _WEB_SESSIONS[user_id] = entry
+
+
+def get_read_page_snapshot(user_id: int, page_url: str) -> dict | None:
+    """Return the cached read snapshot if `user_id` read `page_url` within the active session TTL."""
+    entry = _prune_if_expired(user_id)
+    if not entry:
+        return None
+    read_pages: dict[str, dict] = entry.get("read_pages") or {}
+    if not read_pages:
+        return None
+    ckey = _canonical_snapshot_key(page_url)
+    if ckey in read_pages:
+        return read_pages[ckey]
+    # Also resolve via numeric listing ID on the same host (e.g. slug vs canonical URL)
+    repaired = sanitize_and_repair_url(page_url, user_id=user_id)
+    ckey2 = _canonical_snapshot_key(repaired)
+    if ckey2 in read_pages:
+        return read_pages[ckey2]
+    return None
+
+
 def record_browsed_output(user_id: int, page_url: str, raw_text: str) -> list[tuple[str, str]]:
-    """Extract and record links from any web tool output for future follow-ups."""
+    """Extract and record links + read-page snapshot from any web tool output for future follow-ups."""
     links = extract_links_from_tool_output(raw_text)
-    record_browsed_links(user_id, _repair_percent_encoding(page_url), links)
+    clean_page = _repair_percent_encoding(page_url)
+    record_browsed_links(user_id, clean_page, links)
+    if clean_page.startswith(("http://", "https://")) and raw_text:
+        record_read_page_snapshot(user_id, clean_page, raw_text)
     return links
 
 
