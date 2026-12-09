@@ -114,6 +114,33 @@ def build_productivity_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo,
             )
         return "\n".join(lines)
 
+    def _format_remaining_duration_ar(delta_seconds: float) -> str:
+        total_mins = max(1, int(round(delta_seconds / 60.0)))
+        days, rem_m = divmod(total_mins, 1440)
+        hours, mins = divmod(rem_m, 60)
+        parts: list[str] = []
+        if days == 1:
+            parts.append("يوم")
+        elif days == 2:
+            parts.append("يومين")
+        elif days > 2:
+            parts.append(f"{days} أيام")
+        if hours == 1:
+            parts.append("ساعة")
+        elif hours == 2:
+            parts.append("ساعتين")
+        elif hours > 2:
+            parts.append(f"{hours} ساعات")
+        if mins == 1:
+            parts.append("دقيقة")
+        elif mins == 2:
+            parts.append("دقيقتين")
+        elif 3 <= mins <= 10:
+            parts.append(f"{mins} دقايق")
+        elif mins > 10:
+            parts.append(f"{mins} دقيقة")
+        return " و".join(parts) if parts else "أقل من دقيقة"
+
     async def create_reminder(
         text: str, minutes_from_now: int = 0, exact_datetime: str = ""
     ) -> str:
@@ -121,6 +148,7 @@ def build_productivity_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo,
         ALWAYS use this tool when the user says 'فكرني...', 'ذكرني...', 'نبهني...', or 'remind me...' (e.g. 'فكرني بكرة أخلص اللي ورايا').
         ONLY use `set_phone_native_alarm` when the user explicitly asks for a phone alarm / wake-up ('منبه' / 'صحيني' / 'alarm').
         Write `text` as a clean, direct activity label (e.g. 'مذاكرة السوفت وير عشان البروجيكت', 'ميتنج الساعة 7') — do NOT prepend 'تذكير:' or wake-up words like 'قوم' unless the user actually asked to wake up from sleep.
+        TIME ACCURACY: If the user states BOTH a specific clock time AND a rough relative estimate (e.g. 'الساعة 7 يعني بعد ساعتين' when Now is 5:50 PM), pass the EXACT clock time in `exact_datetime` ('YYYY-MM-DD HH:MM') and report the REAL remaining duration returned by this tool!
         Provide EITHER `minutes_from_now` (> 0) OR `exact_datetime` ('YYYY-MM-DD HH:MM' 24h local time)."""
         _mark("create_reminder", text=text[:100], minutes_from_now=minutes_from_now, exact_datetime=exact_datetime)
         now = datetime.now(tz)
@@ -145,7 +173,13 @@ def build_productivity_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo,
         if bot is not None:
             schedule_reminder(bot, rem_id, chat_id, text.strip(), run_at, user_id=user_id)
         when_str = run_at.strftime("%Y-%m-%d (%A) %I:%M %p")
-        return f"OK: Chat reminder #{rem_id} scheduled for {when_str} — I will message the user in Telegram chat: «{text.strip()}» (NO phone alarm set)."
+        ref_now = now.replace(second=0, microsecond=0) if exact_datetime.strip() else now
+        rem_ar = _format_remaining_duration_ar((run_at - ref_now).total_seconds())
+        return (
+            f"OK: Chat reminder #{rem_id} scheduled for {when_str} "
+            f"(ACTUAL remaining time from Now {now.strftime('%I:%M %p')}: بعد {rem_ar}) — "
+            f"I will message the user in Telegram chat: «{text.strip()}» (NO phone alarm set)."
+        )
 
     async def create_daily_reminder(text: str, hour: int, minute: int = 0) -> str:
         """Schedule a recurring DAILY Telegram CHAT reminder message at `hour`:`minute` 24h (does NOT set a phone Clock alarm!).

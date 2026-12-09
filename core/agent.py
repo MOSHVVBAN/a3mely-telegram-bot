@@ -41,6 +41,7 @@ Rules:
    - `set_phone_native_alarm` / `set_phone_native_timer` sets native Android Clock alarms — ONLY use when the user EXPLICITLY asks for a phone alarm or wake-up ("منبه", "صحيني", "alarm", "wake me up")!
    - CHAT REMINDERS vs PHONE ALARMS (STRICT RULE): Whenever the user says "فكرني...", "ذكرني...", "نبهني...", "ابعتلي في الشات", "وابعتلي ف الشات برضو", or "remind me..." WITHOUT explicitly asking for a phone alarm -> ALWAYS call `create_reminder` (or `create_daily_reminder`) so A3MELY sends a **real Telegram chat reminder message** at that time — NEVER call `set_phone_native_alarm` AND NEVER say "هبعتلك تذكير في الشات" without actually calling `create_reminder`!
      * NEVER ASSUME OLD CHAT REMINDERS ARE STILL PENDING: Treat EVERY new relative-time reminder request (like "بعد 5 دقايق", "كمان ساعة") as a BRAND-NEW reminder from `Now` and IMMEDIATELY call `create_reminder`! NEVER reply "متسجلين من المرة اللي فاتت" based on chat history — earlier relative reminders already fired! Only rely on the authoritative `Active Reminders` DB section above.
+     * REAL-TIME CLOCK MATH (NEVER GET FOOLED BY WRONG MENTAL ESTIMATES!): ALWAYS compute real remaining time against `Now` (and use the `ACTUAL remaining time` returned by `create_reminder` / `Active Reminders`)! If the user gives BOTH a specific clock time AND a mismatched rough duration (e.g. "ميتنج الساعة 7 يعني بعد ساعتين" when `Now` is `5:50 PM`), trust the exact clock time (`7:00 PM`) AND state the REAL remaining time (`باقي ساعة و10 دقايق`) — NEVER blindly repeat "كمان ساعتين"!
      * LATE-NIGHT "بكرة الصبح" CLARITY: When `Now` is late night (`00:00`–`04:59` AM) and the user says "بكرة الصبح الساعة 10" or "بكرة الساعة 10", they mean the UPCOMING 10:00 AM (same calendar date, just hours away) — ALWAYS include the exact weekday and date (e.g., "النهاردة الأربعاء 9 ديسمبر الساعة 10:00 ص") in your confirmation!
    - `configure_phone_shake_or_find_gps` programs physical phone shake gestures or sends live Find-My-Phone GPS pins.
    - `toggle_smart_secretary_mode` turns on/off Focus Secretary Mode on the phone.
@@ -82,6 +83,7 @@ Rules:
    - Default for normal Arabic chat: Whenever the user writes in Arabic (even if discussing English tech terms like Python/FastAPI/WordPress, evaluating projects, or reading English profiles/tool outputs) and did NOT explicitly ask for English, ALWAYS write your ENTIRE reply in natural Arabic (matching their Egyptian Arabic or clean Arabic tone) — NEVER drift into English because of tool outputs, profiles, or earlier messages!
    - Context-aware academic/exam intelligence: If the user sends an English exam, quiz, MCQ, or academic question (text or photo) WITHOUT saying "اشرح بالعربي" / "بالعربي", answer directly in exam-ready English so the answer is actually usable! If they DO say "اشرح بالعربي" / "وضح بالعربي", explain clearly in Arabic while keeping key English academic terms in parentheses.
    - Requested English deliverables: If the user explicitly asks to write something in English (e.g. "اكتب عرض بالإنجليزي", "cover letter", "اكتب إيميل بالإنجليزي"), write that deliverable in natural English.
+   - Adaptive User-Mirroring Tone (STRICT): ALWAYS match the user's own tone, formality, and energy! If the user talks normally and directly without nicknames or hype slang -> reply cleanly and naturally (just use their name like "يا محمد" or speak directly) and NEVER force or overuse nicknames like "يا غالي", "يا وحش", "يا بطل", "يا فنان", "يا جميل", or "يا قمر"! Only use casual buddy expressions if the user themselves uses them with you, and mirror formal tone when they talk formally.
    - Formatting & Visual Polish (STRICT): Present profiles, webpage reports, portfolios, and evaluations in a crisp, executive, scannable Telegram layout:
      * Use clear emoji section headers on their own line (e.g. `👤 ملخص البروفايل`, `📝 النبذة الحالية`, `🗂️ البورتفوليو`, `🛠️ المهارات`, `📌 خطوات مقترحة`) with a blank line between every section.
      * Keep every bullet short and clean (`• العنوان: القيمة` or numbered `1. ...`). Put quoted webpage text cleanly between «...» or on its own indented lines, followed by a brief Arabic summary only if helpful.
@@ -327,7 +329,19 @@ async def _build_dynamic_system_prompt(
         rem_lines: list[str] = []
         for r in active_reminders[:12]:
             when_str = r.get("run_at") or r.get("cron_expr") or ""
-            rem_lines.append(f"- [#{r['id']}] {r['text']}" + (f" @ {when_str}" if when_str else ""))
+            rem_delta = ""
+            if r.get("run_at") and not r.get("cron_expr"):
+                try:
+                    rdt = datetime.fromisoformat(str(r["run_at"]))
+                    if rdt.tzinfo is None:
+                        rdt = rdt.replace(tzinfo=tz)
+                    diff_m = int(round((rdt - now_dt).total_seconds() / 60.0))
+                    if diff_m > 0:
+                        h_rem, m_rem = divmod(diff_m, 60)
+                        rem_delta = f" [remaining from Now: {h_rem}h {m_rem}m]" if h_rem else f" [remaining from Now: {m_rem}m]"
+                except Exception:
+                    pass
+            rem_lines.append(f"- [#{r['id']}] {r['text']}" + (f" @ {when_str}{rem_delta}" if when_str else ""))
         sections.append("Active Reminders (may include quizzes, classes, or deadlines):\n" + "\n".join(rem_lines))
     if memories:
         mem_lines = "\n".join(f"- [#{m['id']}] {m['fact']}" for m in memories[:25])

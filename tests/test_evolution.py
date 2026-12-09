@@ -3354,6 +3354,46 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("ماتسجلش فعلياً", reply_groq)
         self.assertNotIn("ظبطتهالك", reply_groq)
 
+    # 43. Real-Time Clock Remaining Duration Math & Adaptive User-Mirroring Tone (No Unsolicited 'يا غالي'/'يا وحش')
+    async def test_real_time_clock_math_and_adaptive_user_mirroring_tone(self):
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+
+        from core.tools_productivity import build_productivity_tools
+        from knowledge.fts_store import init_knowledge_tables
+        from knowledge.style_learner import build_style_prompt_hint, get_user_style, observe_user_style
+
+        await init_knowledge_tables()
+        uid = 943
+        tz = ZoneInfo("Africa/Cairo")
+
+        # 1. create_reminder computes exact real remaining duration from Now (e.g. 70 mins -> "بعد ساعة و10 دقايق")
+        tools = build_productivity_tools(None, uid, uid, tz, lambda *a, **kw: None)
+        create_rem = [t for t in tools if t.__name__ == "create_reminder"][0]
+        target_70m = (datetime.now(tz) + timedelta(minutes=70)).strftime("%Y-%m-%d %H:%M")
+        res = await create_rem(text="ميتنج الساعة 7", exact_datetime=target_70m)
+        self.assertIn("ACTUAL remaining time from Now", res)
+        self.assertIn("ساعة و10 دقايق", res)
+
+        # 2. Adaptive style learner defaults to 'natural', mirrors slang ONLY when used, and decays back on calm messages
+        st0 = await get_user_style(uid)
+        self.assertEqual(st0["tone"], "natural")
+        hint_nat = build_style_prompt_hint(st0, target_lang="ar")
+        self.assertIn("يا غالي", hint_nat)
+        self.assertIn("DO NOT use unsolicited nicknames", hint_nat)
+
+        # User uses buddy slang -> mirrors casual
+        st_bro = await observe_user_style(uid, "ازيك يا صاحبي عامل ايه يا وحش")
+        self.assertEqual(st_bro["tone"], "casual")
+
+        # User sends a normal calm message -> gracefully returns to natural without staying stuck in hype slang!
+        st_calm = await observe_user_style(uid, "عايزك تفكرني بعد 5 دقايق اذاكر السوفت وير عشان البروجيكت")
+        self.assertEqual(st_calm["tone"], "natural")
+
+        # User writes formally -> mirrors formal
+        st_formal = await observe_user_style(uid, "لو سمحت ممكن تذكرني بالاجتماع القادم")
+        self.assertEqual(st_formal["tone"], "formal")
+
 
 if __name__ == "__main__":
     unittest.main()

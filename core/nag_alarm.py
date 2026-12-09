@@ -101,8 +101,9 @@ def compose_nag_message(
         if tone == "formal":
             prefix = "🔁 تذكير يومي" if is_recurring else "🔔 تذكير بالموعد"
             return f"{prefix}{(' أستاذ ' + name) if name else ''}:\n«{body}»"
-        prefix = "🔁 تذكيرك اليومي" if is_recurring else "🔔 تذكير في وقته"
-        return f"{prefix} {who}:\n«{body}»"
+        prefix = "🔁 تذكيرك اليومي" if is_recurring else "🔔 تذكير"
+        name_part = f" يا {name}" if name else ""
+        return f"{prefix}{name_part}:\n«{body}»"
 
     if dialect == "en":
         en_waves = [
