@@ -1230,15 +1230,15 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok_paste)
         self.assertIn("contaminated_marker", reason)
 
-        # 3. Android v44.0 Manifest, Play Protect safety, drag-to-dismiss silent mic, real Notes, universal app_search, alarm reading & CI audit
-        self.assertEqual(LATEST_APK_VERSION, 44)
+        # 3. Android v45.0 Manifest, Play Protect safety, permanent signing key, drag-to-dismiss silent mic, real Notes, universal app_search & CI audit
+        self.assertEqual(LATEST_APK_VERSION, 45)
         root_dir = Path(__file__).resolve().parent.parent
         manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
         manifest_txt = manifest_path.read_text(encoding="utf-8")
         tree = ET.fromstring(manifest_txt)
         ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "44")
-        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "44.0")
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "45")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "45.0")
         self.assertIn(".NoteViewerActivity", manifest_txt)
         self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
         self.assertIn("android.intent.action.SEARCH", manifest_txt)
@@ -1267,8 +1267,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         voice_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "VoiceCommandActivity.java").read_text(
             encoding="utf-8"
         )
-        self.assertIn("APP_VERSION_CODE = 44", bridge_java)
-        self.assertIn('info.put("ver", 44)', main_java)
+        self.assertIn("APP_VERSION_CODE = 45", bridge_java)
+        self.assertIn('info.put("ver", 45)', main_java)
         self.assertIn('case "save_note":', exec_java)
         self.assertIn('case "open_note":', exec_java)
         self.assertIn("NOT_INSTALLED:", exec_java)
@@ -1300,6 +1300,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("BIND_ACCESSIBILITY_SERVICE", build_yml)
         self.assertIn("apk_meta.json", build_yml)
         self.assertIn("--autostash", build_yml)
+        self.assertIn("a3mely-release.keystore", build_yml)
+        self.assertIn("cert_sha256", build_yml)
         self.assertIn("apk_gate", sync_yml)
         self.assertIn("android-app/", sync_yml)
 
@@ -1444,8 +1446,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("جاري تجهيز التحديث", txt_stale)
                 self.assertIn("جاري تجهيز", kb_stale.inline_keyboard[0][0].text)
 
-                # Once phone is on v44 -> renders "✅ التطبيق على أحدث إصدار"!
-                up_dev = {**stale_dev, "app_version": 44}
+                # Once phone is on v45 -> renders "✅ التطبيق على أحدث إصدار"!
+                up_dev = {**stale_dev, "app_version": 45}
                 with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=up_dev)):
                     txt_ok, kb_ok = await render_phone_hub_view(927)
                 self.assertIn("على أحدث إصدار", txt_ok)

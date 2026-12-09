@@ -69,6 +69,12 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Set up Python
+        if: steps.build_gate.outputs.build == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Play Protect & Manifest Safety Check
         if: steps.build_gate.outputs.build == 'true'
         run: |
@@ -97,11 +103,13 @@ jobs:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
           KEY_PASS: ${{ secrets.KEY_PASS }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           set -euo pipefail
           BT="$ANDROID_SDK_DIR/build-tools/34.0.0"
           PLAT="$ANDROID_SDK_DIR/platforms/android-34/android.jar"
           BUILD="/tmp/a3mely_build"
+          KS_PATH="$BUILD/a3mely.keystore"
           KS_ALIAS="${KEY_ALIAS:-a3mely}"
           KS_PASS="${KEYSTORE_PASS:-a3melypass}"
           K_PASS="${KEY_PASS:-$KS_PASS}"
@@ -110,12 +118,63 @@ jobs:
           mkdir -p "$BUILD/gen" "$BUILD/obj" "$BUILD/dex" static
 
           if [ -n "${KEYSTORE_B64:-}" ]; then
-            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$BUILD/a3mely.keystore"
+            printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
             echo "Using permanent signing keystore from KEYSTORE_B64 secret."
+          elif [ -n "${HF_TOKEN:-}" ]; then
+            pip install -q huggingface_hub
+            python3 - <<'PY'
+          import os, shutil
+          from pathlib import Path
+          from huggingface_hub import HfApi, hf_hub_download
+
+          token = os.environ["HF_TOKEN"].strip()
+          repo_id = "moshvvban/a3mely-brain-db"
+          dst = Path("/tmp/a3mely_build/a3mely.keystore")
+          try:
+              downloaded = hf_hub_download(
+                  repo_id=repo_id,
+                  filename="a3mely-release.keystore",
+                  repo_type="dataset",
+                  token=token,
+              )
+              if downloaded and Path(downloaded).exists() and Path(downloaded).stat().st_size > 500:
+                  shutil.copy2(downloaded, dst)
+                  print("Restored permanent signing keystore from private HF dataset (in-place updates enabled).")
+          except Exception as exc:
+              print(f"No existing remote keystore yet ({type(exc).__name__}); will generate & persist a permanent one now.")
+          PY
+            if [ ! -f "$KS_PATH" ]; then
+              keytool -genkeypair -noprompt \
+                -keystore "$KS_PATH" \
+                -alias "$KS_ALIAS" \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass "$KS_PASS" -keypass "$K_PASS" \
+                -dname "CN=A3MELY, OU=VORA, O=VORA, L=Cairo, ST=Cairo, C=EG"
+              python3 - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+
+          token = os.environ["HF_TOKEN"].strip()
+          repo_id = "moshvvban/a3mely-brain-db"
+          api = HfApi(token=token)
+          api.create_repo(repo_id=repo_id, repo_type="dataset", private=True, exist_ok=True)
+          info = api.repo_info(repo_id=repo_id, repo_type="dataset")
+          if not getattr(info, "private", False):
+              raise RuntimeError("Refusing to upload Android signing keystore to a non-private dataset!")
+          api.upload_file(
+              path_or_fileobj="/tmp/a3mely_build/a3mely.keystore",
+              path_in_repo="a3mely-release.keystore",
+              repo_id=repo_id,
+              repo_type="dataset",
+              commit_message="chore(android): persist permanent release signing keystore",
+          )
+          print("Saved permanent signing keystore to private HF dataset for seamless future in-place updates.")
+          PY
+            fi
           else
-            echo "::warning::KEYSTORE_B64 secret not set — generating a fallback release keystore with keytool so the APK builds cleanly. Add KEYSTORE_B64 in Repo Secrets to keep the same signing key across future updates."
+            echo "::warning::Neither KEYSTORE_B64 nor HF_TOKEN secret is set — generating a temporary keystore. Configure HF_TOKEN or KEYSTORE_B64 to enable in-place APK updates."
             keytool -genkeypair -noprompt \
-              -keystore "$BUILD/a3mely.keystore" \
+              -keystore "$KS_PATH" \
               -alias "$KS_ALIAS" \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass "$KS_PASS" -keypass "$K_PASS" \
@@ -141,28 +200,33 @@ jobs:
 
           "$BT/zipalign" -f 4 "$BUILD/unaligned.apk" "$BUILD/aligned.apk"
           "$BT/apksigner" sign \
-            --ks "$BUILD/a3mely.keystore" \
+            --ks "$KS_PATH" \
             --ks-key-alias "$KS_ALIAS" \
             --ks-pass "pass:$KS_PASS" \
             --key-pass "pass:$K_PASS" \
             --out static/a3mely-companion.apk \
             "$BUILD/aligned.apk"
 
-          "$BT/apksigner" verify --verbose static/a3mely-companion.apk
-          rm -f "$BUILD/a3mely.keystore"
+          VERIFY_OUT=$("$BT/apksigner" verify --verbose --print-certs static/a3mely-companion.apk)
+          echo "$VERIFY_OUT"
+          export APK_VERIFY_OUT="$VERIFY_OUT"
+          rm -f "$KS_PATH"
           python3 - <<'PY'
-          import hashlib, json, time, xml.etree.ElementTree as ET
+          import hashlib, json, os, re, time, xml.etree.ElementTree as ET
           from pathlib import Path
 
           root = ET.parse("android-app/AndroidManifest.xml").getroot()
           ns = "{http://schemas.android.com/apk/res/android}"
           apk = Path("static/a3mely-companion.apk")
           data = apk.read_bytes()
+          verify_out = os.environ.get("APK_VERIFY_OUT", "")
+          m_cert = re.search(r"certificate SHA-256 digest:\s*([0-9a-fA-F]+)", verify_out)
           meta = {
               "version_code": int(root.attrib.get(f"{ns}versionCode", "0")),
               "version_name": root.attrib.get(f"{ns}versionName", "0.0"),
               "size_bytes": len(data),
               "sha256": hashlib.sha256(data).hexdigest(),
+              "cert_sha256": m_cert.group(1).lower() if m_cert else "",
               "built_at": int(time.time()),
           }
           Path("static/apk_meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
