@@ -750,8 +750,12 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
         3) Draft a tailored proposal/application using the user's real skills/profile, choose sensible values within any stated budget/duration range if not specified by the user, and IMMEDIATELY call `mode='edit'` so the user confirms with 1 tap and submits live!"""
         _mark("browse_website_via_phone", mode=mode, url=url[:100])
         from core.web_session_memory import (
+            build_canonical_short_url,
             clear_web_session_memory,
+            format_short_display_url,
+            humanize_form_field_label,
             record_browsed_output,
+            sanitize_and_repair_url,
             score_links_against_query,
         )
 
@@ -760,7 +764,7 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
             _, msg = await send_command_to_phone(user_id, "web_logout", {}, timeout_sec=15.0)
             return msg
         if mode == "edit":
-            clean_url = url.strip()
+            clean_url = sanitize_and_repair_url(url, user_id=user_id)
             low_url = clean_url.lower()
             if any(dom in low_url for dom in _SOCIAL_ANTI_BAN_DOMAINS):
                 return (
@@ -782,17 +786,21 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
                     if isinstance(parsed_f, list):
                         for item in parsed_f[:6]:
                             if isinstance(item, dict):
-                                t = _html.escape(str(item.get("target") or ""))
-                                v = _html.escape(str(item.get("value") or "")[:180])
-                                fields_lines.append(f"  • {t}: {v}")
+                                raw_t = str(item.get("label") or item.get("target") or item.get("name") or "")
+                                friendly_lbl = _html.escape(humanize_form_field_label(raw_t))
+                                raw_v = str(item.get("value") or "").strip()
+                                v_preview = _html.escape(raw_v[:220] + ("…" if len(raw_v) > 220 else ""))
+                                fields_lines.append(f"• <b>{friendly_lbl}:</b> {v_preview}")
                 except Exception:
-                    fields_lines.append(f"  • {_html.escape(clean_fields[:220])}")
+                    fields_lines.append("• بيانات النموذج جاهزة للإرسال")
 
+                short_lbl = _html.escape(format_short_display_url(clean_url))
+                safe_href = _html.escape(clean_url, quote=True)
                 preview = (
-                    "🌐 <b>تعديل/إرسال نموذج على موقع عبر موبايلك</b>\n"
-                    f"• الرابط: <code>{_html.escape(clean_url[:140])}</code>\n"
-                    f"• الزر: <b>{_html.escape(clean_btn or 'حفظ/إرسال')}</b>\n"
-                    "• البيانات:\n" + ("\n".join(fields_lines) if fields_lines else "  • (بدون حقول نصية)")
+                    "🌐 <b>إرسال طلب على الموقع</b>\n"
+                    f"• الرابط: <a href=\"{safe_href}\">{short_lbl}</a>\n"
+                    f"• الإجراء: <b>{_html.escape(clean_btn or 'حفظ / إرسال')}</b>\n\n"
+                    + ("\n".join(fields_lines) if fields_lines else "• جاهز للتنفيذ المباشر")
                 )
                 _, status_msg = await create_pending_confirmation(
                     bot,
@@ -819,13 +827,17 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
             )
             return msg
         action = "web_login" if mode == "login" else "web_read"
-        _, msg = await send_command_to_phone(user_id, action, {"url": url.strip()}, timeout_sec=25.0)
+        safe_read_url = sanitize_and_repair_url(url, user_id=user_id)
+        _, msg = await send_command_to_phone(user_id, action, {"url": safe_read_url}, timeout_sec=25.0)
         if action == "web_read" and msg:
-            found_links = record_browsed_output(user_id, url.strip(), msg)
+            found_links = record_browsed_output(user_id, safe_read_url, msg)
             if find_text.strip() and found_links:
                 top_matches = score_links_against_query(found_links, find_text.strip(), limit=8)
                 if top_matches:
-                    matched_block = "MATCHED_LINKS:\n" + "\n".join(f"- {t} -> {u}" for t, u in top_matches)
+                    matched_block = "MATCHED_LINKS:\n" + "\n".join(
+                        f"- {t} -> {build_canonical_short_url(u) if ('%d8%' in u.lower() or '%d9%' in u.lower()) else u}"
+                        for t, u in top_matches
+                    )
                     msg = f"{matched_block}\n\n{msg}"
         return msg
 

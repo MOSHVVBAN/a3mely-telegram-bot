@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import time
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse, urlunparse
 
 from knowledge.text_utils import normalize_text
 
@@ -23,12 +23,163 @@ _WEB_SESSIONS: dict[int, dict] = {}
 _LINK_ARROW_RE = re.compile(r"^(.+?)\s*->\s*(https?://\S+)$")
 _SEARCH_PAREN_RE = re.compile(r"^-\s*(.+?):\s*.*?\((https?://[^)\s]+)\)\s*$")
 _RAW_URL_RE = re.compile(r"https?://[^\s<>\"'()]+")
+_CANONICAL_ID_PATH_RE = re.compile(
+    r"^(/[^/]+/\d+)(?:-[^/]+)$",
+    re.IGNORECASE,
+)
 
 _NOISE_PATH_TOKENS = (
     "/login", "/signin", "/signup", "/register", "/privacy", "/terms",
     "/cookies", "/help", "/support", "/about", "/contact", "/faq",
     "javascript:", "mailto:", "tel:",
 )
+
+_FIELD_LABEL_MAP: dict[str, str] = {
+    "cost": "القيمة / الميزانية",
+    "price": "السعر",
+    "budget": "الميزانية",
+    "amount": "المبلغ",
+    "salary": "الراتب المتوقع",
+    "period": "مدة التنفيذ (بالأيام)",
+    "duration": "مدة التنفيذ",
+    "days": "عدد الأيام",
+    "deadline": "الموعد",
+    "details": "تفاصيل العرض",
+    "description": "التفاصيل",
+    "proposal": "نص العرض",
+    "cover_letter": "خطاب التقديم",
+    "coverletter": "خطاب التقديم",
+    "message": "الرسالة",
+    "body": "النص",
+    "content": "المحتوى",
+    "bio": "النبذة التعريفية",
+    "about": "نبذة عني",
+    "title": "العنوان",
+    "subject": "الموضوع",
+    "name": "الاسم",
+    "full_name": "الاسم الكامل",
+    "email": "البريد الإلكتروني",
+    "phone": "رقم الهاتف",
+    "mobile": "رقم الموبايل",
+    "notes": "ملاحظات",
+    "note": "ملاحظة",
+    "comment": "تعليق",
+    "url": "الرابط",
+    "portfolio": "رابط الأعمال",
+    "linkedin": "حساب لينكدإن",
+    "github": "حساب GitHub",
+}
+
+
+def humanize_form_field_label(selector: str) -> str:
+    """Convert raw CSS selectors like `input[name="cost"]` or `textarea[name="details"]` into clean Arabic labels."""
+    raw = (selector or "").strip()
+    if not raw:
+        return "حقل"
+    # Extract name="..." / id="..." / placeholder="..."
+    m_attr = re.search(r"""(?:name|id|placeholder|aria-label)\s*=\s*['"]?([^'"\]]+)['"]?""", raw, re.IGNORECASE)
+    key = m_attr.group(1).strip() if m_attr else raw
+    key = re.sub(r"^(?:input|textarea|select|div|span)\b", "", key, flags=re.IGNORECASE).strip()
+    key = key.strip("#.[]\"' ")
+    if not key or "contenteditable" in raw.lower() or "role=" in raw.lower():
+        return "النص / التفاصيل"
+    norm_key = re.sub(r"[\s\-]+", "_", key.lower())
+    if norm_key in _FIELD_LABEL_MAP:
+        return _FIELD_LABEL_MAP[norm_key]
+    for token, ar_label in _FIELD_LABEL_MAP.items():
+        if token in norm_key:
+            return ar_label
+    return key.replace("_", " ").replace("-", " ").strip().title()
+
+
+def build_canonical_short_url(url: str) -> str:
+    """If a URL has a numeric listing ID + huge Arabic slug (e.g. /project/1297704-%D9%85...), return the clean canonical ID URL."""
+    u = (url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        return u
+    parsed = urlparse(u)
+    m = _CANONICAL_ID_PATH_RE.match(parsed.path or "")
+    if not m:
+        return u
+    return urlunparse((parsed.scheme, parsed.netloc, m.group(1), "", parsed.query, ""))
+
+
+def _repair_percent_encoding(url: str) -> str:
+    """Repair truncated or invalid percent-encoding (e.g. trailing `%D8%R` that causes HTTP 400 Bad Request)."""
+    u = (url or "").strip().rstrip(".,;:!)")
+    if not u.startswith(("http://", "https://")):
+        return u
+    parsed = urlparse(u)
+    raw_path = parsed.path or ""
+    # Strip any corrupted percent token (e.g. %D8%R or dangling % at end)
+    has_bad_pct = bool(re.search(r"%(?![0-9a-fA-F]{2})", raw_path))
+    if has_bad_pct:
+        # If this is a numeric-ID listing URL with a corrupted slug, prefer the clean canonical ID path!
+        canon = build_canonical_short_url(u)
+        if canon != u:
+            return canon
+        raw_path = re.sub(r"%(?![0-9a-fA-F]{2}).*$", "", raw_path)
+    try:
+        decoded_path = unquote(raw_path, errors="ignore")
+        # Remove Unicode replacement chars left by truncated multi-byte UTF-8 sequences
+        decoded_path = decoded_path.replace("\ufffd", "").rstrip("-")
+        clean_path = quote(decoded_path, safe="/:@!$&'()*+,;=-._~")
+    except Exception:
+        clean_path = raw_path
+    return urlunparse((parsed.scheme, parsed.netloc, clean_path, parsed.params, parsed.query, ""))
+
+
+def sanitize_and_repair_url(raw_url: str, user_id: int = 0) -> str:
+    """Resolve truncated/garbled LLM URLs back to exact cached valid URLs or clean percent-encoded URLs."""
+    u = (raw_url or "").strip().rstrip(".,;:!)")
+    if not u.startswith(("http://", "https://")):
+        return u
+    parsed = urlparse(u)
+    host = (parsed.netloc or "").lower()
+    id_match = re.search(r"/(\d{4,})\b", parsed.path or "")
+    entry = _prune_if_expired(user_id) if user_id else None
+
+    if entry:
+        cached_urls = [cu for _, cu in (entry.get("links") or [])]
+        last_u = str(entry.get("last_url") or "")
+        if last_u:
+            cached_urls.append(last_u)
+        if u in cached_urls and not re.search(r"%(?![0-9a-fA-F]{2})", u):
+            return u
+        # Match by same host + numeric listing ID (e.g. /project/1297704)
+        if id_match:
+            id_tok = f"/{id_match.group(1)}"
+            for cu in reversed(cached_urls):
+                cp = urlparse(cu)
+                if (cp.netloc or "").lower() == host and id_tok in (cp.path or "") and not re.search(r"%(?![0-9a-fA-F]{2})", cu):
+                    return cu
+        # Match by same host + shared path prefix
+        prefix = (parsed.path or "")[:24]
+        if len(prefix) >= 8:
+            for cu in reversed(cached_urls):
+                cp = urlparse(cu)
+                if (cp.netloc or "").lower() == host and (cp.path or "").startswith(prefix) and not re.search(r"%(?![0-9a-fA-F]{2})", cu):
+                    return cu
+
+    return _repair_percent_encoding(u)
+
+
+def format_short_display_url(url: str, max_len: int = 44) -> str:
+    """Format any URL into a short, clean, human-readable label (no `%D9%85` wall of text!)."""
+    u = (url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        return u[:max_len]
+    canon = build_canonical_short_url(u)
+    parsed = urlparse(canon)
+    host = (parsed.netloc or "").removeprefix("www.")
+    try:
+        path = unquote(parsed.path or "", errors="ignore").replace("\ufffd", "").rstrip("/")
+    except Exception:
+        path = (parsed.path or "").rstrip("/")
+    short = f"{host}{path}" if path else host
+    if len(short) > max_len:
+        short = short[: max_len - 1].rstrip("-/") + "…"
+    return short
 
 
 def _is_useful_link(url: str) -> bool:
@@ -74,7 +225,7 @@ def record_browsed_links(
     order: list[str] = [u for _, u in existing]
 
     for raw_title, raw_url in (links or []):
-        u = (raw_url or "").strip().rstrip(".,;:!)")
+        u = _repair_percent_encoding(raw_url)
         if not _is_useful_link(u):
             continue
         t = re.sub(r"\s+", " ", (raw_title or "").strip())[:140] or u
@@ -103,26 +254,26 @@ def extract_links_from_tool_output(raw_text: str) -> list[tuple[str, str]]:
             continue
         m_arrow = _LINK_ARROW_RE.match(s)
         if m_arrow:
-            title, url = m_arrow.group(1).strip(), m_arrow.group(2).strip()
+            title, url = m_arrow.group(1).strip(), _repair_percent_encoding(m_arrow.group(2).strip())
             if url not in seen and _is_useful_link(url):
                 seen.add(url)
                 found.append((title, url))
             continue
         m_search = _SEARCH_PAREN_RE.match(s)
         if m_search:
-            title, url = m_search.group(1).strip(), m_search.group(2).strip()
+            title, url = m_search.group(1).strip(), _repair_percent_encoding(m_search.group(2).strip())
             if url not in seen and _is_useful_link(url):
                 seen.add(url)
                 found.append((title, url))
             continue
         if s.startswith("URL:"):
-            u = s[4:].strip()
+            u = _repair_percent_encoding(s[4:].strip())
             if u not in seen and _is_useful_link(u):
                 seen.add(u)
                 found.append((u, u))
             continue
         for u in _RAW_URL_RE.findall(s):
-            clean_u = u.rstrip(".,;:!)")
+            clean_u = _repair_percent_encoding(u)
             if clean_u not in seen and _is_useful_link(clean_u):
                 seen.add(clean_u)
                 label = s.replace(u, "").strip(" -•:()[]")[:120] or clean_u
@@ -133,7 +284,7 @@ def extract_links_from_tool_output(raw_text: str) -> list[tuple[str, str]]:
 def record_browsed_output(user_id: int, page_url: str, raw_text: str) -> list[tuple[str, str]]:
     """Extract and record links from any web tool output for future follow-ups."""
     links = extract_links_from_tool_output(raw_text)
-    record_browsed_links(user_id, page_url, links)
+    record_browsed_links(user_id, _repair_percent_encoding(page_url), links)
     return links
 
 
@@ -152,7 +303,7 @@ def score_links_against_query(
 
     scored: list[tuple[int, int, str, str]] = []
     for idx, (title, url) in enumerate(links):
-        hay = normalize_text(f"{title} {url}")
+        hay = normalize_text(f"{title} {unquote(url, errors='ignore')}")
         hits = sum(2 if tok in normalize_text(title) else 1 for tok in q_tokens if tok in hay)
         # Boost direct listing/project/job/apply URLs
         low_u = url.lower()
@@ -184,10 +335,12 @@ def format_recent_web_links_for_agent(user_id: int, user_query: str = "", limit:
         "a page or copy/paste a link!):"
     ]
     if last_url:
-        lines.append(f"- Last visited/logged-in URL: {last_url}")
+        lines.append(f"- Last visited/logged-in URL: {build_canonical_short_url(last_url) if len(last_url) > 110 else last_url}")
     for title, url in ranked:
+        # Prefer short canonical URL for long percent-encoded slugs so LLMs never truncate or garble `%D8%..`!
+        emit_url = build_canonical_short_url(url) if ("%d8%" in url.lower() or "%d9%" in url.lower()) else url
         if title == url:
-            lines.append(f"- {url}")
+            lines.append(f"- {emit_url}")
         else:
-            lines.append(f"- {title} -> {url}")
+            lines.append(f"- {title} -> {emit_url}")
     return "\n".join(lines)

@@ -341,9 +341,17 @@ async def handle_action_confirm_ok(callback: CallbackQuery, bot: Bot) -> None:
         pass
     _, result_msg = await execute_confirmed_action(bot, callback.from_user.id, token)
     try:
-        await callback.message.edit_text(result_msg, reply_markup=None)
+        await callback.message.edit_text(
+            result_msg,
+            parse_mode="HTML",
+            reply_markup=None,
+            disable_web_page_preview=True,
+        )
     except Exception:
-        await callback.message.answer(result_msg)
+        try:
+            await callback.message.answer(result_msg, parse_mode="HTML", disable_web_page_preview=True)
+        except Exception:
+            await callback.message.answer(result_msg, disable_web_page_preview=True)
 
 
 @callbacks_router.callback_query(F.data.startswith("act_no:"))

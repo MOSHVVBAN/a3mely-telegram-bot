@@ -2080,6 +2080,146 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evaluate_predictions({"autonomous_web_apply_no_url_excuse": good_apply}, cases=case)["pass_rate"], 1.0)
         self.assertEqual(evaluate_predictions({"autonomous_web_apply_no_url_excuse": bad_excuse}, cases=case)["pass_rate"], 0.0)
 
+    # 33. Clean Confirmation Card UI (No CSS selectors, Short Links), URL Repair & Self-Healing Error Diagnosis
+    async def test_web_confirm_card_ui_url_repair_and_self_healing_diagnosis(self):
+        import json
+        from core.action_confirm import (
+            analyze_web_interact_result,
+            create_pending_confirmation,
+            execute_confirmed_action,
+        )
+        from core.web_session_memory import (
+            build_canonical_short_url,
+            clear_web_session_memory,
+            format_short_display_url,
+            humanize_form_field_label,
+            record_browsed_links,
+            sanitize_and_repair_url,
+        )
+        from phone.android_tools import build_android_agent_tools
+
+        uid = 933
+        clear_web_session_memory(uid)
+
+        # 1. Humanized Arabic labels hide raw CSS selectors (`input[name="cost"]`, `textarea[name="details"]`, etc.)
+        self.assertEqual(humanize_form_field_label('input[name="cost"]'), "القيمة / الميزانية")
+        self.assertEqual(humanize_form_field_label('input[name="period"]'), "مدة التنفيذ (بالأيام)")
+        self.assertEqual(humanize_form_field_label('textarea[name="details"]'), "تفاصيل العرض")
+        self.assertEqual(humanize_form_field_label('[contenteditable="true"]'), "النص / التفاصيل")
+        for sel in ('input[name="cost"]', 'input[name="period"]', 'textarea[name="details"]'):
+            lbl = humanize_form_field_label(sel)
+            self.assertNotIn("input[", lbl.lower())
+            self.assertNotIn("textarea[", lbl.lower())
+
+        # 2. Corrupted percent-encoded Arabic URL (`...%D8%R`) auto-repairs to canonical ID URL or exact cached valid URL
+        garbled_url = (
+            "https://mostaql.com/project/1297704-"
+            "%D9%85%D9%87%D9%86%D8%AF%D8%B3-ai-%D9%88backend-%D8%B2%D8%R"
+        )
+        self.assertEqual(build_canonical_short_url(garbled_url), "https://mostaql.com/project/1297704")
+        self.assertEqual(sanitize_and_repair_url(garbled_url, user_id=uid), "https://mostaql.com/project/1297704")
+        self.assertEqual(format_short_display_url(garbled_url), "mostaql.com/project/1297704")
+
+        # When valid full URL is cached in session memory, garbled LLM URL resolves back to exact cached URL
+        valid_full_url = "https://mostaql.com/project/1297704-%D9%85%D9%87%D9%86%D8%AF%D8%B3-ai"
+        record_browsed_links(uid, "https://mostaql.com/projects", [("مهندس AI", valid_full_url)])
+        self.assertEqual(sanitize_and_repair_url(garbled_url, user_id=uid), valid_full_url)
+
+        # 3. Preview confirmation card hides CSS selectors, shows short clickable link & clarifies button is in Telegram chat
+        bot = _FakeBot()
+        tools = build_android_agent_tools(uid, lambda *a, **kw: None, bot=bot, chat_id=uid)
+        browse_fn = next(f for f in tools if f.__name__ == "browse_website_via_phone")
+        fields_payload = json.dumps([
+            {"target": 'input[name="cost"]', "value": "2500"},
+            {"target": 'input[name="period"]', "value": "8"},
+            {"target": 'textarea[name="details"]', "value": "السلام عليكم دكتور خالد، أطلعت على مشروعكم"},
+        ], ensure_ascii=False)
+        status_msg = await browse_fn(
+            url=garbled_url,
+            mode="edit",
+            fields_json=fields_payload,
+            submit_button_text="أضف عرضك",
+        )
+        self.assertIn("Telegram chat", status_msg)
+        self.assertEqual(len(bot.sent_messages), 1)
+        card_html = bot.sent_messages[0]["text"]
+        self.assertIn("القيمة / الميزانية", card_html)
+        self.assertIn("مدة التنفيذ (بالأيام)", card_html)
+        self.assertIn("تفاصيل العرض", card_html)
+        self.assertIn(">mostaql.com/project/1297704</a>", card_html)
+        self.assertNotIn('input[name=', card_html)
+        self.assertNotIn('textarea[name=', card_html)
+
+        # 4. analyze_web_interact_result catches 400 Bad Request, login walls, validation errors, and verifies real success
+        diag_400 = analyze_web_interact_result(
+            "ACTION_LOG:\n\nURL: https://mostaql.com/project/1297704-%D8%R\n\nTEXT:\n400 Bad Request\n\nLINKS:\n"
+        )
+        self.assertFalse(diag_400["ok"])
+        self.assertEqual(diag_400["kind"], "http_error")
+        self.assertTrue(diag_400["retryable_url"])
+
+        diag_login = analyze_web_interact_result(
+            "ACTION_LOG:\n\nURL: https://mostaql.com/login\n\nTEXT:\nتسجيل الدخول إلى حسابك\n"
+        )
+        self.assertFalse(diag_login["ok"])
+        self.assertEqual(diag_login["kind"], "login_required")
+
+        diag_val = analyze_web_interact_result(
+            "ACTION_LOG: SET_OK: cost | CLICKED: أضف عرضك\n\nURL: https://mostaql.com/project/1297704\n\n"
+            "TEXT:\nقيمة العرض يجب أن لا تقل عن الحد الأدنى للمشروع\n"
+        )
+        self.assertFalse(diag_val["ok"])
+        self.assertEqual(diag_val["kind"], "site_validation")
+
+        diag_ok = analyze_web_interact_result(
+            "ACTION_LOG: SET_OK: cost | SET_OK: period | CLICKED: أضف عرضك\n\n"
+            "URL: https://mostaql.com/project/1297704\n\nTEXT:\nتم إضافة عرضك بنجاح\n"
+        )
+        self.assertTrue(diag_ok["ok"])
+        self.assertEqual(diag_ok["kind"], "success")
+
+        # 5. Self-healing retry: if Attempt 1 gets 400 Bad Request on slug URL, automatically retries canonical ID URL & succeeds!
+        calls: list[dict] = []
+
+        async def _flaky_then_ok(u, action, params, timeout_sec=28.0):
+            calls.append({"action": action, "url": params.get("url")})
+            if len(calls) == 1:
+                return True, "ACTION_LOG:\n\nURL: " + str(params.get("url")) + "\n\nTEXT:\n400 Bad Request\n\nLINKS:\n"
+            return True, "ACTION_LOG: SET_OK: cost | CLICKED: أضف عرضك\n\nURL: https://mostaql.com/project/1297704\n\nTEXT:\nتم إضافة عرضك بنجاح\n"
+
+        tok_heal, _ = await create_pending_confirmation(
+            bot, uid, uid, "web_interact",
+            {"url": valid_full_url, "fields_json": fields_payload, "click_text": "أضف عرضك"},
+            "preview",
+        )
+        with patch("phone.android_bridge.send_command_to_phone", new=_flaky_then_ok):
+            ok_heal, msg_heal = await execute_confirmed_action(bot, uid, tok_heal)
+        self.assertTrue(ok_heal)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1]["url"], "https://mostaql.com/project/1297704")
+        self.assertIn("تم إرسال طلبك بنجاح", msg_heal)
+        self.assertIn("mostaql.com/project/1297704", msg_heal)
+        self.assertNotIn("ACTION_LOG:", msg_heal)
+
+        # 6. Persistent 400 error MUST fail honestly (NEVER claim ✅ or dump ACTION_LOG:/LINKS:)
+        async def _always_400(u, action, params, timeout_sec=28.0):
+            return True, "ACTION_LOG:\n\nURL: https://mostaql.com/project/1297704\n\nTEXT:\n400 Bad Request\n\nLINKS:\n"
+
+        tok_fail, _ = await create_pending_confirmation(
+            bot, uid, uid, "web_interact",
+            {"url": "https://mostaql.com/project/1297704", "fields_json": fields_payload, "click_text": "أضف عرضك"},
+            "preview",
+        )
+        with patch("phone.android_bridge.send_command_to_phone", new=_always_400):
+            ok_fail, msg_fail = await execute_confirmed_action(bot, uid, tok_fail)
+        self.assertFalse(ok_fail)
+        self.assertIn("لم يتم الإرسال", msg_fail)
+        self.assertIn("400 Bad Request", msg_fail)
+        self.assertNotIn("✅", msg_fail)
+        self.assertNotIn("ACTION_LOG:", msg_fail)
+        self.assertNotIn("LINKS:", msg_fail)
+
 
 if __name__ == "__main__":
     unittest.main()
+
