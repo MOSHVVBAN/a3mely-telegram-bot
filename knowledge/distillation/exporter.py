@@ -23,11 +23,13 @@ def _format_record(row: tuple) -> tuple[dict, bool] | None:
     if not ok:
         return None
 
-    sys_msg = (
-        system_hint.strip()
-        if (source == "groq" and system_hint and system_hint.strip() and len(system_hint.strip()) <= 500)
-        else DEFAULT_SYSTEM_PROMPT
-    )
+    hint_str = (system_hint or "").strip()
+    if hint_str.startswith("ctx:") and len(hint_str) > 4:
+        sys_msg = f"{DEFAULT_SYSTEM_PROMPT}\n\nسياق الجلسة الحالية:\n{hint_str[4:].strip()[:400]}"
+    elif source == "groq" and hint_str and len(hint_str) <= 500:
+        sys_msg = hint_str
+    else:
+        sys_msg = DEFAULT_SYSTEM_PROMPT
     target_reply = format_qwen_assistant_target(assistant_reply, norm_calls)
     record = {
         "messages": [

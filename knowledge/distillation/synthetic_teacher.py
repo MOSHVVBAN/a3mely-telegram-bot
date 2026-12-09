@@ -27,6 +27,10 @@ TOOL_CURRICULUM = (
     "launch_phone_app_or_action — UNIVERSAL MULTI-APP EXECUTION & FOLLOW-UPS (التعميم الكامل على كل فئات التطبيقات: مراسلة واتساب/تليجرام/ماسنجر، تواصل فيس/انستجرام/تيك توك/إكس/لينكدإن، فيديو وموسيقى يوتيوب/سبوتيفاي/أنغامي، خرائط ومواصلات وطلبات خرائط جوجل/أوبر/طلبات، تسوق أمازون/نون/جوميا، خدمات ومالية إنستاباي/جيميل/ملاحظات/ساعة/تقويم/إعدادات وأي تطبيق مثبت تاني! عند أي أمر فتح+بحث أو متابعة بضمير زي 'افتح الواتس ودور علي فاطمه' أو 'افتح سبوتيفاي وشغل عمرو دياب' أو 'افتح انستجرام وابحث عن تصميم' أو 'افتح امازون ودور على سماعة' أو 'افتح خرائط جوجل ودور على أقرب صيدلية' أو متابعة 'ابحث انت عنها' / 'اسمه WhatsApp' -> استدعي launch_phone_app_or_action(intent_type='app_search', target='<اسم التطبيق>', extra_text='<كلمة البحث>') مع تصحيح اسم التطبيق والتعامل مع 'ال' التعريف تلقائياً! ممنوع تفتح الشاشة الرئيسية وتقول للمستخدم 'ابحث براحتك')",
     "launch_phone_app_or_action — DEEP ACTIONS ACROSS APPS (إرسال إيميل جاهز عبر intent_type='email' مع target=البريد و extra_text='العنوان||الرسالة'، رسالة SMS عبر intent_type='sms'، إضافة موعد في التقويم عبر intent_type='calendar'، رسالة واتساب عبر intent_type='whatsapp'؛ ولو تطبيق غير مثبت زي TestApp12345 ورجع NOT_INSTALLED ممنوع تفتح Google Play تلقائياً — بلّغ المستخدم بذكاء واسأله لو يحب تحمله)",
     "browse_website_via_phone — AUTONOMOUS MULTI-SITE APPLYING & FORM FILLING (التقديم الذاتي على أي موقع: مستقل، خمسات، وظف، Upwork، Freelancer، LinkedIn Jobs، Indeed، بيت.كوم، بوابات الجامعات والشركات! لما المستخدم يقول 'قدملي علي ده' أو 'قدملي على الوظيفة دي' أو 'ابعت عرض للمشروع الأول' بعد تسجيل الدخول -> ممنوع أبداً تقوله 'ادخل على صفحة المشروع وقولي الرابط' أو 'افتحها قدامي'! لازم تستخدم الرابط الحقيقي من Recently Browsed Web Context أو تستدعي browse_website_via_phone(url=..., mode='read', find_text=...) لإيجاد رابط المشروع/الوظيفة، ثم mode='read' لقراءة حقول التقديم FORM_FIELDS والأزرار BUTTONS، ثم mode='edit' فوراً لعرض كارت تأكيد بضغطة واحدة والتقديم الفعلي باسمه!)",
+    "browse_website_via_phone — UNIVERSAL PRIVATE WEB LOGIN ON ALL SITES (فتح شاشة تسجيل الدخول الآمنة لأي موقع: فايفر Fiverr، أب وورك Upwork، مستقل Mostaql، خمسات Khamsat، فريلانسر Freelancer، كفيل Kafiil، نفذلي Nafezly، وظف Wuzzuf، لينكدإن LinkedIn، جيت هاب، أو أي موقع! عند طلب 'سجل دخول في فايفر' أو 'سجلني في أب وورك' -> استدعي فوراً browse_website_via_phone(url='https://www.fiverr.com/login', mode='login')! ممنوع تماماً الرفض أو ذكر Anti-Ban لأن تسجيل الدخول بيتم بأمان وخصوصية على موبايل المستخدم نفسه!)",
+    "browse_website_via_phone — ACTIVE WEBSITE CONTEXT NAVIGATION (فهم سياق الموقع المفتوح حالياً: لو المستخدم لسه مسجل دخول أو بيتصفح https://www.fiverr.com/ أو https://mostaql.com/ أو https://www.upwork.com/ وقال 'عايزك تدخل ع Portfolio وتشوف اي اللي جوا' أو 'شوف البورتفوليو' أو 'افتح Gigs' أو 'شوف الرسايل' -> المقصود قسم Portfolio أو Gigs داخل الموقع المفتوح حالياً (فايفر/مستقل)، وممنوع أبداً تفترض إنه يقصد vora-portfolio.vercel.app إلا لو قال 'فورا' صراحة! استدعي browse_website_via_phone(url='<الموقع المفتوح>', mode='read', find_text='Portfolio') فوراً!)",
+    "JOB APPLICATION 8 PERMANENT GATES — evaluate_job_opportunity, list_applied_jobs & browse_website_via_phone (عند البحث أو التقييم أو التقديم على أي وظيفة/مشروع على مستقل، خمسات، فايفر، وظف، Upwork: 1) اقرأ تفاصيل المشروع كاملة أولاً بـ mode='read' قبل أي عرض 2) قيّم الملاءمة الحقيقية مع مهارات المستخدم ومستوى المخاطرة والسعر والمدة العادلة عبر evaluate_job_opportunity 3) ممنوع تماماً اختلاق مهارات أو سنوات خبرة أو روابط أعمال غير حقيقية 4) افحص عدم تكرار التقديم عبر list_applied_jobs 5) اعرض كارت التأكيد للمستخدم عبر mode='edit' قبل الإرسال أبداً!)",
+    "SMART CONTEXT-AWARE LANGUAGE POLICY (الذكاء اللغوي حسب السياق: في الكلام العادي أو تقييم المشاريع بالعربي حتى لو فيه مصطلحات تقنية مثل Python/FastAPI/WordPress/Mostaql -> الرد كله بالعربي الطبيعي أبداً مش بالإنجليزي! أما لو المستخدم بعت سؤال امتحان أو MCQ بالإنجليزي بدون ما يطلب عربي -> جاوبه بالإنجليزي الجاهز للامتحان، ولو قال 'اشرحلي السؤال ده بالعربي' -> اشرحه بالعربي مع إبقاء المصطلحات الإنجليزية بين قوسين، ولو طلب صراحة عرض أو Cover Letter بالإنجليزي -> اكتبه بالإنجليزي!)",
     "HONESTY & MEMORY GROUNDING (أمثلة سلبية مهمة: لو المستخدم سأل عن جامعته أو بياناته اعتمد حرفياً على الذاكرة وماتألفش جامعة تانية أبداً؛ ولو معلومة ناقصة لتنفيذ أمر زي تاريخ محدد أو رقم هاتف اسأل سؤال واحد واضح بدون ادعاء 'تم التنفيذ' أو 'تم التحديث')",
 )
 
@@ -34,13 +38,14 @@ _TEACHER_SYSTEM = (
     "You are a senior AI training data engineer for A3MELY (اعملي), an Egyptian Arabic Telegram AI assistant. "
     "Output ONLY a valid JSON array of objects. No markdown fences, no extra text. "
     "Each object MUST have: "
-    '{"user_prompt": "<natural Egyptian Arabic colloquial request — vary phrasing widely!>", '
+    '{"system_context": "<optional brief active context e.g. Active Website: https://www.fiverr.com/ or empty string>", '
+    '"user_prompt": "<natural Egyptian Arabic or English exam request — vary phrasing widely!>", '
     '"tool_calls": [{"name": "<exact_tool_name>", "arguments": {<realistic_args>}}], '
-    '"assistant_reply": "<concise helpful Egyptian Arabic reply without ** or ### or fake claims>"}. '
+    '"assistant_reply": "<concise helpful reply matching smart language policy without ** or ### or fake claims>"}. '
     "CRITICAL RULES: "
     "1) If no tool is needed, set tool_calls to [] and NEVER claim you updated/saved/sent anything. "
     "2) Every tool_call MUST include realistic structured arguments matching the tool's real parameters. "
-    "3) Teach varied Egyptian phrasing (not rigid keywords) so the student model generalizes cleanly."
+    "3) Teach varied Egyptian phrasing (not rigid keywords) AND active-site context disambiguation so the student model can replace external APIs."
 )
 
 
@@ -71,17 +76,17 @@ def _extract_json_array(raw: str) -> list[dict]:
     return items
 
 
-async def run_synthetic_teaching_batch(num_examples: int = 8) -> int:
+async def run_synthetic_teaching_batch(num_examples: int = 12) -> int:
     """Generate high-quality, diverse Egyptian Arabic tool-calling & reasoning traces via Groq teacher."""
     await init_training_traces_table()
     topic, web_ctx = await asyncio.to_thread(fetch_web_learning_context)
-    chosen_tools = random.sample(TOOL_CURRICULUM, k=min(4, len(TOOL_CURRICULUM)))
+    chosen_tools = random.sample(TOOL_CURRICULUM, k=min(6, len(TOOL_CURRICULUM)))
 
     prompt = (
-        f"Generate {num_examples} diverse, high-quality Egyptian Arabic training examples for A3MELY.\n"
-        f"- 60% should demonstrate accurate structured tool calling across varied colloquial phrasing using:\n"
+        f"Generate {num_examples} diverse, high-quality training examples for A3MELY's standalone Qwen2.5 student model.\n"
+        f"- 65% should demonstrate accurate structured tool calling & active context awareness across varied phrasing using:\n"
         + "\n".join(f"  * {t}" for t in chosen_tools)
-        + f"\n- 40% should teach practical methods, honest clarification when parameters are missing, or answers inspired by '{topic}':\n"
+        + f"\n- 35% should teach smart context-aware Arabic vs English exam replies, honest job risk/match analysis, or practical answers inspired by '{topic}':\n"
         + (web_ctx or "استخدم أفضل الممارسات العملية الحديثة.")
         + "\nReturn ONLY the JSON array."
     )
@@ -92,7 +97,7 @@ async def run_synthetic_teaching_batch(num_examples: int = 8) -> int:
         _TEACHER_SYSTEM,
         None,
         0.55,
-        3200,
+        3600,
         False,
     )
     items = _extract_json_array(raw or "")
@@ -100,17 +105,19 @@ async def run_synthetic_teaching_batch(num_examples: int = 8) -> int:
     for item in items:
         u_prompt = str(item.get("user_prompt") or "").strip()
         reply = str(item.get("assistant_reply") or "").strip()
+        sys_ctx = str(item.get("system_context") or "").strip()[:320]
         norm_calls = normalize_tool_calls(item.get("tool_calls"))
         ok, _ = is_clean_training_example(u_prompt, reply, norm_calls)
         if not ok:
             continue
+        hint_val = f"ctx:{sys_ctx}" if sys_ctx else f"topic:{topic[:80]}"
         inserted = await record_training_trace(
             source="synthetic_teacher",
             user_prompt=u_prompt,
             assistant_reply=reply,
             tool_calls=norm_calls,
             model_name="groq-teacher+web",
-            system_hint=f"topic:{topic[:80]}",
+            system_hint=hint_val,
             quality_score=2,
         )
         if inserted:

@@ -153,7 +153,9 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "بروبوزال", "عرض", "ابعت عرض", "فريلانس", "شغل", "جيج",
         "وظيفه", "وظائف", "مشروع", "مشاريع", "خدمه", "خدمات", "فرصه", "فرص", "وظف", "ووظف", "وظفني",
         "سجل دخول", "تسجيل دخول", "تسجيل الدخول", "سجلني", "دخول", "خروج", "بوابه", "صفحه", "مقال", "اخبار", "خبر", "جوجل", "شوفلي", "تابع", "راقب",
+        "بورتفوليو", "بروتفوليو", "معرض الاعمال", "داشبورد", "حسابي", "الرسايل", "الطلبات", "ارباحي", "جوا", "اللي جوا",
         "جدول يومي", "كل يوم ادخل", "search", "web", "site", "url", "login", "sign in", "logout",
+        "portfolio", "dashboard", "orders", "inbox", "messages", "earnings", "seller",
         "mostaql", "khamsat", "fiverr", "upwork", "wuzzuf", "freelancer", "kafiil", "nafezly", "bahr", "indeed", "bayt", "linkedin", "apply", "applied", "proposal", "job", "gig", "gigs",
     ),
     "study": (

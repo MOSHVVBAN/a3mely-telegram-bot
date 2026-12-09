@@ -461,10 +461,24 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
                 user_id, "web_login", {"url": login_url}, timeout_sec=20.0
             )
             if ok:
-                return (
+                login_reply = (
                     f"🔐 فتحتلك صفحة تسجيل الدخول الخاصة بـ {site_label} مباشرة على موبايلك ({login_url}).\n"
                     f"سجّل دخولك بنفسك بأمان تام (البيانات والجلسة بتفضل محفوظة على موبايلك بس)، وأول ما تخلّص قولي عايزنا نعمل إيه على {site_label} وهكمّل معاك فوراً!"
                 )
+                try:
+                    from knowledge.distillation import record_training_trace
+
+                    await record_training_trace(
+                        source="local_tool",
+                        user_prompt=clean_raw,
+                        assistant_reply=login_reply,
+                        tool_calls=[{"name": "browse_website_via_phone", "arguments": {"url": login_url, "mode": "login"}}],
+                        model_name="local-teacher",
+                        quality_score=2,
+                    )
+                except Exception:
+                    pass
+                return login_reply
             return msg
 
     # 5. Open any app (ONLY if known/learned app OR explicit app cue — never hijack contextual phrases!)

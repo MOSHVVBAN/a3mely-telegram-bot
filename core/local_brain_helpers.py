@@ -55,6 +55,17 @@ _DEV_INFO_REPLY = (
     "💬 للتواصل واتساب مباشرة: https://wa.me/201098290657"
 )
 
+_DEV_INFO_TRIGGERS = (
+    "المطور بتاعك", "مطور البوت", "صاحب البوت", "اتواصل مع المطور",
+    "رقم المطور", "بورتفوليو فورا", "بروتفوليو فورا", "بورتفوليو المطور",
+    "بروتفوليو المطور", "بورتفوليو صاحب البوت", "لينك فورا", "موقع فورا",
+)
+
+
+def is_developer_info_request(norm: str) -> bool:
+    """Return True only when user explicitly asks about VORA / the bot developer (never bare 'Portfolio')."""
+    return not norm.startswith("انا ") and any(kw in norm for kw in _DEV_INFO_TRIGGERS)
+
 _CONVERSATIONAL_FAST_REPLIES: dict[str, str] = {
     "السلام عليكم": "وعليكم السلام ورحمة الله وبركاته! أهلاً بيك، أقدر أساعدك في إيه النهاردة؟ 🙌",
     "سلام عليكم": "وعليكم السلام! منورني، قولي ننجز إيه النهاردة؟ 🚀",

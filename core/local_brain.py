@@ -15,6 +15,7 @@ from core.local_brain_helpers import (
     _attach_calendar_sync,
     _has_compound_intents,
     _parse_currency,
+    is_developer_info_request,
     try_google_shortcuts,
     try_local_alarms_and_core_nlu,
     try_user_shortcuts_and_teaching,
@@ -152,14 +153,7 @@ async def try_local_brain(
         await record_local_brain_hit(today_str)
         return _CAPABILITIES_REPLY, main_menu_keyboard()
 
-    if not norm.startswith("انا ") and any(
-        kw in norm
-        for kw in (
-            "المطور بتاعك", "مطور البوت", "صاحب البوت", "اتواصل مع المطور",
-            "رقم المطور", "البورتفوليو", "البروتفوليو", "بورتفوليو",
-            "بروتفوليو", "لينك فورا", "موقع فورا",
-        )
-    ):
+    if is_developer_info_request(norm):
         await record_local_brain_hit(today_str)
         return _DEV_INFO_REPLY, None
 

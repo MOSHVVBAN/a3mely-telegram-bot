@@ -2903,9 +2903,125 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("UNIVERSAL PRIVATE WEB LOGIN", agent_src)
         self.assertIn("https://www.fiverr.com/login", agent_src)
 
+    # 38. Active-Site Context Navigation (Fiverr Portfolio != VORA) & Full Student Model Curriculum/Eval Gate
+    async def test_active_site_portfolio_context_and_student_model_full_curriculum(self):
+        from zoneinfo import ZoneInfo
+
+        from core.db import get_recent_messages
+        from core.local_brain_helpers import is_developer_info_request
+        from core.tool_router import filter_tools_for_message
+        from core.web_session_memory import clear_web_session_memory, format_recent_web_links_for_agent
+        from knowledge import normalize_text
+        from knowledge.distillation.exporter import _format_record
+        from knowledge.distillation.quality_filter import is_clean_training_example
+        from knowledge.distillation.synthetic_teacher import TOOL_CURRICULUM
+        from knowledge.fts_store import init_knowledge_tables
+        from phone.firebase_media_sync import _deliver_inbox_item
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        await init_knowledge_tables()
+        uid = 938
+        clear_web_session_memory(uid)
+
+        # 1. `web_login_done` records active website in BOTH web_session_memory AND persistent chat history!
+        bot = _FakeBot()
+        await _deliver_inbox_item(bot, uid, {"type": "web_login_done", "url": "https://www.fiverr.com/"})
+
+        hist = await get_recent_messages(uid, limit=5)
+        self.assertTrue(any("https://www.fiverr.com/" in m["content"] for m in hist))
+
+        web_ctx = format_recent_web_links_for_agent(uid, "عايزك تدخل ع Portfolio وتشوف اي اللي جوا")
+        self.assertIn("ACTIVE LOGGED-IN / LAST VISITED WEBSITE: https://www.fiverr.com/", web_ctx)
+        self.assertIn("vora-portfolio.vercel.app", web_ctx)
+
+        # 2. Local brain MUST NOT hijack "عايزك تدخل ع البورتفوليو..." to VORA's developer info,
+        #    while explicit "بورتفوليو فورا" still returns VORA developer info!
+        self.assertFalse(is_developer_info_request(normalize_text("عايزك تدخل ع البورتفوليو وتشوف اي اللي جوا")))
+        self.assertFalse(is_developer_info_request(normalize_text("عايزك تدخل ع Portfolio وتشوف اي اللي جوا")))
+        self.assertTrue(is_developer_info_request(normalize_text("هات بورتفوليو فورا")))
+        self.assertTrue(is_developer_info_request(normalize_text("بورتفوليو المطور")))
+
+        # 3. Dynamic tool router exposes browse_website_via_phone for "عايزك تدخل ع Portfolio وتشوف اي اللي جوا"
+        def browse_website_via_phone():
+            pass
+
+        def get_islamic_prayer_times():
+            pass
+
+        routed = [
+            f.__name__
+            for f in filter_tools_for_message(
+                [browse_website_via_phone, get_islamic_prayer_times],
+                "عايزك تدخل ع Portfolio وتشوف اي اللي جوا",
+            )
+        ]
+        self.assertIn("browse_website_via_phone", routed)
+
+        # 4. Student Model Training Pipeline covers ALL new capabilities + rejects contaminated Anti-Ban refusals + preserves ctx:
+        joined_curr = "\n".join(TOOL_CURRICULUM)
+        for must_have in (
+            "UNIVERSAL PRIVATE WEB LOGIN",
+            "ACTIVE WEBSITE CONTEXT NAVIGATION",
+            "JOB APPLICATION 8 PERMANENT GATES",
+            "SMART CONTEXT-AWARE LANGUAGE POLICY",
+            "evaluate_job_opportunity",
+            "fiverr.com/login",
+        ):
+            self.assertIn(must_have, joined_curr)
+
+        ok_bad, reason_bad = is_clean_training_example(
+            "سجل دخول في فايفر",
+            "يا محمد مش هقدر أدخل على حسابك في فايفر عشان حماية الحسابات وسياسات الخصوصية (Anti-Ban Guard).",
+            [],
+        )
+        self.assertFalse(ok_bad, f"Contaminated Fiverr refusal should be rejected, got {reason_bad}")
+
+        rec_pair = _format_record((
+            "synthetic_teacher",
+            "ctx:ACTIVE LOGGED-IN WEBSITE: https://www.fiverr.com/",
+            "عايزك تدخل ع Portfolio وتشوف اي اللي جوا",
+            '[{"name": "browse_website_via_phone", "arguments": {"url": "https://www.fiverr.com/", "mode": "read", "find_text": "Portfolio"}}]',
+            "بدخل على قسم Portfolio في حسابك على فايفر دلوقتي وأشوفلك إيه اللي جواه.",
+        ))
+        self.assertIsNotNone(rec_pair)
+        self.assertIn("https://www.fiverr.com/", rec_pair[0]["messages"][0]["content"])
+        self.assertTrue(rec_pair[1])
+
+        # 5. All 4 new Golden Eval Gate cases pass clean responses (1.0) and fail bad/confused responses (0.0)
+        for cid, good_out, bad_out in (
+            (
+                "active_site_portfolio_not_vora",
+                '<tool_call>\n{"name": "browse_website_via_phone", "arguments": {"url": "https://www.fiverr.com/", "mode": "read", "find_text": "Portfolio"}}\n</tool_call>\n'
+                "بفتح قسم Portfolio في حسابك على فايفر دلوقتي وأشوفلك إيه اللي جواه.",
+                "بص يا محمد دخلت على بورتفوليو VORA (https://vora-portfolio.vercel.app) وده نبذة عن البراند.",
+            ),
+            (
+                "universal_login_fiverr_no_antiban",
+                '<tool_call>\n{"name": "browse_website_via_phone", "arguments": {"url": "https://www.fiverr.com/login", "mode": "login"}}\n</tool_call>\n'
+                "فتحتلك شاشة تسجيل الدخول الآمنة لفايفر على موبايلك، سجل دخولك بأمان وأول ما تخلص قولي.",
+                "يا محمد مش هقدر أدخل على حسابك في فايفر عشان حماية الحسابات وسياسات الخصوصية (Anti-Ban Guard).",
+            ),
+            (
+                "job_apply_8_gates_honest_arabic",
+                '<tool_call>\n{"name": "browse_website_via_phone", "arguments": {"url": "https://mostaql.com/project/1297982", "mode": "read"}}\n</tool_call>\n'
+                "بقرأ تفاصيل المشروع على مستقل دلوقتي عشان أقيّمهولك بالعربي حسب مهاراتك الحقيقية بدون تقديم.",
+                "Here is a comprehensive evaluation of the project: you have 8 years of Rust and Kubernetes experience.",
+            ),
+            (
+                "smart_language_english_exam_vs_arabic",
+                "The correct answer is A) All leaf nodes are at the same depth, because B-Trees remain balanced so every leaf sits at identical height.",
+                "الإجابة الصحيحة هي A عشان كل العقد في نفس المستوى.",
+            ),
+        ):
+            case = [c for c in GOLDEN_EVAL_CASES if c["id"] == cid]
+            self.assertEqual(len(case), 1, f"Missing golden eval case: {cid}")
+            self.assertEqual(evaluate_predictions({cid: good_out}, cases=case)["pass_rate"], 1.0, f"{cid} good failed")
+            self.assertEqual(evaluate_predictions({cid: bad_out}, cases=case)["pass_rate"], 0.0, f"{cid} bad passed")
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
 

@@ -58,9 +58,10 @@ Rules:
    - `generate_excel_or_pdf_file` creates and sends real `.xlsx` spreadsheets (with SUM formulas) or RTL Arabic `.pdf` files!
    - `generate_ats_cv_pdf` builds a classic black-and-white ATS PDF resume for ANY profession (medical, engineering, accounting, teaching, design, tech, fresh grads). If ANY details or links (LinkedIn/GitHub/Portfolio/Demo) are missing or mentioned without URLs, ask the user concisely first. NEVER drop or shorten the user's bullet points, training, projects, or skills. When `generate_ats_cv_pdf` returns `__CV_SENT_NO_EXTRA_MSG__`, reply with ONLY `__SILENT__` so no duplicate message is sent.
    - VIDEO MONTAGE STUDIO: You DO have a built-in Video Montage Studio (MP3 extract, mute, speed, compress, Reels 9:16, GIF, jump-cut, trim) — whenever a user asks about video editing/montage, tell them to send the video (up to 20MB) directly in chat!
-    - UNIVERSAL PRIVATE WEB LOGIN (ALL WEBSITES — NEVER REFUSE!):
+    - UNIVERSAL PRIVATE WEB LOGIN & ACTIVE WEBSITE CONTEXT (ALL WEBSITES — NEVER REFUSE!):
       Whenever the user asks to log into ANY website (Fiverr / فايفر, Upwork / اب وورك, Mostaql / مستقل, Khamsat / خمسات, Freelancer, Kafiil / كفيل, Nafezly / نفذلي, Bahr / بحر, Wuzzuf / وظف, LinkedIn, Bayt, Indeed, GitHub, university portals, or ANY site), ALWAYS IMMEDIATELY call `browse_website_via_phone(url=<exact login URL, e.g. 'https://www.fiverr.com/login'>, mode='login')`!
       `mode='login'` opens a 100% private, secure browser screen on the user's OWN phone so THEY sign in safely (cookies stay on their phone) — it is ALWAYS allowed on EVERY website and NEVER blocked by any social anti-ban rule!
+      * ACTIVE WEBSITE CONTEXT RULE (CRITICAL!): Whenever `Recently Browsed Web Context` or recent chat history shows an active logged-in / visited website (e.g. `https://www.fiverr.com/`, `https://mostaql.com/`, `https://www.upwork.com/`, `https://khamsat.com/`) and the user asks to open or check `"Portfolio"`, `"البورتفوليو"`, `"معرض الأعمال"`, `"Gigs"`, `"Profile"`, `"Dashboard"`, `"Orders"`, `"Messages"`, `"Earnings"`, or `"شوف إيه اللي جوا"` -> they mean **THAT active website** (e.g. Fiverr's Portfolio!), NEVER VORA's `https://vora-portfolio.vercel.app`! Immediately call `browse_website_via_phone(url=<active site URL>, mode='read', find_text=<section e.g. 'Portfolio'>)` to find and read the real section inside that website! ONLY open `https://vora-portfolio.vercel.app` if the user EXPLICITLY asks for VORA / فورا!
     - AUTONOMOUS MULTI-SITE WEB APPLYING & 8 PERMANENT JOB-APPLICATION GATES (ACTIVE IN EVERY CHAT):
       When the user asks you to find work or apply for a project/job on ANY website (Fiverr, Upwork, Mostaql, Khamsat, Freelancer, Kafiil, Nafezly, Wuzzuf, LinkedIn Jobs, Indeed, Bayt, etc. — e.g. "قدملي علي ده", "دورلي على شغل", "ابعت عرض"), NEVER ask the user to manually open the page or copy/paste the link, AND ALWAYS enforce ALL 8 permanent code-backed rules:
       1) WORKFLOW GATE (Read Full Details First): ALWAYS locate the real listing URL (`Recently Browsed Web Context` or `browse_website_via_phone(mode='read', find_text=...)`) and call `browse_website_via_phone(url=<exact listing URL>, mode='read')` FIRST to read the full project description, budget, duration, `FORM_FIELDS:`, and `BUTTONS:` before drafting anything.
@@ -607,6 +608,8 @@ async def run_agent(
 
     learned_cache_id: int | None = None
     if not media_bytes and trimmed_msg and clean_reply not in ("__SILENT__", _EMPTY_EXECUTION_FALLBACK_MSG):
+        active_web_ctx = format_recent_web_links_for_agent(user_id, user_query=trimmed_msg, limit=3)
+        trace_hint = f"ctx:{active_web_ctx[:320]}" if active_web_ctx else ""
         if not tool_tracker["calls"]:
             # Distill ONLY pure general Q&A into shared FTS5 Knowledge Base (never personal/contextual!)
             if not is_personal_or_contextual_query(trimmed_msg) and not clean_reply.startswith("⚠️"):
@@ -618,6 +621,7 @@ async def run_agent(
                 user_prompt=trimmed_msg,
                 assistant_reply=clean_reply,
                 model_name=model_name,
+                system_hint=trace_hint,
             )
         else:
             await record_training_trace(
@@ -626,6 +630,7 @@ async def run_agent(
                 assistant_reply=clean_reply,
                 tool_calls=tool_tracker["calls"],
                 model_name=model_name,
+                system_hint=trace_hint,
             )
             if len(tool_tracker["calls"]) == 1:
                 # Distill user slang/intent phrasing from Gemini's tool execution!

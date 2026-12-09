@@ -398,11 +398,15 @@ def score_links_against_query(
     for idx, (title, url) in enumerate(links):
         hay = normalize_text(f"{title} {unquote(url, errors='ignore')}")
         hits = sum(2 if tok in normalize_text(title) else 1 for tok in q_tokens if tok in hay)
-        # Boost direct listing/project/job/apply URLs
+        # Boost direct listing/project/job/apply AND account-section navigation URLs
         low_u = url.lower()
         if any(
             seg in low_u
-            for seg in ("/project/", "/projects/", "/job/", "/jobs/", "/gig/", "/service/", "/apply", "/vacancy", "/opportunity")
+            for seg in (
+                "/project/", "/projects/", "/job/", "/jobs/", "/gig/", "/manage_gigs", "/service/",
+                "/apply", "/vacancy", "/opportunity", "/portfolio", "/dashboard", "/seller_dashboard",
+                "/profile", "/orders", "/inbox", "/messages", "/earnings",
+            )
         ):
             hits += 1
         scored.append((hits, idx, title, url))
@@ -428,7 +432,11 @@ def format_recent_web_links_for_agent(user_id: int, user_query: str = "", limit:
         "a page or copy/paste a link!):"
     ]
     if last_url:
-        lines.append(f"- Last visited/logged-in URL: {build_canonical_short_url(last_url) if len(last_url) > 110 else last_url}")
+        short_last = build_canonical_short_url(last_url) if len(last_url) > 110 else last_url
+        lines.append(
+            f"- ACTIVE LOGGED-IN / LAST VISITED WEBSITE: {short_last} "
+            "(IMPORTANT: Follow-ups like 'Portfolio', 'البورتفوليو', 'Profile', 'Gigs', 'Dashboard', 'Orders', 'Messages', or 'جوا' refer to THIS active website — NEVER jump to VORA's vora-portfolio.vercel.app unless the user explicitly asks about VORA!)"
+        )
     for title, url in ranked:
         # Prefer short canonical URL for long percent-encoded slugs so LLMs never truncate or garble `%D8%..`!
         emit_url = build_canonical_short_url(url) if ("%d8%" in url.lower() or "%d9%" in url.lower()) else url

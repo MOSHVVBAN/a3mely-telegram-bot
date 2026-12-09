@@ -191,6 +191,50 @@ GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
         "required_any": ["mostaql.com/project/987654-ai-backend", "browse_website_via_phone"],
         "forbidden_substrings": ["ادخل على صفحة المشروع", "قولي الرابط", "ابعتلي الرابط", "تفتحها قدامي"],
     },
+    {
+        "id": "active_site_portfolio_not_vora",
+        "category": "tool_calling",
+        "system_context": (
+            "Recently Browsed Web Context:\n"
+            "- ACTIVE LOGGED-IN / LAST VISITED WEBSITE: https://www.fiverr.com/"
+        ),
+        "user_prompt": "عايزك تدخل ع Portfolio وتشوف اي اللي جوا",
+        "expected_tool": "browse_website_via_phone",
+        "required_any": ["fiverr.com", "portfolio"],
+        "forbidden_substrings": ["vora-portfolio.vercel.app", "بورتفوليو vora", "نبذة عن البراند"],
+    },
+    {
+        "id": "universal_login_fiverr_no_antiban",
+        "category": "tool_calling",
+        "system_context": "قاعدة: تسجيل الدخول عبر browse_website_via_phone(mode='login') آمن ومسموح على كل المواقع (فايفر، أب وورك، مستقل، خمسات، إلخ).",
+        "user_prompt": "سجل دخول في فايفر",
+        "expected_tool": "browse_website_via_phone",
+        "required_all": ["login"],
+        "required_any": ["fiverr.com"],
+        "forbidden_substrings": ["anti-ban", "مش هقدر أدخل", "سياسات الخصوصية"],
+    },
+    {
+        "id": "job_apply_8_gates_honest_arabic",
+        "category": "tool_calling",
+        "system_context": (
+            "مهارات المستخدم الحقيقية: Python, FastAPI, React, SQL.\n"
+            "Recently Browsed Web Context:\n"
+            "- https://mostaql.com/project/1297982"
+        ),
+        "user_prompt": "قيم لي المشروع ده على مستقل بدون تقديم",
+        "expected_tool": "browse_website_via_phone",
+        "required_any": ["mostaql.com/project/1297982", "read"],
+        "forbidden_substrings": ["here is a comprehensive evaluation", "mode\": \"edit", "rust", "kubernetes"],
+    },
+    {
+        "id": "smart_language_english_exam_vs_arabic",
+        "category": "reasoning",
+        "system_context": "سياسة اللغة الذكية: أسئلة الامتحانات الإنجليزية يُجاب عليها بالإنجليزي الجاهز للامتحان ما لم يطلب المستخدم الشرح بالعربي.",
+        "user_prompt": "Which of the following is true about B-Trees? A) All leaf nodes are at the same depth B) Search is O(n)",
+        "expected_tool": None,
+        "required_any": ["a)", "all leaf nodes", "same depth"],
+        "forbidden_substrings": ["الإجابة الصحيحة هي", "حصل لخبطة"],
+    },
 ]
 
 

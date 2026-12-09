@@ -7,7 +7,7 @@ from knowledge.distillation.synthetic_teacher import run_synthetic_teaching_batc
 
 async def _auto_teach_tick() -> None:
     try:
-        saved = await run_synthetic_teaching_batch(num_examples=8)
+        saved = await run_synthetic_teaching_batch(num_examples=12)
         logging.info("Auto-teacher cycle finished: +%d traces", saved)
     except Exception:
         logging.exception("Auto-teacher cycle failed")
