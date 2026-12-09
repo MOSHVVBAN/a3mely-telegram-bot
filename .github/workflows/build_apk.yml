@@ -73,8 +73,8 @@ jobs:
         if: steps.build_gate.outputs.build == 'true'
         run: |
           set -euo pipefail
-          if grep -q "BIND_NOTIFICATION_LISTENER_SERVICE" android-app/AndroidManifest.xml; then
-            echo "::error::Forbidden permission BIND_NOTIFICATION_LISTENER_SERVICE detected in AndroidManifest.xml!"
+          if grep -qE "BIND_NOTIFICATION_LISTENER_SERVICE|BIND_ACCESSIBILITY_SERVICE" android-app/AndroidManifest.xml; then
+            echo "::error::Forbidden Play Protect permission detected in AndroidManifest.xml!"
             exit 1
           fi
           python3 -c "import xml.etree.ElementTree as ET; ET.parse('android-app/AndroidManifest.xml'); print('AndroidManifest.xml OK')"

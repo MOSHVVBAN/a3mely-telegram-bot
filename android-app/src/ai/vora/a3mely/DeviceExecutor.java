@@ -28,7 +28,6 @@ import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.widget.Toast;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -210,22 +209,6 @@ public class DeviceExecutor {
                     );
                 case "delete_note":
                     return PhoneNotesHelper.deleteNote(ctx, params.optString("query", ""));
-                case "ui_read":
-                    return A3melyScreenAgentService.readScreenSnapshot();
-                case "ui_open_and_read":
-                    return openAppAndReadScreen(params.optString("package", ""), params.optString("label", ""));
-                case "ui_run_steps": {
-                    JSONArray stepsArr = params.optJSONArray("steps");
-                    if (stepsArr == null) {
-                        String raw = params.optString("steps_json", "[]");
-                        try {
-                            stepsArr = new JSONArray(raw);
-                        } catch (Exception ignored) {
-                            stepsArr = new JSONArray();
-                        }
-                    }
-                    return A3melyScreenAgentService.runAutomationSteps(stepsArr);
-                }
                 default:
                     return new ExecResult(false, "أمر غير معروف: " + action);
             }
@@ -505,28 +488,6 @@ public class DeviceExecutor {
             );
         }
         return launchActivityFromBg(i, "تم فتح «" + displayName + "» على الهاتف ✅");
-    }
-
-    private ExecResult openAppAndReadScreen(String pkg, String label) {
-        if (!A3melyScreenAgentService.isConnected()) {
-            return new ExecResult(
-                    false,
-                    "ACCESSIBILITY_REQUIRED: لتفعيل قراءة الشاشة وتنفيذ المهام بالكامل داخل التطبيقات (بدون ما تحتاج تحفظ أو تعدل حاجة)، افتح تطبيق اعملي واضغط على «تفعيل التحكم الذكي في التطبيقات» مرة واحدة."
-            );
-        }
-        ExecResult openRes = openApp(pkg, label);
-        if (!openRes.ok) {
-            return openRes;
-        }
-        try {
-            Thread.sleep(1400L);
-        } catch (InterruptedException ignored) {
-        }
-        ExecResult snap = A3melyScreenAgentService.readScreenSnapshot();
-        if (!snap.ok) {
-            return snap;
-        }
-        return new ExecResult(true, openRes.message + "\n\n" + snap.message);
     }
 
     private ExecResult dialNumber(String phone) {

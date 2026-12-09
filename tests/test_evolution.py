@@ -1218,35 +1218,25 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok_paste)
         self.assertIn("contaminated_marker", reason)
 
-        # 3. Android v40.0 Manifest, XML resources, Java & CI static safety audit
-        self.assertEqual(LATEST_APK_VERSION, 40)
+        # 3. Android v41.0 Manifest, Play Protect safety, Java & CI static audit
+        self.assertEqual(LATEST_APK_VERSION, 41)
         root_dir = Path(__file__).resolve().parent.parent
         manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
         manifest_txt = manifest_path.read_text(encoding="utf-8")
         tree = ET.fromstring(manifest_txt)
         ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "40")
-        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "40.0")
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "41")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "41.0")
         self.assertIn(".NoteViewerActivity", manifest_txt)
-        self.assertIn(".A3melyScreenAgentService", manifest_txt)
-        self.assertIn("BIND_ACCESSIBILITY_SERVICE", manifest_txt)
         self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
+        # Strict Play Protect Enhanced Fraud Protection guards (NEVER declare either on sideloaded APKs!)
         self.assertNotIn("BIND_NOTIFICATION_LISTENER_SERVICE", manifest_txt)
-
-        # Validate new Android XML resource files parse cleanly
-        a11y_xml_path = root_dir / "android-app" / "res" / "xml" / "a3mely_accessibility.xml"
-        strings_xml_path = root_dir / "android-app" / "res" / "values" / "strings.xml"
-        ET.fromstring(a11y_xml_path.read_text(encoding="utf-8"))
-        strings_tree = ET.fromstring(strings_xml_path.read_text(encoding="utf-8"))
-        self.assertIn("accessibility_service_desc", ET.tostring(strings_tree, encoding="unicode"))
+        self.assertNotIn("BIND_ACCESSIBILITY_SERVICE", manifest_txt)
 
         notes_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "PhoneNotesHelper.java").read_text(
             encoding="utf-8"
         )
         viewer_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "NoteViewerActivity.java").read_text(
-            encoding="utf-8"
-        )
-        screen_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "A3melyScreenAgentService.java").read_text(
             encoding="utf-8"
         )
         exec_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "DeviceExecutor.java").read_text(
@@ -1258,28 +1248,25 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         main_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "MainActivity.java").read_text(
             encoding="utf-8"
         )
-        self.assertIn("APP_VERSION_CODE = 40", bridge_java)
-        self.assertIn('info.put("ver", 40)', main_java)
+        self.assertIn("APP_VERSION_CODE = 41", bridge_java)
+        self.assertIn('info.put("ver", 41)', main_java)
         self.assertIn('case "save_note":', exec_java)
         self.assertIn('case "open_note":', exec_java)
-        self.assertIn('case "ui_read":', exec_java)
-        self.assertIn('case "ui_open_and_read":', exec_java)
-        self.assertIn('case "ui_run_steps":', exec_java)
         self.assertIn("NOT_INSTALLED:", exec_java)
         self.assertIn("import java.util.List;", exec_java)
-        self.assertIn("isPassword()", screen_java)
-        self.assertIn("ACTION_SET_TEXT", screen_java)
         # openApp() must NEVER silently fall back to openPlayStore()!
         open_app_body = exec_java.split("private ExecResult openApp(", 1)[1].split("private ExecResult dialNumber(", 1)[0]
         self.assertNotIn("openPlayStore(", open_app_body)
-        for src in (notes_java, viewer_java, screen_java, exec_java, bridge_java, main_java):
+        for src in (notes_java, viewer_java, exec_java, bridge_java, main_java):
             self.assertEqual(src.count("{"), src.count("}"))
             self.assertEqual(src.count("("), src.count(")"))
 
-        # Atomic APK build + Hugging Face sync workflow guards
+        # Atomic APK build + Play Protect CI guard + Hugging Face sync workflow guards
         build_yml = (root_dir / ".github" / "workflows" / "build_apk.yml").read_text(encoding="utf-8")
         sync_yml = (root_dir / ".github" / "workflows" / "sync-to-huggingface.yml").read_text(encoding="utf-8")
+        self.assertIn("BIND_ACCESSIBILITY_SERVICE", build_yml)
         self.assertIn("apk_meta.json", build_yml)
+        self.assertIn("--autostash", build_yml)
         self.assertIn("apk_gate", sync_yml)
         self.assertIn("android-app/", sync_yml)
 
@@ -1344,24 +1331,22 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evaluate_predictions({"uninstalled_app_no_playstore_hijack": good}, cases=case)["pass_rate"], 1.0)
         self.assertEqual(evaluate_predictions({"uninstalled_app_no_playstore_hijack": bad}, cases=case)["pass_rate"], 0.0)
 
-    # 27. Smart APK Updater (meta-aware, zero false nags), Telegram old-APK auto-cleanup, and Universal Screen Agent
+    # 27. Smart APK Updater (binary AXML reader, honest /phone states) and silent Telegram old-APK auto-cleanup
     async def test_smart_apk_updater_chat_cleanup_and_screen_agent_tool(self):
-        import json
         from core.db import get_db
         from core.tool_router import filter_tools_for_message
         import phone.android_bridge as ab
-        from phone.screen_agent_tools import execute_screen_agent_action
         from phone.update_notifier import (
             cleanup_old_apk_chat_messages,
             init_update_notifier_table,
             record_apk_chat_message,
         )
 
-        # 1. Old APK files & old update notices are auto-deleted from Telegram chat when newer update arrives
+        # 1. Old APK files & old update notices are silently deleted from Telegram chat when newer update arrives
         await init_update_notifier_table()
         await record_apk_chat_message(927, 927, 1001, "update_notice", 38)
         await record_apk_chat_message(927, 927, 1002, "apk_file", 38)
-        await record_apk_chat_message(927, 927, 1003, "apk_file", 40)
+        await record_apk_chat_message(927, 927, 1003, "apk_file", 41)
 
         deleted_calls: list[tuple[int, int]] = []
 
@@ -1382,13 +1367,12 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(remaining), 1)
         self.assertEqual(remaining[0]["message_id"], 1003)
 
-        # 2. Smart APK binary AXML parser & meta check never nag ahead of the actual APK binary on disk
+        # 2. Smart APK binary AXML parser & honest /phone states (building vs up-to-date)
         import struct
         import zipfile
         from pathlib import Path
         from handlers.ui_views import render_phone_hub_view
 
-        # Build a minimal valid Android binary XML (AXML) declaring android:versionCode = 39
         def _make_axml(ver_code: int) -> bytes:
             res_map = struct.pack("<HHII", 0x0180, 8, 12, 0x0101021B)
             attr_bytes = struct.pack("<IIIHBBI", 0xFFFFFFFF, 0, 0xFFFFFFFF, 8, 0, 0x10, ver_code)
@@ -1407,14 +1391,12 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                 zf.writestr("AndroidManifest.xml", _make_axml(39))
                 zf.writestr("classes.dex", b"\x00" * 25_000)
 
-            # Even WITHOUT apk_meta.json, binary AXML detects versionCode=39 accurately!
             with patch.object(ab, "_STATIC_DIR", tmp_dir):
                 info = ab.get_available_apk_info()
                 self.assertTrue(info["is_valid_binary"])
                 self.assertEqual(info["binary_version"], 39)
                 self.assertEqual(ab.get_effective_latest_apk_version(), 39)
 
-                # If phone is on 39 while LATEST_APK_VERSION is 40 and APK binary is still 39 -> honest "building" state!
                 stale_dev = {
                     "device_token": "tok_927_abcdef1234567890",
                     "device_name": "samsung SM-A075F",
@@ -1429,54 +1411,25 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("جاري تجهيز التحديث", txt_stale)
                 self.assertIn("جاري تجهيز", kb_stale.inline_keyboard[0][0].text)
 
-                # Once phone is on 40 -> renders "✅ التطبيق على أحدث إصدار"!
-                up_dev = {**stale_dev, "app_version": 40}
+                # Once phone is on v41 -> renders "✅ التطبيق على أحدث إصدار"!
+                up_dev = {**stale_dev, "app_version": 41}
                 with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=up_dev)):
                     txt_ok, kb_ok = await render_phone_hub_view(927)
                 self.assertIn("على أحدث إصدار", txt_ok)
                 self.assertEqual(kb_ok.inline_keyboard[0][0].text, "✅ التطبيق على أحدث إصدار")
 
-        # 3. Universal Screen Agent tool: open_and_read + run_steps + ACCESSIBILITY_REQUIRED + routing
-        sent_ui: list[tuple] = []
-
-        async def _fake_ui_cmd(uid, action, params, timeout_sec=18.0):
-            sent_ui.append((action, params))
-            if action == "ui_open_and_read":
-                return True, "CURRENT_SCREEN: app=com.samsung.android.app.notes\n[#1] [BTN] إنشاء ملاحظة\n[#2] [EDIT] العنوان"
-            return True, "STEPS_OK: 2/2\nCURRENT_SCREEN: app=com.samsung.android.app.notes\n[TEXT] تم الحفظ"
-
-        with patch("phone.screen_agent_tools.get_paired_device", new=AsyncMock(return_value={"device_name": "SM-A075F"})), patch(
-            "phone.screen_agent_tools.resolve_app_package", new=AsyncMock(return_value="com.samsung.android.app.notes")
-        ), patch("phone.screen_agent_tools.send_command_to_phone", new=_fake_ui_cmd):
-            res_open = await execute_screen_agent_action(927, action="open_and_read", app_name="تطبيق الملاحظات")
-            res_steps = await execute_screen_agent_action(
-                927,
-                action="run_steps",
-                steps_json=json.dumps([
-                    {"op": "click", "target": "#1"},
-                    {"op": "type", "target": "#2", "text": "المذاكرة"},
-                ]),
-            )
-
-        self.assertEqual(sent_ui[0][0], "ui_open_and_read")
-        self.assertEqual(sent_ui[0][1]["label"], "الملاحظات")
-        self.assertEqual(sent_ui[1][0], "ui_run_steps")
-        self.assertEqual(len(sent_ui[1][1]["steps"]), 2)
-        self.assertIn("[#1] [BTN]", res_open)
-        self.assertIn("STEPS_OK", res_steps)
-
-        # Dynamic tool router exposes control_phone_app_ui for phone/app automation requests
-        def control_phone_app_ui():
+        # 3. Dynamic tool router exposes manage_phone_notes for natural Notes tasks
+        def manage_phone_notes():
             pass
 
         def add_expense():
             pass
 
         routed = filter_tools_for_message(
-            [control_phone_app_ui, add_expense],
+            [manage_phone_notes, add_expense],
             "افتح تطبيق الملاحظات واكتب قائمة فيها المذاكرة واحفظها",
         )
-        self.assertIn("control_phone_app_ui", [fn.__name__ for fn in routed])
+        self.assertIn("manage_phone_notes", [fn.__name__ for fn in routed])
 
 
 if __name__ == "__main__":

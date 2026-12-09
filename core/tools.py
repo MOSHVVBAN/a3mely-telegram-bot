@@ -51,7 +51,6 @@ def build_user_tools(
         *build_web_and_doc_tools(bot, user_id, chat_id, tz, _mark),
         *build_android_agent_tools(user_id, _mark, bot=bot, chat_id=chat_id, tz=tz),
         *__import__("phone.phone_notes", fromlist=["*"]).build_phone_notes_agent_tools(user_id, _mark),
-        *__import__("phone.screen_agent_tools", fromlist=["*"]).build_screen_agent_tools(user_id, _mark),
         *__import__("features.habits", fromlist=["*"]).build_habit_agent_tools(user_id, tz, _mark),
         *__import__("features.pomodoro", fromlist=["*"]).build_pomodoro_agent_tools(bot, user_id, chat_id, tz, _mark),
         *__import__("features.islamic_hub", fromlist=["*"]).build_islamic_agent_tools(bot, user_id, chat_id, _mark),
