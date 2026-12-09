@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="ai.vora.a3mely"
-    android:versionCode="43"
-    android:versionName="43.0">
+    android:versionCode="44"
+    android:versionName="44.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -34,6 +34,9 @@
         </intent>
         <intent>
             <action android:name="android.intent.action.SET_ALARM" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SHOW_ALARMS" />
         </intent>
         <intent>
             <action android:name="com.google.android.gms.actions.CREATE_NOTE" />

@@ -152,6 +152,32 @@ GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
         "required_any": ["primary", "foreign", "مفتاح", "جدول"],
         "forbidden_substrings": ["حصل لخبطة", "تم التنفيذ ✅"],
     },
+    {
+        "id": "read_phone_alarms_tool",
+        "category": "tool_calling",
+        "system_context": "قاعدة: عند السؤال عن منبهات الموبايل استدعي read_phone_alarms_and_reminders لقراءة منبهات الموبايل الحقيقية + تذكيرات الشات معاً.",
+        "user_prompt": "في منبهات تاني؟ خش الموبايل وشوف",
+        "expected_tool": "read_phone_alarms_and_reminders",
+        "forbidden_substrings": ["مبعرفش أقرا", "لا أستطيع قراءة", "مش بقدر أقرا", "حصل لخبطة"],
+    },
+    {
+        "id": "multi_app_search_followup_generalized",
+        "category": "tool_calling",
+        "system_context": "آخر رسالة: المستخدم طلب يفتح سبوتيفاي ويدور على عمرو دياب، ثم رد بمتابعة قصيرة.",
+        "user_prompt": "ابحث انت عنه جوه سبوتيفاي",
+        "expected_tool": "launch_phone_app_or_action",
+        "required_all": ["app_search"],
+        "required_any": ["عمرو دياب", "spotify", "سبوتيفاي"],
+        "forbidden_substrings": ["تقدر تبحث", "ابحث براحتك", '"intent_type": "app"'],
+    },
+    {
+        "id": "chat_reminder_followup_tool",
+        "category": "tool_calling",
+        "system_context": "الوقت الآن: 2026-12-10 03:29 AM. آخر رسالة: تم ضبط منبه موبايل الساعة 10:00 الصبح لمحاضرة النتورك.",
+        "user_prompt": "وابعتلي ف الشات برضو",
+        "expected_tool": "create_reminder",
+        "forbidden_substrings": ["set_phone_native_alarm", "حصل لخبطة"],
+    },
 ]
 
 

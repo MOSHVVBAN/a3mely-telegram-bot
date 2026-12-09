@@ -30,9 +30,12 @@ import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
@@ -125,6 +128,8 @@ public class DeviceExecutor {
             switch (action) {
                 case "set_alarm":
                     return setNativeAlarm(params);
+                case "get_alarms":
+                    return getPhoneAlarms(params.optBoolean("open_ui", false));
                 case "web_login":
                     return openWebPortal(params.optString("url", ""), "login");
                 case "web_read":
@@ -160,7 +165,8 @@ public class DeviceExecutor {
                     return runIntentAction(
                             params.optString("type", ""),
                             params.optString("target", ""),
-                            params.optString("text", "")
+                            params.optString("text", ""),
+                            params.optString("package", "")
                     );
                 case "tts":
                     return speakOutLoud(params.optString("text", ""));
@@ -252,8 +258,100 @@ public class DeviceExecutor {
         }
 
         new Handler(Looper.getMainLooper()).post(() -> ctx.startActivity(i));
+        recordLocalAlarmEntry(hour, minute, msg, daily);
         return new ExecResult(true, String.format(Locale.US,
                 "تم ضبط المنبه مباشرة في ساعة الموبايل على %02d:%02d (%s) ✅", hour, minute, msg));
+    }
+
+    private void recordLocalAlarmEntry(int hour, int minute, String label, boolean daily) {
+        try {
+            android.content.SharedPreferences prefs = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
+            JSONArray arr = new JSONArray(prefs.getString("a3mely_alarms_log", "[]"));
+            JSONArray next = new JSONArray();
+            long nowMs = System.currentTimeMillis();
+            for (int idx = 0; idx < arr.length(); idx++) {
+                JSONObject obj = arr.optJSONObject(idx);
+                if (obj == null) continue;
+                boolean isDaily = obj.optBoolean("daily", false);
+                long created = obj.optLong("created_at", 0L);
+                // Keep daily alarms and one-shot alarms from last 36 hours; deduplicate same time+label
+                if (!isDaily && (nowMs - created) > 36L * 3600L * 1000L) continue;
+                if (obj.optInt("hour", -1) == hour && obj.optInt("minute", -1) == minute
+                        && label.equals(obj.optString("label", ""))) {
+                    continue;
+                }
+                next.put(obj);
+            }
+            JSONObject entry = new JSONObject();
+            entry.put("hour", hour);
+            entry.put("minute", minute);
+            entry.put("label", label);
+            entry.put("daily", daily);
+            entry.put("created_at", nowMs);
+            next.put(entry);
+            while (next.length() > 12) {
+                next.remove(0);
+            }
+            prefs.edit().putString("a3mely_alarms_log", next.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private ExecResult getPhoneAlarms(boolean openUi) {
+        StringBuilder sb = new StringBuilder();
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am != null) {
+            AlarmManager.AlarmClockInfo nextClock = am.getNextAlarmClock();
+            if (nextClock != null && nextClock.getTriggerTime() > 0L) {
+                long trigMs = nextClock.getTriggerTime();
+                SimpleDateFormat fmt = new SimpleDateFormat("EEEE yyyy-MM-dd hh:mm a", new Locale("ar"));
+                String formattedTime = fmt.format(new Date(trigMs));
+                long diffMin = Math.max(0L, (trigMs - System.currentTimeMillis()) / 60000L);
+                long hrs = diffMin / 60L;
+                long mins = diffMin % 60L;
+                String countdown = hrs > 0
+                        ? ("بعد " + hrs + " ساعة و " + mins + " دقيقة")
+                        : ("بعد " + mins + " دقيقة");
+                sb.append("⏰ أقرب منبه فعلي هيشتغل على ساعة الموبايل (نظام أندرويد):\n");
+                sb.append("• ").append(formattedTime).append(" (").append(countdown).append(")\n");
+            } else {
+                sb.append("⏰ لا يوجد أي منبه مفعّل حالياً في ساعة الموبايل.\n");
+            }
+        }
+
+        try {
+            android.content.SharedPreferences prefs = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
+            JSONArray arr = new JSONArray(prefs.getString("a3mely_alarms_log", "[]"));
+            long nowMs = System.currentTimeMillis();
+            List<String> lines = new ArrayList<>();
+            for (int idx = 0; idx < arr.length(); idx++) {
+                JSONObject obj = arr.optJSONObject(idx);
+                if (obj == null) continue;
+                boolean isDaily = obj.optBoolean("daily", false);
+                long created = obj.optLong("created_at", 0L);
+                if (!isDaily && (nowMs - created) > 36L * 3600L * 1000L) continue;
+                int h = obj.optInt("hour", 0);
+                int m = obj.optInt("minute", 0);
+                String lbl = obj.optString("label", "منبه");
+                lines.add(String.format(Locale.US, "• %02d:%02d — %s%s", h, m, lbl, isDaily ? " (يومي)" : ""));
+            }
+            if (!lines.isEmpty()) {
+                sb.append("\n📋 المنبهات المسجلة عبر اعملي على الجهاز:\n");
+                for (String ln : lines) sb.append(ln).append("\n");
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (openUi) {
+            Intent showAlarms = new Intent(AlarmClock.ACTION_SHOW_ALARMS);
+            ExecResult uiRes = launchActivityFromBg(showAlarms, "تم فتح قائمة المنبهات في تطبيق الساعة ✅");
+            if (uiRes.ok) {
+                sb.append("\n📲 فتحتلك تطبيق الساعة على شاشة الموبايل عشان تشوف القائمة كاملة.");
+            }
+        } else {
+            sb.append("\nℹ️ نظام أندرويد يعرض أقرب منبه قادم فقط للخصوصية — لو حابب أفتحلك تطبيق الساعة على الموبايل عشان تشوف كل المنبهات قولي.");
+        }
+        return new ExecResult(true, sb.toString().trim());
     }
 
     private ExecResult setNativeTimer(JSONObject p) {
@@ -367,19 +465,86 @@ public class DeviceExecutor {
 
     private static String normalizeAppToken(String s) {
         if (s == null) return "";
-        return s.trim()
+        String norm = s.trim()
                 .toLowerCase(Locale.ROOT)
                 .replace('أ', 'ا')
                 .replace('إ', 'ا')
                 .replace('آ', 'ا')
                 .replace('ة', 'ه')
                 .replace('ى', 'ي')
-                .replaceAll("^(?:تطبيق|برنامج|لعبه|اسمه|اسمها|باسم)\\s+", "")
+                .replaceAll("^(?:تطبيق|برنامج|ابلكيشن|ابليكيشن|لعبه|اسمه|اسمها|باسم)\\s+", "")
                 .replaceAll("\\s+", " ")
                 .trim();
+        if (norm.startsWith("ال") && norm.length() >= 4 && !norm.contains(" ")) {
+            norm = norm.substring(2);
+        }
+        return norm;
     }
 
     private static String[] expandAppAliases(String normQuery) {
+        if (normQuery.contains("واتس") || normQuery.contains("whatsapp")) {
+            return new String[] { normQuery, "whatsapp", "com.whatsapp", "com.whatsapp.w4b", "واتساب" };
+        }
+        if (normQuery.contains("تليجرام") || normQuery.contains("تيليجرام") || normQuery.contains("telegram")) {
+            return new String[] { normQuery, "telegram", "org.telegram.messenger", "تيليجرام" };
+        }
+        if (normQuery.contains("ماسنجر") || normQuery.contains("messenger")) {
+            return new String[] { normQuery, "messenger", "com.facebook.orca", "ماسنجر" };
+        }
+        if (normQuery.equals("فيس") || normQuery.contains("فيسبوك") || normQuery.contains("facebook") || normQuery.equals("fb")) {
+            return new String[] { normQuery, "facebook", "com.facebook.katana", "com.facebook.lite", "فيسبوك" };
+        }
+        if (normQuery.contains("انستا") || normQuery.contains("انستجرام") || normQuery.contains("instagram")) {
+            return new String[] { normQuery, "instagram", "com.instagram.android", "انستجرام" };
+        }
+        if (normQuery.contains("يوتيوب") || normQuery.contains("youtube")) {
+            return new String[] { normQuery, "youtube", "com.google.android.youtube" };
+        }
+        if (normQuery.contains("تيك") || normQuery.contains("tiktok")) {
+            return new String[] { normQuery, "tiktok", "com.zhiliaoapp.musically", "com.ss.android.ugc.trill" };
+        }
+        if (normQuery.contains("سناب") || normQuery.contains("snap")) {
+            return new String[] { normQuery, "snapchat", "com.snapchat.android" };
+        }
+        if (normQuery.equals("x") || normQuery.equals("اكس") || normQuery.contains("تويتر") || normQuery.contains("twitter")) {
+            return new String[] { normQuery, "x", "twitter", "com.twitter.android" };
+        }
+        if (normQuery.contains("لينكد") || normQuery.contains("linkedin")) {
+            return new String[] { normQuery, "linkedin", "com.linkedin.android" };
+        }
+        if (normQuery.contains("سبوتيفاي") || normQuery.contains("spotify")) {
+            return new String[] { normQuery, "spotify", "com.spotify.music" };
+        }
+        if (normQuery.contains("انغامي") || normQuery.contains("anghami")) {
+            return new String[] { normQuery, "anghami", "com.anghami" };
+        }
+        if (normQuery.contains("خرائط") || normQuery.contains("خرايط") || normQuery.contains("مابس") || normQuery.contains("maps")) {
+            return new String[] { normQuery, "maps", "google maps", "com.google.android.apps.maps", "خرائط" };
+        }
+        if (normQuery.contains("جيميل") || normQuery.contains("gmail") || normQuery.contains("ايميل") || normQuery.contains("بريد")) {
+            return new String[] { normQuery, "gmail", "com.google.android.gm", "mail", "outlook" };
+        }
+        if (normQuery.contains("كروم") || normQuery.contains("chrome") || normQuery.contains("متصفح")) {
+            return new String[] { normQuery, "chrome", "com.android.chrome", "browser" };
+        }
+        if (normQuery.contains("امازون") || normQuery.contains("amazon")) {
+            return new String[] { normQuery, "amazon", "com.amazon.mShop.android.shopping" };
+        }
+        if (normQuery.contains("نون") || normQuery.contains("noon")) {
+            return new String[] { normQuery, "noon", "com.noon.buyerapp" };
+        }
+        if (normQuery.contains("جوميا") || normQuery.contains("jumia")) {
+            return new String[] { normQuery, "jumia", "com.jumia.android" };
+        }
+        if (normQuery.contains("اوبر") || normQuery.contains("uber")) {
+            return new String[] { normQuery, "uber", "com.ubercab" };
+        }
+        if (normQuery.contains("طلبات") || normQuery.contains("talabat")) {
+            return new String[] { normQuery, "talabat", "com.talabat" };
+        }
+        if (normQuery.contains("انستاباي") || normQuery.contains("instapay")) {
+            return new String[] { normQuery, "instapay", "com.egyptianbanks.instapay" };
+        }
         if (normQuery.contains("ملاحظ") || normQuery.contains("نوت")) {
             return new String[] { normQuery, "notes", "note", "keep", "notepad", "ملاحظات" };
         }
@@ -397,6 +562,12 @@ public class DeviceExecutor {
         }
         if (normQuery.contains("ملفات")) {
             return new String[] { normQuery, "files", "my files", "file manager", "ملفاتي" };
+        }
+        if (normQuery.contains("جهات الاتصال") || normQuery.contains("اسماء") || normQuery.contains("contacts")) {
+            return new String[] { normQuery, "contacts", "جهات الاتصال" };
+        }
+        if (normQuery.contains("رسايل") || normQuery.contains("رسائل") || normQuery.contains("messages")) {
+            return new String[] { normQuery, "messages", "الرسائل" };
         }
         return new String[] { normQuery };
     }
@@ -497,13 +668,14 @@ public class DeviceExecutor {
         return launchActivityFromBg(i, "تم فتح شاشة الاتصال بالرقم " + phone);
     }
 
-    private ExecResult runIntentAction(String type, String target, String extraText) {
+    private ExecResult runIntentAction(String type, String target, String extraText, String packageHint) {
         String t = type == null ? "" : type.trim().toLowerCase(Locale.ROOT);
         String tgt = target == null ? "" : target.trim();
         String extra = extraText == null ? "" : extraText.trim();
+        String pkgHint = packageHint == null ? "" : packageHint.trim();
 
         if ("app_search".equals(t) || "search".equals(t)) {
-            return runUniversalAppSearch(tgt, extra);
+            return runUniversalAppSearch(tgt, extra, pkgHint);
         }
         if ("facebook".equals(t) || "instagram".equals(t) || "tiktok".equals(t)
                 || "twitter".equals(t) || "x".equals(t) || "linkedin".equals(t)
@@ -511,13 +683,13 @@ public class DeviceExecutor {
                 || "jumia".equals(t) || "telegram".equals(t) || "google".equals(t)
                 || "playstore".equals(t)) {
             String q = extra.isEmpty() ? tgt : extra;
-            return runUniversalAppSearch(t, q);
+            return runUniversalAppSearch(t, q, pkgHint);
         }
 
         Intent i;
         if ("youtube".equals(t)) {
             String q = extra.isEmpty() ? tgt : extra;
-            return runUniversalAppSearch("youtube", q);
+            return runUniversalAppSearch("youtube", q, pkgHint);
         } else if ("maps".equals(t)) {
             String q = extra.isEmpty() ? tgt : extra;
             i = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(q)));
@@ -591,14 +763,33 @@ public class DeviceExecutor {
         return new Intent(Intent.ACTION_VIEW, uri);
     }
 
-    private ExecResult runUniversalAppSearch(String rawApp, String rawQuery) {
+    private ExecResult runUniversalAppSearch(String rawApp, String rawQuery, String packageHint) {
         String appNorm = normalizeAppToken(rawApp);
         String query = rawQuery == null ? "" : rawQuery.trim();
         if (query.isEmpty()) {
-            return openApp("", rawApp);
+            return openApp(packageHint, rawApp);
         }
         String enc = Uri.encode(query);
         PackageManager pm = ctx.getPackageManager();
+
+        // 0. WhatsApp (supports direct phone deep link; otherwise opens WhatsApp cleanly without false NOT_INSTALLED!)
+        if (appNorm.contains("واتس") || appNorm.contains("whatsapp") || "com.whatsapp".equals(packageHint) || "com.whatsapp.w4b".equals(packageHint)) {
+            String digits = query.replaceAll("[^0-9+]", "");
+            if (digits.length() >= 8) {
+                if (digits.startsWith("01") && digits.length() == 11) digits = "2" + digits;
+                Intent waDirect = new Intent(Intent.ACTION_VIEW, Uri.parse("https://api.whatsapp.com/send?phone=" + digits));
+                return launchActivityFromBg(waDirect, "تم فتح محادثة واتساب للرقم " + query + " ✅");
+            }
+            Intent waLaunch = pm.getLaunchIntentForPackage("com.whatsapp");
+            if (waLaunch == null) waLaunch = pm.getLaunchIntentForPackage("com.whatsapp.w4b");
+            if (waLaunch == null) {
+                return new ExecResult(false, "NOT_INSTALLED: تطبيق واتساب غير مثبت على موبايلك حالياً. تحب أفتحهولك على جوجل بلاي تحمله؟");
+            }
+            return launchActivityFromBg(
+                    waLaunch,
+                    "تم فتح واتساب على موبايلك ✅ (واتساب يمنع البحث بالاسم من خارج التطبيق للخصوصية — لو بعتلي رقم «" + query + "» مرة واحدة هحفظه وأفتحلك الشات بتاعه مباشرة المرة الجاية)."
+            );
+        }
 
         // 1. Facebook (in-app search deep link -> fb:// or Facebook App Link -> browser fallback)
         if (appNorm.contains("facebook") || appNorm.equals("fb") || appNorm.contains("فيسبوك") || appNorm.equals("فيس") || appNorm.equals("الفيس") || appNorm.equals("الفيسبوك")) {
@@ -738,8 +929,14 @@ public class DeviceExecutor {
             }
         }
 
-        // 11. Generic fallback for ANY other installed app: try native ACTION_SEARCH targeted to that package!
-        Intent appLaunch = findLaunchIntentByLabel(rawApp);
+        // 11. Generic fallback for ANY other installed app: use packageHint first, then fuzzy Arabic+English label lookup!
+        Intent appLaunch = null;
+        if (packageHint != null && !packageHint.isEmpty()) {
+            appLaunch = pm.getLaunchIntentForPackage(packageHint);
+        }
+        if (appLaunch == null) {
+            appLaunch = findLaunchIntentByLabel(rawApp);
+        }
         if (appLaunch == null || appLaunch.getComponent() == null) {
             return new ExecResult(
                     false,

@@ -29,31 +29,76 @@ _SEED_APPS: dict[str, str] = {
     "youtube": "com.google.android.youtube",
     "واتساب": "com.whatsapp",
     "واتس": "com.whatsapp",
+    "الواتس": "com.whatsapp",
+    "الواتساب": "com.whatsapp",
     "whatsapp": "com.whatsapp",
     "تليجرام": "org.telegram.messenger",
+    "تيليجرام": "org.telegram.messenger",
+    "telegram": "org.telegram.messenger",
     "فيسبوك": "com.facebook.katana",
     "فيس": "com.facebook.katana",
+    "facebook": "com.facebook.katana",
+    "fb": "com.facebook.katana",
     "ماسنجر": "com.facebook.orca",
+    "messenger": "com.facebook.orca",
     "انستجرام": "com.instagram.android",
     "انستا": "com.instagram.android",
+    "instagram": "com.instagram.android",
     "تيك توك": "com.zhiliaoapp.musically",
+    "تيكتوك": "com.zhiliaoapp.musically",
+    "tiktok": "com.zhiliaoapp.musically",
+    "سناب": "com.snapchat.android",
+    "سناب شات": "com.snapchat.android",
+    "snapchat": "com.snapchat.android",
+    "تويتر": "com.twitter.android",
+    "اكس": "com.twitter.android",
+    "twitter": "com.twitter.android",
+    "x": "com.twitter.android",
+    "لينكد": "com.linkedin.android",
+    "لينكدان": "com.linkedin.android",
+    "linkedin": "com.linkedin.android",
+    "ديسكورد": "com.discord",
+    "discord": "com.discord",
     "سبوتيفاي": "com.spotify.music",
+    "spotify": "com.spotify.music",
     "انغامي": "com.anghami",
+    "anghami": "com.anghami",
+    "نتفلكس": "com.netflix.mediaclient",
+    "netflix": "com.netflix.mediaclient",
     "خرائط": "com.google.android.apps.maps",
+    "خرايط": "com.google.android.apps.maps",
+    "خرائط جوجل": "com.google.android.apps.maps",
     "مابس": "com.google.android.apps.maps",
+    "maps": "com.google.android.apps.maps",
     "جوجل بلاي": "com.android.vending",
     "المتجر": "com.android.vending",
+    "متجر": "com.android.vending",
+    "play store": "com.android.vending",
     "انستاباي": "com.egyptianbanks.instapay",
     "instapay": "com.egyptianbanks.instapay",
     "انا فودافون": "com.emeint.android.myservices",
     "طلبات": "com.talabat",
+    "talabat": "com.talabat",
     "اوبر": "com.ubercab",
+    "uber": "com.ubercab",
+    "امازون": "com.amazon.mShop.android.shopping",
+    "amazon": "com.amazon.mShop.android.shopping",
+    "نون": "com.noon.buyerapp",
+    "noon": "com.noon.buyerapp",
+    "جوميا": "com.jumia.android",
+    "jumia": "com.jumia.android",
     "كاميرا": "ST_CAMERA",
     "الكاميرا": "ST_CAMERA",
+    "camera": "ST_CAMERA",
     "الاعدادات": "ST_SETTINGS",
+    "اعدادات": "ST_SETTINGS",
     "الضبط": "ST_SETTINGS",
+    "ضبط": "ST_SETTINGS",
+    "settings": "ST_SETTINGS",
     "جيميل": "com.google.android.gm",
+    "gmail": "com.google.android.gm",
     "كروم": "com.android.chrome",
+    "chrome": "com.android.chrome",
 }
 
 
@@ -77,18 +122,46 @@ async def init_learned_apps_table() -> None:
     await db.commit()
 
 
+def _clean_app_lookup_candidates(app_name: str) -> list[str]:
+    base = normalize_text(app_name)
+    base = re.sub(r"^(?:تطبيق|برنامج|ابلكيشن|ابليكيشن|لعبه|اسمه|اسمها|باسم)\s+", "", base).strip()
+    cands = [base] if base else []
+    if base.startswith("ال") and len(base) >= 4 and " " not in base:
+        cands.append(base[2:])
+    return cands
+
+
 async def resolve_app_package(app_name: str) -> str | None:
-    norm_alias = normalize_text(app_name)
-    if norm_alias in _SEED_APPS:
-        return _SEED_APPS[norm_alias]
+    cands = _clean_app_lookup_candidates(app_name)
+    for cand in cands:
+        if cand in _SEED_APPS:
+            return _SEED_APPS[cand]
     db = await get_db()
-    row = await (
-        await db.execute("SELECT package_name FROM learned_apps WHERE alias = ?", (norm_alias,))
-    ).fetchone()
-    if row:
-        await db.execute("UPDATE learned_apps SET hits = hits + 1 WHERE alias = ?", (norm_alias,))
-        await db.commit()
-        return row["package_name"]
+    for cand in cands:
+        row = await (
+            await db.execute("SELECT package_name FROM learned_apps WHERE alias = ?", (cand,))
+        ).fetchone()
+        if row:
+            await db.execute("UPDATE learned_apps SET hits = hits + 1 WHERE alias = ?", (cand,))
+            await db.commit()
+            return row["package_name"]
+    return None
+
+
+async def _find_saved_contact_phone(user_id: int, person_query: str) -> str | None:
+    """Look up a saved phone number for a person name inside the user's personal memories."""
+    from core.db import get_memories
+
+    q = normalize_text(person_query)
+    if len(q) < 2:
+        return None
+    phone_re = re.compile(r"(\+?\d[\d\s\-]{8,15}\d)")
+    for mem in await get_memories(user_id):
+        fact = str(mem.get("fact") or "")
+        if q in normalize_text(fact):
+            m_ph = phone_re.search(fact)
+            if m_ph:
+                return re.sub(r"[^\d+]", "", m_ph.group(1))
     return None
 
 
@@ -260,27 +333,36 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
         )
         return msg
 
-    # 5a. Compound Multi-App In-App Search ($0 API!) — e.g. "افتح تطبيق الفيس وابحث عن احمد جمال"
+    # 5a. Compound Multi-App In-App Search ($0 API!) — e.g. "افتح تطبيق الفيس وابحث عن احمد جمال", "افتح الواتس ودور علي فاطمه"
     if not any(w in norm for w in ("واكتب", "اكتب", "وسجل", "واحفظ", "ودون", "ملاحظه", "الملاحظات", "نوت")):
         m_app_search = re.match(
-            r"^(?:عايزك\s+)?(?:(?:افتح|افتحلي|شغل|شغلي|ادخل)\s+(?:تطبيق\s+|برنامج\s+)?(.+?)\s+(?:وابحث|و\s*ابحث|ابحث|ودور|و\s*دور|دور|وشغل|و\s*شغل)\s+(?:عن|على|علي|في)?\s*(.+)|(?:ابحث|دور)\s+(?:في|جوه|على|علي)\s+(?:تطبيق\s+|برنامج\s+)?(.+?)\s+(?:عن|على|علي)\s+(.+))$",
+            r"^(?:عايزك\s+)?(?:(?:افتح|افتحلي|شغل|شغلي|ادخل)\s+(?:تطبيق\s+|برنامج\s+|ابلكيشن\s+)?(.+?)\s+(?:وابحث|و\s*ابحث|ابحث|ودور|و\s*دور|دور|وشغل|و\s*شغل)\s+(?:عن|على|علي|في)?\s*(.+)|(?:ابحث|دور)\s+(?:في|جوه|على|علي)\s+(?:تطبيق\s+|برنامج\s+|ابلكيشن\s+)?(.+?)\s+(?:عن|على|علي)\s+(.+))$",
             clean_raw.strip(),
         )
         if m_app_search:
             raw_app = (m_app_search.group(1) or m_app_search.group(3) or "").strip()
             raw_query = (m_app_search.group(2) or m_app_search.group(4) or "").strip()
-            raw_app_clean = re.sub(r"^(?:تطبيق|برنامج|لعبه|لعبة)\s+", "", raw_app).strip()
+            raw_app_clean = re.sub(r"^(?:تطبيق|برنامج|ابلكيشن|ابليكيشن|لعبه|لعبة)\s+", "", raw_app).strip()
             if (
                 raw_app_clean
                 and raw_query
                 and len(raw_app_clean.split()) <= 3
                 and not is_non_app_open_target(normalize_text(raw_app_clean))
             ):
+                pkg = await resolve_app_package(raw_app_clean)
                 await record_local_brain_hit(today_str)
+                # If searching a person on WhatsApp, resolve saved phone number from personal memories first!
+                if pkg == "com.whatsapp":
+                    saved_ph = await _find_saved_contact_phone(user_id, raw_query)
+                    if saved_ph:
+                        _, msg = await send_command_to_phone(
+                            user_id, "intent_action", {"type": "whatsapp", "target": saved_ph, "text": ""}
+                        )
+                        return msg
                 ok, msg = await send_command_to_phone(
                     user_id,
                     "intent_action",
-                    {"type": "app_search", "target": raw_app_clean, "text": raw_query},
+                    {"type": "app_search", "target": raw_app_clean, "package": pkg or "", "text": raw_query},
                 )
                 if not ok and msg.startswith("NOT_INSTALLED:"):
                     return msg.replace("NOT_INSTALLED:", "ℹ️", 1).strip()
@@ -382,6 +464,37 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
         )
         return msg
 
+    async def read_phone_alarms_and_reminders(open_clock_screen: bool = False) -> str:
+        """Read BOTH the user's REAL Android phone alarms (next system Clock alarm via AlarmManager.getNextAlarmClock()
+        + A3MELY-registered phone alarms) AND all active Telegram chat reminders from the database!
+        Set `open_clock_screen=True` only when the user explicitly asks to open the Clock alarms screen on their phone."""
+        _mark("read_phone_alarms_and_reminders", open_clock_screen=open_clock_screen)
+        from core.db import get_user_active_reminders
+
+        sections: list[str] = []
+        dev = await get_paired_device(user_id)
+        if dev:
+            ok, ph_msg = await send_command_to_phone(
+                user_id, "get_alarms", {"open_ui": open_clock_screen}, timeout_sec=12.0
+            )
+            if ok:
+                sections.append(ph_msg)
+            else:
+                sections.append(f"📱 تعذر قراءة منبهات الموبايل الآن ({ph_msg}).")
+        else:
+            sections.append("📱 لا يوجد موبايل مربوط حالياً لقراءة منبهات الساعة المحلية.")
+
+        rems = await get_user_active_reminders(user_id)
+        if rems:
+            rem_lines = ["💬 تذكيرات الشات النشطة على تليجرام:"]
+            for r in rems[:15]:
+                when = f"يومياً {r['cron_expr']}" if r.get("cron_expr") else str(r.get("run_at") or "")[:16].replace("T", " ")
+                rem_lines.append(f"• [#{r['id']}] {r['text']} — {when}")
+            sections.append("\n".join(rem_lines))
+        else:
+            sections.append("💬 لا توجد تذكيرات شات نشطة مسجلة حالياً.")
+        return "\n\n".join(sections)
+
     async def update_or_install_phone_app(app_name_spoken: str, android_package_id: str = "") -> str:
         """Open Google Play Store directly on the user's Android phone to the exact app/game page for updating or installing.
         Pass `android_package_id` when known (e.g. 'jp.konami.pesam' for eFootball/PES) so the local DB permanently learns it."""
@@ -479,17 +592,24 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
         - `'calendar'` (target=event title, extra_text=event description),
         - `'url'` (target=https URL)."""
         _mark("launch_phone_app_or_action")
-        clean_target = re.sub(r"^(?:تطبيق|برنامج|لعبه|لعبة|اسمه|اسمها|باسم)\s+", "", (target or "").strip()).strip()
+        clean_target = re.sub(r"^(?:تطبيق|برنامج|ابلكيشن|ابليكيشن|لعبه|لعبة|اسمه|اسمها|باسم)\s+", "", (target or "").strip()).strip()
+        pkg = android_package_id.strip() or (await resolve_app_package(clean_target) or "")
         if intent_type == "app":
             if android_package_id.strip():
                 await save_learned_app(clean_target, android_package_id.strip())
-            pkg = android_package_id.strip() or (await resolve_app_package(clean_target) or "")
             ok, msg = await send_command_to_phone(user_id, "open_app", {"package": pkg, "label": clean_target})
             if not ok and not msg.startswith(("FAILED:", "NOT_INSTALLED:")):
                 return f"FAILED: {msg}"
             return msg
+        if intent_type == "app_search" and pkg == "com.whatsapp" and extra_text.strip():
+            saved_ph = await _find_saved_contact_phone(user_id, extra_text.strip())
+            if saved_ph:
+                ok, msg = await send_command_to_phone(
+                    user_id, "intent_action", {"type": "whatsapp", "target": saved_ph, "text": ""}
+                )
+                return msg if ok else f"FAILED: {msg}"
         ok, msg = await send_command_to_phone(
-            user_id, "intent_action", {"type": intent_type, "target": clean_target, "text": extra_text}
+            user_id, "intent_action", {"type": intent_type, "target": clean_target, "package": pkg, "text": extra_text}
         )
         if not ok and not msg.startswith(("FAILED:", "NOT_INSTALLED:")):
             return f"FAILED: {msg}"
@@ -603,6 +723,7 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
     return [
         set_phone_native_alarm,
         set_phone_native_timer,
+        read_phone_alarms_and_reminders,
         update_or_install_phone_app,
         control_phone_screen_or_hardware,
         launch_phone_app_or_action,

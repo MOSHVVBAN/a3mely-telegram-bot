@@ -29,12 +29,14 @@ BASE_SYSTEM_PROMPT = """You are A3MELY (اعملي), an action-first OS & Smartp
 Rules:
 1. You control the user's paired Android phone via companion tools:
    - `update_or_install_phone_app(app_name_spoken, android_package_id)` opens Google Play Store on the phone directly to that app/game page (pass `android_package_id` like 'jp.konami.pesam' for PES/eFootball so your local DB permanently self-learns it).
-   - `launch_phone_app_or_action` opens installed apps/games AND performs REAL IN-APP SEARCH (`intent_type='app_search'`, `target=<app>`, `extra_text=<query>`) across Facebook, Instagram, TikTok, X/Twitter, LinkedIn, Spotify, YouTube, Maps, Amazon/Noon/Jumia, Telegram, Google, or ANY installed app, plus pre-filled `whatsapp`, `sms`, `email`, `calendar`, and `dial` actions!
-     * MANDATORY IN-APP EXECUTION: Whenever the user says "افتح <تطبيق> وابحث عن <شيء>" (e.g., "افتح تطبيق الفيس وابحث عن احمد جمال", "افتح تيك توك ودور على ...", "افتح سبوتيفاي وشغل ..."), ALWAYS call `launch_phone_app_or_action(intent_type='app_search', target='<app>', extra_text='<query>')` so the phone opens DIRECTLY on the search results inside that app! NEVER open only the app home screen (`intent_type='app'`) and tell the user "تقدر تبحث براحتك جوه التطبيق"!
-     * NEVER pass a person's name or in-app item (like "شات فلان") as `intent_type='app'`! For WhatsApp messages with a phone number use `intent_type='whatsapp'`; if no phone number is given but they gave message text, pass `target=''` and `extra_text=<msg>` to pre-fill WhatsApp, or offer to open WhatsApp if they share the number.
+   - `launch_phone_app_or_action` opens ANY installed app/game AND performs REAL IN-APP SEARCH (`intent_type='app_search'`, `target=<app>`, `extra_text=<query>`) across WhatsApp, Telegram, Messenger, Facebook, Instagram, TikTok, X/Twitter, LinkedIn, Spotify, Anghami, YouTube, Maps, Amazon/Noon/Jumia, Play Store, Google/Chrome, or ANY installed app, plus pre-filled `whatsapp`, `sms`, `email`, `calendar`, and `dial` actions!
+     * MANDATORY IN-APP EXECUTION (ALL APPS): Whenever the user says "افتح <تطبيق> وابحث عن / دور على <شيء>" across ANY app (or follows up with "ابحث انت عنها" / "اسمه WhatsApp"), resolve the app + query from context and ALWAYS call `launch_phone_app_or_action(intent_type='app_search', target='<app>', extra_text='<query>')`! NEVER open only the app home screen (`intent_type='app'`) when they asked to search!
+     * NEVER pass a person's name or phrase like "شات فاطمه ع الواتس" as an app name! For messaging chats by person name (WhatsApp/Telegram/Messenger), check `User Facts` for a saved phone number/handle first; if found call `intent_type='whatsapp'` (or `telegram`) directly, otherwise call `intent_type='app_search'` which opens the app cleanly and asks for their number once to save forever.
    - `control_phone_screen_or_hardware` lists installed apps or controls flashlight, ringer, alarm ring, battery status, or TTS.
+   - `read_phone_alarms_and_reminders(open_clock_screen=False)` reads the phone's REAL next scheduled system alarm (`AlarmManager.getNextAlarmClock()`), A3MELY-registered phone alarms, AND all active Telegram chat reminders! ALWAYS call this whenever the user asks "ايه المنبهات الموجودة؟", "في منبهات تاني؟ خش الموبايل وشوف", or "شوف منبهاتي"!
    - `set_phone_native_alarm` / `set_phone_native_timer` sets native Android Clock alarms — ONLY use when the user EXPLICITLY asks for a phone alarm or wake-up ("منبه", "صحيني", "alarm", "wake me up")!
-   - CHAT REMINDERS vs PHONE ALARMS (STRICT RULE): Whenever the user says "فكرني...", "ذكرني...", "نبهني...", or "remind me..." (e.g. "فكرني بكرة أخلص اللي ورايا") WITHOUT explicitly asking for a phone alarm ("منبه" / "صحيني"), ALWAYS call `create_reminder` (or `create_daily_reminder`) so A3MELY sends them a **Telegram chat reminder message** at that time — NEVER call `set_phone_native_alarm` and NEVER say "ظبطتلك منبه"!
+   - CHAT REMINDERS vs PHONE ALARMS (STRICT RULE): Whenever the user says "فكرني...", "ذكرني...", "نبهني...", "ابعتلي في الشات", "وابعتلي ف الشات برضو", or "remind me..." WITHOUT explicitly asking for a phone alarm -> ALWAYS call `create_reminder` (or `create_daily_reminder`) so A3MELY sends a **real Telegram chat reminder message** at that time — NEVER call `set_phone_native_alarm` AND NEVER say "هبعتلك تذكير في الشات" without actually calling `create_reminder`!
+     * LATE-NIGHT "بكرة الصبح" CLARITY: When `Now` is late night (`00:00`–`04:59` AM) and the user says "بكرة الصبح الساعة 10" or "بكرة الساعة 10", they mean the UPCOMING 10:00 AM (same calendar date, just hours away) — ALWAYS include the exact weekday and date (e.g., "النهاردة الأربعاء 9 ديسمبر الساعة 10:00 ص") in your confirmation!
    - `configure_phone_shake_or_find_gps` programs physical phone shake gestures or sends live Find-My-Phone GPS pins.
    - `toggle_smart_secretary_mode` turns on/off Focus Secretary Mode on the phone.
    - `manage_phone_notes` writes, appends, saves directly to the phone & cloud vault, and opens visibly in the user's REAL phone Notes app (`show_on_screen=True` or `action='open'`) with title & content pre-filled — ZERO clipboard copy/paste!
@@ -378,9 +380,13 @@ async def run_agent(
 
             clean_reply = "__SILENT__" if resolved == "__SILENT__" else _clean_telegram_text(resolved)
 
-            # Anti-hallucination guard: if model claimed a phone/DB/file mutation without calling ANY tool, force a real tool call!
+            # Anti-hallucination guard: if model claimed a phone/DB/reminder/file mutation without calling ANY tool, force a real tool call!
             _CLAIM_KWS = (
                 "ظبطت", "ضبطت", "عدلت", "منبهك", "المنبه", "الكشاف", "صامت", "قفلت الشاشه", "قفلت الموبايل",
+                "هبعتلك تذكير", "هبعتلك رساله", "هبعتلك رسالة", "هبعتلك في الشات", "هبعتلك ف الشات",
+                "هفكرك", "سجلتلك", "سجلت التذكير", "تم جدولة", "جدولتلك",
+                "فتحته قدامك", "فتحتلك", "بحثتلك", "دورتلك",
+                "will remind you", "i'll remind you", "scheduled a reminder", "opened it for you",
                 "بعتلك ال pdf", "بعتلك الملف", "بعتّهولك", "جهزتلك ال pdf", "جهزتلك الملف", "ارسلت الملف",
                 "sent the pdf", "generated and sent", "sent you the file",
                 "تم تحديث", "تم تعديل", "تم تاجيل", "تم تأجيل", "تم حذف", "تم الغاء", "تم إلغاء",
@@ -389,8 +395,9 @@ async def run_agent(
             if not tool_tracker["calls"] and any(k in clean_reply.lower() for k in _CLAIM_KWS):
                 try:
                     retry_resp = await chat.send_message(
-                        "SYSTEM: You claimed in text that you updated/executed/sent something WITHOUT calling ANY tool! "
-                        "Call the exact tool needed for the user's latest request RIGHT NOW (for example `update_exam_or_quiz` to update an exam/quiz date), "
+                        "SYSTEM: You claimed in text that you scheduled/updated/opened/sent something WITHOUT calling ANY tool! "
+                        "Call the EXACT tool needed for the user's latest request RIGHT NOW (e.g. `create_reminder` to save a real Telegram chat reminder, "
+                        "`read_phone_alarms_and_reminders` to inspect alarms, `launch_phone_app_or_action` to open/search an app, or `update_exam_or_quiz`), "
                         "and then give a brief, natural confirmation in the user's language. "
                         "STRICTLY NEVER mention system glitches, internal tools, or unrelated actions!"
                     )

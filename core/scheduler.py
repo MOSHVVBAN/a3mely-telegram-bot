@@ -25,7 +25,7 @@ from features.habits import build_habits_briefing_section
 from core.nag_alarm import acknowledge_nag, start_nagging_sequence
 from features.weather_service import get_briefing_weather_line
 
-scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 4, "misfire_grace_time": 120})
+scheduler = AsyncIOScheduler(job_defaults={"coalesce": True, "max_instances": 4, "misfire_grace_time": 900})
 
 
 def get_tz() -> ZoneInfo:

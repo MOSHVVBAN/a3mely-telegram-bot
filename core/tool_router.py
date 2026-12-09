@@ -35,6 +35,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "configure_exam_lead_reminders",
         "set_phone_native_alarm",
         "set_phone_native_timer",
+        "read_phone_alarms_and_reminders",
     },
     "phone_hw": {
         "update_or_install_phone_app",
@@ -45,6 +46,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "toggle_smart_secretary_mode",
         "set_phone_native_alarm",
         "set_phone_native_timer",
+        "read_phone_alarms_and_reminders",
         "manage_phone_notes",
     },
     "phone_security": {
@@ -115,18 +117,25 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "راقب", "عروض", "امازون", "نون", "جوميا", "بي تك", "expense", "price", "budget", "buy",
     ),
     "alarms": (
-        "منبه", "فكرن", "تفكرن", "ذكرن", "تذكرن", "نبهن", "تنبهن", "تذكير", "مؤقت", "تايمر", "اصح", "صحي",
+        "منبه", "منبهات", "فكرن", "تفكرن", "ذكرن", "تذكرن", "نبهن", "تنبهن", "تذكير", "مؤقت", "تايمر", "اصح", "صحي",
         "ميعاد", "معاد", "موعد", "مواعيد", "الساعه", "ساعه", "دقيقه", "بكره", "يومين", "ايام", "قبل كل", "يوميا", "ملخص الصبح",
         "كويز", "كويزات", "امتحان", "امتحانات", "عليا", "ورايا", "حدث", "عدل", "اجل", "اتاجل", "الغي",
-        "alarm", "timer", "remind", "notify", "wake", "briefing", "deadline", "schedule", "reschedule", "postpone", "before",
+        "في الشات", "ف الشات", "ابعتلي", "ابعتهولي", "برضو", "هيشتغل", "شوف المنبه",
+        "alarm", "alarms", "timer", "remind", "notify", "wake", "briefing", "deadline", "schedule", "reschedule", "postpone", "before",
     ),
     "phone_hw": (
         "موبايل", "فون", "تليفون", "هاتف", "شاشه", "كشاف", "فلاش", "صامت",
-        "هزاز", "صوت", "تطبيق", "برنامج", "لعبه", "بلاي", "واتس", "خرائط",
+        "هزاز", "صوت", "تطبيق", "برنامج", "ابلكيشن", "لعبه", "بلاي", "واتس", "خرائط",
         "مابس", "يوتيوب", "اتصل", "رن", "انسخ", "حافظه", "هزه", "بطاريه",
         "شحن", "اقفل", "افتح", "قفل", "تركيز", "سكرتير", "انطق", "قول",
         "ملاحظه", "ملاحظات", "نوت", "نوته", "نوتس", "قائمه", "ليست", "اكتب", "دون",
-        "phone", "app", "open", "flash", "silent", "lock", "unlock", "battery", "whatsapp", "maps", "note", "notes", "notepad", "keep", "list",
+        "شات", "محادثه", "فيس", "فيسبوك", "انستا", "انستجرام", "تليجرام", "تيليجرام",
+        "ماسنجر", "تيك توك", "تيكتوك", "سبوتيفاي", "انغامي", "امازون", "نون", "جوميا",
+        "اوبر", "كريم", "طلبات", "انستاباي", "سناب", "تويتر", "لينكد", "ديسكورد", "كروم",
+        "منبه", "منبهات", "الساعه", "خش الموبايل", "شوف الموبايل", "ابحث انت", "دور انت",
+        "phone", "app", "open", "flash", "silent", "lock", "unlock", "battery", "whatsapp",
+        "telegram", "facebook", "instagram", "tiktok", "spotify", "youtube", "maps", "alarm",
+        "clock", "note", "notes", "notepad", "keep", "list",
     ),
     "phone_security": (
         "كاميرا", "صورني", "سيلفي", "سرقه", "حمايه", "امان", "لوكيشن", "مكان موبايلي",
@@ -177,6 +186,7 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
 _FOLLOWUP_CUES = (
     "مبعتش", "مابعتش", "مرسلتش", "منفذتش", "بعتلك", "باعتلك",
     "ارسمها", "اشرحها", "ابعتها", "اعملها", "تاني", "مره تانيه", "نفسه", "نفسها",
+    "برضو", "كمان", "ابعتلي", "ابحث انت", "دور انت", "شوفه", "شوفها", "في الشات", "ف الشات",
 )
 
 
@@ -204,7 +214,7 @@ def detect_tool_domains(user_message: str, has_media: bool = False) -> set[str]:
 
     norm = _normalize_for_routing(user_message)
     if not norm:
-        return selected | {"web", "alarms"}
+        return selected | {"web", "alarms", "phone_hw"}
 
     matched_any = False
     for domain, keywords in _DOMAIN_KEYWORDS.items():
@@ -212,9 +222,9 @@ def detect_tool_domains(user_message: str, has_media: bool = False) -> set[str]:
             selected.add(domain)
             matched_any = True
 
-    # Conversational follow-ups/corrections (e.g. "انت مبعتش حاجه", "انا باعتلك مواعيد") need documents + alarms + study
+    # Conversational follow-ups/corrections (e.g. "وابعتلي ف الشات برضو", "ابحث انت عنها") need documents + alarms + study + phone_hw
     if any(cue in norm for cue in _FOLLOWUP_CUES):
-        selected.update({"documents", "alarms", "study"})
+        selected.update({"documents", "alarms", "study", "phone_hw"})
         matched_any = True
 
     # If the user asked a general question or short follow-up with no explicit domain match,

@@ -18,14 +18,31 @@ async def try_smart_disambiguation(
     user_id: int, norm: str, clean_raw: str
 ) -> tuple[str, InlineKeyboardMarkup | None] | None:
     """Return a concise disambiguation prompt + quick inline options when a command lacks target info."""
-    # 1. Ambiguous chat open: "افتح شات أحمد" / "كلم محمد واتساب" (no phone number included)
+    # 1. Ambiguous chat open: "افتح شات أحمد" / "افتح شات فاطمه الموجود ع الواتس" / "كلم محمد على التليجرام"
     m_chat = re.match(
         r"^(?:افتح|افتحلي)\s+(?:شات|محادثه|واتس|واتساب|رسائل)\s+(.+)$",
         norm,
     )
     if m_chat and not _PHONE_RE.search(clean_raw):
-        person = m_chat.group(1).strip()
-        if len(person) >= 2 and person not in ("واتس", "واتساب", "ماسنجر", "تليجرام", "الموبايل"):
+        raw_person = m_chat.group(1).strip()
+        # Detect explicitly named platform & strip trailing app qualifier so "فاطمه الموجود ع الواتس" -> "فاطمه"!
+        target_app_pkg = "com.whatsapp"
+        target_app_lbl = "واتساب"
+        if any(k in raw_person for k in ("تليجرام", "تيليجرام", "telegram")):
+            target_app_pkg, target_app_lbl = "org.telegram.messenger", "تليجرام"
+        elif any(k in raw_person for k in ("ماسنجر", "messenger")):
+            target_app_pkg, target_app_lbl = "com.facebook.orca", "ماسنجر"
+        elif any(k in raw_person for k in ("انستا", "انستجرام", "instagram")):
+            target_app_pkg, target_app_lbl = "com.instagram.android", "إنستجرام"
+
+        person = re.sub(
+            r"\s*(?:اللي\s+|الموجود[هة]?\s+|بتاع[هة]?\s+)?(?:علي|ع|في|ف)\s+(?:ال)?(?:واتساب|واتس|ماسنجر|تليجرام|تيليجرام|انستجرام|انستا|فيسبوك|فيس|رسايل|رسائل|whatsapp|telegram|messenger|instagram).*$",
+            "",
+            raw_person,
+        ).strip()
+        person = re.sub(r"^(?:مع|ل)\s+", "", person).strip()
+
+        if len(person) >= 2 and person not in ("واتس", "واتساب", "الواتس", "الواتساب", "ماسنجر", "تليجرام", "الموبايل"):
             memories = await get_memories(user_id)
             matches: list[tuple[str, str]] = []
             for mem in memories:
@@ -45,7 +62,7 @@ async def try_smart_disambiguation(
                     ]
                     for label, ph in matches[:4]
                 ]
-                rows.append([InlineKeyboardButton(text="📱 افتح واتساب عادي", callback_data="disamb:open:com.whatsapp")])
+                rows.append([InlineKeyboardButton(text=f"📱 افتح {target_app_lbl} عادي", callback_data=f"disamb:open:{target_app_pkg}")])
                 return (
                     f"🤔 لقيت أكتر من خيار لـ «{person}» — اختار عايز تفتح أنهي محادثة:",
                     InlineKeyboardMarkup(inline_keyboard=rows),
@@ -53,14 +70,17 @@ async def try_smart_disambiguation(
             kb = InlineKeyboardMarkup(
                 inline_keyboard=[
                     [
-                        InlineKeyboardButton(text="💬 افتح واتساب", callback_data="disamb:open:com.whatsapp"),
-                        InlineKeyboardButton(text="💙 افتح ماسنجر", callback_data="disamb:open:com.facebook.orca"),
+                        InlineKeyboardButton(text=f"💬 افتح {target_app_lbl}", callback_data=f"disamb:open:{target_app_pkg}"),
+                        InlineKeyboardButton(
+                            text="💙 افتح ماسنجر" if target_app_pkg != "com.facebook.orca" else "💬 افتح واتساب",
+                            callback_data="disamb:open:com.facebook.orca" if target_app_pkg != "com.facebook.orca" else "disamb:open:com.whatsapp",
+                        ),
                     ]
                 ]
             )
             return (
-                f"📱 معنديش رقم «{person}» محفوظ لسه.\n"
-                f"ابعتلي رقمه عشان أفتحلك الشات فوراً (وأحفظهولك للمرة الجاية)، أو اختار التطبيق تحت 👇",
+                f"📱 معنديش رقم «{person}» محفوظ لسه عشان أفتحلك الشات بتاعه على {target_app_lbl} مباشرة.\n"
+                f"ابعتلي رقمه مرة واحدة عشان أفتحه فوراً (وأحفظهولك للمرة الجاية)، أو افتح التطبيق من تحت 👇",
                 kb,
             )
 

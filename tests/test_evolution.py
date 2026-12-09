@@ -1230,15 +1230,15 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok_paste)
         self.assertIn("contaminated_marker", reason)
 
-        # 3. Android v43.0 Manifest, Play Protect safety, drag-to-dismiss silent mic, real Notes, universal app_search & CI audit
-        self.assertEqual(LATEST_APK_VERSION, 43)
+        # 3. Android v44.0 Manifest, Play Protect safety, drag-to-dismiss silent mic, real Notes, universal app_search, alarm reading & CI audit
+        self.assertEqual(LATEST_APK_VERSION, 44)
         root_dir = Path(__file__).resolve().parent.parent
         manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
         manifest_txt = manifest_path.read_text(encoding="utf-8")
         tree = ET.fromstring(manifest_txt)
         ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "43")
-        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "43.0")
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "44")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "44.0")
         self.assertIn(".NoteViewerActivity", manifest_txt)
         self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
         self.assertIn("android.intent.action.SEARCH", manifest_txt)
@@ -1267,8 +1267,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         voice_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "VoiceCommandActivity.java").read_text(
             encoding="utf-8"
         )
-        self.assertIn("APP_VERSION_CODE = 43", bridge_java)
-        self.assertIn('info.put("ver", 43)', main_java)
+        self.assertIn("APP_VERSION_CODE = 44", bridge_java)
+        self.assertIn('info.put("ver", 44)', main_java)
         self.assertIn('case "save_note":', exec_java)
         self.assertIn('case "open_note":', exec_java)
         self.assertIn("NOT_INSTALLED:", exec_java)
@@ -1444,8 +1444,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("جاري تجهيز التحديث", txt_stale)
                 self.assertIn("جاري تجهيز", kb_stale.inline_keyboard[0][0].text)
 
-                # Once phone is on v43 -> renders "✅ التطبيق على أحدث إصدار"!
-                up_dev = {**stale_dev, "app_version": 43}
+                # Once phone is on v44 -> renders "✅ التطبيق على أحدث إصدار"!
+                up_dev = {**stale_dev, "app_version": 44}
                 with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=up_dev)):
                     txt_ok, kb_ok = await render_phone_hub_view(927)
                 self.assertIn("على أحدث إصدار", txt_ok)
@@ -1762,6 +1762,188 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Pages 1-6", rendered_payloads[0][0])
         self.assertIn("Pages 13-18", rendered_payloads[0][0])
         self.assertGreater(len(rendered_payloads[0][0]), 5500)
+
+    # 31. Regression: Phone alarm reading (Play-Protect safe), universal multi-app aliases/search, disambiguation & chat reminder follow-ups
+    async def test_phone_alarm_reading_universal_app_aliases_disambiguation_and_followup_guards(self):
+        from pathlib import Path
+        from unittest.mock import AsyncMock, patch
+        from core.db import add_memory, add_reminder
+        from core.disambiguation import try_smart_disambiguation
+        from core.tool_router import filter_tools_for_message
+        from core.tools_productivity import build_productivity_tools
+        from knowledge.distillation.synthetic_teacher import TOOL_CURRICULUM
+        from knowledge.text_utils import normalize_text
+        from phone.android_tools import (
+            build_android_agent_tools,
+            init_learned_apps_table,
+            resolve_app_package,
+            try_local_android_command,
+        )
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        await init_learned_apps_table()
+
+        # 1. Universal Arabic/English app resolution (strips leading "ال" & prefixes across ALL app categories)
+        expected_apps = {
+            "الواتس": "com.whatsapp",
+            "تطبيق الواتس": "com.whatsapp",
+            "الواتساب": "com.whatsapp",
+            "التليجرام": "org.telegram.messenger",
+            "الفيس": "com.facebook.katana",
+            "الماسنجر": "com.facebook.orca",
+            "اليوتيوب": "com.google.android.youtube",
+            "ابلكيشن امازون": "com.amazon.mShop.android.shopping",
+            "انستجرام": "com.instagram.android",
+            "خرائط جوجل": "com.google.android.apps.maps",
+            "سبوتيفاي": "com.spotify.music",
+            "تيك توك": "com.zhiliaoapp.musically",
+            "انستاباي": "com.egyptianbanks.instapay",
+            "طلبات": "com.talabat",
+        }
+        for spoken, pkg in expected_apps.items():
+            resolved = await resolve_app_package(spoken)
+            self.assertEqual(resolved, pkg, f"Expected {spoken!r} -> {pkg}, got {resolved!r}")
+
+        # 2. Disambiguation cleans trailing platform qualifiers ("افتح شات فاطمه الموجود ع الواتس" -> person="فاطمه")
+        raw_wa_chat = "افتح شات فاطمه الموجود ع الواتس"
+        d_wa = await try_smart_disambiguation(931, normalize_text(raw_wa_chat), raw_wa_chat)
+        self.assertIsNotNone(d_wa)
+        self.assertIn("فاطمه", d_wa[0])
+        self.assertNotIn("الموجود ع الواتس", d_wa[0])
+        self.assertIn("واتساب", d_wa[0])
+
+        raw_tg_chat = "افتح شات سارة على التليجرام"
+        d_tg = await try_smart_disambiguation(931, normalize_text(raw_tg_chat), raw_tg_chat)
+        self.assertIsNotNone(d_tg)
+        self.assertIn("ساره", d_tg[0])
+        self.assertNotIn("على التليجرام", d_tg[0])
+        self.assertIn("تليجرام", d_tg[0])
+
+        # 3. Multi-app in-app search passes resolved `package` hint (and opens direct WhatsApp chat when phone saved in memory)
+        sent_cmds: list[tuple] = []
+
+        async def _fake_phone_send(uid, action, params, timeout_sec=14.0):
+            sent_cmds.append((action, params))
+            return True, f"OK:{action}:{params.get('package', '') or params.get('target', '')}"
+
+        # Without saved number: sends app_search with package="com.whatsapp" (never fails with NOT_INSTALLED on "الواتس")
+        cmd_wa = "افتح الواتس ودور علي فاطمه"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_phone_send):
+            await try_local_android_command(931, normalize_text(cmd_wa), cmd_wa, "2027-12-09")
+        self.assertEqual(len(sent_cmds), 1)
+        self.assertEqual(sent_cmds[0][0], "intent_action")
+        self.assertEqual(sent_cmds[0][1]["type"], "app_search")
+        self.assertEqual(sent_cmds[0][1]["package"], "com.whatsapp")
+        self.assertEqual(sent_cmds[0][1]["text"], "فاطمه")
+
+        # With saved phone number in memory: jumps straight to WhatsApp chat!
+        await add_memory(931, "رقم فاطمه 01012345678")
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_phone_send):
+            await try_local_android_command(931, normalize_text(cmd_wa), cmd_wa, "2027-12-09")
+        self.assertEqual(sent_cmds[1][0], "intent_action")
+        self.assertEqual(sent_cmds[1][1]["type"], "whatsapp")
+        self.assertEqual(sent_cmds[1][1]["target"], "01012345678")
+
+        # Works identically for arbitrary other apps (e.g., Amazon, Spotify, YouTube)
+        cmd_amz = "افتح امازون ودور على سماعات"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_phone_send):
+            await try_local_android_command(931, normalize_text(cmd_amz), cmd_amz, "2027-12-09")
+        self.assertEqual(sent_cmds[2][1]["type"], "app_search")
+        self.assertEqual(sent_cmds[2][1]["package"], "com.amazon.mShop.android.shopping")
+        self.assertEqual(sent_cmds[2][1]["text"], "سماعات")
+
+        # 4. read_phone_alarms_and_reminders combines REAL phone get_alarms + active Telegram chat reminders
+        await add_reminder(931, 931, "محاضرة النتورك", "2027-12-10T10:00:00+02:00")
+        android_tools = build_android_agent_tools(931, lambda *a, **kw: None)
+        read_alarms_fn = next(f for f in android_tools if f.__name__ == "read_phone_alarms_and_reminders")
+        alarm_cmds: list[tuple] = []
+
+        async def _fake_get_alarms(uid, action, params, timeout_sec=12.0):
+            alarm_cmds.append((action, params))
+            return True, "⏰ المنبه القادم المسجل في ساعة الموبايل: الخميس 10/12 الساعة 10:00 AM"
+
+        with patch("phone.android_tools.get_paired_device", new=AsyncMock(return_value={"device_name": "SM-A075F"})), patch(
+            "phone.android_tools.send_command_to_phone", new=_fake_get_alarms
+        ):
+            combined_res = await read_alarms_fn(open_clock_screen=False)
+        self.assertEqual(alarm_cmds, [("get_alarms", {"open_ui": False})])
+        self.assertIn("ساعة الموبايل", combined_res)
+        self.assertIn("محاضرة النتورك", combined_res)
+
+        # 5. Dynamic Tool Router exposes exact tools for short follow-ups & alarm inspection
+        def create_reminder():
+            pass
+
+        def read_phone_alarms_and_reminders():
+            pass
+
+        def launch_phone_app_or_action():
+            pass
+
+        def generate_ats_cv_pdf():
+            pass
+
+        pool = [create_reminder, read_phone_alarms_and_reminders, launch_phone_app_or_action, generate_ats_cv_pdf]
+        r_alarm = [f.__name__ for f in filter_tools_for_message(pool, "في منبهات تاني؟ خش الموبايل وشوف")]
+        self.assertIn("read_phone_alarms_and_reminders", r_alarm)
+        r_followup_chat = [f.__name__ for f in filter_tools_for_message(pool, "وابعتلي ف الشات برضو")]
+        self.assertIn("create_reminder", r_followup_chat)
+        r_followup_search = [f.__name__ for f in filter_tools_for_message(pool, "ابحث انت عنها")]
+        self.assertIn("launch_phone_app_or_action", r_followup_search)
+
+        # 6. create_reminder rejects past timestamps honestly and confirms explicit weekday/date for valid future times
+        tz = ZoneInfo("Africa/Cairo")
+        prod_tools = build_productivity_tools(None, 931, 931, tz, lambda *a, **kw: None)
+        create_rem_fn = next(f for f in prod_tools if f.__name__ == "create_reminder")
+        past_res = await create_rem_fn(text="تجربة قديمة", exact_datetime="2020-01-01 10:00")
+        self.assertIn("Error", past_res)
+        future_res = await create_rem_fn(text="محاضرة نتورك", exact_datetime="2028-12-10 10:00")
+        self.assertIn("2028-12-10", future_res)
+        self.assertIn("Chat reminder", future_res)
+
+        # 7. Android v44.0 DeviceExecutor & Manifest: Play-Protect safe alarm reading + expanded app aliases
+        root_dir = Path(__file__).resolve().parent.parent
+        exec_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "DeviceExecutor.java").read_text(encoding="utf-8")
+        manifest_txt = (root_dir / "android-app" / "AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertIn('case "get_alarms":', exec_java)
+        self.assertIn("getNextAlarmClock", exec_java)
+        self.assertIn("ACTION_SHOW_ALARMS", exec_java)
+        self.assertIn("android.intent.action.SHOW_ALARMS", manifest_txt)
+        self.assertNotIn("BIND_ACCESSIBILITY_SERVICE", manifest_txt)
+        self.assertNotIn("BIND_NOTIFICATION_LISTENER_SERVICE", manifest_txt)
+        self.assertNotIn("READ_SMS", manifest_txt)
+        self.assertNotIn("READ_CONTACTS", manifest_txt)
+
+        # 8. Generalized multi-app curriculum + 3 new Golden Eval Gate checks
+        curr_txt = "\n".join(TOOL_CURRICULUM)
+        self.assertIn("read_phone_alarms_and_reminders", curr_txt)
+        self.assertIn("UNIVERSAL MULTI-APP EXECUTION", curr_txt)
+
+        for cid, good_out, bad_out in (
+            (
+                "read_phone_alarms_tool",
+                '<tool_call>\n{"name": "read_phone_alarms_and_reminders", "arguments": {"open_clock_screen": false}}\n</tool_call>\n'
+                "المنبهات المسجلة على موبايلك وتذكيرات الشات كالتالي...",
+                "يا محمد أنا مبعرفش أقرا منبهات تطبيق الساعة العادي اللي على الموبايل.",
+            ),
+            (
+                "multi_app_search_followup_generalized",
+                '<tool_call>\n{"name": "launch_phone_app_or_action", "arguments": {"intent_type": "app_search", "target": "سبوتيفاي", "extra_text": "عمرو دياب"}}\n</tool_call>\n'
+                "فتحتلك البحث داخل سبوتيفاي عن عمرو دياب مباشرة.",
+                '<tool_call>\n{"name": "launch_phone_app_or_action", "arguments": {"intent_type": "app", "target": "spotify"}}\n</tool_call>\n'
+                "فتحته قدامك تقدر تبحث براحتك.",
+            ),
+            (
+                "chat_reminder_followup_tool",
+                '<tool_call>\n{"name": "create_reminder", "arguments": {"text": "محاضرة النتورك", "exact_datetime": "2026-12-10 10:00"}}\n</tool_call>\n'
+                "تمام يا محمد، سجلتلك التذكير وهبعتلك هنا في الشات الساعة 10 الصبح.",
+                "تمام يا محمد، هبعتلك تذكير بمحاضرة النتورك هنا في الشات بكرة الساعة 10 الصبح!",
+            ),
+        ):
+            case = [c for c in GOLDEN_EVAL_CASES if c["id"] == cid]
+            self.assertEqual(len(case), 1, f"Missing golden eval case: {cid}")
+            self.assertEqual(evaluate_predictions({cid: good_out}, cases=case)["pass_rate"], 1.0, f"{cid} good failed")
+            self.assertEqual(evaluate_predictions({cid: bad_out}, cases=case)["pass_rate"], 0.0, f"{cid} bad passed")
 
 
 if __name__ == "__main__":

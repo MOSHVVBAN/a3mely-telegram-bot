@@ -134,10 +134,16 @@ def build_productivity_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo,
         else:
             return "Error: Provide minutes_from_now > 0 or exact_datetime ('YYYY-MM-DD HH:MM')."
 
+        if run_at <= now:
+            return (
+                f"Error: Requested reminder time ({run_at.strftime('%Y-%m-%d %H:%M')}) is in the past "
+                f"(current local time is {now.strftime('%Y-%m-%d %H:%M')}). Pass a future exact_datetime."
+            )
+
         rem_id = await add_reminder(user_id, chat_id, text.strip(), run_at.isoformat())
         if bot is not None:
             schedule_reminder(bot, rem_id, chat_id, text.strip(), run_at, user_id=user_id)
-        when_str = run_at.strftime("%Y-%m-%d %I:%M %p")
+        when_str = run_at.strftime("%Y-%m-%d (%A) %I:%M %p")
         return f"OK: Chat reminder #{rem_id} scheduled for {when_str} — I will message the user in Telegram chat: «{text.strip()}» (NO phone alarm set)."
 
     async def create_daily_reminder(text: str, hour: int, minute: int = 0) -> str:
