@@ -3682,6 +3682,190 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await sm.get_effective_student_routing_mode(), "off")
         fake_owner_msg.answer.assert_awaited_once()
 
+    # 46. Persistent Web Session Memory in SQLite Across Simulated Server Restart
+    async def test_web_session_memory_persists_across_server_restart_sqlite(self):
+        import sqlite3
+        import time as py_time
+
+        from core.web_session_memory import (
+            _WEB_SESSIONS,
+            clear_web_session_memory,
+            format_recent_web_links_for_agent,
+            get_read_page_snapshot,
+            has_active_web_session,
+            init_web_session_memory_tables,
+            record_browsed_links,
+            record_read_page_snapshot,
+            sanitize_and_repair_url,
+        )
+
+        uid = 946
+        clear_web_session_memory(uid)
+        await init_web_session_memory_tables()
+
+        record_browsed_links(
+            uid,
+            "https://www.fiverr.com/moshvvban",
+            [
+                ("Portfolio Showcase", "https://www.fiverr.com/users/moshvvban/portfolio"),
+                ("E-Commerce Project", "https://mostaql.com/project/1297704-متجر-الكتروني"),
+            ],
+        )
+        record_read_page_snapshot(
+            uid,
+            "https://www.fiverr.com/moshvvban",
+            "TITLE: Mohamed | Fiverr\n\nTEXT:\nI'm Mohamed, a Web Developer working on building websites and web applications.",
+        )
+
+        # Simulate complete server/process restart: wipe ALL RAM dicts!
+        _WEB_SESSIONS.clear()
+
+        self.assertTrue(has_active_web_session(uid))
+        ctx = format_recent_web_links_for_agent(uid, "Portfolio")
+        self.assertIn("fiverr.com", ctx)
+        self.assertIn("I'm Mohamed, a Web Developer", ctx)
+
+        snap = get_read_page_snapshot(uid, "https://www.fiverr.com/moshvvban")
+        self.assertIsNotNone(snap)
+        self.assertIn("Web Developer", snap["text"])
+
+        repaired = sanitize_and_repair_url("https://mostaql.com/project/1297704-%D8%R", user_id=uid)
+        self.assertIn("/project/1297704", repaired)
+
+        # Verify expired SQLite rows (>7200s) prune cleanly on cold reload
+        _WEB_SESSIONS.clear()
+        conn = sqlite3.connect(self._db_path)
+        conn.execute("UPDATE web_session_state SET updated_epoch = ? WHERE user_id = ?", (py_time.time() - 8000.0, uid))
+        conn.commit()
+        conn.close()
+        self.assertFalse(has_active_web_session(uid))
+
+    # 47. Auto-Regression Flywheel: Real Correction -> Golden Trace (q=4) + Dynamic Eval Gate
+    async def test_auto_regression_flywheel_captures_real_corrections_and_eval_gates(self):
+        import sqlite3
+        import types as py_types
+
+        import core.agent as agent_mod
+        import core.student_model as sm
+        from core.db import save_message
+        from knowledge.distillation import (
+            get_trace_stats,
+            init_regression_flywheel_tables,
+            init_training_traces_table,
+            load_dynamic_eval_cases,
+        )
+        from knowledge.fts_store import init_knowledge_tables
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+        from training.kaggle.train_a3mely import _load_dynamic_benchmark_cases
+
+        await init_knowledge_tables()
+        await init_training_traces_table()
+        await init_regression_flywheel_tables()
+        await sm.init_student_model_tables()
+        await sm.set_student_routing_mode("off")
+
+        uid = 947
+        bot = _FakeBot()
+        await save_message(uid, "user", "عايزك تدخل ع Portfolio وتشوف اي اللي جوا")
+        await save_message(
+            uid,
+            "model",
+            "دخلت على بورتفوليو VORA (https://vora-portfolio.vercel.app) ولقيت نبذة عن البراند.",
+        )
+
+        fake_types = py_types.SimpleNamespace(
+            Content=lambda role, parts: {"role": role, "parts": parts},
+            Part=py_types.SimpleNamespace(from_text=lambda text: text, from_bytes=lambda data, mime_type: data),
+            GenerateContentConfig=lambda **kw: py_types.SimpleNamespace(**kw),
+        )
+
+        def _tools_recording(b, u, c, tz_arg, tracker, **kwargs):
+            def _mark():
+                tracker["called"] = True
+                tracker["calls"].append(
+                    {
+                        "name": "browse_website_via_phone",
+                        "arguments": {
+                            "url": "https://www.fiverr.com/",
+                            "mode": "read",
+                            "find_text": "Portfolio",
+                        },
+                    }
+                )
+
+            _mark()
+            return []
+
+        class _FixChat:
+            async def send_message(self, parts):
+                return py_types.SimpleNamespace(
+                    text="تمام يا محمد، دخلت على البورتفوليو جوه حسابك في fiverr.com وقرأت تفاصيل المشاريع."
+                )
+
+        class _FixClient:
+            def __init__(self):
+                self.aio = py_types.SimpleNamespace(
+                    chats=py_types.SimpleNamespace(create=lambda model, history, config: _FixChat())
+                )
+
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "get_genai_client", return_value=_FixClient()
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYS")
+        ), patch.object(
+            agent_mod, "build_user_tools", side_effect=_tools_recording
+        ):
+            fixed_reply, _ = await agent_mod.run_agent(
+                bot,
+                user_id=uid,
+                chat_id=uid,
+                user_message="انا كان قصدي بورتفوليو فايفر مش VORA",
+                user_first_name="محمد",
+            )
+
+        self.assertIn("fiverr.com", fixed_reply)
+
+        # 1) Golden high-priority training trace saved with source='regression_correction' & quality_score=4
+        stats = await get_trace_stats()
+        self.assertGreaterEqual(stats.get("regression_correction", 0), 1)
+        conn = sqlite3.connect(self._db_path)
+        tr_row = conn.execute(
+            "SELECT user_prompt, quality_score FROM training_traces WHERE source='regression_correction' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        conn.close()
+        self.assertIsNotNone(tr_row)
+        self.assertIn("Portfolio", tr_row[0])
+        self.assertEqual(int(tr_row[1]), 4)
+
+        # 2) Persistent dynamic eval regression gate saved in SQLite & loaded by both eval_suite and Kaggle script
+        dyn_cases = load_dynamic_eval_cases(self._db_path)
+        self.assertEqual(len(dyn_cases), 1)
+        dyn = dyn_cases[0]
+        self.assertEqual(dyn["expected_tool"], "browse_website_via_phone")
+        self.assertTrue(any("vora" in f.lower() for f in dyn["forbidden_substrings"]))
+
+        kaggle_dyn = _load_dynamic_benchmark_cases(self._db_path)
+        self.assertEqual(len(kaggle_dyn), 1)
+        self.assertEqual(kaggle_dyn[0]["id"], dyn["id"])
+
+        # 3) Future model repeating VORA mistake FAILS dynamic gate, while corrected Fiverr call PASSES!
+        base_preds = {c["id"]: "" for c in GOLDEN_EVAL_CASES}
+        bad_preds = {
+            **base_preds,
+            dyn["id"]: '<tool_call>{"name": "browse_website_via_phone", "arguments": {"url": "https://vora-portfolio.vercel.app"}}</tool_call>\nدخلت على بورتفوليو VORA',
+        }
+        res_bad = evaluate_predictions(bad_preds, db_path=self._db_path, include_dynamic=True)
+        bad_dyn = [d for d in res_bad["details"] if d["id"] == dyn["id"]][0]
+        self.assertFalse(bad_dyn["passed"])
+
+        good_preds = {
+            **base_preds,
+            dyn["id"]: '<tool_call>{"name": "browse_website_via_phone", "arguments": {"url": "https://www.fiverr.com/", "mode": "read", "find_text": "Portfolio"}}</tool_call>\nدخلت على بورتفوليو فايفر على fiverr.com',
+        }
+        res_good = evaluate_predictions(good_preds, db_path=self._db_path, include_dynamic=True)
+        good_dyn = [d for d in res_good["details"] if d["id"] == dyn["id"]][0]
+        self.assertTrue(good_dyn["passed"])
+
 
 if __name__ == "__main__":
     unittest.main()

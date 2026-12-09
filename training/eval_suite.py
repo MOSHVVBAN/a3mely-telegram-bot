@@ -1,4 +1,5 @@
 """Golden held-out Egyptian Arabic evaluation benchmark for A3MELY's fine-tuned student model."""
+from pathlib import Path
 from typing import Any
 
 from core.student_model import parse_student_tool_calls
@@ -295,12 +296,35 @@ def score_student_output(case: dict[str, Any], raw_output: str) -> dict[str, Any
     }
 
 
+def load_all_eval_cases(
+    db_path: str | Path | None = None,
+    include_dynamic: bool = True,
+) -> list[dict[str, Any]]:
+    """Return static `GOLDEN_EVAL_CASES` plus any captured SQLite `dynamic_eval_cases`."""
+    all_cases = list(GOLDEN_EVAL_CASES)
+    if include_dynamic:
+        try:
+            from knowledge.distillation.regression_flywheel import load_dynamic_eval_cases
+
+            all_cases.extend(load_dynamic_eval_cases(db_path=db_path))
+        except Exception:
+            pass
+    return all_cases
+
+
 def evaluate_predictions(
     predictions: dict[str, str],
     cases: list[dict[str, Any]] | None = None,
+    db_path: str | Path | None = None,
+    include_dynamic: bool = False,
 ) -> dict[str, Any]:
     """Score a mapping `{case_id: raw_model_output}` across all benchmark dimensions."""
-    eval_cases = cases if cases is not None else GOLDEN_EVAL_CASES
+    if cases is not None:
+        eval_cases = cases
+    elif include_dynamic:
+        eval_cases = load_all_eval_cases(db_path=db_path, include_dynamic=True)
+    else:
+        eval_cases = GOLDEN_EVAL_CASES
     details = [score_student_output(c, predictions.get(c["id"], "")) for c in eval_cases]
 
     total = len(details) or 1

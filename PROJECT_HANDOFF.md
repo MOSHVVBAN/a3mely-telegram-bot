@@ -1,6 +1,6 @@
 # A3MELY | اعملي — Complete Project Handoff & AI Context (Single Source of Truth)
 
-> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (v48.0, 45/45 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`.
+> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (v48.0, 47/47 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`.
 
 ---
 
@@ -9,12 +9,12 @@
 - **Production Host:** Hugging Face Spaces `moshvvban/a3mely-bot` (**100% PRIVATE**, Gradio SDK 6.33.0, Python 3.12, ZeroGPU).
 - **GitHub Repo:** `MOSHVVBAN/a3mely-telegram-bot` (**100% PRIVATE** — push from Codespace with `env -u GITHUB_TOKEN git push origin main`).
 - **Database & Backup:** Async SQLite (`a3mely.db`, WAL mode) via `core/db.py`, backed up to Private HF Dataset `moshvvban/a3mely-brain-db` (`core/brain_backup.py`: restores on startup, syncs every ~4m, and immediately on phone pairing, `/train_on`, & `/student_mode`).
-  - **SQLite Tables (MUST be initialized in BOTH `app.py` AND `core/bot.py`):** core tables + `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`, `user_exam_prefs`, `job_applications`, `student_settings`, `student_eval_logs`.
+  - **SQLite Tables (MUST be initialized in BOTH `app.py` AND `core/bot.py`):** core tables + `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`, `user_exam_prefs`, `job_applications`, `student_settings`, `student_eval_logs`, `web_session_state`, `web_session_links`, `web_session_read_pages`, `dynamic_eval_cases`.
 - **AI Stack:**
   - **$0 Local Brain & Compound Scheduling:** `core/local_brain.py` + `core/local_brain_helpers.py` + `core/alarm_parser.py` + `core/intent_guard.py` (runs BEFORE cloud LLMs; `parse_compound_reminders()` & `try_compound_local_reminders()` schedule conversational & multi-clause timed reminders at `$0` API even during 503 spikes, while `requires_ai_reasoning()` preserves conditional/cross-entity prompts for AI).
   - **Primary Agent LLM:** `gemini-3.5-flash-lite` (`core/agent.py`) with Dynamic Tool Routing (`core/tool_router.py`), Plan-and-Execute compound loop, Live Progress Tracking (`core/progress_tracker.py`), and Photo-to-Workflow (`features/photo_workflows.py`).
   - **Groq Fast Engine:** `core/groq_client.py` (`openai/gpt-oss-120b` + `openai/gpt-oss-20b`).
-  - **Trained Student LoRA Model (Gradual Live Rollout):** Private HF Repo `moshvvban/a3mely-qwen2.5-7b-lora` (`core/student_model.py`, Qwen2.5-7B-Instruct QLoRA, auto-trained daily via `.github/workflows/auto_train_a3mely.yml` -> Kaggle GPU `moshvvban/a3mely-auto-trainer`, gated by `training/eval_suite.py`, controllable live via `/student_mode <off|shadow|hybrid|primary>` with direct Python `<tool_call>` execution & `student_eval_logs` telemetry).
+  - **Trained Student LoRA Model + Auto-Regression Flywheel:** Private HF Repo `moshvvban/a3mely-qwen2.5-7b-lora` (`core/student_model.py`, Qwen2.5-7B-Instruct QLoRA, auto-trained daily via `.github/workflows/auto_train_a3mely.yml` -> Kaggle GPU `moshvvban/a3mely-auto-trainer`, gated by `training/eval_suite.py`, controllable live via `/student_mode <off|shadow|hybrid|primary>` with direct Python `<tool_call>` execution & `student_eval_logs` telemetry; real-world user corrections auto-captured by `knowledge/distillation/regression_flywheel.py` into `training_traces` (`regression_correction`, `quality_score=4`) + `dynamic_eval_cases` regression gates).
   - **Local Voice STT:** `faster-whisper` (`base`, `int8`, `ar`) in `voice/local_stt.py`.
 - **Android Companion Relay ($0 Forever):** Firebase Realtime Database (`https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay`) via Short REST GET (`phone/firebase_relay.py` + `phone/firebase_media_sync.py`). ZERO HF URL inside the APK.
 - **Secure Login Web Page:** Vercel `https://a3mely-telegram-bot-web-secure-logi.vercel.app` (`web-secure-login/{index.html,logo.png}`).
@@ -37,7 +37,7 @@
   - Zero-API ($0) inline field editing: `get_editable_fields`, `build_edit_fields_keyboard` (`act_ef:<tok>:<key>`, `act_eb:<tok>`, `act_ec:<tok>`), `start_confirmation_edit_session`, `update_confirmation_field`, `try_apply_pending_confirmation_edit`.
   - `analyze_web_interact_result()` inspects `ACTION_LOG:` + `TEXT:` to detect: `http_error` (`400`/`403`/`404`/`419`/`500`/`502`/`503`), `captcha_required` (`CAPTCHA_DETECTED` / Cloudflare / reCAPTCHA), `login_required`, `site_validation`, `form_not_found`, `submit_not_clicked`, or verified `success`. NEVER lies with `✅` or dumps raw `ACTION_LOG:`/`LINKS:`.
   - `_execute_web_interact_with_self_healing()` (36s timeout): repairs URLs via `sanitize_and_repair_url`, auto-retries canonical ID URL on `400`/`404`/empty log/slug timeout, auto-opens `web_login` on expired session, and **auto-opens pre-filled `web_autofill`** inside `WebPortalActivity` on the phone if CAPTCHA/Cloudflare/background-block occurs!
-- `core/web_session_memory.py` — Per-user 2-hour TTL web link memory (`record_browsed_output`, `score_links_against_query`, `format_recent_web_links_for_agent`), plus:
+- `core/web_session_memory.py` — Per-user 2-hour TTL web session, link & verbatim snapshot memory **persisted to SQLite** (`web_session_state`, `web_session_links`, `web_session_read_pages` via Unix epoch timestamps so active sites/links survive server restarts seamlessly; `record_browsed_output`, `score_links_against_query`, `format_recent_web_links_for_agent`, `init_web_session_memory_tables`), plus:
   - `humanize_form_field_label(selector)` -> clean Arabic labels (`القيمة / الميزانية`, `مدة التنفيذ (بالأيام)`, `تفاصيل العرض`, etc.).
   - `build_canonical_short_url(url)` -> converts `/project/1297704-%D9%85...` to `https://mostaql.com/project/1297704`.
   - `sanitize_and_repair_url(raw_url, user_id)` -> fixes corrupted/truncated percent-encoding (e.g. `%D8%R`) and resolves back to cached valid URLs by domain + numeric ID.
@@ -117,7 +117,7 @@
 ---
 
 ## 4. Verification & Deploy Commands
-- **Python Syntax & Full Automated Suite (45/45 tests with real SQLite + Java/XML/CI audits):**
+- **Python Syntax & Full Automated Suite (47/47 tests with real SQLite + Java/XML/CI audits):**
   ```bash
   python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v
   ```

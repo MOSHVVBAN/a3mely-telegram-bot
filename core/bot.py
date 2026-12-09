@@ -27,6 +27,7 @@ from knowledge.distillation.owner_train_commands import (
     handle_train_status,
 )
 from core.student_model import init_student_model_tables
+from core.web_session_memory import init_web_session_memory_tables
 from core.db import clear_messages, close_db, get_memories, init_db, save_message, upsert_user
 from core.google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
 from features.exam_coach import init_exams_table, register_exam_coach_job
@@ -67,6 +68,7 @@ from features.islamic_hub import (
 from knowledge import init_knowledge_tables, seed_starter_knowledge
 from knowledge.feedback_trainer import init_feedback_trainer_table
 from knowledge.distillation import (
+    init_regression_flywheel_tables,
     init_training_traces_table,
     purge_low_quality_traces,
     register_auto_teacher_job,
@@ -528,6 +530,7 @@ async def main() -> None:
     await init_knowledge_tables()
     await init_feedback_trainer_table()
     await init_training_traces_table()
+    await init_regression_flywheel_tables()
     await init_student_model_tables()
     await purge_low_quality_traces()
     await init_google_tables()
@@ -554,6 +557,7 @@ async def main() -> None:
     await init_web_workflows_table()
     await init_context_triggers_table()
     await init_user_sessions_table()
+    await init_web_session_memory_tables()
     await seed_starter_knowledge()
     scheduler.start()
     register_watchdog_job(scheduler, bot)

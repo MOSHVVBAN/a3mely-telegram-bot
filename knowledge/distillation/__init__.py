@@ -11,6 +11,13 @@ from knowledge.distillation.quality_filter import (
     is_clean_training_example,
     normalize_tool_calls,
 )
+from knowledge.distillation.regression_flywheel import (
+    capture_regression_from_correction,
+    detect_correction_intent,
+    get_dynamic_eval_stats,
+    init_regression_flywheel_tables,
+    load_dynamic_eval_cases,
+)
 from knowledge.distillation.trace_store import (
     get_trace_stats,
     init_training_traces_table,
@@ -32,4 +39,9 @@ __all__ = [
     "export_traces_to_jsonl",
     "export_train_eval_splits",
     "register_auto_teacher_job",
+    "init_regression_flywheel_tables",
+    "detect_correction_intent",
+    "capture_regression_from_correction",
+    "load_dynamic_eval_cases",
+    "get_dynamic_eval_stats",
 ]

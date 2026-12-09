@@ -20,7 +20,11 @@ from knowledge import (
 )
 from knowledge.text_utils import is_personal_or_contextual_query
 from knowledge.feedback_trainer import build_lessons_prompt_section
-from knowledge.distillation import record_training_trace
+from knowledge.distillation import (
+    capture_regression_from_correction,
+    detect_correction_intent,
+    record_training_trace,
+)
 from core.groq_client import groq_chat_sync
 from core.language_policy import is_unexpected_english_drift, resolve_target_language
 from core.progress_tracker import LiveProgressTracker
@@ -800,38 +804,64 @@ async def run_agent(
 
     learned_cache_id: int | None = None
     if (
-        not served_by_student
-        and not media_bytes
+        not media_bytes
         and trimmed_msg
         and clean_reply not in ("__SILENT__", _EMPTY_EXECUTION_FALLBACK_MSG)
     ):
         active_web_ctx = format_recent_web_links_for_agent(user_id, user_query=trimmed_msg, limit=3)
         trace_hint = f"ctx:{active_web_ctx[:320]}" if active_web_ctx else ""
-        if not tool_tracker["calls"]:
-            # Distill ONLY pure general Q&A into shared FTS5 Knowledge Base (never personal/contextual!)
-            if not is_personal_or_contextual_query(trimmed_msg) and not clean_reply.startswith("⚠️"):
-                learned_cache_id = await store_knowledge_entry(
-                    trimmed_msg, clean_reply, user_first_name=user_first_name
+        captured_regression = False
+        if not clean_reply.startswith("⚠️") and detect_correction_intent(trimmed_msg):
+            try:
+                prev_wrong_reply = ""
+                prev_user_query = ""
+                for idx in range(len(history) - 1, -1, -1):
+                    m = history[idx]
+                    if not prev_wrong_reply and m.get("role") == "model":
+                        prev_wrong_reply = str(m.get("content") or "")
+                    elif prev_wrong_reply and m.get("role") == "user":
+                        prev_user_query = str(m.get("content") or "")
+                        break
+                cap_res = await capture_regression_from_correction(
+                    user_id=user_id,
+                    correction_msg=trimmed_msg,
+                    original_query=prev_user_query,
+                    wrong_assistant_reply=prev_wrong_reply,
+                    fixed_assistant_reply=clean_reply,
+                    fixed_tool_calls=tool_tracker["calls"],
+                    system_hint=active_web_ctx[:350],
+                    model_name=model_name,
                 )
-            await record_training_trace(
-                source="gemini_chat",
-                user_prompt=trimmed_msg,
-                assistant_reply=clean_reply,
-                model_name=model_name,
-                system_hint=trace_hint,
-            )
-        else:
-            await record_training_trace(
-                source="gemini_tool",
-                user_prompt=trimmed_msg,
-                assistant_reply=clean_reply,
-                tool_calls=tool_tracker["calls"],
-                model_name=model_name,
-                system_hint=trace_hint,
-            )
-            if len(tool_tracker["calls"]) == 1:
-                # Distill user slang/intent phrasing from Gemini's tool execution!
-                await learn_from_gemini_tool_calls(trimmed_msg, tool_tracker["calls"])
+                captured_regression = bool(cap_res and cap_res.get("trace_saved"))
+            except Exception:
+                logging.debug("Auto-regression capture skipped", exc_info=True)
+
+        if not served_by_student and not captured_regression:
+            if not tool_tracker["calls"]:
+                # Distill ONLY pure general Q&A into shared FTS5 Knowledge Base (never personal/contextual!)
+                if not is_personal_or_contextual_query(trimmed_msg) and not clean_reply.startswith("⚠️"):
+                    learned_cache_id = await store_knowledge_entry(
+                        trimmed_msg, clean_reply, user_first_name=user_first_name
+                    )
+                await record_training_trace(
+                    source="gemini_chat",
+                    user_prompt=trimmed_msg,
+                    assistant_reply=clean_reply,
+                    model_name=model_name,
+                    system_hint=trace_hint,
+                )
+            else:
+                await record_training_trace(
+                    source="gemini_tool",
+                    user_prompt=trimmed_msg,
+                    assistant_reply=clean_reply,
+                    tool_calls=tool_tracker["calls"],
+                    model_name=model_name,
+                    system_hint=trace_hint,
+                )
+                if len(tool_tracker["calls"]) == 1:
+                    # Distill user slang/intent phrasing from Gemini's tool execution!
+                    await learn_from_gemini_tool_calls(trimmed_msg, tool_tracker["calls"])
 
     return clean_reply, learned_cache_id
 

@@ -153,7 +153,13 @@ async def purge_low_quality_traces() -> int:
 
 async def get_trace_stats() -> dict[str, int]:
     db = await get_db()
-    stats: dict[str, int] = {"total": 0, "gemini_tool": 0, "gemini_chat": 0, "groq": 0}
+    stats: dict[str, int] = {
+        "total": 0,
+        "gemini_tool": 0,
+        "gemini_chat": 0,
+        "groq": 0,
+        "regression_correction": 0,
+    }
     cur = await db.execute("SELECT source, COUNT(*) FROM training_traces GROUP BY source")
     for row in await cur.fetchall():
         src, cnt = row[0], int(row[1])

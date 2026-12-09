@@ -17,6 +17,7 @@ from core.student_model import (
 from features.owner_bridge import is_verified_owner_async
 from features.pdf_visuals import fetch_pdf_topic_images_html
 from features.rich_pdf_maker import render_rich_markdown_pdf_bytes
+from knowledge.distillation.regression_flywheel import get_dynamic_eval_stats
 from knowledge.distillation.synthetic_teacher import _TEACHER_SYSTEM, _extract_json_array
 from knowledge.distillation.trace_store import (
     get_trace_stats,
@@ -82,6 +83,7 @@ async def handle_train_status(message: Message) -> None:
     await init_training_traces_table()
     stats = await get_trace_stats()
     eval_stats = await get_student_eval_summary()
+    dyn_stats = await get_dynamic_eval_stats()
     db = await get_db()
     recent_lines: list[str] = []
     async with db.execute(
@@ -115,6 +117,7 @@ async def handle_train_status(message: Message) -> None:
         f"• من المحادثات: {stats.get('gemini_chat', 0)}\n"
         f"• من التوليد السريع: {stats.get('groq', 0)}\n"
         f"• من التعلّم الذاتي والويب: {stats.get('synthetic_teacher', 0)}\n"
+        f"• من تصحيحات الواقع التلقائية: {stats.get('regression_correction', 0)} (اختبارات جودة ديناميكية: {dyn_stats.get('dynamic_eval_cases', 0)})\n"
         f"• من توجيهاتك المباشرة (/train_on): {stats.get('owner_topic', 0)}\n\n"
         "📚 آخر الحاجات اللي اتعلمها:\n"
         + ("\n".join(recent_lines) if recent_lines else "• لسه مفيش أمثلة مسجلة.")

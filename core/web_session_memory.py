@@ -1,24 +1,111 @@
-"""Per-user ephemeral Web Session Link Memory for autonomous multi-site browsing & applying.
+"""Per-user persistent Web Session Link & Snapshot Memory for autonomous multi-site browsing & applying.
 
 Whenever `browse_website_via_phone(mode='read')`, `read_webpage`, `web_search`, or
-`web_login_done` runs, discovered `(title, url)` links and the last visited URL are
-recorded here (2-hour TTL, max 80 links per user) so follow-up commands like
-'قدملي علي ده' or 'apply to the second job' ALWAYS have the exact real URL without
-ever asking the user to manually copy/paste links!
+`web_login_done` runs, discovered `(title, url)` links, the last visited URL, and
+verbatim read page snapshots are persisted in SQLite (`web_session_state`,
+`web_session_links`, `web_session_read_pages`, backed up automatically with `a3mely.db`)
+with an in-memory hot cache (2-hour TTL, max 80 links & 25 read pages per user).
+Even if the server restarts, active sessions (Fiverr, Mostaql, Upwork, etc.) remain intact!
 """
 from __future__ import annotations
 
+import logging
 import re
+import sqlite3
 import time
+from pathlib import Path
 from urllib.parse import quote, unquote, urlparse, urlunparse
 
+from core.db import get_db
 from knowledge.text_utils import normalize_text
 
 _TTL_SECONDS = 7200.0
 _MAX_LINKS_PER_USER = 80
+_MAX_READ_PAGES_PER_USER = 25
 
-# user_id -> {"updated_at": float, "last_url": str, "links": list[tuple[str, str]]}
+# Hot RAM cache: user_id -> {"updated_at": float, "last_url": str, "links": list, "read_pages": dict, "_db": str}
 _WEB_SESSIONS: dict[int, dict] = {}
+
+_SESSION_TABLES_SQL = (
+    """
+    CREATE TABLE IF NOT EXISTS web_session_state (
+        user_id INTEGER PRIMARY KEY,
+        last_url TEXT NOT NULL DEFAULT '',
+        updated_epoch REAL NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS web_session_links (
+        user_id INTEGER NOT NULL,
+        url TEXT NOT NULL,
+        title TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        updated_epoch REAL NOT NULL,
+        PRIMARY KEY (user_id, url)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS web_session_read_pages (
+        user_id INTEGER NOT NULL,
+        canonical_key TEXT NOT NULL,
+        url TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body_text TEXT NOT NULL,
+        read_epoch REAL NOT NULL,
+        PRIMARY KEY (user_id, canonical_key)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_ws_links_user ON web_session_links(user_id, sort_order)",
+    "CREATE INDEX IF NOT EXISTS idx_ws_pages_user ON web_session_read_pages(user_id, read_epoch DESC)",
+)
+
+
+def _get_db_path() -> Path | None:
+    try:
+        import core.db as core_db
+
+        raw = getattr(core_db, "DB_PATH", None)
+        if not raw:
+            return None
+        p = Path(raw)
+        return p if p.parent.exists() else None
+    except Exception:
+        return None
+
+
+def _open_sync_db() -> sqlite3.Connection | None:
+    db_path = _get_db_path()
+    if db_path is None:
+        return None
+    try:
+        conn = sqlite3.connect(str(db_path), timeout=3.0)
+        for ddl in _SESSION_TABLES_SQL:
+            conn.execute(ddl)
+        return conn
+    except Exception:
+        logging.debug("Web session SQLite unavailable", exc_info=True)
+        return None
+
+
+async def init_web_session_memory_tables() -> None:
+    """Create persistent web session tables, prune expired rows, and warm hot RAM cache."""
+    db = await get_db()
+    for ddl in _SESSION_TABLES_SQL:
+        await db.execute(ddl)
+    cutoff = time.time() - _TTL_SECONDS
+    await db.execute("DELETE FROM web_session_state WHERE updated_epoch < ?", (cutoff,))
+    await db.execute("DELETE FROM web_session_links WHERE updated_epoch < ?", (cutoff,))
+    await db.execute("DELETE FROM web_session_read_pages WHERE read_epoch < ?", (cutoff,))
+    await db.commit()
+
+    db_key = str(_get_db_path() or "")
+    cur = await db.execute("SELECT user_id FROM web_session_state")
+    uids = [int(r[0]) for r in await cur.fetchall()]
+    for uid in uids:
+        entry = _load_user_from_db_sync(uid)
+        if entry:
+            entry["_db"] = db_key
+            _WEB_SESSIONS[uid] = entry
 
 _LINK_ARROW_RE = re.compile(r"^(.+?)\s*->\s*(https?://\S+)$")
 _SEARCH_PAREN_RE = re.compile(r"^-\s*(.+?):\s*.*?\((https?://[^)\s]+)\)\s*$")
@@ -193,18 +280,185 @@ def _is_useful_link(url: str) -> bool:
     return bool(parsed.netloc)
 
 
-def _prune_if_expired(user_id: int) -> dict | None:
-    entry = _WEB_SESSIONS.get(user_id)
-    if not entry:
+def _load_user_from_db_sync(user_id: int) -> dict | None:
+    if not user_id:
         return None
-    if (time.monotonic() - float(entry.get("updated_at", 0.0))) > _TTL_SECONDS:
+    db_path = _get_db_path()
+    if db_path is None or not db_path.exists():
+        return None
+    conn = _open_sync_db()
+    if conn is None:
+        return None
+    try:
+        row = conn.execute(
+            "SELECT last_url, updated_epoch FROM web_session_state WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if not row:
+            return None
+        last_url = str(row[0] or "")
+        updated_epoch = float(row[1] or 0.0)
+        if (time.time() - updated_epoch) > _TTL_SECONDS:
+            conn.execute("DELETE FROM web_session_state WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM web_session_links WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM web_session_read_pages WHERE user_id = ?", (user_id,))
+            conn.commit()
+            return None
+
+        links = [
+            (str(t), str(u))
+            for t, u in conn.execute(
+                "SELECT title, url FROM web_session_links WHERE user_id = ? ORDER BY sort_order ASC",
+                (user_id,),
+            ).fetchall()
+        ]
+        read_pages: dict[str, dict] = {}
+        for ckey, url, title, body_text, read_epoch in conn.execute(
+            "SELECT canonical_key, url, title, body_text, read_epoch FROM web_session_read_pages WHERE user_id = ? ORDER BY read_epoch ASC",
+            (user_id,),
+        ).fetchall():
+            read_pages[str(ckey)] = {
+                "url": str(url),
+                "canonical_key": str(ckey),
+                "title": str(title),
+                "text": str(body_text),
+                "read_at": float(read_epoch),
+            }
+        return {
+            "updated_at": updated_epoch,
+            "last_url": last_url,
+            "links": links,
+            "read_pages": read_pages,
+            "_db": str(db_path),
+        }
+    except Exception:
+        logging.debug("Failed loading web session from SQLite", exc_info=True)
+        return None
+    finally:
+        conn.close()
+
+
+def _delete_user_from_db_sync(user_id: int) -> None:
+    db_path = _get_db_path()
+    if not user_id or db_path is None or not db_path.exists():
+        return
+    conn = _open_sync_db()
+    if conn is None:
+        return
+    try:
+        conn.execute("DELETE FROM web_session_state WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM web_session_links WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM web_session_read_pages WHERE user_id = ?", (user_id,))
+        conn.commit()
+    except Exception:
+        logging.debug("Failed deleting web session from SQLite", exc_info=True)
+    finally:
+        conn.close()
+
+
+def _persist_links_sync(user_id: int, last_url: str, links: list[tuple[str, str]], now_epoch: float) -> None:
+    if not user_id:
+        return
+    conn = _open_sync_db()
+    if conn is None:
+        return
+    try:
+        conn.execute(
+            """
+            INSERT INTO web_session_state (user_id, last_url, updated_epoch)
+            VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                last_url = excluded.last_url,
+                updated_epoch = excluded.updated_epoch
+            """,
+            (user_id, last_url[:1000], now_epoch),
+        )
+        conn.execute("DELETE FROM web_session_links WHERE user_id = ?", (user_id,))
+        if links:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO web_session_links (user_id, url, title, sort_order, updated_epoch)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                [(user_id, u[:1200], t[:200], idx, now_epoch) for idx, (t, u) in enumerate(links)],
+            )
+        conn.commit()
+    except Exception:
+        logging.debug("Failed persisting web session links", exc_info=True)
+    finally:
+        conn.close()
+
+
+def _persist_read_pages_sync(
+    user_id: int, last_url: str, read_pages: dict[str, dict], now_epoch: float
+) -> None:
+    if not user_id:
+        return
+    conn = _open_sync_db()
+    if conn is None:
+        return
+    try:
+        conn.execute(
+            """
+            INSERT INTO web_session_state (user_id, last_url, updated_epoch)
+            VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                last_url = CASE WHEN web_session_state.last_url = '' THEN excluded.last_url ELSE web_session_state.last_url END,
+                updated_epoch = excluded.updated_epoch
+            """,
+            (user_id, last_url[:1000], now_epoch),
+        )
+        conn.execute("DELETE FROM web_session_read_pages WHERE user_id = ?", (user_id,))
+        if read_pages:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO web_session_read_pages
+                (user_id, canonical_key, url, title, body_text, read_epoch)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        user_id,
+                        str(ckey)[:400],
+                        str(snap.get("url") or "")[:1200],
+                        str(snap.get("title") or "")[:200],
+                        str(snap.get("text") or "")[:6000],
+                        float(snap.get("read_at") or now_epoch),
+                    )
+                    for ckey, snap in read_pages.items()
+                ],
+            )
+        conn.commit()
+    except Exception:
+        logging.debug("Failed persisting web session snapshots", exc_info=True)
+    finally:
+        conn.close()
+
+
+def _prune_if_expired(user_id: int) -> dict | None:
+    if not user_id:
+        return None
+    db_key = str(_get_db_path() or "")
+    entry = _WEB_SESSIONS.get(user_id)
+    if entry is None or (db_key and entry.get("_db") and entry.get("_db") != db_key):
+        loaded = _load_user_from_db_sync(user_id)
+        if loaded is None:
+            if entry is not None and db_key and entry.get("_db") != db_key:
+                _WEB_SESSIONS.pop(user_id, None)
+            return None
+        _WEB_SESSIONS[user_id] = loaded
+        entry = loaded
+
+    if (time.time() - float(entry.get("updated_at", 0.0))) > _TTL_SECONDS:
         _WEB_SESSIONS.pop(user_id, None)
+        _delete_user_from_db_sync(user_id)
         return None
     return entry
 
 
 def clear_web_session_memory(user_id: int) -> None:
     _WEB_SESSIONS.pop(user_id, None)
+    _delete_user_from_db_sync(user_id)
 
 
 def has_active_web_session(user_id: int) -> bool:
@@ -220,10 +474,12 @@ def record_browsed_links(
     page_url: str,
     links: list[tuple[str, str]] | None = None,
 ) -> None:
-    """Store the latest visited URL and discovered `(title, url)` pairs for `user_id`."""
-    now = time.monotonic()
-    entry = _prune_if_expired(user_id) or {"updated_at": now, "last_url": "", "links": []}
+    """Store the latest visited URL and discovered `(title, url)` pairs for `user_id` (RAM + SQLite)."""
+    now = time.time()
+    db_key = str(_get_db_path() or "")
+    entry = _prune_if_expired(user_id) or {"updated_at": now, "last_url": "", "links": [], "read_pages": {}, "_db": db_key}
     entry["updated_at"] = now
+    entry["_db"] = db_key
     clean_page = (page_url or "").strip()
     if clean_page.startswith(("http://", "https://")):
         entry["last_url"] = clean_page
@@ -247,6 +503,7 @@ def record_browsed_links(
 
     entry["links"] = [(by_url[u], u) for u in order if u in by_url]
     _WEB_SESSIONS[user_id] = entry
+    _persist_links_sync(user_id, str(entry.get("last_url") or ""), entry["links"], now)
 
 
 def extract_links_from_tool_output(raw_text: str) -> list[tuple[str, str]]:
@@ -340,9 +597,11 @@ def record_read_page_snapshot(user_id: int, page_url: str, raw_text: str) -> Non
     title, body = _extract_page_title_and_body(raw_text)
     if len(body) < 15:
         return
-    now = time.monotonic()
-    entry = _prune_if_expired(user_id) or {"updated_at": now, "last_url": clean_u, "links": [], "read_pages": {}}
+    now = time.time()
+    db_key = str(_get_db_path() or "")
+    entry = _prune_if_expired(user_id) or {"updated_at": now, "last_url": clean_u, "links": [], "read_pages": {}, "_db": db_key}
     entry["updated_at"] = now
+    entry["_db"] = db_key
     read_pages: dict[str, dict] = dict(entry.get("read_pages") or {})
     read_pages[ckey] = {
         "url": clean_u,
@@ -352,12 +611,13 @@ def record_read_page_snapshot(user_id: int, page_url: str, raw_text: str) -> Non
         "read_at": now,
     }
     # Keep latest 25 read pages per user
-    if len(read_pages) > 25:
+    if len(read_pages) > _MAX_READ_PAGES_PER_USER:
         oldest = sorted(read_pages.items(), key=lambda kv: float(kv[1].get("read_at") or 0.0))
-        for k, _ in oldest[:-25]:
+        for k, _ in oldest[:-_MAX_READ_PAGES_PER_USER]:
             read_pages.pop(k, None)
     entry["read_pages"] = read_pages
     _WEB_SESSIONS[user_id] = entry
+    _persist_read_pages_sync(user_id, str(entry.get("last_url") or clean_u), read_pages, now)
 
 
 def get_read_page_snapshot(user_id: int, page_url: str) -> dict | None:

@@ -29,7 +29,9 @@ from features.summary_cache import init_summary_cache_table
 from features.owner_bridge import init_owner_bridge_tables
 from knowledge.feedback_trainer import init_feedback_trainer_table
 from core.student_model import init_student_model_tables
+from core.web_session_memory import init_web_session_memory_tables
 from knowledge.distillation import (
+    init_regression_flywheel_tables,
     init_training_traces_table,
     purge_low_quality_traces,
     register_auto_teacher_job,
@@ -96,6 +98,7 @@ async def _run_bot() -> None:
     await init_owner_bridge_tables()
     await init_feedback_trainer_table()
     await init_training_traces_table()
+    await init_regression_flywheel_tables()
     await init_student_model_tables()
     await purge_low_quality_traces()
     await init_action_confirmations_table()
@@ -103,6 +106,7 @@ async def _run_bot() -> None:
     await init_web_workflows_table()
     await init_context_triggers_table()
     await init_user_sessions_table()
+    await init_web_session_memory_tables()
     asyncio.create_task(ensure_azkar_cached())
     asyncio.create_task(ensure_hadith_cached())
     await seed_starter_knowledge()

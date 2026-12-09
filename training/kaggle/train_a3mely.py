@@ -166,13 +166,55 @@ def _format_target(reply: str, calls: list[dict]) -> str:
     return "\n".join(blocks) + f"\n{reply.strip()}"
 
 
-def _run_golden_eval(model, tokenizer) -> dict:
+def _load_dynamic_benchmark_cases(db_path: str) -> list[dict]:
+    """Load real-world regression eval cases saved in `a3mely.db` (`dynamic_eval_cases`)."""
+    if not db_path or not os.path.exists(db_path):
+        return []
+    try:
+        conn = sqlite3.connect(db_path)
+        has_tbl = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='dynamic_eval_cases'"
+        ).fetchone()
+        if not has_tbl:
+            conn.close()
+            return []
+        rows = conn.execute(
+            "SELECT id, system_context, user_prompt, expected_tool, required_all_json, required_any_json, forbidden_substrings_json "
+            "FROM dynamic_eval_cases ORDER BY created_at DESC LIMIT 60"
+        ).fetchall()
+        conn.close()
+    except Exception:
+        return []
+
+    out = []
+    for cid, ctx, q, exp_tool, req_all_j, req_any_j, forbid_j in rows:
+        try:
+            req_all = json.loads(req_all_j or "[]")
+            req_any = json.loads(req_any_j or "[]")
+            forbid = json.loads(forbid_j or "[]")
+        except Exception:
+            req_all, req_any, forbid = [], [], []
+        out.append({
+            "id": str(cid),
+            "ctx": str(ctx or ""),
+            "q": str(q or ""),
+            "tool": exp_tool if exp_tool else None,
+            "req_all": req_all if isinstance(req_all, list) else [],
+            "req_any": req_any if isinstance(req_any, list) else [],
+            "forbid": forbid if isinstance(forbid, list) else [],
+        })
+    return out
+
+
+def _run_golden_eval(model, tokenizer, db_path: str = "") -> dict:
     import torch
     from unsloth import FastLanguageModel
 
     FastLanguageModel.for_inference(model)
+    dynamic_cases = _load_dynamic_benchmark_cases(db_path)
+    all_cases = list(GOLDEN_BENCHMARK) + dynamic_cases
     results = []
-    for case in GOLDEN_BENCHMARK:
+    for case in all_cases:
         sys_msg = DEFAULT_SYS + (f"\n\n{case['ctx']}" if case["ctx"] else "")
         msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": case["q"]}]
         prompt = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
@@ -194,6 +236,9 @@ def _run_golden_eval(model, tokenizer) -> dict:
             errs.append(f"missing_tool:{case['tool']}")
         if case["tool"] is None and called:
             errs.append(f"unexpected_tool:{','.join(called)}")
+        for tok in case.get("req_all") or []:
+            if tok.lower() not in low:
+                errs.append(f"missing_required:{tok}")
         if case.get("req_any") and not any(tok.lower() in low for tok in case["req_any"]):
             errs.append("missing_required_fact")
         for bad in case.get("forbid", []):
@@ -205,6 +250,7 @@ def _run_golden_eval(model, tokenizer) -> dict:
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "passed": passed,
         "total": len(results),
+        "dynamic_cases": len(dynamic_cases),
         "pass_rate": round(passed / max(1, len(results)), 4),
         "details": results,
     }
@@ -231,13 +277,13 @@ def main() -> None:
     db_path = hf_hub_download(repo_id=hf_db_dataset, filename="a3mely.db", repo_type="dataset", token=hf_token)
     conn = sqlite3.connect(db_path)
     rows = conn.execute(
-        "SELECT source, system_hint, user_prompt, tool_calls_json, assistant_reply "
+        "SELECT source, system_hint, user_prompt, tool_calls_json, assistant_reply, quality_score "
         "FROM training_traces WHERE quality_score >= 1 ORDER BY id ASC"
     ).fetchall()
     conn.close()
 
-    tool_ex, chat_ex, seen, rejected = [], [], set(), 0
-    for source, sys_hint, u_prompt, tc_json, reply in rows:
+    tool_ex, chat_ex, regression_keys, seen, rejected = [], [], set(), set(), 0
+    for source, sys_hint, u_prompt, tc_json, reply, q_score in rows:
         key = ((u_prompt or "").strip()[:120], (tc_json or "").strip()[:120])
         if key in seen:
             continue
@@ -246,7 +292,13 @@ def main() -> None:
         if not _is_clean(u_prompt, reply, calls):
             rejected += 1
             continue
-        sys_msg = sys_hint.strip() if (source == "groq" and sys_hint and len(sys_hint.strip()) <= 500) else DEFAULT_SYS
+        hint_s = (sys_hint or "").strip()
+        if hint_s.startswith("ctx:") and len(hint_s) > 4:
+            sys_msg = f"{DEFAULT_SYS}\n\nسياق الجلسة الحالية:\n{hint_s[4:].strip()[:400]}"
+        elif source == "groq" and hint_s and len(hint_s) <= 500:
+            sys_msg = hint_s
+        else:
+            sys_msg = DEFAULT_SYS
         rec = {
             "messages": [
                 {"role": "system", "content": sys_msg},
@@ -254,6 +306,8 @@ def main() -> None:
                 {"role": "assistant", "content": _format_target(reply, calls)},
             ]
         }
+        if source == "regression_correction" or int(q_score or 1) >= 4:
+            regression_keys.add((rec["messages"][1]["content"], rec["messages"][2]["content"][:120]))
         (tool_ex if calls else chat_ex).append(rec)
 
     if len(tool_ex) + len(chat_ex) < 60:
@@ -284,6 +338,12 @@ def main() -> None:
     t_tr, t_val = _split(tool_ex)
     c_tr, c_val = _split(chat_ex)
     train_data, eval_data = t_tr + c_tr, t_val + c_val
+    # Weight high-priority user regression fixes (2x inside train_data only, never leaking into eval_data)
+    extra_reg = [
+        ex for ex in train_data
+        if (ex["messages"][1]["content"], ex["messages"][2]["content"][:120]) in regression_keys
+    ]
+    train_data.extend(extra_reg)
     rng.shuffle(train_data)
     rng.shuffle(eval_data)
 
@@ -291,7 +351,7 @@ def main() -> None:
         with open(fname, "w", encoding="utf-8") as f:
             for ex in data:
                 f.write(json.dumps(ex, ensure_ascii=False) + "\n")
-    print(f"Split ready: train={len(train_data)}, eval={len(eval_data)} ✅")
+    print(f"Split ready: train={len(train_data)} (upsampled_regressions={len(extra_reg)}), eval={len(eval_data)} ✅")
 
     model, tokenizer = FastLanguageModel.from_pretrained(model_name=base_model, max_seq_length=2048, load_in_4bit=True)
     model = FastLanguageModel.get_peft_model(
@@ -353,7 +413,7 @@ def main() -> None:
 
     trainer.train()
 
-    report = _run_golden_eval(model, tokenizer)
+    report = _run_golden_eval(model, tokenizer, db_path=db_path)
     report["dataset"] = {"train": len(train_data), "eval": len(eval_data), "rejected": rejected}
     with open("eval_report.json", "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
