@@ -186,10 +186,13 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add static/a3mely-companion.apk static/apk_meta.json
+          if [ -f static/a3mely-companion.apk.idsig ]; then
+            git add static/a3mely-companion.apk.idsig
+          fi
           if git diff --cached --quiet; then
             echo "No APK binary changes to commit."
             exit 0
           fi
           git commit -m "chore(android): build signed A3MELY Companion v${VER_NAME} APK [skip ci]"
-          git pull --rebase origin main
+          git pull --rebase --autostash origin main
           git push origin main
