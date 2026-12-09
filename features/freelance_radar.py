@@ -1,6 +1,8 @@
-"""Smart 8-Gate Mostaql & Khamsat Freelance Project Radar + Optional Auto-Apply Autopilot.
+"""Smart 8-Gate Universal Freelance & Job Radar + Optional Auto-Apply Autopilot.
 
-Monitors public Mostaql projects and Khamsat service requests in the background,
+Monitors ANY specified website, custom careers/job-board URL, and multi-platform feeds
+(Mostaql, Khamsat, Kafiil, Nafezly, Wuzzuf, RemoteOK, Upwork, LinkedIn, Indeed, Fiverr,
+Bayt, Freelancer, or ANY arbitrary public/logged-in site URL) in the background,
 runs every candidate through A3MELY's 8 permanent quality gates (Workflow Read Gate,
 Duplicate Prevention, Project Matcher against real Skills Profile, Risk Analyzer,
 Fair Price & Duration Estimator, and Anti-Fabrication Proposal Validator), and:
@@ -12,11 +14,12 @@ Fair Price & Duration Estimator, and Anti-Fabrication Proposal Validator), and:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urljoin, urlparse
 
 import requests
 from aiogram import Bot
@@ -31,6 +34,76 @@ from core.web_session_memory import record_browsed_output, record_read_page_snap
 
 _MOSTAQL_URL = "https://mostaql.com/projects"
 _KHAMSAT_URL = "https://khamsat.com/community/requests"
+_KAFIIL_URL = "https://kafiil.com/projects"
+_NAFEZLY_URL = "https://nafezly.com/projects"
+_REMOTEOK_API_URL = "https://remoteok.com/api"
+_DEFAULT_PLATFORMS = "all"
+
+_PLATFORM_DOMAINS: dict[str, str] = {
+    "mostaql": "mostaql.com",
+    "khamsat": "khamsat.com",
+    "kafiil": "kafiil.com",
+    "nafezly": "nafezly.com",
+    "wuzzuf": "wuzzuf.net",
+    "upwork": "upwork.com",
+    "linkedin": "linkedin.com/jobs",
+    "indeed": "indeed.com",
+    "fiverr": "fiverr.com",
+    "freelancer": "freelancer.com",
+    "bayt": "bayt.com",
+    "bahr": "bahr.sa",
+    "forasna": "forasna.com",
+    "glassdoor": "glassdoor.com",
+    "wellfound": "wellfound.com",
+    "remoteok": "remoteok.com",
+    "tanqeeb": "tanqeeb.com",
+    "peopleperhour": "peopleperhour.com",
+}
+
+_PLATFORM_AR_NAMES: dict[str, str] = {
+    "mostaql": "مستقل",
+    "khamsat": "خمسات",
+    "kafiil": "كفيل",
+    "nafezly": "نفذلي",
+    "wuzzuf": "وظف",
+    "upwork": "أبوورك",
+    "linkedin": "لينكدإن",
+    "indeed": "إنديد",
+    "fiverr": "فايفر",
+    "freelancer": "فريلانسر",
+    "bayt": "بيت.كوم",
+    "bahr": "بحر",
+    "forasna": "فرصنا",
+    "glassdoor": "جلاسدور",
+    "wellfound": "ويلفاوند",
+    "remoteok": "ريموت أوك",
+    "tanqeeb": "تنقيب",
+    "peopleperhour": "بيبول بير أور",
+}
+
+_LISTING_HREF_CUES = (
+    "/project/",
+    "/projects/",
+    "/community/requests/",
+    "/job/",
+    "/jobs/",
+    "/vacancy/",
+    "/vacancies/",
+    "/opportunity/",
+    "/opportunities/",
+    "/career/",
+    "/careers/",
+    "/position/",
+    "/opening/",
+    "/openings/",
+    "/apply",
+    "/gig/",
+    "/bid/",
+    "/work/",
+    "jobid=",
+    "job_id=",
+)
+
 _HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -50,17 +123,19 @@ async def init_freelance_radar_table() -> None:
             keywords TEXT NOT NULL DEFAULT '',
             last_seen_ids TEXT DEFAULT '',
             active INTEGER DEFAULT 1,
-            platforms TEXT DEFAULT 'mostaql,khamsat',
+            platforms TEXT DEFAULT 'all',
             auto_apply INTEGER DEFAULT 0,
             min_match_score INTEGER DEFAULT 70,
+            custom_urls TEXT DEFAULT '',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """
     )
     for col_ddl in (
-        "ALTER TABLE freelance_radar_subs ADD COLUMN platforms TEXT DEFAULT 'mostaql,khamsat'",
+        "ALTER TABLE freelance_radar_subs ADD COLUMN platforms TEXT DEFAULT 'all'",
         "ALTER TABLE freelance_radar_subs ADD COLUMN auto_apply INTEGER DEFAULT 0",
         "ALTER TABLE freelance_radar_subs ADD COLUMN min_match_score INTEGER DEFAULT 70",
+        "ALTER TABLE freelance_radar_subs ADD COLUMN custom_urls TEXT DEFAULT ''",
     ):
         try:
             await db.execute(col_ddl)
@@ -85,7 +160,6 @@ async def init_freelance_radar_table() -> None:
 def _cache_project_item(item: dict[str, Any]) -> None:
     pid = str(item["id"])
     _PROJECT_CACHE[pid] = item
-    # Also support bare numeric ID aliases so legacy `fr_prop:12345` still resolves
     bare = pid.split(":", 1)[-1]
     if bare and bare not in _PROJECT_CACHE:
         _PROJECT_CACHE[bare] = item
@@ -106,7 +180,7 @@ async def _persist_radar_item(item: dict[str, Any], body_text: str = "") -> None
             """,
             (
                 str(item["id"])[:64],
-                str(item.get("platform") or "Mostaql")[:24],
+                str(item.get("platform") or "Web")[:48],
                 str(item["url"])[:500],
                 str(item["title"])[:200],
                 (body_text or item.get("snippet") or "")[:6000],
@@ -145,10 +219,22 @@ async def _load_radar_item(pid: str) -> dict[str, Any] | None:
     return None
 
 
-def _fetch_mostaql_projects_sync(limit: int = 12) -> list[dict[str, Any]]:
+def _friendly_platform_label(url_or_name: str) -> tuple[str, str]:
+    low = (url_or_name or "").lower().strip()
+    for key, ar_lbl in _PLATFORM_AR_NAMES.items():
+        if key in low or _PLATFORM_DOMAINS.get(key, key) in low:
+            return key.capitalize(), ar_lbl
+    if low.startswith(("http://", "https://")):
+        host = (urlparse(low).netloc or "Web").removeprefix("www.")
+        return host, host
+    clean = (url_or_name or "Web").strip()
+    return clean.capitalize(), clean
+
+
+def _fetch_mostaql_projects_sync(limit: int = 10) -> list[dict[str, Any]]:
     """Fetch latest public projects from Mostaql."""
     try:
-        r = requests.get(_MOSTAQL_URL, headers=_HEADERS, timeout=12)
+        r = requests.get(_MOSTAQL_URL, headers=_HEADERS, timeout=10)
         if not r.ok:
             return []
         soup = BeautifulSoup(r.text, "html.parser")
@@ -185,10 +271,10 @@ def _fetch_mostaql_projects_sync(limit: int = 12) -> list[dict[str, Any]]:
         return []
 
 
-def _fetch_khamsat_requests_sync(limit: int = 12) -> list[dict[str, Any]]:
+def _fetch_khamsat_requests_sync(limit: int = 10) -> list[dict[str, Any]]:
     """Fetch latest public project/service requests from Khamsat Community Requests."""
     try:
-        r = requests.get(_KHAMSAT_URL, headers=_HEADERS, timeout=12)
+        r = requests.get(_KHAMSAT_URL, headers=_HEADERS, timeout=10)
         if not r.ok:
             return []
         soup = BeautifulSoup(r.text, "html.parser")
@@ -224,30 +310,284 @@ def _fetch_khamsat_requests_sync(limit: int = 12) -> list[dict[str, Any]]:
         return []
 
 
-def _fetch_all_platform_feeds_sync(platforms: str = "mostaql,khamsat", limit_per_site: int = 10) -> list[dict[str, Any]]:
-    plats = {p.strip().lower() for p in (platforms or "mostaql,khamsat").split(",") if p.strip()}
+def _extract_listing_links_from_html(
+    html_or_soup: Any,
+    base_url: str,
+    platform_name: str = "",
+    platform_ar: str = "",
+    limit: int = 10,
+) -> list[dict[str, Any]]:
+    """Universal HTML listing extractor: pulls job/project/gig cards from ANY website or career page."""
+    if not platform_name or not platform_ar:
+        d_plat, d_ar = _friendly_platform_label(base_url)
+        platform_name = platform_name or d_plat
+        platform_ar = platform_ar or d_ar
+
+    raw_candidates: list[tuple[str, str, str, bool]] = []
+    soup = html_or_soup
+    if not hasattr(soup, "select"):
+        try:
+            soup = BeautifulSoup(str(html_or_soup)[:300_000], "html.parser")
+        except Exception:
+            soup = None
+
+    if soup is not None and hasattr(soup, "select"):
+        for a in soup.select("a[href]"):
+            href = (a.get("href") or "").strip()
+            title = a.get_text(" ", strip=True)
+            in_heading = a.find_parent(["h1", "h2", "h3", "h4", "article"]) is not None
+            parent = a.find_parent(["article", "li", "tr", "div"])
+            parent_cls = " ".join((parent or a).get("class") or []).lower()
+            snippet = parent.get_text(" ", strip=True)[:350] if parent else title
+            raw_candidates.append((href, title, snippet, in_heading and any(
+                tok in parent_cls for tok in ("job", "project", "career", "vacancy", "listing", "opportunity", "gig", "card", "offer")
+            )))
+    else:
+        html_str = str(html_or_soup or "")[:300_000]
+        for m_a in re.finditer(r'<a\b[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', html_str, flags=re.IGNORECASE | re.DOTALL):
+            href = m_a.group(1).strip()
+            title = re.sub(r"<[^>]+>", " ", m_a.group(2)).strip()
+            title = re.sub(r"\s+", " ", title)
+            raw_candidates.append((href, title, title, False))
+
+    items: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    base_clean = base_url.rstrip("/")
+
+    for href, title, snippet, cls_heading_cue in raw_candidates:
+        if not href or href.startswith(("#", "javascript:", "mailto:", "tel:")):
+            continue
+        full_url = urljoin(base_url, href)
+        if full_url.rstrip("/") == base_clean:
+            continue
+        low_u = full_url.lower()
+        if len(title) < 5 or len(title) > 160:
+            continue
+        has_cue = any(seg in low_u for seg in _LISTING_HREF_CUES)
+        if not (has_cue or cls_heading_cue):
+            continue
+        if any(skip in low_u for skip in ("/login", "/signup", "/register", "/privacy", "/terms", "facebook.com", "twitter.com")):
+            continue
+        if full_url in seen_urls:
+            continue
+        seen_urls.add(full_url)
+
+        hid = hashlib.sha256(full_url.encode("utf-8")).hexdigest()[:12]
+        pid = f"u_{hid}"
+        item = {
+            "id": pid,
+            "raw_id": hid,
+            "platform": platform_name,
+            "platform_ar": platform_ar,
+            "title": title,
+            "url": full_url,
+            "snippet": snippet,
+        }
+        _cache_project_item(item)
+        items.append(item)
+        if len(items) >= limit:
+            break
+    return items
+
+
+def _fetch_custom_url_listings_sync(url: str, limit: int = 10) -> list[dict[str, Any]]:
+    """Fetch any custom job-board, company career page, or freelance portal URL safely."""
+    from core.tools import _is_safe_public_url
+
+    clean_u = (url or "").strip()
+    if not clean_u.startswith(("http://", "https://")):
+        return []
+    safe, _ = _is_safe_public_url(clean_u)
+    if not safe:
+        return []
+    try:
+        r = requests.get(clean_u, headers=_HEADERS, timeout=10, allow_redirects=True)
+        if not r.ok:
+            return []
+        safe_f, _ = _is_safe_public_url(r.url)
+        if not safe_f:
+            return []
+        return _extract_listing_links_from_html(r.text, r.url, limit=limit)
+    except Exception:
+        logging.debug("Custom URL feed fetch failed for %s", clean_u)
+        return []
+
+
+def _fetch_remoteok_jobs_sync(keywords: str = "", limit: int = 6) -> list[dict[str, Any]]:
+    """Fetch public remote tech/dev/design jobs from RemoteOK JSON API."""
+    try:
+        r = requests.get(_REMOTEOK_API_URL, headers=_HEADERS, timeout=8)
+        if not r.ok:
+            return []
+        data = r.json()
+        if not isinstance(data, list):
+            return []
+        kw_list = [k.strip().lower() for k in re.split(r"[,،\s]+", keywords or "") if len(k.strip()) >= 2]
+        items: list[dict[str, Any]] = []
+        for entry in data[1:]:
+            if not isinstance(entry, dict) or not entry.get("position"):
+                continue
+            title = str(entry.get("position") or "").strip()
+            tags = " ".join(str(t) for t in (entry.get("tags") or []))
+            desc = BeautifulSoup(str(entry.get("description") or ""), "html.parser").get_text(" ", strip=True)
+            url = str(entry.get("url") or "").strip()
+            if not url:
+                continue
+            hay = f"{title} {tags} {desc[:500]}".lower()
+            if kw_list and not any(k in hay for k in kw_list):
+                continue
+            rid = str(entry.get("id") or hashlib.sha256(url.encode("utf-8")).hexdigest()[:10])
+            item = {
+                "id": f"rok_{rid}",
+                "raw_id": rid,
+                "platform": "RemoteOK",
+                "platform_ar": "ريموت أوك",
+                "title": f"{title} — {entry.get('company', '')}".strip(" —"),
+                "url": url,
+                "snippet": f"Tags: {tags}. {desc[:300]}".strip(),
+                "full_text": f"TITLE: {title}\nCOMPANY: {entry.get('company', '')}\nTAGS: {tags}\n\n{desc[:3500]}",
+            }
+            _cache_project_item(item)
+            items.append(item)
+            if len(items) >= limit:
+                break
+        return items
+    except Exception:
+        logging.debug("RemoteOK fetch failed")
+        return []
+
+
+def _fetch_web_search_jobs_sync(platform_keys: list[str], keywords: str = "", limit: int = 8) -> list[dict[str, Any]]:
+    """Universal Web Search Discovery across ANY requested platform or domain (Upwork, LinkedIn, Wuzzuf, Indeed, etc.)."""
+    try:
+        from core.tools_web_docs import _sync_web_search
+    except Exception:
+        return []
+
+    domains: list[str] = []
+    for pk in platform_keys:
+        low = pk.lower().strip()
+        if low in _PLATFORM_DOMAINS:
+            domains.append(_PLATFORM_DOMAINS[low])
+        elif "." in low:
+            domains.append(low.removeprefix("https://").removeprefix("http://").split("/")[0])
+
+    if not domains:
+        return []
+
+    site_clause = " OR ".join(f"site:{d}" for d in domains[:5])
+    kw_part = keywords.strip() if keywords.strip() else "developer OR python OR web OR freelance job"
+    query = f"({site_clause}) ({kw_part})"
+    raw = _sync_web_search(query, max_results=max(4, min(limit, 10)))
+    if not raw or "no search results" in raw.lower() or "unavailable" in raw.lower():
+        return []
+
+    items: list[dict[str, Any]] = []
+    seen_u: set[str] = set()
+    # `_sync_web_search` emits blocks separated by newlines or `[title](url)` / `URL: ...`
+    for line in raw.splitlines():
+        m_u = re.search(r"https?://[^\s)\]>\"']+", line)
+        if not m_u:
+            continue
+        url = m_u.group(0).rstrip(".,;:")
+        if url in seen_u:
+            continue
+        seen_u.add(url)
+        title_part = re.sub(r"https?://\S+", "", line).strip(" -•|*[]()")
+        if len(title_part) < 5:
+            title_part = urlparse(url).path.strip("/").replace("-", " ")[:80] or url
+        plat, plat_ar = _friendly_platform_label(url)
+        hid = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
+        item = {
+            "id": f"ws_{hid}",
+            "raw_id": hid,
+            "platform": plat,
+            "platform_ar": plat_ar,
+            "title": title_part[:140],
+            "url": url,
+            "snippet": line[:350],
+        }
+        _cache_project_item(item)
+        items.append(item)
+        if len(items) >= limit:
+            break
+    return items
+
+
+def _fetch_all_platform_feeds_sync(
+    platforms: str = "all",
+    limit_per_site: int = 8,
+    keywords: str = "",
+    custom_urls: str = "",
+) -> list[dict[str, Any]]:
+    """Fetch open projects/jobs across Mostaql, Khamsat, Kafiil, Nafezly, Wuzzuf, RemoteOK,
+    custom URLs, AND any named platform via Universal Search Discovery."""
+    raw_plats = [p.strip().lower() for p in re.split(r"[,،\s]+", platforms or "all") if p.strip()]
+    is_all = not raw_plats or "all" in raw_plats or "any" in raw_plats or "الكل" in raw_plats
+    plats_set = set(raw_plats)
+
     combined: list[dict[str, Any]] = []
-    if "mostaql" in plats or "مستقل" in plats:
-        combined.extend(_fetch_mostaql_projects_sync(limit=limit_per_site))
-    if "khamsat" in plats or "خمسات" in plats:
-        combined.extend(_fetch_khamsat_requests_sync(limit=limit_per_site))
+    seen_urls: set[str] = set()
+
+    def _extend_unique(batch: list[dict[str, Any]]) -> None:
+        for it in batch:
+            u = (it.get("url") or "").strip()
+            if u and u not in seen_urls:
+                seen_urls.add(u)
+                combined.append(it)
+
+    # 1. Custom user-supplied URLs (ANY job board / company career page / freelance portal)
+    for cu in re.split(r"[,،\s\n]+", custom_urls or ""):
+        cu = cu.strip()
+        if cu.startswith(("http://", "https://")):
+            _extend_unique(_fetch_custom_url_listings_sync(cu, limit=limit_per_site))
+
+    # 2. Direct structured / HTML platform connectors
+    if is_all or "mostaql" in plats_set or "مستقل" in plats_set:
+        _extend_unique(_fetch_mostaql_projects_sync(limit=limit_per_site))
+    if is_all or "khamsat" in plats_set or "خمسات" in plats_set:
+        _extend_unique(_fetch_khamsat_requests_sync(limit=limit_per_site))
+    if is_all or "kafiil" in plats_set or "كفيل" in plats_set:
+        _extend_unique(_fetch_custom_url_listings_sync(_KAFIIL_URL, limit=min(6, limit_per_site)))
+    if is_all or "nafezly" in plats_set or "نفذلي" in plats_set:
+        _extend_unique(_fetch_custom_url_listings_sync(_NAFEZLY_URL, limit=min(6, limit_per_site)))
+    if is_all or "wuzzuf" in plats_set or "وظف" in plats_set:
+        q = quote_plus(keywords.strip() or "python developer")
+        _extend_unique(_fetch_custom_url_listings_sync(f"https://wuzzuf.net/search/jobs/?q={q}", limit=min(6, limit_per_site)))
+    if is_all or "remoteok" in plats_set:
+        _extend_unique(_fetch_remoteok_jobs_sync(keywords=keywords, limit=min(6, limit_per_site)))
+
+    # 3. Any additional named platforms/domains (Upwork, LinkedIn, Indeed, Fiverr, Freelancer, Bayt, custom domains, etc.)
+    direct_handled = {"all", "any", "الكل", "mostaql", "مستقل", "khamsat", "خمسات", "kafiil", "كفيل", "nafezly", "نفذلي", "wuzzuf", "وظف", "remoteok"}
+    extra_search_plats = [p for p in raw_plats if p not in direct_handled]
+    if is_all and not combined:
+        extra_search_plats = ["wuzzuf", "upwork", "linkedin", "indeed"]
+    if extra_search_plats:
+        _extend_unique(_fetch_web_search_jobs_sync(extra_search_plats, keywords=keywords, limit=limit_per_site))
+
     return combined
 
 
 def _fetch_project_full_details_sync(url: str, fallback_text: str = "") -> str:
-    """Fetch clean full project description & budget/duration metadata for Gate 2 (Workflow Read Gate)."""
+    """Fetch clean full project/job description, metadata, and detected submit CTA for Gate 2 (Workflow Read Gate)."""
     try:
         r = requests.get(url, headers=_HEADERS, timeout=10)
         if not r.ok:
             return fallback_text
         soup = BeautifulSoup(r.text[:250_000], "html.parser")
+        btns: list[str] = []
+        for b in soup.select("button, input[type='submit']")[:12]:
+            bt = (b.get_text(" ", strip=True) or b.get("value") or "").strip()
+            if bt and 2 <= len(bt) <= 45:
+                btns.append(bt)
         for tag in soup(["script", "style", "noscript", "svg", "footer", "nav"]):
             tag.decompose()
         title = soup.title.string.strip() if soup.title and soup.title.string else ""
         text = "\n".join(ln.strip() for ln in soup.get_text(separator="\n").splitlines() if ln.strip())
         if len(text) < 40:
             return fallback_text
-        return f"URL: {url}\nTITLE: {title}\n\nTEXT:\n{text[:4500]}"
+        btn_hdr = f"\nBUTTONS: {', '.join(btns[:6])}" if btns else ""
+        return f"URL: {url}\nTITLE: {title}{btn_hdr}\n\nTEXT:\n{text[:4500]}"
     except Exception:
         return fallback_text
 
@@ -304,7 +644,7 @@ def _generate_proposal_sync(
     known_skills = ", ".join(sorted(prof.get("known_skills") or set())) or smart.get("skills", "")
     portfolio_url = smart.get("portfolio_url", "")
     role_title = smart.get("role_title", "")
-    plat_ar = project.get("platform_ar") or ("خمسات" if project.get("platform") == "Khamsat" else "مستقل")
+    plat_ar = project.get("platform_ar") or project.get("platform") or "المنصة"
     est_hint = f"\nالتقدير المقترح: {estimate.get('summary_ar', '')}" if estimate else ""
 
     if prof.get("has_profile"):
@@ -319,20 +659,20 @@ def _generate_proposal_sync(
 
     desc = (project.get("full_text") or project.get("snippet") or "")[:900]
     prompt = (
-        f"اكتب عرض عمل (Proposal) احترافي وصادق باللغة العربية الواضحة لمشروع على موقع {plat_ar}:\n"
-        f"عنوان المشروع: {project['title']}\n"
-        f"تفاصيل المشروع: {desc}{est_hint}\n"
+        f"اكتب عرض عمل أو رسالة تقديم (Proposal / Cover Letter) احترافية وصادقة للفرصة دي على {plat_ar}:\n"
+        f"عنوان الفرصة: {project['title']}\n"
+        f"التفاصيل: {desc}{est_hint}\n"
         f"{profile_block}\n"
         "القواعد الصارمة:\n"
+        "• اكتب العرض بنفس لغة الفرصة (العربية للمواقع العربية، والإنجليزية للفرص الأجنبية الواضحة).\n"
         "• ابدأ بتحية مهنية وإظهار فهمك الدقيق للمطلوب.\n"
         "• اذكر خطة تنفيذ واضحة من 3 خطوات عملية.\n"
         "• استخدم فقط المهارات الحقيقية المذكورة أعلاه، وممنوع تماماً اختلاق خبرات أو سنوات خبرة أو روابط غير موجودة.\n"
-        "• اختم بدعوة لطيفة للتواصل وتحديد التفاصيل.\n"
         "• بدون علامات ** أو مقدمات خارج العرض (اكتب نص العرض الجاهز مباشرة)."
     )
     out = groq_chat_sync(
         prompt,
-        system_prompt="You are an honest, top-rated Arab freelance proposal writer who never fabricates experience.",
+        system_prompt="You are an honest, top-rated freelance & job application writer who never fabricates experience.",
         temperature=0.3,
         max_tokens=800,
     )
@@ -340,10 +680,29 @@ def _generate_proposal_sync(
         return out.replace("**", "").strip()
     skills_tail = f" باستخدام خبرتي في {known_skills}" if known_skills else ""
     return (
-        f"مرحباً،\nاطلعت على تفاصيل مشروع «{project['title']}» ومستعد لتنفيذه{skills_tail} بأعلى جودة وفي الوقت المحدد.\n"
+        f"مرحباً،\nاطلعت على تفاصيل «{project['title']}» ومستعد لتنفيذه{skills_tail} بأعلى جودة وفي الوقت المحدد.\n"
         "سأعمل على تقسيم التنفيذ إلى 3 مراحل واضحة: تحليل المتطلبات، بناء وتطوير الحل بشكل منظم، ثم الاختبار والتسليم النهائي.\n"
         "يسعدني تواصلك لمناقشة التفاصيل والبدء فوراً."
     )
+
+
+def _detect_submit_cta_from_text(full_body: str, fallback: str = "Apply") -> str:
+    m = re.search(r"^BUTTONS:\s*(.+)$", full_body or "", flags=re.MULTILINE)
+    if not m:
+        return fallback
+    raw_btns = [b.strip() for b in m.group(1).split(",") if b.strip()]
+    for b in raw_btns:
+        low = b.lower()
+        if any(
+            cue in low
+            for cue in (
+                "أضف عرضك", "اضف عرضك", "أضف تعليق", "اضف تعليق",
+                "تقديم", "قدم", "إرسال", "ارسال",
+                "apply", "submit proposal", "place bid", "send proposal", "submit application",
+            )
+        ):
+            return b[:40]
+    return raw_btns[0][:40] if raw_btns else fallback
 
 
 def _build_platform_fields_json(
@@ -351,9 +710,11 @@ def _build_platform_fields_json(
     proposal: str,
     rec_cost: int | str,
     rec_days: int | str,
+    full_body: str = "",
 ) -> tuple[str, str]:
-    """Return `(fields_json, submit_button_text)` tailored for Mostaql or Khamsat."""
-    if str(platform).lower() == "khamsat":
+    """Return `(fields_json, submit_button_text)` tailored for Mostaql, Khamsat, or ANY job/freelance site."""
+    plat_low = str(platform or "").lower()
+    if plat_low == "khamsat":
         fields = [
             {
                 "target": 'textarea[name="content"], textarea[name="details"], textarea',
@@ -362,12 +723,42 @@ def _build_platform_fields_json(
             },
         ]
         return json.dumps(fields, ensure_ascii=False), "أضف تعليق"
+    if plat_low == "mostaql":
+        fields = [
+            {"target": 'input[name="period"]', "label": "مدة التنفيذ (بالأيام)", "value": str(rec_days)},
+            {"target": 'input[name="cost"]', "label": "القيمة / الميزانية", "value": str(rec_cost)},
+            {"target": 'textarea[name="details"]', "label": "تفاصيل العرض", "value": proposal},
+        ]
+        return json.dumps(fields, ensure_ascii=False), "أضف عرضك"
+
+    # Universal adaptive form fields + live detected submit CTA for ANY website (Upwork/Wuzzuf/Kafiil/Nafezly/Careers)
     fields = [
-        {"target": 'input[name="period"]', "label": "مدة التنفيذ (بالأيام)", "value": str(rec_days)},
-        {"target": 'input[name="cost"]', "label": "القيمة / الميزانية", "value": str(rec_cost)},
-        {"target": 'textarea[name="details"]', "label": "تفاصيل العرض", "value": proposal},
+        {
+            "target": (
+                'input[name="period"], input[name="duration"], input[name="days"], input[name*="duration"]'
+            ),
+            "label": "مدة التنفيذ (بالأيام)",
+            "value": str(rec_days),
+        },
+        {
+            "target": (
+                'input[name="cost"], input[name="amount"], input[name="price"], input[name="bid"], '
+                'input[name*="budget"], input[name*="salary"]'
+            ),
+            "label": "القيمة / الميزانية",
+            "value": str(rec_cost),
+        },
+        {
+            "target": (
+                'textarea[name="details"], textarea[name="content"], textarea[name="proposal"], '
+                'textarea[name*="cover"], textarea[name*="message"], textarea[name*="letter"], textarea'
+            ),
+            "label": "رسالة التقديم / العرض",
+            "value": proposal,
+        },
     ]
-    return json.dumps(fields, ensure_ascii=False), "أضف عرضك"
+    cta = _detect_submit_cta_from_text(full_body, fallback="تقديم الطلب")
+    return json.dumps(fields, ensure_ascii=False), cta
 
 
 async def prepare_validated_radar_package(
@@ -378,7 +769,7 @@ async def prepare_validated_radar_package(
     min_score: int = 70,
     for_auto_apply: bool = False,
 ) -> dict[str, Any] | None:
-    """Run ALL 8 permanent gates on a Radar item and prepare proposal + form payload if it passes."""
+    """Run ALL 8 permanent gates on a Radar/Watchdog opportunity from ANY platform and prepare payload if it passes."""
     from features.job_apply_engine import (
         evaluate_project_for_user,
         validate_proposal_against_profile,
@@ -387,6 +778,19 @@ async def prepare_validated_radar_package(
     full_body = str(proj.get("full_text") or "").strip()
     if len(full_body) < 80:
         full_body = await asyncio.to_thread(_fetch_project_full_details_sync, proj["url"], proj.get("snippet", ""))
+        # If cloud HTTP failed/blocked on an auth/Cloudflare site & phone is paired -> read silently via paired phone!
+        if len(full_body) < 80:
+            try:
+                from phone.android_bridge import get_paired_device, send_command_to_phone
+
+                if await get_paired_device(user_id):
+                    ok_ph, ph_txt = await send_command_to_phone(
+                        user_id, "web_read", {"url": proj["url"]}, timeout_sec=16.0
+                    )
+                    if ok_ph and len(ph_txt or "") > 60:
+                        full_body = str(ph_txt)
+            except Exception:
+                pass
         proj["full_text"] = full_body
 
     # Satisfy Gate 2 (Workflow Read Gate) & persist snapshot/links in SQLite
@@ -422,7 +826,13 @@ async def prepare_validated_radar_package(
         logging.debug("Radar proposal rejected by anti-fabrication guard: %s", val["blocking_issues"])
         return None
 
-    fields_json, click_text = _build_platform_fields_json(proj.get("platform", "Mostaql"), proposal, rec_cost, rec_days)
+    fields_json, click_text = _build_platform_fields_json(
+        proj.get("platform", "Web"),
+        proposal,
+        rec_cost,
+        rec_days,
+        full_body=full_body,
+    )
     return {
         "project": proj,
         "ev": ev,
@@ -441,10 +851,10 @@ def _format_radar_opportunity_text(pkg: dict[str, Any], autopilot_note: str = ""
     m = ev["match"]
     r = ev["risk"]
     est = ev["estimate"]
-    plat_ar = p.get("platform_ar") or ("خمسات" if p.get("platform") == "Khamsat" else "مستقل")
+    plat_ar = p.get("platform_ar") or p.get("platform") or "الويب"
     matched = ", ".join(m["matched_skills"][:4]) or "متوافق مع تخصصك"
     risk_line = f"\n• تنبيه: {r['risks'][0]}" if r.get("risks") else ""
-    head = autopilot_note or f"🎯 فرصة فريلانس قوية على {plat_ar} اجتازت الفحص بالـ 8 بوابات!"
+    head = autopilot_note or f"🎯 فرصة قوية على {plat_ar} اجتازت الفحص بالـ 8 بوابات!"
     return (
         f"{head}\n\n"
         f"📌 {p['title']}\n"
@@ -457,7 +867,7 @@ def _format_radar_opportunity_text(pkg: dict[str, Any], autopilot_note: str = ""
 async def generate_proposal_for_project_id(pid: str, user_id: int = 0) -> str:
     proj = await _load_radar_item(pid)
     if not proj:
-        return "⚠️ بيانات المشروع ده انتهت صلاحيتها، ابعت «ابحث عن فرص فريلانس» لتحديث القائمة."
+        return "⚠️ بيانات الفرصة دي انتهت صلاحيتها، ابعت «دورلي على شغل» لتحديث القائمة."
     profile = None
     header_extra = ""
     if user_id:
@@ -465,7 +875,7 @@ async def generate_proposal_for_project_id(pid: str, user_id: int = 0) -> str:
 
         dup = await check_duplicate_application(user_id, proj["url"])
         if dup:
-            return f"🛑 أنت قدّمت بالفعل على مشروع ({proj['title']}) بتاريخ {str(dup.get('applied_at') or '')[:10]} — تم منع التكرار تلقائياً."
+            return f"🛑 أنت قدّمت بالفعل على «{proj['title']}» بتاريخ {str(dup.get('applied_at') or '')[:10]} — تم منع التكرار تلقائياً."
         full_body = str(proj.get("full_text") or proj.get("snippet") or "")
         ev = await evaluate_project_for_user(user_id, proj["url"], full_body, project_title=proj["title"])
         profile = ev["profile"]
@@ -474,11 +884,11 @@ async def generate_proposal_for_project_id(pid: str, user_id: int = 0) -> str:
             f"المخاطر: {ev['risk']['label_ar']} | التقدير: {ev['estimate']['summary_ar']}\n\n"
         )
     proposal = await asyncio.to_thread(_generate_proposal_sync, proj, profile)
-    return f"✍️ عرض جاهز لمشروع ({proj['title']}):\n{header_extra}{proposal}"
+    return f"✍️ عرض جاهز للفرصة ({proj['title']}):\n{header_extra}{proposal}"
 
 
 async def open_one_tap_apply_card(bot: Bot | None, user_id: int, chat_id: int, pid: str) -> str:
-    """Create the interactive 1-Tap Confirm/Edit/Cancel card for a Radar opportunity (enforcing all 8 gates)."""
+    """Create the interactive 1-Tap Confirm/Edit/Cancel card for ANY Radar/Watchdog opportunity."""
     from core.action_confirm import create_pending_confirmation, render_confirmation_preview
     from features.job_apply_engine import run_pre_apply_gates
 
@@ -488,12 +898,11 @@ async def open_one_tap_apply_card(bot: Bot | None, user_id: int, chat_id: int, p
 
     pkg = await prepare_validated_radar_package(user_id, proj, min_score=45, for_auto_apply=False)
     if not pkg:
-        # Even if score is weak or duplicate, run_pre_apply_gates or explain cleanly
         from features.job_apply_engine import check_duplicate_application
 
         dup = await check_duplicate_application(user_id, proj["url"])
         if dup:
-            return f"🛑 أنت قدّمت بالفعل على مشروع «{proj['title']}» بتاريخ {str(dup.get('applied_at') or '')[:10]} — تم منع التكرار."
+            return f"🛑 أنت قدّمت بالفعل على «{proj['title']}» بتاريخ {str(dup.get('applied_at') or '')[:10]} — تم منع التكرار."
         return f"⚠️ الفرصة «{proj['title']}» لم تجتز بوابات الملاءمة والأمان بعد فحص التفاصيل الكاملة."
 
     allowed, block_msg, job_meta = await run_pre_apply_gates(
@@ -559,6 +968,7 @@ async def _try_autopilot_submit(bot: Bot, user_id: int, chat_id: int, pkg: dict[
         msg = (
             f"⚡ <b>تم التقديم التلقائي بنجاح بدون الرجوع إليك!</b>\n\n"
             f"📌 {p['title']}\n"
+            f"• الموقع: {p.get('platform_ar') or p.get('platform')}\n"
             f"• التوافق: {ev['match']['label_ar']} | المخاطر: {ev['risk']['label_ar']}\n"
             f"• السعر والمدة: {pkg['rec_cost']} {ev['estimate']['currency']} • {pkg['rec_days']} يوم\n\n"
             f"{result_html}"
@@ -566,7 +976,6 @@ async def _try_autopilot_submit(bot: Bot, user_id: int, chat_id: int, pkg: dict[
         await bot.send_message(chat_id=chat_id, text=msg, parse_mode="HTML", disable_web_page_preview=True)
         return True, result_html
 
-    # Honest fallback: never pretend submission worked if CAPTCHA / login / timeout happened
     return False, result_html
 
 
@@ -574,9 +983,10 @@ async def subscribe_radar(
     user_id: int,
     chat_id: int,
     keywords: str = "",
-    platforms: str = "mostaql,khamsat",
+    platforms: str = "all",
     auto_apply: bool = False,
     min_match_score: int = 70,
+    custom_urls: str = "",
 ) -> None:
     await init_freelance_radar_table()
     clean_kw = keywords.strip()
@@ -590,17 +1000,26 @@ async def subscribe_radar(
     await db.execute(
         """
         INSERT INTO freelance_radar_subs
-            (user_id, chat_id, keywords, active, platforms, auto_apply, min_match_score)
-        VALUES (?, ?, ?, 1, ?, ?, ?)
+            (user_id, chat_id, keywords, active, platforms, auto_apply, min_match_score, custom_urls)
+        VALUES (?, ?, ?, 1, ?, ?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET
             chat_id=excluded.chat_id,
             keywords=CASE WHEN excluded.keywords != '' THEN excluded.keywords ELSE freelance_radar_subs.keywords END,
             active=1,
             platforms=excluded.platforms,
             auto_apply=excluded.auto_apply,
-            min_match_score=excluded.min_match_score
+            min_match_score=excluded.min_match_score,
+            custom_urls=CASE WHEN excluded.custom_urls != '' THEN excluded.custom_urls ELSE freelance_radar_subs.custom_urls END
         """,
-        (user_id, chat_id, clean_kw, platforms, 1 if auto_apply else 0, int(min_match_score)),
+        (
+            user_id,
+            chat_id,
+            clean_kw,
+            (platforms or "all").strip(),
+            1 if auto_apply else 0,
+            int(min_match_score),
+            (custom_urls or "").strip()[:1000],
+        ),
     )
     await db.commit()
     try:
@@ -625,7 +1044,8 @@ async def get_radar_status(user_id: int) -> dict[str, Any] | None:
     db = await get_db()
     row = await (
         await db.execute(
-            "SELECT user_id, chat_id, keywords, active, platforms, auto_apply, min_match_score FROM freelance_radar_subs WHERE user_id = ?",
+            "SELECT user_id, chat_id, keywords, active, platforms, auto_apply, min_match_score, custom_urls "
+            "FROM freelance_radar_subs WHERE user_id = ?",
             (user_id,),
         )
     ).fetchone()
@@ -645,48 +1065,65 @@ async def run_freelance_radar_scan(
     target_user_id: int | None = None,
     send_empty_notice: bool = False,
 ) -> int:
-    """Scan Mostaql + Khamsat, run 8-gate evaluation on unseen projects, and alert/auto-apply."""
+    """Scan all configured platforms & custom URLs, run 8-gate evaluation on unseen projects, and alert/auto-apply."""
     await init_freelance_radar_table()
     db = await get_db()
+    cols = "user_id, chat_id, keywords, last_seen_ids, platforms, auto_apply, min_match_score, custom_urls"
     if target_user_id is not None:
-        cur = await db.execute(
-            "SELECT user_id, chat_id, keywords, last_seen_ids, platforms, auto_apply, min_match_score "
-            "FROM freelance_radar_subs WHERE user_id = ?",
-            (target_user_id,),
-        )
+        cur = await db.execute(f"SELECT {cols} FROM freelance_radar_subs WHERE user_id = ?", (target_user_id,))
     else:
-        cur = await db.execute(
-            "SELECT user_id, chat_id, keywords, last_seen_ids, platforms, auto_apply, min_match_score "
-            "FROM freelance_radar_subs WHERE active = 1"
-        )
+        cur = await db.execute(f"SELECT {cols} FROM freelance_radar_subs WHERE active = 1")
     subs = await cur.fetchall()
     if not subs:
         return 0
 
-    all_projects = await asyncio.to_thread(_fetch_all_platform_feeds_sync, "mostaql,khamsat", 12)
-    if not all_projects:
-        return 0
-
     total_notified = 0
+    feed_cache: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+
     for s in subs:
         uid = int(s["user_id"])
         chat_id = int(s["chat_id"])
-        plats = {p.strip().lower() for p in str(s["platforms"] or "mostaql,khamsat").split(",") if p.strip()}
+        plat_spec = str(s["platforms"] or "all").strip()
+        custom_urls = str(s["custom_urls"] or "").strip()
+        kw_raw = str(s["keywords"] or "").strip()
+        cache_key = (plat_spec, kw_raw[:60], custom_urls)
+
+        if cache_key not in feed_cache:
+            feed_cache[cache_key] = await asyncio.to_thread(
+                _fetch_all_platform_feeds_sync,
+                plat_spec,
+                8,
+                kw_raw,
+                custom_urls,
+            )
+        all_projects = feed_cache[cache_key]
+        if not all_projects:
+            continue
+
+        raw_plats = {p.strip().lower() for p in re.split(r"[,،\s]+", plat_spec) if p.strip()}
+        is_all = not raw_plats or "all" in raw_plats or "any" in raw_plats or "الكل" in raw_plats
+        custom_hosts = {urlparse(u.strip()).netloc.removeprefix("www.").lower() for u in re.split(r"[,،\s\n]+", custom_urls) if u.strip().startswith("http")}
+
         auto_apply = bool(s["auto_apply"])
         min_score = int(s["min_match_score"] or 70)
-        kws = [k.strip() for k in re.split(r"[,،\s]+", str(s["keywords"] or "")) if len(k.strip()) >= 2]
+        kws = [k.strip() for k in re.split(r"[,،\s]+", kw_raw) if len(k.strip()) >= 2]
         seen = {x for x in str(s["last_seen_ids"] or "").split(",") if x}
         new_seen = set(seen)
         sent_count = 0
 
         for p in all_projects:
-            if p["platform"].lower() not in plats:
-                continue
+            p_plat_low = str(p.get("platform") or "").lower()
+            p_host = urlparse(str(p.get("url") or "")).netloc.removeprefix("www.").lower()
+            if not is_all:
+                in_custom = p_host in custom_hosts
+                in_plats = any(req in p_plat_low or req in p_host or _PLATFORM_DOMAINS.get(req, req) in p_host for req in raw_plats)
+                if not in_custom and not in_plats:
+                    continue
+
             if p["id"] in seen or p.get("raw_id") in seen:
                 continue
             new_seen.add(p["id"])
 
-            # Quick keyword pre-screen only if profile missing or explicit keywords supplied
             pkg = await prepare_validated_radar_package(
                 uid,
                 p,
@@ -694,7 +1131,6 @@ async def run_freelance_radar_scan(
                 min_score=min_score,
                 for_auto_apply=auto_apply,
             )
-            # If autopilot strict low-risk check filtered a strong medium-risk match, still allow normal 1-tap alert!
             if pkg is None and auto_apply:
                 pkg = await prepare_validated_radar_package(
                     uid, p, keywords=kws, min_score=min_score, for_auto_apply=False
@@ -748,13 +1184,13 @@ async def run_freelance_radar_scan(
     if send_empty_notice and target_user_id is not None and total_notified == 0:
         await bot.send_message(
             chat_id=int(subs[0]["chat_id"]),
-            text="🔎 فحصت أحدث الفرص على مستقل وخمسات بالـ 8 بوابات، ومفيش فرص جديدة قوية تطابق مهاراتك دلوقتي (استبعدت الضعيف والمكرر وعالي المخاطرة).",
+            text="🔎 فحصت أحدث الفرص على المواقع المطلوبة بالـ 8 بوابات، ومفيش فرص جديدة قوية تطابق مهاراتك دلوقتي (استبعدت الضعيف والمكرر وعالي المخاطرة).",
         )
     return total_notified
 
 
 def register_freelance_radar_job(scheduler, bot: Bot) -> None:
-    """Check Mostaql & Khamsat every 10 minutes with 8-gate filtering + optional Autopilot."""
+    """Check subscribed platforms & custom URLs every 10 minutes with 8-gate filtering + optional Autopilot."""
 
     async def _radar_tick() -> None:
         await run_freelance_radar_scan(bot)
@@ -762,13 +1198,38 @@ def register_freelance_radar_job(scheduler, bot: Bot) -> None:
     scheduler.add_job(_radar_tick, trigger=IntervalTrigger(minutes=10), id="mostaql_radar_tick", replace_existing=True)
 
 
+def _detect_platforms_from_text(norm: str, raw: str = "") -> str:
+    aliases = (
+        ("mostaql", ("مستقل", "mostaql")),
+        ("khamsat", ("خمسات", "khamsat")),
+        ("kafiil", ("كفيل", "kafiil")),
+        ("nafezly", ("نفذلي", "nafezly")),
+        ("wuzzuf", ("وظف", "wuzzuf")),
+        ("upwork", ("ابوورك", "اب وورك", "ابورك", "upwork")),
+        ("linkedin", ("لينكدان", "لينكد", "linkedin")),
+        ("indeed", ("انديد", "indeed")),
+        ("fiverr", ("فايفر", "fiverr")),
+        ("freelancer", ("فريلانسر", "freelancer")),
+        ("bayt", ("بيت", "bayt")),
+        ("forasna", ("فرصنا", "forasna")),
+        ("remoteok", ("remoteok", "ريموت")),
+        ("glassdoor", ("جلاسدور", "glassdoor")),
+    )
+    found = []
+    low = (raw or "").lower()
+    for key, cues in aliases:
+        if any(c in norm or c in low for c in cues):
+            found.append(key)
+    return ",".join(found) if found else "all"
+
+
 async def try_local_freelance_radar(
     bot: Bot | None, user_id: int, chat_id: int, norm: str, clean_raw: str, today_str: str
 ) -> str | None:
-    if any(k in norm for k in ("وقف رادار مستقل", "ايقاف رادار مستقل", "الغي رادار مستقل", "وقف رادار الفريلانس", "ايقاف رادار الفريلانس", "الغي رادار الفريلانس")):
+    if any(k in norm for k in ("وقف رادار مستقل", "ايقاف رادار مستقل", "الغي رادار مستقل", "وقف رادار الفريلانس", "ايقاف رادار الفريلانس", "الغي رادار الفريلانس", "وقف رادار الوظايف", "وقف رادار الوظائف")):
         await stop_radar(user_id)
         await record_local_brain_hit(today_str)
-        return "🛑 تم إيقاف رادار الفريلانس بنجاح."
+        return "🛑 تم إيقاف رادار الفرص والوظائف بنجاح."
 
     if any(k in norm for k in ("وقف التقديم التلقائي", "الغي التقديم التلقائي", "ارجعلي قبل التقديم")):
         updated = await set_radar_auto_apply(user_id, False)
@@ -776,43 +1237,52 @@ async def try_local_freelance_radar(
         return (
             "🛑 تم إيقاف التقديم التلقائي — هبعتلك الفرص القوية تراجعها بضغطة واحدة الأول."
             if updated
-            else "ℹ️ الرادار غير مفعل حالياً — تقدر تشغله عبر «شغل رادار الفريلانس»."
+            else "ℹ️ الرادار غير مفعل حالياً — تقدر تشغله عبر «شغل رادار الوظائف» أو بإضافة أي رابط موقع."
         )
 
     auto_flag = any(
         k in norm
-        for k in ("من غير ما ترجعلي", "بدون ما ترجعلي", "متسألنيش", "تقديم تلقائي", "قدم تلقائي", "تلقائيا")
+        for k in ("من غير ما ترجعلي", "بدون ما ترجعلي", "متسألنيش", "تقديم تلقائي", "قدم تلقائي", "تلقائيا", "ميرجعليش")
     )
 
-    m = re.search(r"رادار\s+(?:مستقل(?:\s+وخمسات)?|خمسات|الفريلانس)\s*[:،,-]?\s*(.*)", clean_raw.strip())
-    if m or any(k in norm for k in ("شغل رادار الفريلانس", "فعل رادار الفريلانس", "شغل رادار مستقل", "فعل رادار مستقل", "فعل رادار خمسات")):
+    m = re.search(r"رادار\s+(?:مستقل(?:\s+وخمسات)?|خمسات|الفريلانس|الوظايف|الوظائف|الفرص|عام)\s*[:،,-]?\s*(.*)", clean_raw.strip())
+    if m or any(k in norm for k in ("شغل رادار الفريلانس", "فعل رادار الفريلانس", "شغل رادار مستقل", "فعل رادار مستقل", "فعل رادار خمسات", "شغل رادار الوظايف", "فعل رادار الوظائف")):
         kws = (m.group(1).strip() if m else "")
+        urls = re.findall(r"https?://\S+", clean_raw)
+        for u in urls:
+            kws = kws.replace(u, "").strip()
         for strip_tok in ("من غير ما ترجعلي", "بدون ما ترجعلي", "تلقائي", "تلقائيا"):
             kws = kws.replace(strip_tok, "").strip(" ،,-")
-        plats = "khamsat" if ("خمسات" in norm and "مستقل" not in norm and "فريلانس" not in norm) else "mostaql,khamsat"
-        await subscribe_radar(user_id, chat_id, keywords=kws, platforms=plats, auto_apply=auto_flag)
+        plats = _detect_platforms_from_text(norm, clean_raw)
+        await subscribe_radar(
+            user_id,
+            chat_id,
+            keywords=kws,
+            platforms=plats,
+            auto_apply=auto_flag,
+            custom_urls=",".join(urls),
+        )
         await record_local_brain_hit(today_str)
+        scope_label = "كل مواقع الفريلانس والوظائف المناسبة" if plats == "all" else plats
         mode_msg = (
             "⚡ التقديم التلقائي مفعل: لو لقيت فرصة مناسبة (>=75٪) ومخاطرتها منخفضة هقدم عليها تلقائي بدون ما أرجعلك!"
             if auto_flag
             else "🚀 نظام الفحص بالـ 8 بوابات مفعل: هبعتلك الفرص القوية فقط جاهزة للمراجعة والتقديم بضغطة واحدة!"
         )
-        return (
-            f"🎯 تم تفعيل رادار الفريلانس الذكي ({plats})!\n"
-            f"{mode_msg}"
-        )
+        return f"🎯 تم تفعيل رادار الفرص الذكي ({scope_label})!\n{mode_msg}"
 
     if any(k in norm for k in ("مشاريع مستقل", "هات مشاريع مستقل", "شغل مستقل", "فرص الفريلانس", "طلبات خمسات")) or (
-        ("مستقل" in norm or "خمسات" in norm or "فريلانس" in norm)
+        any(site in norm for site in ("مستقل", "خمسات", "فريلانس", "كفيل", "نفذلي", "وظف", "ابوورك", "لينكدان"))
         and any(w in norm for w in ("وظايف", "وظائف", "مشاريع", "فرص", "شغل"))
     ):
         await record_local_brain_hit(today_str)
-        projects = await asyncio.to_thread(_fetch_all_platform_feeds_sync, "mostaql,khamsat", 5)
+        plats = _detect_platforms_from_text(norm, clean_raw)
+        projects = await asyncio.to_thread(_fetch_all_platform_feeds_sync, plats, 5)
         if not projects:
-            return "⚠️ تعذر جلب المشاريع حالياً، جرب تاني بعد لحظة."
+            return "⚠️ تعذر جلب الفرص حالياً، جرب تاني بعد لحظة."
         if bot is not None:
             buttons = []
-            lines = ["🎯 أحدث الفرص على مستقل وخمسات:\n"]
+            lines = ["🎯 أحدث الفرص المتاحة:\n"]
             for i, p in enumerate(projects[:5], 1):
                 lines.append(f"{i}. [{p['platform_ar']}] {p['title']}")
                 buttons.append(
@@ -832,44 +1302,64 @@ async def try_local_freelance_radar(
 
 
 def build_freelance_radar_agent_tools(bot: Bot, user_id: int, chat_id: int, _mark) -> list:
-    """Expose Smart 8-Gate Freelance Radar & Autopilot configuration to the AI Agent."""
+    """Expose Smart 8-Gate Universal Job/Freelance Radar & Autopilot configuration to the AI Agent."""
 
     async def manage_freelance_radar(
         action: str = "enable",
         keywords: str = "",
-        platforms: str = "mostaql,khamsat",
+        platforms: str = "all",
         auto_apply: bool = False,
         min_match_score: int = 70,
+        custom_urls: str = "",
     ) -> str:
-        """Control A3MELY's Smart 8-Gate Mostaql & Khamsat Freelance Radar!
+        """Control A3MELY's Smart 8-Gate Universal Freelance & Job Radar across ANY site!
+        Works across Mostaql, Khamsat, Kafiil, Nafezly, Wuzzuf, RemoteOK, Upwork, LinkedIn, Indeed, Fiverr,
+        Freelancer, Bayt, Glassdoor, OR ANY arbitrary custom website/careers URL passed in `custom_urls`!
         Filters opportunities via Project Matcher, Risk Analyzer, Fair Price/Duration Estimator,
         Duplicate Prevention, and Anti-Fabrication Guard — alerting ONLY for strong viable matches
         with 1-tap Review/Apply cards, OR auto-submitting without asking when `auto_apply=True`!
         `action`: 'enable' (activate/update radar), 'scan' (scan & filter right now),
-        'auto_apply_on', 'auto_apply_off', 'status', or 'disable'."""
-        _mark("manage_freelance_radar", action=action, auto_apply=auto_apply, platforms=platforms)
+        'auto_apply_on', 'auto_apply_off', 'status', or 'disable'.
+        `platforms`: 'all' (default — scans across platforms) or comma-separated names/domains (e.g. 'wuzzuf,linkedin,upwork').
+        `custom_urls`: optional comma-separated custom job-board/careers URLs on ANY site to monitor too."""
+        _mark(
+            "manage_freelance_radar",
+            action=action,
+            auto_apply=auto_apply,
+            platforms=platforms,
+            custom_urls=custom_urls[:120],
+        )
         act = (action or "enable").strip().lower()
         if act == "disable":
             await stop_radar(user_id)
-            return "🛑 تم إيقاف رادار الفريلانس بنجاح."
+            return "🛑 تم إيقاف رادار الفرص بنجاح."
         if act == "auto_apply_on":
             st = await get_radar_status(user_id)
             if not st:
-                await subscribe_radar(user_id, chat_id, keywords=keywords, platforms=platforms, auto_apply=True, min_match_score=max(75, int(min_match_score)))
+                await subscribe_radar(
+                    user_id,
+                    chat_id,
+                    keywords=keywords,
+                    platforms=platforms or "all",
+                    auto_apply=True,
+                    min_match_score=max(75, int(min_match_score)),
+                    custom_urls=custom_urls,
+                )
             else:
                 await set_radar_auto_apply(user_id, True)
-            return "⚡ تم تفعيل التقديم التلقائي في رادار الفريلانس (بيقدّم تلقائي بدون الرجوع إليك على الفرص المناسبة جداً ومنخفضة المخاطر فقط بعد اجتياز الـ 8 بوابات)."
+            return "⚡ تم تفعيل التقديم التلقائي بدون الرجوع إليك لأي فرصة مناسبة (>=75%) ومضمونة بعد اجتياز الـ 8 بوابات!"
         if act == "auto_apply_off":
             await set_radar_auto_apply(user_id, False)
             return "👍 تم التحويل لوضع المراجعة بضغطة واحدة قبل التقديم."
         if act == "status":
             st = await get_radar_status(user_id)
             if not st or not st.get("active"):
-                return "رادار الفريلانس غير مفعّل حالياً."
+                return "رادار الفرص غير مفعّل حالياً."
             mode_ar = "تقديم تلقائي بدون رجوع إليك (Autopilot)" if st.get("auto_apply") else "إشعار بالفرص القوية فقط + مراجعة بضغطة واحدة"
             return (
-                f"🎯 حالة رادار الفريلانس: مفعل\n"
-                f"• المنصات: {st.get('platforms')}\n"
+                f"🎯 حالة الرادار الذكي: مفعل\n"
+                f"• المواقع/المنصات: {st.get('platforms')}\n"
+                f"• روابط مخصصة: {st.get('custom_urls') or 'لا يوجد'}\n"
                 f"• الكلمات/المهارات: {st.get('keywords') or 'حسب ملف مهاراتك'}\n"
                 f"• الحد الأدنى للتوافق: {st.get('min_match_score')}%\n"
                 f"• الوضع: {mode_ar}"
@@ -879,20 +1369,23 @@ def build_freelance_radar_agent_tools(bot: Bot, user_id: int, chat_id: int, _mar
             user_id,
             chat_id,
             keywords=keywords,
-            platforms=platforms or "mostaql,khamsat",
+            platforms=(platforms or "all").strip(),
             auto_apply=bool(auto_apply),
             min_match_score=max(60, min(95, int(min_match_score or (75 if auto_apply else 70)))),
+            custom_urls=custom_urls,
         )
         if act == "scan" and bot is not None:
             found_n = await run_freelance_radar_scan(bot, target_user_id=user_id, send_empty_notice=True)
             return f"✅ تم تشغيل الرادار وفحص أحدث الفرص الآن (تمت معالجة {found_n} فرصة قوية مطابقة للـ 8 بوابات)."
+        scope_desc = "جميع المنصات والمواقع المتاحة" if (platforms or "all").strip().lower() == "all" else platforms
+        extra_u = f" + الروابط المخصصة ({custom_urls[:80]})" if custom_urls else ""
         mode_desc = (
             "التقديم التلقائي بدون رجوع إليك (للفرص >=75% ومنخفضة المخاطر فقط)"
             if auto_apply
             else "تنبيه بالفرص القوية فقط وجاهزة للمراجعة بضغطة واحدة"
         )
         return (
-            f"🎯 تم تفعيل رادار الفريلانس الذكي على ({platforms or 'mostaql,khamsat'}) بنظام الـ 8 بوابات!\n"
+            f"🎯 تم تفعيل رادار الفرص الذكي على ({scope_desc}{extra_u}) بنظام الـ 8 بوابات!\n"
             f"• الوضع: {mode_desc}."
         )
 

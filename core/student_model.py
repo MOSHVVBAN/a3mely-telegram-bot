@@ -45,9 +45,11 @@ _HYBRID_INELIGIBLE_CUES = (
 
 
 def get_student_routing_mode() -> str:
-    """Return synchronous env-configured rollout mode: `off`, `shadow`, `hybrid`, or `primary`."""
-    mode = (os.getenv("STUDENT_ROUTING_MODE") or "off").strip().lower()
-    return mode if mode in VALID_ROUTING_MODES else "off"
+    """Return synchronous env-configured rollout mode: defaults to `shadow` on GPU/ML runtimes, `off` otherwise."""
+    raw = (os.getenv("STUDENT_ROUTING_MODE") or "").strip().lower()
+    if raw in VALID_ROUTING_MODES:
+        return raw
+    return "shadow" if _has_ml_packages() else "off"
 
 
 async def init_student_model_tables() -> None:

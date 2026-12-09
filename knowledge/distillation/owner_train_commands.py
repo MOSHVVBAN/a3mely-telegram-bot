@@ -1,8 +1,10 @@
 """Owner-only Telegram commands to test, inspect, and direct A3MELY's self-training."""
 import asyncio
-from aiogram import Router
+import html as _html
+import re
+from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import BufferedInputFile, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from core.brain_backup import backup_db_snapshot
 from core.db import get_db
@@ -27,6 +29,98 @@ from knowledge.distillation.trace_store import (
 from knowledge.distillation.web_researcher import fetch_web_learning_context
 
 train_admin_router = Router(name="train_admin_router")
+
+_SOURCE_AR_LABELS: dict[str, str] = {
+    "synthetic_teacher": "تدريب الأدوات الذكي",
+    "gemini_tool": "تنفيذ الأدوات",
+    "gemini_chat": "محادثات عامة",
+    "groq": "توليد سريع",
+    "regression_correction": "تصحيح واقعي",
+    "owner_topic": "توجيه مباشر",
+}
+
+
+def _clean_trace_preview(text: str, max_len: int = 68) -> str:
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if len(cleaned) <= max_len:
+        return cleaned
+    cut = cleaned[:max_len].rsplit(" ", 1)[0].strip()
+    if len(cut) < max_len // 2:
+        cut = cleaned[:max_len].strip()
+    return cut.rstrip("،.,:;\"' ") + "…"
+
+
+def _build_student_mode_keyboard(active_mode: str) -> InlineKeyboardMarkup:
+    def _lbl(mode: str, title: str) -> str:
+        return f"✓ {title}" if active_mode == mode else title
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text=_lbl("shadow", "🕵️ مرحلة الظل Shadow"), callback_data="sm:shadow"),
+                InlineKeyboardButton(text=_lbl("hybrid", "⚡ تشغيل هجين Hybrid"), callback_data="sm:hybrid"),
+            ],
+            [
+                InlineKeyboardButton(text=_lbl("primary", "🚀 اعتماد كامل Primary"), callback_data="sm:primary"),
+                InlineKeyboardButton(text=_lbl("off", "⏸️ إيقاف التقييم"), callback_data="sm:off"),
+            ],
+        ]
+    )
+
+
+async def _render_train_status_view() -> tuple[str, InlineKeyboardMarkup]:
+    await init_training_traces_table()
+    stats = await get_trace_stats()
+    eval_stats = await get_student_eval_summary()
+    dyn_stats = await get_dynamic_eval_stats()
+    db = await get_db()
+    recent_lines: list[str] = []
+    rows = await (
+        await db.execute(
+            "SELECT source, system_hint, user_prompt FROM training_traces ORDER BY id DESC LIMIT 6"
+        )
+    ).fetchall()
+    for src, hint, prompt in rows:
+        hint_s = str(hint or "").strip()
+        if hint_s.startswith("topic:"):
+            raw_tag = hint_s.replace("topic:", "", 1).strip()
+        else:
+            raw_tag = _SOURCE_AR_LABELS.get(str(src or "").strip(), "تدريب")
+        preview = _clean_trace_preview(str(prompt or ""), max_len=66)
+        recent_lines.append(f"• <b>{_html.escape(raw_tag[:26])}:</b> {_html.escape(preview)}")
+
+    mode_labels = {
+        "off": "متوقف (API فقط)",
+        "shadow": "مرحلة الظل (مراقبة وتقييم بالخلفية)",
+        "hybrid": "هجين (الموديل الخاص للمهام اليومية)",
+        "primary": "اعتماد كامل (الموديل الخاص أولاً)",
+    }
+    active_mode = eval_stats.get("mode", "off")
+    readiness = (
+        "✅ جاهز للتحويل الكامل (Primary)"
+        if eval_stats.get("ready_for_primary")
+        else ("🟢 جاهز للتشغيل الهجين (Hybrid)" if eval_stats.get("ready_for_hybrid") else "🟡 جاري جمع تقييمات الظل")
+    )
+
+    summary = (
+        "📊 <b>حالة تدريب وتشغيل موديل A3MELY</b>\n\n"
+        f"• وضع التشغيل الحالي: <b>{_html.escape(mode_labels.get(active_mode, active_mode))}</b>\n"
+        f"  أمر التحكم: <code>/student_mode</code>\n"
+        f"• تقييمات الظل والتشغيل: <b>{eval_stats.get('total', 0)} عينة</b> "
+        f"(نجاح {round(eval_stats.get('pass_rate', 0) * 100)}٪ | دقة الأدوات {round(eval_stats.get('tool_match_rate', 0) * 100)}٪ | اللغة {round(eval_stats.get('lang_match_rate', 0) * 100)}٪)\n"
+        f"• الجاهزية: {readiness}\n\n"
+        f"• إجمالي أمثلة التدريب المسجلة: <b>{stats.get('total', 0)}</b>\n"
+        f"  — من تنفيذ الأدوات: {stats.get('gemini_tool', 0)}\n"
+        f"  — من المحادثات: {stats.get('gemini_chat', 0)}\n"
+        f"  — من التوليد السريع: {stats.get('groq', 0)}\n"
+        f"  — من التعلّم الذاتي والويب: {stats.get('synthetic_teacher', 0)}\n"
+        f"  — من تصحيحات الواقع التلقائية: {stats.get('regression_correction', 0)} (اختبارات ديناميكية: {dyn_stats.get('dynamic_eval_cases', 0)})\n"
+        f"  — من توجيهاتك المباشرة (<code>/train_on</code>): {stats.get('owner_topic', 0)}\n\n"
+        "📚 <b>آخر الحاجات اللي اتعلمها:</b>\n"
+        + ("\n".join(recent_lines) if recent_lines else "• لسه مفيش أمثلة مسجلة.")
+        + f"\n\n🔗 الموديل المتدرب: https://huggingface.co/{_html.escape(LORA_REPO)}"
+    )
+    return summary, _build_student_mode_keyboard(active_mode)
 
 
 @train_admin_router.message(Command("test_model"))
@@ -80,50 +174,34 @@ async def handle_test_model(message: Message) -> None:
 async def handle_train_status(message: Message) -> None:
     if not await is_verified_owner_async(message.from_user.id, message.from_user.username):
         return
-    await init_training_traces_table()
-    stats = await get_trace_stats()
-    eval_stats = await get_student_eval_summary()
-    dyn_stats = await get_dynamic_eval_stats()
-    db = await get_db()
-    recent_lines: list[str] = []
-    async with db.execute(
-        "SELECT source, system_hint, user_prompt FROM training_traces ORDER BY id DESC LIMIT 6"
-    ) as cur:
-        async for src, hint, prompt in cur:
-            tag = hint.replace("topic:", "").strip() if hint.startswith("topic:") else src
-            recent_lines.append(f"• [{tag[:25]}] {prompt[:65]}")
+    summary, kb = await _render_train_status_view()
+    await message.answer(summary, parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
 
-    mode_labels = {
-        "off": "متوقف (API فقط)",
-        "shadow": "مرحلة الظل Shadow (مراقبة وتقييم بالخلفية)",
-        "hybrid": "هجين Hybrid (الموديل الخاص للمهام اليومية)",
-        "primary": "اعتماد كامل Primary (الموديل الخاص أولاً)",
-    }
-    active_mode = eval_stats.get("mode", "off")
-    readiness = (
-        "✅ جاهز للتحويل لـ primary"
-        if eval_stats.get("ready_for_primary")
-        else ("🟢 جاهز للتشغيل الهجين hybrid" if eval_stats.get("ready_for_hybrid") else "🟡 جاري جمع تقييمات الظل")
-    )
 
-    summary = (
-        "📊 حالة تدريب وتشغيل موديل A3MELY:\n\n"
-        f"• وضع التشغيل الحالي (/student_mode): {active_mode} — {mode_labels.get(active_mode, active_mode)}\n"
-        f"• تقييمات الظل والتشغيل: {eval_stats.get('total', 0)} عينة "
-        f"(نجاح {round(eval_stats.get('pass_rate', 0) * 100)}٪ | دقة الأدوات {round(eval_stats.get('tool_match_rate', 0) * 100)}٪ | اللغة {round(eval_stats.get('lang_match_rate', 0) * 100)}٪)\n"
-        f"• الجاهزية: {readiness}\n\n"
-        f"• إجمالي أمثلة التدريب المسجلة: {stats.get('total', 0)}\n"
-        f"• من تنفيذ الأدوات: {stats.get('gemini_tool', 0)}\n"
-        f"• من المحادثات: {stats.get('gemini_chat', 0)}\n"
-        f"• من التوليد السريع: {stats.get('groq', 0)}\n"
-        f"• من التعلّم الذاتي والويب: {stats.get('synthetic_teacher', 0)}\n"
-        f"• من تصحيحات الواقع التلقائية: {stats.get('regression_correction', 0)} (اختبارات جودة ديناميكية: {dyn_stats.get('dynamic_eval_cases', 0)})\n"
-        f"• من توجيهاتك المباشرة (/train_on): {stats.get('owner_topic', 0)}\n\n"
-        "📚 آخر الحاجات اللي اتعلمها:\n"
-        + ("\n".join(recent_lines) if recent_lines else "• لسه مفيش أمثلة مسجلة.")
-        + f"\n\n🔗 الموديل المتدرب: https://huggingface.co/{LORA_REPO}"
-    )
-    await message.answer(summary)
+@train_admin_router.callback_query(F.data.startswith("sm:"))
+async def handle_student_mode_cb(callback: CallbackQuery) -> None:
+    if not await is_verified_owner_async(callback.from_user.id, callback.from_user.username):
+        await callback.answer("للمالك فقط", show_alert=True)
+        return
+    mode = callback.data.split(":", 1)[1].strip().lower()
+    if mode not in VALID_ROUTING_MODES:
+        await callback.answer("وضع غير صالح")
+        return
+    await set_student_routing_mode(mode)
+
+    async def _safe_backup() -> None:
+        try:
+            await backup_db_snapshot()
+        except Exception:
+            pass
+
+    asyncio.create_task(_safe_backup())
+    summary, kb = await _render_train_status_view()
+    await callback.answer(f"تم تحويل الوضع إلى {mode} ✅")
+    try:
+        await callback.message.edit_text(summary, parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
+    except Exception:
+        pass
 
 
 @train_admin_router.message(Command("student_mode"))
@@ -133,16 +211,19 @@ async def handle_student_mode(message: Message) -> None:
     arg = (message.text or "").partition(" ")[2].strip().lower()
     if not arg:
         ev = await get_student_eval_summary()
+        active_mode = ev.get("mode", "off")
         await message.answer(
-            "🧠 تحكم وضع الموديل الخاص (Qwen LoRA):\n\n"
-            f"• الوضع الحالي: {ev.get('mode', 'off')}\n"
+            "🧠 <b>تحكم وضع الموديل الخاص (Qwen LoRA):</b>\n\n"
+            f"• الوضع الحالي: <b>{_html.escape(active_mode)}</b>\n"
             f"• عدد التقييمات: {ev.get('total', 0)} | متوسط النتيجة: {round(ev.get('avg_score', 0) * 100)}٪\n"
             f"• دقة الأدوات: {round(ev.get('tool_match_rate', 0) * 100)}٪\n\n"
-            "لتغيير الوضع ابعت:\n"
-            "• /student_mode shadow — تشغيل وتقييم بالخلفية من غير تأثير عليك\n"
-            "• /student_mode hybrid — يشيل المهام والتذكيرات والمحادثات اليومية\n"
-            "• /student_mode primary — الاعتماد الأساسي عليه مع احتياطي أمان\n"
-            "• /student_mode off — إيقاف مؤقت"
+            "اختار الوضع بضغطة واحدة من الأزرار تحت، أو ابعت:\n"
+            "• <code>/student_mode shadow</code> — تشغيل وتقييم بالخلفية من غير تأثير عليك\n"
+            "• <code>/student_mode hybrid</code> — يشيل المهام والتذكيرات والمحادثات اليومية\n"
+            "• <code>/student_mode primary</code> — الاعتماد الأساسي عليه مع احتياطي أمان\n"
+            "• <code>/student_mode off</code> — إيقاف مؤقت",
+            parse_mode="HTML",
+            reply_markup=_build_student_mode_keyboard(active_mode),
         )
         return
     if arg not in VALID_ROUTING_MODES:

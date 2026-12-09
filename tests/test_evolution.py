@@ -127,10 +127,16 @@ def _install_minimal_shims_if_needed() -> None:
             def __init__(self, emoji: str = ""):
                 self.emoji = emoji
 
+        class _CallbackQuery:
+            def __init__(self, data: str = "", message=None):
+                self.data = data
+                self.message = message
+
         types_mod.InlineKeyboardButton = _InlineKeyboardButton
         types_mod.InlineKeyboardMarkup = _InlineKeyboardMarkup
         types_mod.BufferedInputFile = _BufferedInputFile
         types_mod.Message = _Message
+        types_mod.CallbackQuery = _CallbackQuery
         types_mod.ReactionTypeEmoji = _ReactionTypeEmoji
 
         exc_mod = types.ModuleType("aiogram.exceptions")
@@ -154,7 +160,15 @@ def _install_minimal_shims_if_needed() -> None:
             def callback_query(self, *args, **kwargs):
                 return lambda fn: fn
 
+        class _MagicF:
+            def __getattr__(self, _name):
+                return self
+
+            def __call__(self, *args, **kwargs):
+                return self
+
         aiogram_mod.Router = _Router
+        aiogram_mod.F = _MagicF()
         filters_mod = types.ModuleType("aiogram.filters")
 
         class _Command:
@@ -4095,6 +4109,193 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
             local_res, _ = await try_local_brain(None, uid, uid, "راقب سعر ساعة سامسونج لو نزل تحت 10000", tz)
         self.assertIsNotNone(local_res)
         self.assertIn("10000", local_res)
+
+    # 50. Universal Any-Site Radar & Custom Company Career URL Monitoring (Zero Lock-in to Mostaql/Khamsat)
+    async def test_universal_any_site_radar_and_custom_url_monitoring(self):
+        import types as py_types
+        import features.freelance_radar as fr
+        from features.job_apply_engine import check_duplicate_application, init_job_applications_table
+        from features.smart_profile import init_smart_profile_table, upsert_smart_profile
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_knowledge_tables()
+        await init_smart_profile_table()
+        await init_job_applications_table()
+        await fr.init_freelance_radar_table()
+
+        uid = 950
+        await upsert_smart_profile(
+            uid,
+            full_name="محمد",
+            role_title="Python Backend Developer",
+            skills="Python, FastAPI, SQL, Docker",
+            bio_summary="مطور بايثون ويب",
+        )
+
+        # 1) HTML listing extractor works on ANY custom company career page
+        custom_html = """
+        <html><body>
+          <div class="job-card">
+            <h3><a href="/careers/senior-python-fastapi">Backend Engineer (Python / FastAPI / SQL)</a></h3>
+          </div>
+          <div class="job-card">
+            <h3><a href="/careers/3d-animator">3D Maya Animator</a></h3>
+          </div>
+        </body></html>
+        """
+        extracted = fr._extract_listing_links_from_html(custom_html, "https://careers.acme-tech.io/openings")
+        self.assertEqual(len(extracted), 2)
+        self.assertEqual(extracted[0]["url"], "https://careers.acme-tech.io/careers/senior-python-fastapi")
+        self.assertEqual(extracted[0]["platform"], "careers.acme-tech.io")
+
+        # 2) Universal Radar (`platforms="wuzzuf,upwork"` + `custom_urls=...`) alerts strong matches on custom/other sites!
+        multi_feed = [
+            extracted[0],
+            {
+                "id": "u_upw1",
+                "raw_id": "upw1",
+                "platform": "upwork.com",
+                "platform_ar": "أبوورك",
+                "title": "Build FastAPI + SQL microservice",
+                "url": "https://www.upwork.com/jobs/~01998877",
+                "snippet": "Looking for Python & FastAPI developer for SQL microservice ($200, 4 days).",
+                "full_text": "URL: https://www.upwork.com/jobs/~01998877\nBUTTONS: Submit Proposal\n\nTEXT:\nLooking for Python FastAPI SQL microservice backend developer for 4 days, budget $200.",
+            },
+            extracted[1],
+        ]
+        details_map = {
+            "https://careers.acme-tech.io/careers/senior-python-fastapi": (
+                "URL: https://careers.acme-tech.io/careers/senior-python-fastapi\nBUTTONS: Apply Now\n\nTEXT:\n"
+                "Hiring Python & FastAPI Backend Engineer with SQL skills for 10 days, budget $500."
+            ),
+            "https://careers.acme-tech.io/careers/3d-animator": "Looking for 3D Maya Character Animator (Blender/Maya only).",
+        }
+
+        alerts: list[dict] = []
+
+        class _AnySiteBot:
+            async def send_message(self, chat_id, text, reply_markup=None, parse_mode=None, disable_web_page_preview=None):
+                alerts.append({"text": text, "kb": reply_markup})
+                return py_types.SimpleNamespace(message_id=len(alerts))
+
+        any_bot = _AnySiteBot()
+        await fr.subscribe_radar(
+            uid,
+            uid,
+            platforms="all",
+            custom_urls="https://careers.acme-tech.io/openings",
+            auto_apply=False,
+            min_match_score=70,
+        )
+        with patch.object(fr, "_fetch_all_platform_feeds_sync", return_value=multi_feed), patch.object(
+            fr, "_fetch_project_full_details_sync", side_effect=lambda u, fallback_text="": details_map.get(u, fallback_text)
+        ), patch.object(
+            fr,
+            "_generate_proposal_sync",
+            return_value="Hello, I can build the Python FastAPI and SQL solution cleanly.",
+        ):
+            notified = await fr.run_freelance_radar_scan(any_bot, target_user_id=uid)
+
+        self.assertEqual(notified, 2)
+        joined_texts = "\n".join(a["text"] for a in alerts)
+        self.assertIn("careers.acme-tech.io", joined_texts)
+        self.assertIn("أبوورك", joined_texts)
+        self.assertNotIn("3D Maya Animator", joined_texts)
+
+        # 3) Universal CTA detection picks live "Submit Proposal" button on Upwork / "Apply Now" on custom career site
+        _, cta_upwork = fr._build_platform_fields_json("upwork.com", "Proposal text", 200, 4, full_body=multi_feed[1]["full_text"])
+        self.assertEqual(cta_upwork, "Submit Proposal")
+
+        # 4) Local NLU detects arbitrary platforms like LinkedIn & Upwork + auto_apply cleanly
+        plats_ar = fr._detect_platforms_from_text("دورلي علي وظايف في لينكدان واب وورك", "")
+        self.assertIn("linkedin", plats_ar)
+        self.assertIn("upwork", plats_ar)
+
+    # 51. Auto-Shadow Default on GPU Runtimes & Polished /train_status UI + 1-Tap Buttons
+    async def test_train_status_polish_buttons_and_auto_shadow_on_gpu(self):
+        import types as py_types
+        import core.student_model as sm
+        from knowledge.distillation.regression_flywheel import init_regression_flywheel_tables
+        from knowledge.distillation.trace_store import init_training_traces_table, record_training_trace
+        from knowledge.distillation.owner_train_commands import (
+            _clean_trace_preview,
+            handle_student_mode_cb,
+            handle_train_status,
+        )
+
+        await init_training_traces_table()
+        await init_regression_flywheel_tables()
+        await sm.init_student_model_tables()
+
+        # 1) Auto-shadow on GPU when ML stack is present, off otherwise
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("STUDENT_ROUTING_MODE", None)
+            with patch.object(sm, "_has_ml_packages", return_value=True):
+                self.assertEqual(sm.get_student_routing_mode(), "shadow")
+                self.assertEqual(await sm.get_effective_student_routing_mode(), "shadow")
+            with patch.object(sm, "_has_ml_packages", return_value=False):
+                self.assertEqual(sm.get_student_routing_mode(), "off")
+
+        # 2) Word-boundary trace preview never truncates mid-word
+        sample_prompt = "اعمل شيت Excel يوضح ميزانية شهرية بدخل 12000 جنيه، مع أقسام: إيجار ومواصلات وطعام"
+        preview = _clean_trace_preview(sample_prompt, max_len=66)
+        self.assertNotIn("إيجا…", preview)
+        self.assertTrue(preview.endswith("…"))
+
+        # 3) Record synthetic_teacher trace and check /train_status HTML formatting + inline buttons
+        await record_training_trace(
+            source="synthetic_teacher",
+            user_prompt=sample_prompt,
+            assistant_reply="تم تجهيز الشيت بنجاح.",
+            tool_calls=[],
+            model_name="synthetic-teacher",
+            quality_score=3,
+        )
+
+        sent: list[dict] = []
+        fake_msg = py_types.SimpleNamespace(
+            from_user=py_types.SimpleNamespace(id=951, username="owner"),
+            text="/train_status",
+            answer=AsyncMock(side_effect=lambda txt, **kw: sent.append({"text": txt, "kw": kw})),
+        )
+        with patch("knowledge.distillation.owner_train_commands.is_verified_owner_async", new=AsyncMock(return_value=True)), patch.object(
+            sm, "_has_ml_packages", return_value=True
+        ):
+            await handle_train_status(fake_msg)
+
+        self.assertEqual(len(sent), 1)
+        rendered = sent[0]["text"]
+        self.assertEqual(sent[0]["kw"].get("parse_mode"), "HTML")
+        self.assertIn("<code>/student_mode</code>", rendered)
+        self.assertIn("<code>/train_on</code>", rendered)
+        self.assertIn("تدريب الأدوات الذكي", rendered)
+        self.assertNotIn("[synthetic_teacher]", rendered)
+        kb = sent[0]["kw"].get("reply_markup")
+        self.assertIsNotNone(kb)
+        cb_datas = [btn.callback_data for row in kb.inline_keyboard for btn in row]
+        self.assertEqual(cb_datas, ["sm:shadow", "sm:hybrid", "sm:primary", "sm:off"])
+
+        # 4) Clicking sm:hybrid updates mode in SQLite & refreshes inline card
+        edited: list[dict] = []
+        cb_msg = py_types.SimpleNamespace(
+            edit_text=AsyncMock(side_effect=lambda txt, **kw: edited.append({"text": txt, "kw": kw}))
+        )
+        fake_cb = py_types.SimpleNamespace(
+            from_user=py_types.SimpleNamespace(id=951, username="owner"),
+            data="sm:hybrid",
+            message=cb_msg,
+            answer=AsyncMock(),
+        )
+        with patch("knowledge.distillation.owner_train_commands.is_verified_owner_async", new=AsyncMock(return_value=True)), patch(
+            "knowledge.distillation.owner_train_commands.backup_db_snapshot", new=AsyncMock()
+        ):
+            await handle_student_mode_cb(fake_cb)
+            await asyncio.sleep(0.02)
+
+        self.assertEqual(await sm.get_effective_student_routing_mode(), "hybrid")
+        fake_cb.answer.assert_awaited_once()
+        self.assertEqual(len(edited), 1)
+        self.assertIn("✓ ⚡ تشغيل هجين Hybrid", edited[0]["kw"]["reply_markup"].inline_keyboard[0][1].text)
 
 
 if __name__ == "__main__":

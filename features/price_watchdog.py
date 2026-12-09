@@ -130,6 +130,65 @@ def _split_keyword_terms(target_keyword: str) -> list[str]:
     return [t.strip() for t in re.split(r"[,،|;]+", target_keyword or "") if len(t.strip()) >= 2]
 
 
+def _extract_job_candidates(
+    row: dict[str, Any],
+    title: str,
+    body_text: str,
+    links: list[tuple[str, str]],
+    kw_terms: list[str],
+    limit: int = 5,
+) -> list[dict[str, Any]]:
+    from features.freelance_radar import _LISTING_HREF_CUES, _friendly_platform_label
+
+    candidates: list[dict[str, Any]] = []
+    seen_u: set[str] = set()
+    base_clean = (row.get("url") or "").rstrip("/")
+
+    for link_txt, link_href in links:
+        if not link_href or link_href.rstrip("/") == base_clean or link_href in seen_u:
+            continue
+        low_u = link_href.lower()
+        hay = f"{link_txt} {link_href}".lower()
+        has_kw = bool(kw_terms and any(k.lower() in hay for k in kw_terms))
+        has_job_path = any(seg in low_u for seg in _LISTING_HREF_CUES)
+        if not (has_kw or has_job_path):
+            continue
+        seen_u.add(link_href)
+        plat, plat_ar = _friendly_platform_label(link_href)
+        pid = "wd_" + hashlib.sha256(link_href.encode("utf-8")).hexdigest()[:12]
+        candidates.append(
+            {
+                "id": pid,
+                "raw_id": pid,
+                "platform": plat,
+                "platform_ar": plat_ar,
+                "title": link_txt or title or row["label"],
+                "url": link_href,
+                "snippet": body_text[:350],
+            }
+        )
+        if len(candidates) >= limit:
+            break
+
+    if not candidates:
+        u = row["url"]
+        plat, plat_ar = _friendly_platform_label(u)
+        pid = "wd_" + hashlib.sha256(u.encode("utf-8")).hexdigest()[:12]
+        candidates.append(
+            {
+                "id": pid,
+                "raw_id": pid,
+                "platform": plat,
+                "platform_ar": plat_ar,
+                "title": title or row["label"],
+                "url": u,
+                "snippet": body_text[:350],
+                "full_text": body_text[:4500],
+            }
+        )
+    return candidates
+
+
 def _extract_job_candidate(
     row: dict[str, Any],
     title: str,
@@ -137,26 +196,46 @@ def _extract_job_candidate(
     links: list[tuple[str, str]],
     kw_terms: list[str],
 ) -> dict[str, Any]:
-    chosen_url = row["url"]
-    chosen_title = title or row["label"]
-    for link_txt, link_href in links:
-        hay = f"{link_txt} {link_href}".lower()
-        if kw_terms and any(k.lower() in hay for k in kw_terms):
-            chosen_url = link_href
-            chosen_title = link_txt
-            break
-    pid = "wd_" + hashlib.sha256(chosen_url.encode("utf-8")).hexdigest()[:12]
-    plat = "Khamsat" if "khamsat" in chosen_url.lower() else ("Mostaql" if "mostaql" in chosen_url.lower() else "Web")
-    return {
-        "id": pid,
-        "raw_id": pid,
-        "platform": plat,
-        "platform_ar": "خمسات" if plat == "Khamsat" else ("مستقل" if plat == "Mostaql" else "الويب"),
-        "title": chosen_title,
-        "url": chosen_url,
-        "snippet": body_text[:350],
-        "full_text": body_text[:4500],
-    }
+    return _extract_job_candidates(row, title, body_text, links, kw_terms, limit=1)[0]
+
+
+async def _fetch_page_with_phone_fallback(
+    user_id: int, url: str
+) -> tuple[str, str, str, str, list[tuple[str, str]]]:
+    """Fetch snapshot via cloud HTTP first, falling back to paired phone `web_read` for blocked/JS/login sites."""
+    cached_res: tuple[str, str, str, str, list[tuple[str, str]]] | None = None
+    try:
+        cached_res = await asyncio.to_thread(_fetch_page_snapshot_detailed, url)
+        if len(cached_res[3] or "") >= 45:
+            return cached_res
+    except Exception:
+        pass
+
+    if await get_paired_device(user_id):
+        ok_ph, ph_raw = await send_command_to_phone(user_id, "web_read", {"url": url}, timeout_sec=16.0)
+        if ok_ph and ph_raw:
+            raw = str(ph_raw)
+            title = url[:80]
+            m_t = re.search(r"^TITLE:\s*(.+)$", raw, flags=re.MULTILINE)
+            if m_t:
+                title = m_t.group(1).strip()[:80]
+            body = raw.split("TEXT:", 1)[1].split("LINKS:", 1)[0].strip() if "TEXT:" in raw else raw[:12_000]
+            parsed_links: list[tuple[str, str]] = []
+            if "LINKS:" in raw:
+                for ln in raw.split("LINKS:", 1)[1].splitlines():
+                    m_l = re.search(r"(https?://\S+)", ln)
+                    if m_l:
+                        u_found = m_l.group(1).rstrip(").,;")
+                        t_found = ln.replace(m_l.group(1), "").strip(" -•|[]()")[:120]
+                        parsed_links.append((t_found or u_found, u_found))
+            m_p = _PRICE_RE.search(body)
+            p_str = (m_p.group(1) or m_p.group(2) or "").strip() if m_p else ""
+            sig = hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
+            return title, sig, p_str, body[:15_000], parsed_links
+
+    if cached_res is not None:
+        return cached_res
+    return await asyncio.to_thread(_fetch_page_snapshot_detailed, url)
 
 
 async def add_watch_item(
@@ -359,21 +438,25 @@ async def try_local_watchdog_command(
             )
             return msg
 
-        # If asking to monitor matching jobs WITHOUT URL -> route to Smart 8-Gate Freelance Radar!
-        if any(w in norm for w in ("وظيف", "وظايف", "شغل", "فرص", "مستقل", "خمسات")):
-            from features.freelance_radar import subscribe_radar
+        # If asking to monitor matching jobs WITHOUT URL -> route to Universal Smart 8-Gate Radar!
+        if any(w in norm for w in ("وظيف", "وظايف", "شغل", "فرص", "مستقل", "خمسات", "ابوورك", "لينكدان", "انديد", "كفيل", "نفذلي", "فايفر")):
+            from features.freelance_radar import _detect_platforms_from_text, subscribe_radar
 
-            auto_flag = any(k in norm for k in ("من غير ما ترجعلي", "تلقائي", "تلقائيا", "قدم تلقائي"))
+            auto_flag = any(k in norm for k in ("من غير ما ترجعلي", "بدون ما ترجعلي", "تلقائي", "تلقائيا", "قدم تلقائي", "ميرجعليش"))
+            plats = _detect_platforms_from_text(norm, clean_raw)
             kws = re.sub(
                 r"^(?:راقبلي|راقب|تابع)\s+(?:وظايف|وظائف|فرص|شغل)?\s*(?:مناسبه|مناسبة)?\s*(?:في|على|عن|لـ?)?\s*",
                 "",
                 clean_raw.strip(),
                 flags=re.IGNORECASE,
             ).strip()
-            await subscribe_radar(user_id, chat_id, keywords=kws, auto_apply=auto_flag)
+            for tok in ("من غير ما ترجعلي", "بدون ما ترجعلي", "تلقائي", "تلقائيا", "ميرجعليش"):
+                kws = kws.replace(tok, "").strip(" ،,-")
+            await subscribe_radar(user_id, chat_id, keywords=kws, platforms=plats, auto_apply=auto_flag)
             await record_local_brain_hit(today_str)
+            scope_txt = "على كل المواقع المناسبة" if plats == "all" else f"على ({plats})"
             mode_txt = "⚡ والتقديم التلقائي مفعل بدون رجوع إليك!" if auto_flag else "وسأبلغك فور وجود فرصة قوية مطابقة للـ 8 بوابات!"
-            return f"🎯 فعلتلك رادار الوظائف وفرص الفريلانس الذكي على مستقل وخمسات {mode_txt}"
+            return f"🎯 فعلتلك رادار الفرص والوظائف الذكي {scope_txt} {mode_txt}"
 
         # No URL provided -> extract product name cleanly (stripping price clause)
         prod = re.sub(r"^(?:راقبلي|راقب|تابع)\s+(?:سعر\s+)?", "", clean_raw.strip(), flags=re.IGNORECASE)
@@ -409,8 +492,8 @@ async def _run_watchdog_checks(bot: Bot) -> None:
     for raw_r in rows:
         r = dict(raw_r)
         try:
-            title, new_sig, new_price, body_text, links = await asyncio.to_thread(
-                _fetch_page_snapshot_detailed, r["url"]
+            title, new_sig, new_price, body_text, links = await _fetch_page_with_phone_fallback(
+                int(r["user_id"]), r["url"]
             )
             kw = (r.get("target_keyword") or "").strip()
             kw_terms = _split_keyword_terms(kw)
@@ -428,7 +511,7 @@ async def _run_watchdog_checks(bot: Bot) -> None:
 
             triggered = False
             detail = ""
-            job_pkg: dict[str, Any] | None = None
+            job_pkgs: list[dict[str, Any]] = []
 
             # 1) Exact Target Max Price threshold check
             if target_price is not None:
@@ -448,19 +531,23 @@ async def _run_watchdog_checks(bot: Bot) -> None:
                     if watch_mode == "job":
                         from features.freelance_radar import prepare_validated_radar_package
 
-                        proj = _extract_job_candidate(r, title, body_text, links, kw_terms)
-                        job_pkg = await prepare_validated_radar_package(
-                            int(r["user_id"]),
-                            proj,
-                            keywords=kw_terms,
-                            min_score=65,
-                            for_auto_apply=auto_apply,
-                        )
-                        if job_pkg is None and auto_apply:
-                            job_pkg = await prepare_validated_radar_package(
-                                int(r["user_id"]), proj, keywords=kw_terms, min_score=65, for_auto_apply=False
+                        for proj in _extract_job_candidates(r, title, body_text, links, kw_terms, limit=4):
+                            pkg = await prepare_validated_radar_package(
+                                int(r["user_id"]),
+                                proj,
+                                keywords=kw_terms,
+                                min_score=65,
+                                for_auto_apply=auto_apply,
                             )
-                        if job_pkg is not None:
+                            if pkg is None and auto_apply:
+                                pkg = await prepare_validated_radar_package(
+                                    int(r["user_id"]), proj, keywords=kw_terms, min_score=65, for_auto_apply=False
+                                )
+                            if pkg is not None:
+                                job_pkgs.append(pkg)
+                                if len(job_pkgs) >= 2:
+                                    break
+                        if job_pkgs:
                             triggered = True
                             detail = f"🎯 ظهرت وظيفة/فرصة مطابقة للشرط ({', '.join(matched_terms[:3])}) واجتازت الـ 8 بوابات!"
                     else:
@@ -472,15 +559,19 @@ async def _run_watchdog_checks(bot: Bot) -> None:
                 if new_sig != r["last_signature"]:
                     from features.freelance_radar import prepare_validated_radar_package
 
-                    proj = _extract_job_candidate(r, title, body_text, links, [])
-                    job_pkg = await prepare_validated_radar_package(
-                        int(r["user_id"]),
-                        proj,
-                        keywords=[],
-                        min_score=70,
-                        for_auto_apply=auto_apply,
-                    )
-                    if job_pkg is not None:
+                    for proj in _extract_job_candidates(r, title, body_text, links, [], limit=4):
+                        pkg = await prepare_validated_radar_package(
+                            int(r["user_id"]),
+                            proj,
+                            keywords=[],
+                            min_score=70,
+                            for_auto_apply=auto_apply,
+                        )
+                        if pkg is not None:
+                            job_pkgs.append(pkg)
+                            if len(job_pkgs) >= 2:
+                                break
+                    if job_pkgs:
                         triggered = True
                         detail = "🎯 ظهرت فرصة/وظيفة جديدة متوافقة مع مهاراتك واجتازت الـ 8 بوابات!"
 
@@ -507,32 +598,33 @@ async def _run_watchdog_checks(bot: Bot) -> None:
                 await db.commit()
 
             if triggered:
-                if job_pkg is not None:
+                if job_pkgs:
                     from features.freelance_radar import _format_radar_opportunity_text, _try_autopilot_submit
 
-                    if auto_apply:
-                        auto_ok, reason = await _try_autopilot_submit(bot, int(r["user_id"]), int(r["chat_id"]), job_pkg)
-                        if auto_ok:
-                            continue
-                        extra_note = f"⚠️ تعذر التقديم التلقائي ({reason[:80]}) — جهزتهالك للمراجعة بضغطة واحدة:"
-                    else:
-                        extra_note = f"🔔 تنبيه مراقبة #{r['id']}: {detail}"
+                    for job_pkg in job_pkgs:
+                        if auto_apply:
+                            auto_ok, reason = await _try_autopilot_submit(bot, int(r["user_id"]), int(r["chat_id"]), job_pkg)
+                            if auto_ok:
+                                continue
+                            extra_note = f"⚠️ تعذر التقديم التلقائي ({reason[:80]}) — جهزتهالك للمراجعة بضغطة واحدة:"
+                        else:
+                            extra_note = f"🔔 تنبيه مراقبة #{r['id']}: {detail}"
 
-                    pid = job_pkg["project"]["id"]
-                    kb = InlineKeyboardMarkup(
-                        inline_keyboard=[
-                            [InlineKeyboardButton(text="🚀 راجع وقدّم بضغطة واحدة", callback_data=f"fr_apply:{pid}")],
-                            [
-                                InlineKeyboardButton(text="✍️ نص العرض", callback_data=f"fr_prop:{pid}"),
-                                InlineKeyboardButton(text="🔗 فتح الفرصة", url=job_pkg["project"]["url"]),
-                            ],
-                        ]
-                    )
-                    await bot.send_message(
-                        chat_id=r["chat_id"],
-                        text=_format_radar_opportunity_text(job_pkg, autopilot_note=extra_note),
-                        reply_markup=kb,
-                    )
+                        pid = job_pkg["project"]["id"]
+                        kb = InlineKeyboardMarkup(
+                            inline_keyboard=[
+                                [InlineKeyboardButton(text="🚀 راجع وقدّم بضغطة واحدة", callback_data=f"fr_apply:{pid}")],
+                                [
+                                    InlineKeyboardButton(text="✍️ نص العرض", callback_data=f"fr_prop:{pid}"),
+                                    InlineKeyboardButton(text="🔗 فتح الفرصة", url=job_pkg["project"]["url"]),
+                                ],
+                            ]
+                        )
+                        await bot.send_message(
+                            chat_id=r["chat_id"],
+                            text=_format_radar_opportunity_text(job_pkg, autopilot_note=extra_note),
+                            reply_markup=kb,
+                        )
                 else:
                     alert_txt = (
                         f"🚨 تحقق شرط المراقبة اللي طلبته (#{r['id']}):\n"

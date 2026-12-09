@@ -1,6 +1,6 @@
 # A3MELY | اعملي — Complete Project Handoff & AI Context (Single Source of Truth)
 
-> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (v48.0, 49/49 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`.
+> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (v48.0, 50/50 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`.
 
 ---
 
@@ -77,8 +77,8 @@
 - `features/pdf_structurer.py` & `features/rich_pdf_maker.py` — Multi-page WeasyPrint RTL Arabic/English PDF generator preserving 100% of long verbatim pasted lectures without dropping sections.
 - `features/exam_coach.py` & `features/exam_reminders.py` — Bilingual exam CRUD (`update_exam_or_quiz`, `delete_exam_or_quiz`) + proactive lead-day reminders (`configure_exam_lead_reminders`).
 - `features/job_apply_engine.py` — Permanent 8-gate Job & Freelance Application Intelligence Engine (`Project Matcher`, `Risk Analyzer`, `Skills Profile + Anti-Fabrication Validator`, `Fair Price & Duration Estimator`, `Workflow Read Gate`, `Approval Card Assessment`, `Submission Verification`, and SQLite-backed cross-chat `Duplicate Prevention` in `job_applications`).
-- `features/freelance_radar.py` — Smart 8-Gate Mostaql & Khamsat Freelance Radar (`run_freelance_radar_scan`, `open_one_tap_apply_card` via `fr_apply:`, optional verified `auto_apply` Autopilot, `manage_freelance_radar` tool, `freelance_radar_items` persistence).
-- `features/price_watchdog.py` — Condition, Price-Threshold (`target_price`), Keyword/Event (`target_keyword`), and Job-Watch (`watch_mode='job'` + `auto_apply`) background watchdog alerting immediately when real conditions trigger.
+- `features/freelance_radar.py` — Smart 8-Gate Universal Multi-Site Radar across ANY platform or custom URL (`mostaql`, `khamsat`, `kafiil`, `nafezly`, `wuzzuf`, `remoteok`, `upwork`, `linkedin`, `indeed`, `fiverr`, `custom_urls`, paired-phone fallback, 1-tap `fr_apply:` card, optional verified `auto_apply` Autopilot, `manage_freelance_radar`).
+- `features/price_watchdog.py` — Condition, Price-Threshold (`target_price`), Keyword/Event (`target_keyword`), and Multi-Job (`watch_mode='job'` + `auto_apply` + paired-phone `web_read` fallback) background watchdog across ANY public or logged-in URL.
 - Plus: `daily_negotiator.py`, `web_workflows.py`, `photo_workflows.py`, `med_tracker.py`, `vault.py`, `memory_migration.py`, `smart_profile.py`, `islamic_hub.py` + `islamic_data.py` + `islamic_scheduler.py`, `habits.py`, `pomodoro.py`, `flashcards.py`, `images_to_pdf.py`, `pdf_merger.py`, `doc_exporter.py`, `cv_builder.py`, `price_hunter.py`, etc.
 
 ### `android-app/` (Companion APK — `v48.0`)
@@ -119,7 +119,7 @@
 ---
 
 ## 4. Verification & Deploy Commands
-- **Python Syntax & Full Automated Suite (49/49 tests with real SQLite + Java/XML/CI audits):**
+- **Python Syntax & Full Automated Suite (50/50 tests with real SQLite + Java/XML/CI audits):**
   ```bash
   python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v
   ```

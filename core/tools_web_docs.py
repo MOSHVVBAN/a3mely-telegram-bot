@@ -249,15 +249,19 @@ def build_web_and_doc_tools(
             )
             return msg
         if (watch_mode or "").lower() == "job":
-            from features.freelance_radar import subscribe_radar
+            from features.freelance_radar import _detect_platforms_from_text, subscribe_radar
 
+            hint_txt = f"{target_keyword} {label} {product_name}"
+            plats = _detect_platforms_from_text(hint_txt.lower(), hint_txt)
             await subscribe_radar(
                 user_id,
                 chat_id,
                 keywords=target_keyword or label or product_name,
+                platforms=plats,
                 auto_apply=bool(auto_apply),
             )
-            return "✅ تم تفعيل رادار الوظائف وفرص الفريلانس بالـ 8 بوابات" + (
+            scope = "جميع المواقع والمنصات المناسبة" if plats == "all" else plats
+            return f"✅ تم تفعيل رادار الفرص والوظائف الذكي على ({scope}) بالـ 8 بوابات" + (
                 " مع التقديم التلقائي بدون رجوع إليك!" if auto_apply else "!"
             )
         _, msg = await add_watch_item_by_name(
