@@ -10,7 +10,9 @@ import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
@@ -20,14 +22,18 @@ import android.view.View;
 import android.view.WindowManager;
 
 /**
- * Sleek Floating Quick-Command Voice Button (v42.0).
- * Custom-drawn minimalist vector microphone inside a dark-glass circular badge
- * with a subtle teal ring — zero emoji, soft edge-snap, unobtrusive at rest.
+ * Sleek Floating Quick-Command Voice Button (v43.0).
+ * - Custom-drawn minimalist vector microphone inside a dark-glass circular badge (zero emoji).
+ * - Hold or drag to reveal a bottom-center circular '×' dismiss target (just like native chat heads);
+ *   dropping onto '×' cleanly removes the bubble, disables the preference, and stops the service
+ *   without ever needing to open the app.
  */
 public class FloatingVoiceService extends Service {
     public static final String KEY_BUBBLE_ENABLED = "floating_voice_bubble_enabled";
     private WindowManager wm;
     private View bubbleView;
+    private DismissTargetView dismissView;
+    private boolean dismissVisible = false;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -73,8 +79,65 @@ public class FloatingVoiceService extends Service {
         }
     }
 
+    void showDismissTarget() {
+        if (dismissVisible || wm == null) return;
+        float density = getResources().getDisplayMetrics().density;
+        int targetSize = Math.round(58 * density);
+        dismissView = new DismissTargetView(this);
+        dismissView.setElevation(12f * density);
+
+        WindowManager.LayoutParams dlp = new WindowManager.LayoutParams(
+                targetSize,
+                targetSize,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                PixelFormat.TRANSLUCENT
+        );
+        dlp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        dlp.y = Math.round(44 * density);
+
+        try {
+            wm.addView(dismissView, dlp);
+            dismissVisible = true;
+        } catch (Exception ignored) {
+            dismissView = null;
+            dismissVisible = false;
+        }
+    }
+
+    void setDismissHighlighted(boolean active) {
+        if (dismissView != null) {
+            dismissView.setActiveVisual(active);
+        }
+    }
+
+    void hideDismissTarget() {
+        if (wm != null && dismissView != null) {
+            try { wm.removeView(dismissView); } catch (Exception ignored) {}
+        }
+        dismissView = null;
+        dismissVisible = false;
+    }
+
+    void dismissBubbleAndStop() {
+        hideDismissTarget();
+        if (wm != null && bubbleView != null) {
+            try { wm.removeView(bubbleView); } catch (Exception ignored) {}
+            bubbleView = null;
+        }
+        try {
+            getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_BUBBLE_ENABLED, false)
+                    .apply();
+        } catch (Exception ignored) {
+        }
+        stopSelf();
+    }
+
     @Override
     public void onDestroy() {
+        hideDismissTarget();
         if (wm != null && bubbleView != null) {
             try { wm.removeView(bubbleView); } catch (Exception ignored) {}
             bubbleView = null;
@@ -96,6 +159,7 @@ public class FloatingVoiceService extends Service {
         private final RectF capsuleRect = new RectF();
         private final RectF arcRect = new RectF();
         private boolean pressedState = false;
+        private boolean overDismissState = false;
 
         MicBubbleView(Context ctx) {
             super(ctx);
@@ -113,11 +177,24 @@ public class FloatingVoiceService extends Service {
         void setPressedVisual(boolean down) {
             if (pressedState != down) {
                 pressedState = down;
-                setAlpha(down ? 1.0f : 0.86f);
-                setScaleX(down ? 0.93f : 1.0f);
-                setScaleY(down ? 0.93f : 1.0f);
+                updateTransform();
                 invalidate();
             }
+        }
+
+        void setOverDismissVisual(boolean over) {
+            if (overDismissState != over) {
+                overDismissState = over;
+                updateTransform();
+                invalidate();
+            }
+        }
+
+        private void updateTransform() {
+            setAlpha(pressedState ? 1.0f : 0.86f);
+            float scale = overDismissState ? 0.82f : (pressedState ? 0.94f : 1.0f);
+            setScaleX(scale);
+            setScaleY(scale);
         }
 
         @Override
@@ -148,21 +225,17 @@ public class FloatingVoiceService extends Service {
             float strokeW = Math.max(2f, w * 0.042f);
             float radius = Math.min(cx, cy) - strokeW;
 
-            // Dark-glass circular base
             canvas.drawCircle(cx, cy, radius, bgPaint);
 
-            // Subtle cyan-teal luminous ring
             ringPaint.setStrokeWidth(pressedState ? strokeW * 1.4f : strokeW);
             canvas.drawCircle(cx, cy, radius, ringPaint);
 
-            // Minimalist vector microphone glyph (centered, balanced proportions)
             float capW = w * 0.17f;
             float capH = h * 0.27f;
             float capTop = cy - h * 0.21f;
             capsuleRect.set(cx - capW * 0.5f, capTop, cx + capW * 0.5f, capTop + capH);
             canvas.drawRoundRect(capsuleRect, capW * 0.5f, capW * 0.5f, micFillPaint);
 
-            // Smooth U-shaped cradle arc
             float arcW = w * 0.31f;
             float arcH = h * 0.27f;
             float arcTop = cy - h * 0.13f;
@@ -170,7 +243,6 @@ public class FloatingVoiceService extends Service {
             micStrokePaint.setStrokeWidth(Math.max(2.2f, w * 0.048f));
             canvas.drawArc(arcRect, 15f, 150f, false, micStrokePaint);
 
-            // Clean stem + subtle horizontal foot
             float stemTop = arcRect.bottom;
             float stemBottom = stemTop + h * 0.095f;
             canvas.drawLine(cx, stemTop, cx, stemBottom, micStrokePaint);
@@ -180,18 +252,77 @@ public class FloatingVoiceService extends Service {
         }
     }
 
+    // Bottom-center circular '×' drag-to-dismiss target (d8-safe top-level static inner class)
+    private static class DismissTargetView extends View {
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint xPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean active = false;
+
+        DismissTargetView(Context ctx) {
+            super(ctx);
+            fillPaint.setStyle(Paint.Style.FILL);
+            ringPaint.setStyle(Paint.Style.STROKE);
+            xPaint.setStyle(Paint.Style.STROKE);
+            xPaint.setStrokeCap(Paint.Cap.ROUND);
+            xPaint.setColor(Color.WHITE);
+            applyColors();
+        }
+
+        void setActiveVisual(boolean isActive) {
+            if (active != isActive) {
+                active = isActive;
+                applyColors();
+                float s = isActive ? 1.16f : 1.0f;
+                setScaleX(s);
+                setScaleY(s);
+                invalidate();
+            }
+        }
+
+        private void applyColors() {
+            fillPaint.setColor(Color.parseColor(active ? "#EBDC2626" : "#D90F172A"));
+            ringPaint.setColor(Color.parseColor(active ? "#FCA5A5" : "#94A3B8"));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float strokeW = Math.max(2.2f, w * 0.042f);
+            float radius = Math.min(cx, cy) - strokeW;
+
+            canvas.drawCircle(cx, cy, radius, fillPaint);
+            ringPaint.setStrokeWidth(strokeW);
+            canvas.drawCircle(cx, cy, radius, ringPaint);
+
+            float arm = w * 0.16f;
+            xPaint.setStrokeWidth(Math.max(2.6f, w * 0.055f));
+            canvas.drawLine(cx - arm, cy - arm, cx + arm, cy + arm, xPaint);
+            canvas.drawLine(cx + arm, cy - arm, cx - arm, cy + arm, xPaint);
+        }
+    }
+
     // Static inner class for d8 safety
     private static class BubbleTouchListener implements View.OnTouchListener {
         private final FloatingVoiceService svc;
         private final WindowManager wm;
         private final WindowManager.LayoutParams lp;
         private final int sizePx;
+        private final float density;
         private final int edgeMarginPx;
+        private final Handler handler = new Handler(Looper.getMainLooper());
+        private final Runnable showOnHoldRunnable;
+
         private int initX;
         private int initY;
         private float touchX;
         private float touchY;
         private long downTimeMs;
+        private boolean isOverDismiss = false;
+        private boolean holdTriggered = false;
 
         BubbleTouchListener(
                 FloatingVoiceService svc,
@@ -204,7 +335,22 @@ public class FloatingVoiceService extends Service {
             this.wm = wm;
             this.lp = lp;
             this.sizePx = sizePx;
+            this.density = density;
             this.edgeMarginPx = Math.round(12 * density);
+            this.showOnHoldRunnable = () -> {
+                holdTriggered = true;
+                svc.showDismissTarget();
+            };
+        }
+
+        private boolean isNearDismissZone(float rawX, float rawY) {
+            DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+            float targetCenterX = dm.widthPixels * 0.5f;
+            float targetCenterY = dm.heightPixels - (73f * density);
+            float dx = rawX - targetCenterX;
+            float dy = rawY - targetCenterY;
+            float hitRadius = 76f * density;
+            return (dx * dx + dy * dy) <= (hitRadius * hitRadius);
         }
 
         @Override
@@ -216,30 +362,61 @@ public class FloatingVoiceService extends Service {
                 touchX = event.getRawX();
                 touchY = event.getRawY();
                 downTimeMs = System.currentTimeMillis();
+                isOverDismiss = false;
+                holdTriggered = false;
                 if (v instanceof MicBubbleView) {
                     ((MicBubbleView) v).setPressedVisual(true);
+                    ((MicBubbleView) v).setOverDismissVisual(false);
                 }
+                handler.removeCallbacks(showOnHoldRunnable);
+                handler.postDelayed(showOnHoldRunnable, 280L);
                 return true;
             }
             if (action == MotionEvent.ACTION_MOVE) {
+                float dx = Math.abs(event.getRawX() - touchX);
+                float dy = Math.abs(event.getRawY() - touchY);
+                if (dx > 14f || dy > 14f) {
+                    handler.removeCallbacks(showOnHoldRunnable);
+                    svc.showDismissTarget();
+                }
                 lp.x = initX - Math.round(event.getRawX() - touchX);
                 lp.y = initY + Math.round(event.getRawY() - touchY);
                 try { wm.updateViewLayout(v, lp); } catch (Exception ignored) {}
+
+                boolean nowOver = isNearDismissZone(event.getRawX(), event.getRawY());
+                if (nowOver != isOverDismiss) {
+                    isOverDismiss = nowOver;
+                    svc.setDismissHighlighted(nowOver);
+                    if (v instanceof MicBubbleView) {
+                        ((MicBubbleView) v).setOverDismissVisual(nowOver);
+                    }
+                    if (nowOver) {
+                        try { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
+                    }
+                }
                 return true;
             }
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                handler.removeCallbacks(showOnHoldRunnable);
                 if (v instanceof MicBubbleView) {
                     ((MicBubbleView) v).setPressedVisual(false);
+                    ((MicBubbleView) v).setOverDismissVisual(false);
                 }
+                if (action == MotionEvent.ACTION_UP && isOverDismiss) {
+                    try { v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); } catch (Exception ignored) {}
+                    svc.dismissBubbleAndStop();
+                    return true;
+                }
+                svc.hideDismissTarget();
+
                 float dx = Math.abs(event.getRawX() - touchX);
                 float dy = Math.abs(event.getRawY() - touchY);
-                if (action == MotionEvent.ACTION_UP && dx < 16f && dy < 16f && (System.currentTimeMillis() - downTimeMs) < 420L) {
+                if (action == MotionEvent.ACTION_UP && !holdTriggered && dx < 16f && dy < 16f && (System.currentTimeMillis() - downTimeMs) < 380L) {
                     try { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
                     Intent i = new Intent(svc, VoiceCommandActivity.class)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                     svc.startActivity(i);
                 } else {
-                    // Gently snap to nearest left or right screen edge so it stays tidy
                     DisplayMetrics dm = svc.getResources().getDisplayMetrics();
                     int maxRightX = Math.max(edgeMarginPx, dm.widthPixels - sizePx - edgeMarginPx);
                     int centerFromRight = lp.x + (sizePx / 2);

@@ -127,6 +127,45 @@ async def cleanup_old_apk_chat_messages(
     return deleted
 
 
+async def sync_phone_hub_chat_state(
+    bot: Bot | None,
+    user_id: int,
+    chat_id: int,
+    *,
+    keep_message_id: int | None,
+    is_app_up_to_date: bool = False,
+    app_version: int = 0,
+) -> int:
+    """Zero-overhead event-driven chat hygiene for /phone cards & installed APK files.
+    Runs ONLY when the user opens/refreshes /phone (zero polling, zero background timers):
+    - Silently deletes older duplicate /phone cards so only the latest live card stays in chat.
+    - When the phone is already on the latest version, also deletes unneeded APK files & update notices.
+    """
+    types_to_clean: tuple[str, ...] = (
+        ("phone_hub", "update_notice", "apk_file")
+        if is_app_up_to_date
+        else ("phone_hub",)
+    )
+    deleted = await cleanup_old_apk_chat_messages(
+        bot,
+        user_id,
+        keep_message_id=keep_message_id,
+        msg_types=types_to_clean,
+    )
+    if keep_message_id:
+        await init_update_notifier_table()
+        db = await get_db()
+        existing = await (
+            await db.execute(
+                "SELECT 1 FROM apk_chat_messages WHERE user_id = ? AND message_id = ? AND msg_type = 'phone_hub'",
+                (user_id, int(keep_message_id)),
+            )
+        ).fetchone()
+        if not existing:
+            await record_apk_chat_message(user_id, chat_id, int(keep_message_id), "phone_hub", int(app_version))
+    return deleted
+
+
 async def notify_users_of_new_apk_update(bot: Bot) -> None:
     """Background task: clean stale APK notices/files and notify paired users on older versions once."""
     await asyncio.sleep(15)
@@ -189,18 +228,12 @@ async def notify_users_of_new_apk_update(bot: Bot) -> None:
                     except Exception:
                         pass
 
-                # If user already updated to latest -> auto-clean stale update notices & older APK files!
+                # If user already updated to latest -> auto-clean stale update notices & unneeded APK files!
                 if cur_ver >= effective_latest:
                     await cleanup_old_apk_chat_messages(
                         bot,
                         uid,
-                        max_version_exclusive=effective_latest,
                         msg_types=("update_notice", "apk_file"),
-                    )
-                    await cleanup_old_apk_chat_messages(
-                        bot,
-                        uid,
-                        msg_types=("update_notice",),
                     )
                     continue
 

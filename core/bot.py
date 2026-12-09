@@ -233,9 +233,18 @@ async def handle_google_cmd(message: Message) -> None:
 
 @dp.message(Command("phone"))
 async def handle_phone_cmd(message: Message) -> None:
+    from phone.update_notifier import sync_phone_hub_chat_state
+
     base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
     text, kb = await render_phone_hub_view(message.from_user.id, base_url=base)
-    await message.answer(text, reply_markup=kb, parse_mode="HTML")
+    sent = await message.answer(text, reply_markup=kb, parse_mode="HTML")
+    await sync_phone_hub_chat_state(
+        message.bot,
+        message.from_user.id,
+        message.chat.id,
+        keep_message_id=sent.message_id if sent else None,
+        is_app_up_to_date=("على أحدث إصدار" in text),
+    )
 
 
 @dp.message(Command("routines"))
@@ -351,11 +360,20 @@ async def handle_text(message: Message, bot: Bot) -> None:
                 await message.answer_document(doc, caption="📊 اتفضل كشف مصاريفك جاهز ومنسق!")
             return
         if local_reply in ("__VIEW_PHONE__", "__NEED_PHONE_APP__"):
+            from phone.update_notifier import sync_phone_hub_chat_state
+
             base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
             text, kb = await render_phone_hub_view(user_id, base_url=base)
             if local_reply == "__NEED_PHONE_APP__":
                 text = "📲 عشان أظبط المنبه على ساعة موبايلك مباشرة، حمّل تطبيق اعملي الخفيف الأول واربطه في ثواني:\n\n" + text
-            await message.answer(text, reply_markup=kb, parse_mode="HTML")
+            sent = await message.answer(text, reply_markup=kb, parse_mode="HTML")
+            await sync_phone_hub_chat_state(
+                message.bot,
+                user_id,
+                message.chat.id,
+                keep_message_id=sent.message_id if sent else None,
+                is_app_up_to_date=("على أحدث إصدار" in text),
+            )
             return
 
         await save_message(user_id, "user", user_text)

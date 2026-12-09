@@ -45,16 +45,48 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
         text, kb = await render_google_hub_view(uid)
         await callback.message.answer(text, reply_markup=kb)
     elif action == "phone":
+        from phone.update_notifier import sync_phone_hub_chat_state
+
         base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
         text, kb = await render_phone_hub_view(uid, base_url=base)
-        await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
+        cur_txt = (callback.message.text or "") if callback.message else ""
+        kept_id = None
+        if callback.message and "ربط والتحكم في الهاتف" in cur_txt:
+            try:
+                await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
+                kept_id = callback.message.message_id
+            except Exception:
+                sent = await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
+                kept_id = sent.message_id if sent else None
+        else:
+            sent = await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
+            kept_id = sent.message_id if sent else None
+        await sync_phone_hub_chat_state(
+            callback.bot,
+            uid,
+            callback.message.chat.id if callback.message else uid,
+            keep_message_id=kept_id,
+            is_app_up_to_date=("على أحدث إصدار" in text),
+        )
     elif action == "phone_code":
+        from phone.update_notifier import sync_phone_hub_chat_state
+
         base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
         text, kb = await render_phone_hub_view(uid, base_url=base, generate_code=True)
+        kept_id = None
         try:
             await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
+            kept_id = callback.message.message_id
         except Exception:
-            await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
+            sent = await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
+            kept_id = sent.message_id if sent else None
+        await sync_phone_hub_chat_state(
+            callback.bot,
+            uid,
+            callback.message.chat.id if callback.message else uid,
+            keep_message_id=kept_id,
+            is_app_up_to_date=("على أحدث إصدار" in text),
+        )
     elif action == "habits":
         text, kb = await render_habits_view(uid, get_tz())
         await callback.message.answer(text, reply_markup=kb)
@@ -146,10 +178,17 @@ async def handle_send_apk_callback(callback: CallbackQuery) -> None:
     dev = await get_paired_device(uid)
     user_ver = int(dev.get("app_version") or 0) if dev else 0
     if dev and user_ver >= LATEST_APK_VERSION:
-        await cleanup_old_apk_chat_messages(callback.bot, uid, msg_types=("update_notice",))
+        await cleanup_old_apk_chat_messages(callback.bot, uid, msg_types=("update_notice", "apk_file"))
         if is_update_notice and callback.message:
             try:
                 await callback.message.delete()
+            except Exception:
+                pass
+        elif callback.message and "ربط والتحكم في الهاتف" in msg_text:
+            try:
+                base = os.getenv("OAUTH_BASE_URL", "") or os.getenv("WEBHOOK_URL", "")
+                new_text, new_kb = await render_phone_hub_view(uid, base_url=base)
+                await callback.message.edit_text(new_text, reply_markup=new_kb, parse_mode="HTML")
             except Exception:
                 pass
         await callback.answer("✅ تطبيقك محدّث بالفعل على أحدث نسخة!", show_alert=True)

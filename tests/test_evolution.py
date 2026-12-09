@@ -1218,15 +1218,15 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok_paste)
         self.assertIn("contaminated_marker", reason)
 
-        # 3. Android v42.0 Manifest, Play Protect safety, sleek silent mic, real Notes, universal app_search & CI audit
-        self.assertEqual(LATEST_APK_VERSION, 42)
+        # 3. Android v43.0 Manifest, Play Protect safety, drag-to-dismiss silent mic, real Notes, universal app_search & CI audit
+        self.assertEqual(LATEST_APK_VERSION, 43)
         root_dir = Path(__file__).resolve().parent.parent
         manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
         manifest_txt = manifest_path.read_text(encoding="utf-8")
         tree = ET.fromstring(manifest_txt)
         ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "42")
-        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "42.0")
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "43")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "43.0")
         self.assertIn(".NoteViewerActivity", manifest_txt)
         self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
         self.assertIn("android.intent.action.SEARCH", manifest_txt)
@@ -1255,8 +1255,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         voice_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "VoiceCommandActivity.java").read_text(
             encoding="utf-8"
         )
-        self.assertIn("APP_VERSION_CODE = 42", bridge_java)
-        self.assertIn('info.put("ver", 42)', main_java)
+        self.assertIn("APP_VERSION_CODE = 43", bridge_java)
+        self.assertIn('info.put("ver", 43)', main_java)
         self.assertIn('case "save_note":', exec_java)
         self.assertIn('case "open_note":', exec_java)
         self.assertIn("NOT_INSTALLED:", exec_java)
@@ -1266,8 +1266,11 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("CalendarContract", exec_java)
         # Real phone Notes app preferred when opening on screen
         self.assertIn("launchNoteScreenVerified(ctx, title, finalContent, true)", notes_java)
-        # Sleek custom vector mic bubble (zero ugly emoji) & silent VoiceCommandActivity earcon muting
+        # Sleek custom vector mic bubble with hold/drag-to-dismiss target (zero ugly emoji) & silent VoiceCommandActivity
         self.assertIn("MicBubbleView", bubble_java)
+        self.assertIn("DismissTargetView", bubble_java)
+        self.assertIn("dismissBubbleAndStop", bubble_java)
+        self.assertIn("isNearDismissZone", bubble_java)
         self.assertNotIn("🎙️", bubble_java)
         self.assertIn("silenceEarconBriefly", voice_java)
         self.assertIn("restoreMutedStreams", voice_java)
@@ -1429,12 +1432,26 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("جاري تجهيز التحديث", txt_stale)
                 self.assertIn("جاري تجهيز", kb_stale.inline_keyboard[0][0].text)
 
-                # Once phone is on v42 -> renders "✅ التطبيق على أحدث إصدار"!
-                up_dev = {**stale_dev, "app_version": 42}
+                # Once phone is on v43 -> renders "✅ التطبيق على أحدث إصدار"!
+                up_dev = {**stale_dev, "app_version": 43}
                 with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=up_dev)):
                     txt_ok, kb_ok = await render_phone_hub_view(927)
                 self.assertIn("على أحدث إصدار", txt_ok)
                 self.assertEqual(kb_ok.inline_keyboard[0][0].text, "✅ التطبيق على أحدث إصدار")
+
+        # 2b. Zero-overhead sync_phone_hub_chat_state removes duplicate /phone cards & unneeded APKs once updated
+        from phone.update_notifier import sync_phone_hub_chat_state
+
+        deleted_calls.clear()
+        await record_apk_chat_message(927, 927, 2001, "phone_hub", 42)
+        # Opening /phone before update finishes deletes older /phone card (2001) but keeps APK file (1003)
+        await sync_phone_hub_chat_state(_DeleteBot(), 927, 927, keep_message_id=2002, is_app_up_to_date=False)
+        self.assertEqual(deleted_calls, [(927, 2001)])
+
+        # Opening /phone once updated to latest deletes older /phone card (2002) AND leftover APK file (1003)!
+        deleted_calls.clear()
+        await sync_phone_hub_chat_state(_DeleteBot(), 927, 927, keep_message_id=2003, is_app_up_to_date=True)
+        self.assertEqual(set(deleted_calls), {(927, 1003), (927, 2002)})
 
         # 3. Dynamic tool router exposes manage_phone_notes for natural Notes tasks
         def manage_phone_notes():
