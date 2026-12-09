@@ -120,6 +120,7 @@ def build_productivity_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo,
         """Schedule a Telegram CHAT reminder message sent to the user in chat at the specified time (does NOT set a phone Clock alarm!).
         ALWAYS use this tool when the user says 'فكرني...', 'ذكرني...', 'نبهني...', or 'remind me...' (e.g. 'فكرني بكرة أخلص اللي ورايا').
         ONLY use `set_phone_native_alarm` when the user explicitly asks for a phone alarm / wake-up ('منبه' / 'صحيني' / 'alarm').
+        Write `text` as a clean, direct activity label (e.g. 'مذاكرة السوفت وير عشان البروجيكت', 'ميتنج الساعة 7') — do NOT prepend 'تذكير:' or wake-up words like 'قوم' unless the user actually asked to wake up from sleep.
         Provide EITHER `minutes_from_now` (> 0) OR `exact_datetime` ('YYYY-MM-DD HH:MM' 24h local time)."""
         _mark("create_reminder", text=text[:100], minutes_from_now=minutes_from_now, exact_datetime=exact_datetime)
         now = datetime.now(tz)

@@ -3195,6 +3195,78 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("تم فتح البورتفوليو بنجاح", reply)
         self.assertEqual(tool_builds, [False, True])
 
+    # 41. Normal Chat Reminders vs Explicit Wake-Up Alarms (No 'صحيت' / No 'غفوة' / No Nag Spam on Normal Reminders)
+    async def test_normal_reminder_vs_wakeup_alarm_buttons_and_no_nag_spam(self):
+        from core.nag_alarm import (
+            _active_nag_tasks,
+            acknowledge_nag,
+            build_alarm_keyboard,
+            compose_nag_message,
+            is_wakeup_alarm_text,
+            start_nagging_sequence,
+        )
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_knowledge_tables()
+
+        # 1. Classification: normal study/meeting reminders vs explicit wake-up alarms
+        self.assertFalse(is_wakeup_alarm_text("تذكير: مذاكرة السوفت وير عشان البروجيكت"))
+        self.assertFalse(is_wakeup_alarm_text("ميتنج الساعة 7"))
+        self.assertTrue(is_wakeup_alarm_text("صحيني الساعة 7 الصبح"))
+        self.assertTrue(is_wakeup_alarm_text("منبه الفجر"))
+
+        # 2. Normal reminder keyboard uses '✅ تمام' & '⏳ أجّله 10 د' (NEVER 'صحيت' or 'غفوة')
+        kb_rem = build_alarm_keyboard(501, is_recurring=False, is_wakeup=False)
+        btn_texts_rem = [b.text for row in kb_rem.inline_keyboard for b in row]
+        self.assertIn("✅ تمام", btn_texts_rem)
+        self.assertIn("⏳ أجّله 10 د", btn_texts_rem)
+        self.assertFalse(any("صحيت" in t or "غفوة" in t for t in btn_texts_rem))
+
+        # 3. Normal reminder message strips duplicate 'تذكير:' prefix and has zero sleep/wake-up phrasing
+        msg_rem = compose_nag_message(
+            0, "تذكير: مذاكرة السوفت وير عشان البروجيكت", "محمد", "ar_eg", "pampered", is_wakeup=False
+        )
+        self.assertIn("مذاكرة السوفت وير عشان البروجيكت", msg_rem)
+        self.assertNotIn("«تذكير:", msg_rem)
+        self.assertNotIn("صحيت", msg_rem)
+        self.assertNotIn("غفوة", msg_rem)
+        self.assertNotIn("اصحى", msg_rem)
+
+        # 4. start_nagging_sequence for a normal reminder sends ONCE and does NOT start a nagging spam loop!
+        sent_payloads: list[dict] = []
+
+        async def _fake_send(bot, chat_id, text, reply_markup=None, user_id=None):
+            sent_payloads.append({"chat_id": chat_id, "text": text, "kb": reply_markup})
+            return True
+
+        await start_nagging_sequence(
+            _fake_send,
+            bot=None,
+            reminder_id=501,
+            user_id=941,
+            chat_id=941,
+            text="تذكير: مذاكرة السوفت وير عشان البروجيكت",
+        )
+        self.assertEqual(len(sent_payloads), 1)
+        self.assertNotIn(501, _active_nag_tasks)
+
+        # 5. Explicit wake-up alarm DOES keep wake-up buttons and nagging loop
+        kb_wake = build_alarm_keyboard(502, is_recurring=False, is_wakeup=True)
+        btn_texts_wake = [b.text for row in kb_wake.inline_keyboard for b in row]
+        self.assertIn("✅ صحيت / تمام", btn_texts_wake)
+        self.assertIn("⏰ غفوة 10 د", btn_texts_wake)
+
+        await start_nagging_sequence(
+            _fake_send,
+            bot=None,
+            reminder_id=502,
+            user_id=941,
+            chat_id=941,
+            text="صحيني الساعة 7 الصبح",
+        )
+        self.assertIn(502, _active_nag_tasks)
+        acknowledge_nag(502)
+
 
 if __name__ == "__main__":
     unittest.main()

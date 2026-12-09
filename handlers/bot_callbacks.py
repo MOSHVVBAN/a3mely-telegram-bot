@@ -300,15 +300,29 @@ async def handle_rem_cancel_callback(callback: CallbackQuery) -> None:
 
 @callbacks_router.callback_query(F.data.startswith("rem_ack:"))
 async def handle_rem_ack_callback(callback: CallbackQuery) -> None:
+    from core.nag_alarm import is_wakeup_alarm_text
+
     id_str = callback.data.split(":", 1)[1]
+    is_wakeup = False
     if id_str.isdigit():
-        acknowledge_nag(int(id_str))
-    await callback.answer("صحيت يا بطل! وقفت رن المنبه 👍")
-    await callback.message.edit_text(f"{callback.message.text}\n\n✅ تم الاستلام وإيقاف التكرار", reply_markup=None)
+        rem_id = int(id_str)
+        acknowledge_nag(rem_id)
+        orig = await get_reminder_by_id(callback.from_user.id, rem_id)
+        if orig:
+            is_wakeup = is_wakeup_alarm_text(orig.get("text", ""))
+    if is_wakeup:
+        await callback.answer("صحيت يا بطل! وقفت رن المنبه 👍")
+        footer = "✅ تم الاستلام وإيقاف المنبه"
+    else:
+        await callback.answer("تمام ✅ تم استلام التذكير")
+        footer = "✅ تم الاستلام"
+    await callback.message.edit_text(f"{callback.message.text}\n\n{footer}", reply_markup=None)
 
 
 @callbacks_router.callback_query(F.data.startswith("rem_snooze:"))
 async def handle_rem_snooze_callback(callback: CallbackQuery, bot: Bot) -> None:
+    from core.nag_alarm import is_wakeup_alarm_text
+
     parts = callback.data.split(":")
     if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
         await callback.answer("طلب غير صالح")
@@ -317,14 +331,16 @@ async def handle_rem_snooze_callback(callback: CallbackQuery, bot: Bot) -> None:
     acknowledge_nag(rem_id)
     orig = await get_reminder_by_id(callback.from_user.id, rem_id)
     rem_text = orig["text"] if orig else callback.message.text.split("\n", 1)[-1]
+    is_wakeup = is_wakeup_alarm_text(rem_text)
     run_at = datetime.now(get_tz()) + timedelta(minutes=mins)
     new_id = await add_reminder(
         callback.from_user.id, callback.message.chat.id, rem_text, run_at.isoformat(), cron_expr=None
     )
     schedule_reminder(bot, new_id, callback.message.chat.id, rem_text, run_at, user_id=callback.from_user.id)
-    await callback.answer(f"هفكرك تاني كمان {mins} دقايق ⏰")
+    await callback.answer(f"هفكرك تاني كمان {mins} دقايق ⏳")
+    icon = "💤 غفوة" if is_wakeup else "⏳ اتأجل"
     await callback.message.edit_text(
-        f"{callback.message.text}\n\n💤 اتأجل {mins} دقايق (للساعة {run_at.strftime('%H:%M')})",
+        f"{callback.message.text}\n\n{icon} {mins} دقايق (للساعة {run_at.strftime('%H:%M')})",
         reply_markup=None,
     )
 
