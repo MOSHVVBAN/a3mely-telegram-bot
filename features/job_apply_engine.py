@@ -32,6 +32,7 @@ from knowledge.text_utils import normalize_text
 _JOB_DOMAINS: tuple[str, ...] = (
     "mostaql.com",
     "khamsat.com",
+    "fiverr.com",
     "wuzzuf.net",
     "upwork.com",
     "freelancer.com",

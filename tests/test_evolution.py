@@ -2823,9 +2823,90 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ok_snap)
         self.assertEqual(uploaded_files, ["a3mely.db"])
 
+    # 37. Universal Multi-Site Private Web Login (Fiverr, Upwork, Khamsat, Kafiil, ANY URL — Never False Anti-Ban!)
+    async def test_universal_multi_site_web_login_fiverr_and_all_platforms(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from core.tool_router import filter_tools_for_message
+        from features.job_apply_engine import is_job_listing_url
+        from knowledge.text_utils import normalize_text
+        from phone.android_tools import (
+            build_android_agent_tools,
+            resolve_website_login_url,
+            try_local_android_command,
+        )
+
+        # 1. Universal login URL resolver works across Fiverr, Upwork, Mostaql, Khamsat, Kafiil, Nafezly & arbitrary domains
+        self.assertEqual(resolve_website_login_url("فايفر"), ("Fiverr", "https://www.fiverr.com/login"))
+        self.assertEqual(resolve_website_login_url("fiverr.com"), ("Fiverr", "https://www.fiverr.com/login"))
+        self.assertEqual(resolve_website_login_url("اب وورك"), ("Upwork", "https://www.upwork.com/ab/account-security/login"))
+        self.assertEqual(resolve_website_login_url("خمسات"), ("خمسات (Khamsat)", "https://khamsat.com/login"))
+        self.assertEqual(resolve_website_login_url("كفيل"), ("كفيل (Kafiil)", "https://kafiil.com/login"))
+        self.assertEqual(resolve_website_login_url("نفذلي"), ("نفذلي (Nafezly)", "https://nafezly.com/login"))
+        self.assertEqual(
+            resolve_website_login_url("https://portal.university.edu/login"),
+            ("portal.university.edu", "https://portal.university.edu/login"),
+        )
+        self.assertEqual(resolve_website_login_url("example.org"), ("example.org", "https://example.org"))
+
+        # 2. $0 Local login command dispatches real `web_login` immediately for Fiverr & other platforms (NO Anti-Ban refusal!)
+        dispatched: list[tuple[str, dict]] = []
+
+        async def _fake_login_send(uid, action, params, timeout_sec=20.0):
+            dispatched.append((action, params))
+            return True, f"OPENED_LOGIN:{params.get('url', '')}"
+
+        for raw_cmd, expected_url in (
+            ("سجل دخول في فايفر", "https://www.fiverr.com/login"),
+            ("عايزك تسجل دخول ف فايفر", "https://www.fiverr.com/login"),
+            ("سجل دخول على اب وورك", "https://www.upwork.com/ab/account-security/login"),
+            ("افتح تسجيل الدخول في خمسات", "https://khamsat.com/login"),
+            ("login to kafiil", "https://kafiil.com/login"),
+        ):
+            dispatched.clear()
+            with patch("phone.android_tools.send_command_to_phone", new=_fake_login_send):
+                res = await try_local_android_command(937, normalize_text(raw_cmd), raw_cmd, "2027-12-09")
+            self.assertIsNotNone(res, f"Expected local login dispatch for {raw_cmd!r}")
+            self.assertEqual(dispatched, [("web_login", {"url": expected_url})])
+            self.assertNotIn("Anti-Ban", res)
+
+        # 3. Compound login + follow-up task passes through to Gemini (not swallowed by local handler)
+        compound_cmd = "سجل دخول في فايفر وبعدها ساعدني أنشئ خدمة جديدة"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_login_send):
+            res_compound = await try_local_android_command(937, normalize_text(compound_cmd), compound_cmd, "2027-12-09")
+        self.assertIsNone(res_compound)
+
+        # 4. browse_website_via_phone(mode='login') works cleanly for Fiverr (even if bare 'fiverr' passed!) and NEVER blocks
+        dispatched.clear()
+        tools = build_android_agent_tools(937, lambda *a, **kw: None)
+        browse_fn = next(f for f in tools if f.__name__ == "browse_website_via_phone")
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_login_send):
+            tool_res = await browse_fn(url="fiverr", mode="login")
+        self.assertEqual(dispatched, [("web_login", {"url": "https://www.fiverr.com/login"})])
+        self.assertNotIn("ANTI_BAN_BLOCKED", tool_res)
+
+        # 5. Tool router exposes browse_website_via_phone for Fiverr & job_apply_engine recognizes fiverr.com
+        def browse_website_via_phone():
+            pass
+
+        def get_islamic_prayer_times():
+            pass
+
+        routed = [f.__name__ for f in filter_tools_for_message([browse_website_via_phone, get_islamic_prayer_times], "سجل دخول ف فايفر")]
+        self.assertIn("browse_website_via_phone", routed)
+        self.assertTrue(is_job_listing_url("https://www.fiverr.com/gig/12345-python-bot"))
+
+        # 6. Agent system prompt explicitly enforces universal private web login & forbids Anti-Ban refusal on freelance sites
+        root_dir = Path(__file__).resolve().parent.parent
+        agent_src = (root_dir / "core" / "agent.py").read_text(encoding="utf-8")
+        self.assertIn("UNIVERSAL PRIVATE WEB LOGIN", agent_src)
+        self.assertIn("https://www.fiverr.com/login", agent_src)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
 

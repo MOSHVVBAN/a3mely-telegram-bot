@@ -1,6 +1,6 @@
 # A3MELY | اعملي — Complete Project Handoff & AI Context (Single Source of Truth)
 
-> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (v48.0, 36/36 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`.
+> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (v48.0, 37/37 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`.
 
 ---
 
@@ -117,7 +117,7 @@
 ---
 
 ## 4. Verification & Deploy Commands
-- **Python Syntax & Full Automated Suite (36/36 tests with real SQLite + Java/XML/CI audits):**
+- **Python Syntax & Full Automated Suite (37/37 tests with real SQLite + Java/XML/CI audits):**
   ```bash
   python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v
   ```

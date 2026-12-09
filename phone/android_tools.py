@@ -170,6 +170,97 @@ _SOCIAL_ANTI_BAN_DOMAINS = (
     "tiktok.com", "twitter.com", "x.com", "snapchat.com",
 )
 
+# Universal login URL map for freelance, job, study & everyday websites (Arabic normalized + English)
+_KNOWN_SITE_LOGIN_URLS: dict[str, tuple[str, str]] = {
+    "فايفر": ("Fiverr", "https://www.fiverr.com/login"),
+    "fiverr": ("Fiverr", "https://www.fiverr.com/login"),
+    "اب وورك": ("Upwork", "https://www.upwork.com/ab/account-security/login"),
+    "ابورك": ("Upwork", "https://www.upwork.com/ab/account-security/login"),
+    "اب ورك": ("Upwork", "https://www.upwork.com/ab/account-security/login"),
+    "upwork": ("Upwork", "https://www.upwork.com/ab/account-security/login"),
+    "مستقل": ("مستقل (Mostaql)", "https://mostaql.com/login"),
+    "mostaql": ("مستقل (Mostaql)", "https://mostaql.com/login"),
+    "خمسات": ("خمسات (Khamsat)", "https://khamsat.com/login"),
+    "khamsat": ("خمسات (Khamsat)", "https://khamsat.com/login"),
+    "فريلانسر": ("Freelancer", "https://www.freelancer.com/login"),
+    "freelancer": ("Freelancer", "https://www.freelancer.com/login"),
+    "كفيل": ("كفيل (Kafiil)", "https://kafiil.com/login"),
+    "kafiil": ("كفيل (Kafiil)", "https://kafiil.com/login"),
+    "نفذلي": ("نفذلي (Nafezly)", "https://nafezly.com/login"),
+    "nafezly": ("نفذلي (Nafezly)", "https://nafezly.com/login"),
+    "بحر": ("بحر (Bahr)", "https://bahr.sa/login"),
+    "bahr": ("بحر (Bahr)", "https://bahr.sa/login"),
+    "وظف": ("وظف (Wuzzuf)", "https://wuzzuf.net/login"),
+    "ووظف": ("وظف (Wuzzuf)", "https://wuzzuf.net/login"),
+    "wuzzuf": ("وظف (Wuzzuf)", "https://wuzzuf.net/login"),
+    "لينكد ان": ("LinkedIn", "https://www.linkedin.com/login"),
+    "لينكدان": ("LinkedIn", "https://www.linkedin.com/login"),
+    "لينكد": ("LinkedIn", "https://www.linkedin.com/login"),
+    "linkedin": ("LinkedIn", "https://www.linkedin.com/login"),
+    "بيت": ("Bayt", "https://www.bayt.com/en/login/"),
+    "بيت كوم": ("Bayt", "https://www.bayt.com/en/login/"),
+    "bayt": ("Bayt", "https://www.bayt.com/en/login/"),
+    "انديد": ("Indeed", "https://secure.indeed.com/auth"),
+    "indeed": ("Indeed", "https://secure.indeed.com/auth"),
+    "فرصنا": ("فرصنا (Forasna)", "https://forasna.com/login"),
+    "forasna": ("فرصنا (Forasna)", "https://forasna.com/login"),
+    "بيبول بير اور": ("PeoplePerHour", "https://www.peopleperhour.com/site/login"),
+    "peopleperhour": ("PeoplePerHour", "https://www.peopleperhour.com/site/login"),
+    "جورو": ("Guru", "https://www.guru.com/login.aspx"),
+    "guru": ("Guru", "https://www.guru.com/login.aspx"),
+    "وركانا": ("Workana", "https://www.workana.com/login"),
+    "workana": ("Workana", "https://www.workana.com/login"),
+    "جيت هاب": ("GitHub", "https://github.com/login"),
+    "جيتهاب": ("GitHub", "https://github.com/login"),
+    "github": ("GitHub", "https://github.com/login"),
+    "كانفا": ("Canva", "https://www.canva.com/login"),
+    "canva": ("Canva", "https://www.canva.com/login"),
+    "نوشن": ("Notion", "https://www.notion.so/login"),
+    "notion": ("Notion", "https://www.notion.so/login"),
+    "يوديمي": ("Udemy", "https://www.udemy.com/join/login-popup/"),
+    "udemy": ("Udemy", "https://www.udemy.com/join/login-popup/"),
+    "كورسيرا": ("Coursera", "https://www.coursera.org/?authMode=login"),
+    "coursera": ("Coursera", "https://www.coursera.org/?authMode=login"),
+    "فيجما": ("Figma", "https://www.figma.com/login"),
+    "figma": ("Figma", "https://www.figma.com/login"),
+}
+
+_DOMAIN_OR_URL_RE = re.compile(
+    r"(https?://[^\s<>\"']+|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|sa|eg|co|ai|app|dev|edu|gov|me|gg)(?:/[^\s<>\"']*)?)",
+    re.IGNORECASE,
+)
+
+
+def resolve_website_login_url(site_query: str) -> tuple[str, str] | None:
+    """Resolve ANY Arabic/English site name, bare domain, or full URL to `(label, login_url)`."""
+    raw = (site_query or "").strip()
+    if not raw:
+        return None
+
+    # 1. Explicit full URL or bare domain
+    m_url = _DOMAIN_OR_URL_RE.search(raw)
+    if m_url:
+        found = m_url.group(1).rstrip(".,;:!)")
+        full_url = found if found.lower().startswith(("http://", "https://")) else f"https://{found}"
+        low_full = full_url.lower()
+        # If user wrote just bare homepage of a known platform (e.g. fiverr.com), jump straight to its login page
+        for key, (lbl, login_u) in _KNOWN_SITE_LOGIN_URLS.items():
+            if key.isascii() and f"{key}." in low_full and low_full.rstrip("/").count("/") <= 2:
+                return lbl, login_u
+        host = re.sub(r"^https?://(?:www\.)?", "", full_url, flags=re.IGNORECASE).split("/", 1)[0]
+        return host, full_url
+
+    # 2. Known Arabic / English website alias (longest key match first)
+    norm_q = normalize_text(raw)
+    norm_q = re.sub(r"^(?:موقع|منصه|حسابي\s+(?:في|ف|علي|ع)|حساب\s+|تطبيق|برنامج)\s+", "", norm_q).strip()
+    norm_q = re.sub(r"^ال", "", norm_q).strip()
+    if norm_q in _KNOWN_SITE_LOGIN_URLS:
+        return _KNOWN_SITE_LOGIN_URLS[norm_q]
+    for key in sorted(_KNOWN_SITE_LOGIN_URLS.keys(), key=len, reverse=True):
+        if len(key) >= 3 and re.search(rf"(?:^|\s){re.escape(key)}(?:$|\s)", norm_q):
+            return _KNOWN_SITE_LOGIN_URLS[key]
+    return None
+
 
 async def _find_saved_social_profile_url(
     user_id: int, person_query: str, domains: tuple[str, ...]
@@ -348,6 +439,32 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
                 "play_store_open",
                 {"package": pkg or "", "query": app_query},
             )
+            return msg
+
+    # 4b. Universal Private Website Login ($0 API — works on Fiverr, Upwork, Mostaql, Khamsat, Kafiil, ANY site/URL!)
+    _COMPOUND_AFTER_LOGIN = ("وبعدها", "وبعدين", "ثم", "وانشئ", "واعمل", "وقدم", "ودور", "وابحث", "وهل", "ازاي", "كيف")
+    if (
+        any(k in norm for k in ("سجل دخول", "تسجيل دخول", "تسجيل الدخول", "سجلني دخول", "سجلني في", "سجلني ف", "ادخل علي حسابي", "ادخل على حسابي", "ادخل حسابي", "login to", "sign in to", "log in to"))
+        and not any(c in norm for c in _COMPOUND_AFTER_LOGIN)
+    ):
+        target_site_raw = re.sub(
+            r"^(?:عايزك\s+)?(?:تدخل\s+|ادخل\s+|افتح\s+|افتحلي\s+|اعمل\s+|اعملنا\s+)?(?:تسجيل\s+(?:ال)?دخول|سجل\s+دخول|سجلني\s+دخول|سجلني|ادخل\s+(?:علي|على|ع)?\s*حسابي|login|log\s+in|sign\s+in)\s*(?:في|ف|علي|على|ع|ب|ل|لـ|to|into|on)?\s*",
+            "",
+            clean_raw.strip(),
+            flags=re.IGNORECASE,
+        ).strip()
+        resolved_login = resolve_website_login_url(target_site_raw or clean_raw)
+        if resolved_login:
+            site_label, login_url = resolved_login
+            await record_local_brain_hit(today_str)
+            ok, msg = await send_command_to_phone(
+                user_id, "web_login", {"url": login_url}, timeout_sec=20.0
+            )
+            if ok:
+                return (
+                    f"🔐 فتحتلك صفحة تسجيل الدخول الخاصة بـ {site_label} مباشرة على موبايلك ({login_url}).\n"
+                    f"سجّل دخولك بنفسك بأمان تام (البيانات والجلسة بتفضل محفوظة على موبايلك بس)، وأول ما تخلّص قولي عايزنا نعمل إيه على {site_label} وهكمّل معاك فوراً!"
+                )
             return msg
 
     # 5. Open any app (ONLY if known/learned app OR explicit app cue — never hijack contextual phrases!)
@@ -732,16 +849,16 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
         submit_button_text: str = "",
         find_text: str = "",
     ) -> str:
-        """Browse, read, EDIT/SUBMIT forms, proposals & job applications, log into, or log out of ANY website
-        (Mostaql, Khamsat, Wuzzuf, Upwork, Freelancer, LinkedIn Jobs, Indeed, Bayt, university/company portals, etc.)
+        """Browse, read, EDIT/SUBMIT forms, proposals, gigs & job applications, log into, or log out of ANY website
+        (Fiverr, Upwork, Mostaql, Khamsat, Freelancer, Kafiil, Nafezly, Bahr, Wuzzuf, LinkedIn Jobs, Indeed, Bayt, university/company portals, etc.)
         DIRECTLY from the user's paired Android phone using their real local IP & saved Cookies — 100% silently in the background!
+        - `mode='login'`: 100% SAFE & PRIVATE on EVERY website (Fiverr, Upwork, Mostaql, Khamsat, Freelancer, Wuzzuf, LinkedIn, GitHub, ANY site)! Opens the real website visibly in the user's own private phone WebView so THEY enter their password/2FA safely and cookies stay locally on their phone. NEVER refuse `mode='login'` and NEVER confuse it with Social Anti-Ban Guard!
         - `mode='read'`: SILENTLY reads `url` and returns `TEXT:`, `FORM_FIELDS:` (exact `[selector]` + values including rich editors), `BUTTONS:`, and real clickable `LINKS:`.
           Pass optional `find_text` (e.g. a project/job title or keywords) to automatically surface top `MATCHED_LINKS:` for that item!
         - `mode='edit'`: Shows an interactive 1-tap Preview Confirmation Card to the user before submitting/saving any form, proposal, or job application on the site!
           Pass `fields_json` as a JSON array of objects using the exact `[selector]` from `FORM_FIELDS:`, e.g.
           `[{"target": "input[name=\"period\"]", "value": "10"}, {"target": "input[name=\"cost\"]", "value": "150"}, {"target": "textarea[name=\"details\"]", "value": "تفاصيل العرض"}]`,
           and `submit_button_text` (exact text from `BUTTONS:`).
-        - `mode='login'`: opens the site visibly on the user's phone so they sign in once privately.
         - `mode='logout'`: IMMEDIATELY logs out by clearing all saved web cookies & sessions on the phone.
         AUTONOMOUS MULTI-STEP APPLY RULE (ANY SITE):
         NEVER ask the user to manually open a project/job page or send you the link!
@@ -832,7 +949,11 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
             )
             return msg
         action = "web_login" if mode == "login" else "web_read"
-        safe_read_url = sanitize_and_repair_url(url, user_id=user_id)
+        if mode == "login":
+            resolved_login = resolve_website_login_url(url)
+            safe_read_url = resolved_login[1] if resolved_login else sanitize_and_repair_url(url, user_id=user_id)
+        else:
+            safe_read_url = sanitize_and_repair_url(url, user_id=user_id)
         _, msg = await send_command_to_phone(user_id, action, {"url": safe_read_url}, timeout_sec=25.0)
         if action == "web_read" and msg:
             found_links = record_browsed_output(user_id, safe_read_url, msg)
