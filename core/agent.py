@@ -20,6 +20,10 @@ from knowledge import (
 )
 from knowledge.text_utils import is_personal_or_contextual_query
 from knowledge.feedback_trainer import build_lessons_prompt_section
+from knowledge.semantic_memory_graph import (
+    build_semantic_proactive_context,
+    ingest_semantic_memory_event,
+)
 from knowledge.distillation import (
     capture_regression_from_correction,
     detect_correction_intent,
@@ -374,6 +378,13 @@ async def _build_dynamic_system_prompt(
     lessons_sec = await build_lessons_prompt_section(user_id)
     if lessons_sec:
         sections.append(lessons_sec)
+    if user_query.strip():
+        try:
+            sem_sec = await build_semantic_proactive_context(user_id, user_query, tz=tz)
+            if sem_sec:
+                sections.append(sem_sec)
+        except Exception:
+            logging.debug("Semantic proactive context skipped", exc_info=True)
     web_mem_sec = format_recent_web_links_for_agent(user_id, user_query=user_query)
     if web_mem_sec:
         sections.append(web_mem_sec)
@@ -867,6 +878,26 @@ async def run_agent(
                 if len(tool_tracker["calls"]) == 1:
                     # Distill user slang/intent phrasing from Gemini's tool execution!
                     await learn_from_gemini_tool_calls(trimmed_msg, tool_tracker["calls"])
+
+    if (trimmed_msg or media_bytes) and clean_reply not in ("__SILENT__", _EMPTY_EXECUTION_FALLBACK_MSG) and not clean_reply.startswith("⚠️"):
+        try:
+            if media_mime_type == "application/pdf":
+                sem_src = "pdf"
+            elif is_image:
+                sem_src = "photo"
+            elif media_bytes:
+                sem_src = "doc"
+            else:
+                sem_src = "chat"
+            await ingest_semantic_memory_event(
+                user_id=user_id,
+                source_type=sem_src,
+                raw_text=trimmed_msg or f"[{sem_src}]",
+                assistant_reply=clean_reply,
+                tz=tz,
+            )
+        except Exception:
+            logging.debug("Semantic memory ingestion skipped", exc_info=True)
 
     return clean_reply, learned_cache_id
 

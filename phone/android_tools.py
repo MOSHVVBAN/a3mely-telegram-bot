@@ -1,3 +1,4 @@
+import asyncio
 import re
 from phone.android_bridge import get_paired_device, send_command_to_phone
 from phone.intent_filters import (
@@ -969,67 +970,106 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
         else:
             safe_read_url = sanitize_and_repair_url(url, user_id=user_id)
         _, msg = await send_command_to_phone(user_id, action, {"url": safe_read_url}, timeout_sec=25.0)
-        if action == "web_read" and msg:
-            found_links = record_browsed_output(user_id, safe_read_url, msg)
+        if action == "web_read":
+            from core.self_healing_dom import (
+                extract_listings_self_healing_sync,
+                extract_price_self_healing_sync,
+                is_web_reader_output_sparse_or_failed,
+            )
+
             prefix_blocks: list[str] = []
+            if is_web_reader_output_sparse_or_failed(msg or "", find_text=find_text):
+                def _heal_url_sync(target_u: str) -> tuple[list[dict], str]:
+                    try:
+                        import requests as _req
+                        from core.tools import _is_safe_public_url
 
-            # Auto-run Project Matcher + Risk Analyzer + Estimator + Duplicate Check whenever reading a job/project page!
-            if is_job_listing_url(safe_read_url):
-                snap = get_read_page_snapshot(user_id, safe_read_url)
-                snap_text = str(snap.get("text") or "") if snap else msg
-                snap_title = str(snap.get("title") or "") if snap else ""
-                ev = await evaluate_project_for_user(user_id, safe_read_url, snap_text, project_title=snap_title)
-                prefix_blocks.append(format_evaluation_for_agent(ev))
+                        ok_s, _ = _is_safe_public_url(target_u)
+                        if not ok_s:
+                            return [], ""
+                        r = _req.get(
+                            target_u,
+                            headers={"User-Agent": "Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36"},
+                            timeout=10,
+                            allow_redirects=True,
+                        )
+                        if not r.ok or not r.text:
+                            return [], ""
+                        items_h = extract_listings_self_healing_sync(r.text, r.url or target_u, limit=8)
+                        price_h = extract_price_self_healing_sync(r.text, r.url or target_u) if not items_h else ""
+                        return items_h, price_h
+                    except Exception:
+                        return [], ""
 
-            # Surface dedicated Portfolio / Projects / Gigs links and inject anti-hallucination grounding notes
-            low_msg = msg.lower()
-            has_portfolio_section = any(
-                k in low_msg for k in ("portfolio", "معرض الأعمال", "معرض الاعمال", "showcase", "my projects")
-            )
-            explicit_empty_portfolio = any(
-                k in low_msg
-                for k in (
-                    "0 projects", "no projects yet", "no portfolio", "add your first project",
-                    "haven't added any projects", "لا توجد أعمال", "لا يوجد مشاريع", "0 أعمال",
+                healed_items, healed_price = await asyncio.to_thread(_heal_url_sync, safe_read_url)
+                if healed_items:
+                    h_lines = [f"- {it['title']} -> {it['url']}" for it in healed_items]
+                    prefix_blocks.append("SELF_HEALED_LINKS:\n" + "\n".join(h_lines))
+                    msg = (msg or "") + "\n\nLINKS:\n" + "\n".join(f"{it['title']} -> {it['url']}" for it in healed_items)
+                if healed_price:
+                    prefix_blocks.append(f"SELF_HEALED_PRICE: {healed_price}")
+
+            found_links: list[tuple[str, str]] = []
+            if msg:
+                found_links = record_browsed_output(user_id, safe_read_url, msg)
+
+                # Auto-run Project Matcher + Risk Analyzer + Estimator + Duplicate Check whenever reading a job/project page!
+                if is_job_listing_url(safe_read_url):
+                    snap = get_read_page_snapshot(user_id, safe_read_url)
+                    snap_text = str(snap.get("text") or "") if snap else msg
+                    snap_title = str(snap.get("title") or "") if snap else ""
+                    ev = await evaluate_project_for_user(user_id, safe_read_url, snap_text, project_title=snap_title)
+                    prefix_blocks.append(format_evaluation_for_agent(ev))
+
+                # Surface dedicated Portfolio / Projects / Gigs links and inject anti-hallucination grounding notes
+                low_msg = msg.lower()
+                has_portfolio_section = any(
+                    k in low_msg for k in ("portfolio", "معرض الأعمال", "معرض الاعمال", "showcase", "my projects")
                 )
-            )
-            port_links = [
-                (t, u)
-                for t, u in found_links
-                if any(tok in u.lower() or tok in t.lower() for tok in ("portfolio", "my_portfolio", "manage_portfolio", "project", "showcase", "معرض"))
-            ]
-            if port_links and not find_text.strip():
-                p_lines = [
-                    f"- {t} -> {build_canonical_short_url(u) if ('%d8%' in u.lower() or '%d9%' in u.lower()) else u}"
-                    for t, u in port_links[:6]
+                explicit_empty_portfolio = any(
+                    k in low_msg
+                    for k in (
+                        "0 projects", "no projects yet", "no portfolio", "add your first project",
+                        "haven't added any projects", "لا توجد أعمال", "لا يوجد مشاريع", "0 أعمال",
+                    )
+                )
+                port_links = [
+                    (t, u)
+                    for t, u in found_links
+                    if any(tok in u.lower() or tok in t.lower() for tok in ("portfolio", "my_portfolio", "manage_portfolio", "project", "showcase", "معرض"))
                 ]
-                prefix_blocks.append("PORTFOLIO_OR_PROJECT_LINKS:\n" + "\n".join(p_lines))
+                if port_links and not find_text.strip():
+                    p_lines = [
+                        f"- {t} -> {build_canonical_short_url(u) if ('%d8%' in u.lower() or '%d9%' in u.lower()) else u}"
+                        for t, u in port_links[:6]
+                    ]
+                    prefix_blocks.append("PORTFOLIO_OR_PROJECT_LINKS:\n" + "\n".join(p_lines))
 
-            inspection_notes: list[str] = [
-                "STRICT VERBATIM GROUNDING: Quote About/Bio/Description, skills, and missing checklist items ONLY verbatim from TEXT: below — NEVER invent or fabricate any sentence or missing item not explicitly written in TEXT:!"
-            ]
-            if has_portfolio_section and not explicit_empty_portfolio:
-                inspection_notes.append(
-                    "VISUAL GALLERY WARNING: Text-only DOM extraction does NOT show image-only Portfolio thumbnail cards (e.g. Fiverr/Behance project images without captions). "
-                    "NEVER claim '0 projects' or 'empty Portfolio' unless TEXT: explicitly says '0 projects' / 'No projects yet'! "
-                    "If a Portfolio link exists in LINKS/PORTFOLIO_OR_PROJECT_LINKS, open it with browse_website_via_phone(mode='read'); "
-                    "otherwise honestly tell the user that Portfolio appears on the page as visual cards/thumbnails whose titles aren't exposed in text-only view."
-                )
-            prefix_blocks.append("[PAGE_INSPECTION_NOTE]\n" + "\n".join(f"- {n}" for n in inspection_notes))
+                inspection_notes: list[str] = [
+                    "STRICT VERBATIM GROUNDING: Quote About/Bio/Description, skills, and missing checklist items ONLY verbatim from TEXT: below — NEVER invent or fabricate any sentence or missing item not explicitly written in TEXT:!"
+                ]
+                if has_portfolio_section and not explicit_empty_portfolio:
+                    inspection_notes.append(
+                        "VISUAL GALLERY WARNING: Text-only DOM extraction does NOT show image-only Portfolio thumbnail cards (e.g. Fiverr/Behance project images without captions). "
+                        "NEVER claim '0 projects' or 'empty Portfolio' unless TEXT: explicitly says '0 projects' / 'No projects yet'! "
+                        "If a Portfolio link exists in LINKS/PORTFOLIO_OR_PROJECT_LINKS, open it with browse_website_via_phone(mode='read'); "
+                        "otherwise honestly tell the user that Portfolio appears on the page as visual cards/thumbnails whose titles aren't exposed in text-only view."
+                    )
+                prefix_blocks.append("[PAGE_INSPECTION_NOTE]\n" + "\n".join(f"- {n}" for n in inspection_notes))
 
-            if find_text.strip() and found_links:
-                top_matches = score_links_against_query(found_links, find_text.strip(), limit=8)
-                if top_matches:
-                    matched_lines: list[str] = []
-                    for t, u in top_matches:
-                        emit_u = build_canonical_short_url(u) if ("%d8%" in u.lower() or "%d9%" in u.lower()) else u
-                        dup_hit = await check_duplicate_application(user_id, emit_u) if is_job_listing_url(emit_u) else None
-                        dup_tag = " [ALREADY_APPLIED — SKIP!]" if dup_hit else ""
-                        matched_lines.append(f"- {t} -> {emit_u}{dup_tag}")
-                    prefix_blocks.append("MATCHED_LINKS:\n" + "\n".join(matched_lines))
+                if find_text.strip() and found_links:
+                    top_matches = score_links_against_query(found_links, find_text.strip(), limit=8)
+                    if top_matches:
+                        matched_lines: list[str] = []
+                        for t, u in top_matches:
+                            emit_u = build_canonical_short_url(u) if ("%d8%" in u.lower() or "%d9%" in u.lower()) else u
+                            dup_hit = await check_duplicate_application(user_id, emit_u) if is_job_listing_url(emit_u) else None
+                            dup_tag = " [ALREADY_APPLIED — SKIP!]" if dup_hit else ""
+                            matched_lines.append(f"- {t} -> {emit_u}{dup_tag}")
+                        prefix_blocks.append("MATCHED_LINKS:\n" + "\n".join(matched_lines))
 
             if prefix_blocks:
-                msg = "\n\n".join(prefix_blocks) + "\n\n" + msg
+                msg = "\n\n".join(prefix_blocks) + ("\n\n" + msg if msg else "")
         return msg
 
     return [

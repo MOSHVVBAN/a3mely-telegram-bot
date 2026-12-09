@@ -116,6 +116,16 @@ def _sync_read_webpage(url: str) -> str:
     )
     content = f"URL: {base_url}\nTitle: {title}\n\n{text[:3200]}" if title else f"URL: {base_url}\n\n{text[:3200]}"
     all_links = prio_links + rest_links
+    if not prio_links and resp.text:
+        try:
+            from core.self_healing_dom import extract_listings_self_healing_sync
+
+            healed = extract_listings_self_healing_sync(resp.text, base_url, limit=10)
+            if healed:
+                healed_entries = [f"{it['title']} -> {it['url']}" for it in healed]
+                all_links = healed_entries + [ln for ln in all_links if ln not in healed_entries]
+        except Exception:
+            pass
     if all_links:
         content += "\n\nLINKS:\n" + "\n".join(all_links[:35])
     return content[:5200] if content else "Page loaded, but no readable text was found."
@@ -151,6 +161,19 @@ def build_web_and_doc_tools(
             try:
                 out = await asyncio.to_thread(_sync_read_webpage, url[:500])
                 record_browsed_output(user_id, url[:500], out)
+                try:
+                    from knowledge.semantic_memory_graph import ingest_semantic_memory_event
+
+                    await ingest_semantic_memory_event(
+                        user_id=user_id,
+                        source_type="link",
+                        raw_text=f"رابط ويب: {url[:250]}",
+                        assistant_reply=out[:400],
+                        ref=url[:300],
+                        tz=tz,
+                    )
+                except Exception:
+                    pass
                 return out
             except Exception as e:
                 return f"Failed to read webpage: {e}"

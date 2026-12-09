@@ -28,8 +28,10 @@ from features.med_tracker import init_med_tracker_table, register_med_tracker_jo
 from features.summary_cache import init_summary_cache_table
 from features.owner_bridge import init_owner_bridge_tables
 from knowledge.feedback_trainer import init_feedback_trainer_table
+from core.self_healing_dom import init_self_healing_dom_table
 from core.student_model import init_student_model_tables
 from core.web_session_memory import init_web_session_memory_tables
+from knowledge.semantic_memory_graph import init_semantic_memory_tables
 from knowledge.distillation import (
     init_regression_flywheel_tables,
     init_training_traces_table,
@@ -107,6 +109,8 @@ async def _run_bot() -> None:
     await init_context_triggers_table()
     await init_user_sessions_table()
     await init_web_session_memory_tables()
+    await init_self_healing_dom_table()
+    await init_semantic_memory_tables()
     asyncio.create_task(ensure_azkar_cached())
     asyncio.create_task(ensure_hadith_cached())
     await seed_starter_knowledge()

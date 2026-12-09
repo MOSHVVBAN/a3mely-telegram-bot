@@ -96,21 +96,48 @@ def _fetch_page_snapshot(url: str) -> tuple[str, str, str]:
     if not safe_final:
         raise ValueError(reason_f)
 
-    soup = BeautifulSoup(resp.text[:250_000], "html.parser")
-    links: list[tuple[str, str]] = []
-    for a in soup.select("a[href]")[:80]:
-        href = (a.get("href") or "").strip()
-        txt = a.get_text(" ", strip=True)
-        if href.startswith("http") and len(txt) >= 4:
-            links.append((txt[:140], href[:500]))
+    raw_html = resp.text[:250_000]
+    from core.self_healing_dom import (
+        _parse_dom,
+        extract_listings_self_healing_sync,
+        extract_price_self_healing_sync,
+        extract_price_with_pattern,
+        get_cached_dom_pattern_sync,
+    )
 
-    for tag in soup(["script", "style", "noscript", "svg", "footer", "nav"]):
-        tag.decompose()
-    title = (soup.title.string.strip() if soup.title and soup.title.string else url)[:120]
+    soup = _parse_dom(raw_html)
+    links: list[tuple[str, str]] = []
+    if hasattr(soup, "select"):
+        for a in soup.select("a[href]")[:80]:
+            href = (a.get("href") or "").strip() if hasattr(a, "get") else str((getattr(a, "attrs", {}) or {}).get("href") or "").strip()
+            txt = a.get_text(" ", strip=True)
+            if href.startswith("http") and len(txt) >= 4:
+                links.append((txt[:140], href[:500]))
+
+    # $0 cached price_selector first (avoids false price matches from nav/banners)
+    cached_price_pat = get_cached_dom_pattern_sync(resp.url, "price")
+    price_str = extract_price_with_pattern(soup, cached_price_pat) if cached_price_pat else ""
+
+    if callable(soup):
+        try:
+            for tag in soup(["script", "style", "noscript", "svg", "footer", "nav"]):
+                tag.decompose()
+        except Exception:
+            pass
+    title_el = soup.select_one("title") if hasattr(soup, "select_one") else None
+    title = (title_el.get_text(" ", strip=True) if title_el else url)[:120]
     body_text = " ".join(soup.get_text(separator=" ").split())[:15_000]
 
-    m_price = _PRICE_RE.search(body_text)
-    price_str = (m_price.group(1) or m_price.group(2) or "").strip() if m_price else ""
+    if not price_str:
+        m_price = _PRICE_RE.search(body_text)
+        price_str = (m_price.group(1) or m_price.group(2) or "").strip() if m_price else ""
+    if not price_str:
+        price_str = extract_price_self_healing_sync(raw_html, resp.url)
+
+    if not links and "<a " in raw_html.lower():
+        healed_items = extract_listings_self_healing_sync(raw_html, resp.url, limit=12)
+        links = [(it["title"][:140], it["url"][:500]) for it in healed_items]
+
     sig = hashlib.sha256(body_text.encode("utf-8")).hexdigest()[:24]
     _PAGE_BODY_CACHE[url.strip()] = (sig, body_text, links)
     return title[:80], sig, price_str

@@ -30,6 +30,7 @@ from bs4 import BeautifulSoup
 from core.brain_backup import backup_db_snapshot
 from core.db import get_db, record_local_brain_hit
 from core.groq_client import groq_chat_sync
+from core.self_healing_dom import extract_listings_self_healing_sync
 from core.web_session_memory import record_browsed_output, record_read_page_snapshot
 
 _MOSTAQL_URL = "https://mostaql.com/projects"
@@ -265,6 +266,12 @@ def _fetch_mostaql_projects_sync(limit: int = 10) -> list[dict[str, Any]]:
             projects.append(item)
             if len(projects) >= limit:
                 break
+        if not projects and r.text:
+            for item in extract_listings_self_healing_sync(
+                r.text, _MOSTAQL_URL, platform_name="Mostaql", platform_ar="مستقل", limit=limit
+            ):
+                _cache_project_item(item)
+                projects.append(item)
         return projects
     except Exception:
         logging.debug("Mostaql public feed fetch failed")
@@ -304,6 +311,12 @@ def _fetch_khamsat_requests_sync(limit: int = 10) -> list[dict[str, Any]]:
             items.append(item)
             if len(items) >= limit:
                 break
+        if not items and r.text:
+            for item in extract_listings_self_healing_sync(
+                r.text, _KHAMSAT_URL, platform_name="Khamsat", platform_ar="خمسات", limit=limit
+            ):
+                _cache_project_item(item)
+                items.append(item)
         return items
     except Exception:
         logging.debug("Khamsat public feed fetch failed")
@@ -407,7 +420,15 @@ def _fetch_custom_url_listings_sync(url: str, limit: int = 10) -> list[dict[str,
         safe_f, _ = _is_safe_public_url(r.url)
         if not safe_f:
             return []
-        return _extract_listing_links_from_html(r.text, r.url, limit=limit)
+        extracted = _extract_listing_links_from_html(r.text, r.url, limit=limit)
+        if not extracted and r.text:
+            plat_n, plat_a = _friendly_platform_label(r.url)
+            extracted = extract_listings_self_healing_sync(
+                r.text, r.url, platform_name=plat_n, platform_ar=plat_a, limit=limit
+            )
+            for item in extracted:
+                _cache_project_item(item)
+        return extracted
     except Exception:
         logging.debug("Custom URL feed fetch failed for %s", clean_u)
         return []

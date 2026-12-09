@@ -67,6 +67,8 @@ from features.islamic_hub import (
 )
 from knowledge import init_knowledge_tables, seed_starter_knowledge
 from knowledge.feedback_trainer import init_feedback_trainer_table
+from knowledge.semantic_memory_graph import init_semantic_memory_tables
+from core.self_healing_dom import init_self_healing_dom_table
 from knowledge.distillation import (
     init_regression_flywheel_tables,
     init_training_traces_table,
@@ -558,6 +560,8 @@ async def main() -> None:
     await init_context_triggers_table()
     await init_user_sessions_table()
     await init_web_session_memory_tables()
+    await init_self_healing_dom_table()
+    await init_semantic_memory_tables()
     await seed_starter_knowledge()
     scheduler.start()
     register_watchdog_job(scheduler, bot)

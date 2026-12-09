@@ -69,6 +69,7 @@ def build_user_tools(
         *__import__("features.smart_profile", fromlist=["*"]).build_smart_profile_agent_tools(user_id, _mark),
         *__import__("features.job_apply_engine", fromlist=["*"]).build_job_apply_agent_tools(user_id, _mark),
         *__import__("features.freelance_radar", fromlist=["*"]).build_freelance_radar_agent_tools(bot, user_id, chat_id, _mark),
+        *__import__("knowledge.semantic_memory_graph", fromlist=["*"]).build_semantic_memory_agent_tools(user_id, tz, _mark),
     ]
     if include_all_tools:
         return all_tools

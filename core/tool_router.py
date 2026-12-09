@@ -19,6 +19,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "complete_user_task",
         "delete_user_task",
         "manage_phone_notes",
+        "recall_semantic_memory",
     },
     "finance": {
         "log_expense",

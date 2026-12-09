@@ -4297,6 +4297,240 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(edited), 1)
         self.assertIn("✓ ⚡ تشغيل هجين Hybrid", edited[0]["kw"]["reply_markup"].inline_keyboard[0][1].text)
 
+    # 52. Self-Healing Web DOM Extractor (site_dom_patterns SQLite cache + 1-shot LLM repair + auto-reheal)
+    async def test_self_healing_dom_extractor_caches_heals_and_reheals(self):
+        import types as py_types
+        import core.self_healing_dom as shd
+        import features.freelance_radar as fr
+        import features.price_watchdog as pw
+        from core.tools import build_user_tools
+
+        await shd.init_self_healing_dom_table()
+        shd._LAST_REPAIR_ATTEMPT.clear()
+
+        redesigned_html_v1 = """
+        <html><body>
+          <script>var ignore = 123;</script>
+          <main id="board">
+            <article class="v2-opportunity-box">
+              <h3 class="v2-heading"><a class="v2-title-link" href="/jobs/ai-backend">Build Python FastAPI Bot</a></h3>
+              <p class="v2-summary">Need Python FastAPI SQL API for 5 days, $300</p>
+            </article>
+            <article class="v2-opportunity-box">
+              <h3 class="v2-heading"><a class="v2-title-link" href="/jobs/nextjs-dash">Next.js Admin Dashboard</a></h3>
+              <p class="v2-summary">Modern dashboard UI</p>
+            </article>
+          </main>
+        </body></html>
+        """
+        skel = shd.compact_html_skeleton(redesigned_html_v1, max_chars=2000)
+        self.assertIn("v2-opportunity-box", skel)
+        self.assertNotIn("var ignore", skel)
+
+        llm_calls: list[tuple[str, str]] = []
+
+        def _fake_llm_discover(domain: str, page_kind: str, skeleton: str) -> dict[str, str]:
+            llm_calls.append((domain, page_kind))
+            if page_kind == "price":
+                return {"price_selector": "span.v2-discount-tag", "xpath_hint": "//span[@class='v2-discount-tag']"}
+            if "v3-role" in skeleton:
+                return {
+                    "item_selector": "section.v3-role",
+                    "title_selector": "a.v3-open",
+                    "link_selector": "a.v3-open",
+                    "snippet_selector": "div.v3-desc",
+                }
+            return {
+                "item_selector": "article.v2-opportunity-box",
+                "title_selector": "a.v2-title-link",
+                "link_selector": "a.v2-title-link",
+                "snippet_selector": "p.v2-summary",
+            }
+
+        with patch.object(shd, "_discover_selectors_with_llm", side_effect=_fake_llm_discover):
+            # 1) First run after redesign -> calls LLM ONCE & persists pattern to SQLite
+            items_1 = shd.extract_listings_self_healing_sync(
+                redesigned_html_v1, "https://mostaql.com/projects", platform_name="Mostaql", platform_ar="مستقل"
+            )
+            self.assertEqual(len(llm_calls), 1)
+            self.assertEqual(len(items_1), 2)
+            self.assertEqual(items_1[0]["title"], "Build Python FastAPI Bot")
+            self.assertEqual(items_1[0]["url"], "https://mostaql.com/jobs/ai-backend")
+
+            cached = shd.get_cached_dom_pattern_sync("mostaql.com", "listings")
+            self.assertIsNotNone(cached)
+            self.assertEqual(cached["item_selector"], "article.v2-opportunity-box")
+
+            # 2) Second run with same layout (new job titles) -> $0 local cache ONLY, 0 extra LLM calls!
+            redesigned_html_v1_more = redesigned_html_v1.replace("Build Python FastAPI Bot", "Scrape & Automate Portal")
+            items_2 = shd.extract_listings_self_healing_sync(
+                redesigned_html_v1_more, "https://mostaql.com/projects", platform_name="Mostaql", platform_ar="مستقل"
+            )
+            self.assertEqual(len(llm_calls), 1)
+            self.assertEqual(items_2[0]["title"], "Scrape & Automate Portal")
+            self.assertGreaterEqual(shd.get_cached_dom_pattern_sync("mostaql.com", "listings")["success_count"], 2)
+
+            # 3) Site redesigns AGAIN (v3) -> old cached selector yields 0 -> auto-heals once & updates SQLite!
+            redesigned_html_v3 = """
+            <html><body>
+              <section class="v3-role">
+                <a class="v3-open" href="/jobs/v3-ml">ML Engineer Python</a>
+                <div class="v3-desc">Remote backend role</div>
+              </section>
+            </body></html>
+            """
+            items_3 = shd.extract_listings_self_healing_sync(
+                redesigned_html_v3, "https://mostaql.com/projects", platform_name="Mostaql", platform_ar="مستقل"
+            )
+            self.assertEqual(len(llm_calls), 2)
+            self.assertEqual(len(items_3), 1)
+            self.assertEqual(items_3[0]["title"], "ML Engineer Python")
+            self.assertEqual(shd.get_cached_dom_pattern_sync("mostaql.com", "listings")["item_selector"], "section.v3-role")
+
+            # 4) Price watchdog uses cached/healed price_selector when currency symbols aren't matched by regex
+            store_html = (
+                "<html><head><title>Laptop Pro</title></head><body>"
+                "<span class='v2-discount-tag'>38,500</span></body></html>"
+            )
+            fake_resp = py_types.SimpleNamespace(
+                ok=True,
+                url="https://shop.example-store.com/p/laptop-pro",
+                text=store_html,
+                raise_for_status=lambda: None,
+            )
+            with patch.object(pw, "_is_safe_public_url", return_value=(True, "")), patch.object(
+                pw.requests, "get", return_value=fake_resp
+            ):
+                _, _, price_found = pw._fetch_page_snapshot("https://shop.example-store.com/p/laptop-pro")
+            self.assertEqual(price_found, "38,500")
+            self.assertEqual(len(llm_calls), 3)
+            # Second snapshot on same store -> $0 local cache!
+            with patch.object(pw, "_is_safe_public_url", return_value=(True, "")), patch.object(
+                pw.requests, "get", return_value=fake_resp
+            ):
+                _, _, price_cached = pw._fetch_page_snapshot("https://shop.example-store.com/p/laptop-pro")
+            self.assertEqual(price_cached, "38,500")
+            self.assertEqual(len(llm_calls), 3)
+
+        # 5) Sparse/failed BackgroundWebReader output triggers Self-Healing DOM recovery inside browse_website_via_phone
+        from core.web_session_memory import init_web_session_memory_tables
+        from features.job_apply_engine import init_job_applications_table
+        from phone.android_tools import build_android_agent_tools
+
+        await init_web_session_memory_tables()
+        await init_job_applications_table()
+        tools = build_android_agent_tools(952, lambda *_a, **_kw: None, chat_id=952, tz=ZoneInfo("Africa/Cairo"))
+        browse_fn = next(t for t in tools if t.__name__ == "browse_website_via_phone")
+        fake_mostaql_resp = py_types.SimpleNamespace(
+            ok=True,
+            url="https://mostaql.com/projects",
+            text="""<html><body><section class="v3-role"><a class="v3-open" href="/jobs/v3-ml">ML Engineer Python</a></section></body></html>""",
+        )
+        with patch("phone.android_tools.send_command_to_phone", new=AsyncMock(return_value=(True, "TEXT: empty"))), patch(
+            "core.tools._is_safe_public_url", return_value=(True, "")
+        ), patch("requests.get", return_value=fake_mostaql_resp):
+            healed_out = await browse_fn(url="https://mostaql.com/projects", mode="read", find_text="ML Engineer")
+        self.assertIn("SELF_HEALED_LINKS:", healed_out)
+        self.assertIn("ML Engineer Python", healed_out)
+
+    # 53. Semantic Memory & Proactive Associative Graph (local embeddings + FTS5 + cross-event conflict reasoning)
+    async def test_semantic_memory_graph_proactive_exam_outing_link(self):
+        import types as py_types
+        import core.agent as agent_mod
+        from core.db import get_db
+        from core.web_session_memory import init_web_session_memory_tables
+        from features.smart_profile import init_smart_profile_table
+        from features.exam_coach import init_exams_table
+        from features.memory_migration import init_migrated_memory_table
+        from knowledge.feedback_trainer import init_feedback_trainer_table
+        from knowledge.fts_store import init_knowledge_tables
+        from phone.android_bridge import init_device_tables
+        from knowledge.semantic_memory_graph import (
+            compute_local_embedding,
+            cosine_similarity,
+            init_semantic_memory_tables,
+            ingest_semantic_memory_event,
+            query_semantic_memory_graph,
+        )
+
+        await init_knowledge_tables()
+        await init_device_tables()
+        await init_smart_profile_table()
+        await init_migrated_memory_table()
+        await init_feedback_trainer_table()
+        await init_web_session_memory_tables()
+        await init_exams_table()
+        await init_semantic_memory_tables()
+
+        uid = 953
+        tz = ZoneInfo("Africa/Cairo")
+
+        # 1) Local 64-dim vector embeddings cluster related meanings closer than unrelated noise
+        v_exam = compute_local_embedding("امتحان Algorithms غداً الساعة 9 الصبح")
+        v_study = compute_local_embedding("مراجعة ومذاكرة مادة الخوارزميات قبل الاختبار")
+        v_cook = compute_local_embedding("طريقة عمل المكرونة بالبشاميل في الفرن")
+        self.assertGreater(cosine_similarity(v_exam, v_study), cosine_similarity(v_exam, v_cook))
+
+        # 2) Simulate user uploading a PDF/screenshot of an exam schedule LAST WEEK (NOT registered in exams table!)
+        last_week_dt = datetime(2026, 12, 3, 14, 0, tzinfo=tz)
+        node_exam_id = await ingest_semantic_memory_event(
+            user_id=uid,
+            source_type="pdf",
+            raw_text="[ملف: CS_Midterm_Schedule.pdf] شوف الجدول ده",
+            assistant_reply="الملف فيه جدول امتحان Algorithms يوم 2026-12-10 الساعة 9:00 AM في قاعة B2.",
+            title="جدول امتحان Algorithms",
+            tz=tz,
+            ref_dt=last_week_dt,
+        )
+        self.assertIsNotNone(node_exam_id)
+
+        # 3) On Dec 9 evening, user casually says "أنا خارج مع صحابي بالليل" (zero explicit exam keywords!)
+        tonight_dt = datetime(2026, 12, 9, 19, 30, tzinfo=tz)
+        res = await query_semantic_memory_graph(
+            uid,
+            "أنا خارج مع صحابي بالليل",
+            tz=tz,
+            ref_dt=tonight_dt,
+        )
+        self.assertEqual(len(res["proactive_alerts"]), 1)
+        alert = res["proactive_alerts"][0]
+        self.assertIn("Algorithms", alert["summary"])
+        self.assertEqual(alert["event_date"], "2026-12-10")
+        self.assertEqual(alert["days_away"], 1)
+
+        # 4) Ingesting the outing creates a `potential_conflict` edge in semantic_memory_edges
+        await ingest_semantic_memory_event(
+            user_id=uid,
+            source_type="chat",
+            raw_text="أنا خارج مع صحابي بالليل",
+            assistant_reply="خد بالك امتحانك بكره الصبح",
+            tz=tz,
+            ref_dt=tonight_dt,
+        )
+        db = await get_db()
+        edge_row = await (
+            await db.execute(
+                "SELECT relation_type FROM semantic_memory_edges WHERE user_id = ? AND dst_node_id = ?",
+                (uid, node_exam_id),
+            )
+        ).fetchone()
+        self.assertIsNotNone(edge_row)
+        self.assertEqual(edge_row["relation_type"], "potential_conflict")
+
+        # 5) End-to-end `_build_dynamic_system_prompt` automatically injects PROACTIVE_ASSOCIATIVE_ALERT when Agent runs!
+        class _FixedDec9Evening(datetime):
+            @classmethod
+            def now(cls, tz_arg=None):
+                return datetime(2026, 12, 9, 19, 30, tzinfo=tz_arg)
+
+        with patch.object(agent_mod, "datetime", _FixedDec9Evening):
+            dyn_prompt = await agent_mod._build_dynamic_system_prompt(
+                uid, tz, user_first_name="محمد", user_query="أنا خارج مع صحابي بالليل"
+            )
+        self.assertIn("PROACTIVE_ASSOCIATIVE_ALERT", dyn_prompt)
+        self.assertIn("2026-12-10 09:00", dyn_prompt)
+        self.assertIn("Algorithms", dyn_prompt)
+
 
 if __name__ == "__main__":
     unittest.main()
