@@ -294,6 +294,10 @@ async def handle_text(message: Message, bot: Bot) -> None:
     acknowledge_all_chat_nags(chat_id)
     if await try_handle_owner_reply(bot, message):
         return
+    from core.action_confirm import try_apply_pending_confirmation_edit
+
+    if await try_apply_pending_confirmation_edit(bot, user_id, chat_id, user_text):
+        return
     if is_collecting_text_pdf(user_id):
         txt, kb = add_text_to_pdf_session(user_id, user_text)
         await message.answer(txt, reply_markup=kb)

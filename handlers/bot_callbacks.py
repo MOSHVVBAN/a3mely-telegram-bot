@@ -367,6 +367,123 @@ async def handle_action_confirm_cancel(callback: CallbackQuery) -> None:
         pass
 
 
+@callbacks_router.callback_query(F.data.startswith("act_ed:"))
+async def handle_action_confirm_edit_menu(callback: CallbackQuery) -> None:
+    from core.action_confirm import (
+        build_edit_fields_keyboard,
+        get_editable_fields,
+        get_pending_confirmation,
+    )
+
+    token = callback.data.split(":", 1)[1]
+    item = await get_pending_confirmation(token, callback.from_user.id)
+    if not item or item["status"] != "pending":
+        await callback.answer("⚠️ هذا الطلب لم يعد متاحاً للتعديل.", show_alert=True)
+        return
+    fields = get_editable_fields(item["action_type"], item["payload"])
+    if not fields:
+        await callback.answer("⚠️ لا توجد خانات قابلة للتعديل في هذا الطلب.", show_alert=True)
+        return
+    await callback.answer("اختر الخانة اللي تحب تعدّلها ✏️")
+    kb = build_edit_fields_keyboard(token, fields)
+    try:
+        await callback.message.edit_reply_markup(reply_markup=kb)
+    except Exception:
+        await callback.message.answer("✏️ اختر الخانة اللي عايز تعدّلها:", reply_markup=kb)
+
+
+@callbacks_router.callback_query(F.data.startswith("act_eb:"))
+async def handle_action_confirm_edit_back(callback: CallbackQuery) -> None:
+    from core.action_confirm import (
+        build_confirmation_keyboard,
+        clear_confirmation_edit_session,
+        get_pending_confirmation,
+    )
+
+    token = callback.data.split(":", 1)[1]
+    clear_confirmation_edit_session(callback.from_user.id)
+    item = await get_pending_confirmation(token, callback.from_user.id)
+    if not item or item["status"] != "pending":
+        await callback.answer("⚠️ الطلب انتهت صلاحيته.", show_alert=True)
+        return
+    await callback.answer("رجعت لبطاقة التأكيد ↩️")
+    try:
+        await callback.message.edit_reply_markup(
+            reply_markup=build_confirmation_keyboard(token, item["action_type"])
+        )
+    except Exception:
+        pass
+
+
+@callbacks_router.callback_query(F.data.startswith("act_ef:"))
+async def handle_action_confirm_edit_field(callback: CallbackQuery) -> None:
+    from core.action_confirm import (
+        get_editable_fields,
+        get_pending_confirmation,
+        start_confirmation_edit_session,
+    )
+
+    parts = callback.data.split(":", 2)
+    if len(parts) != 3:
+        await callback.answer("طلب غير صالح")
+        return
+    token, field_key = parts[1], parts[2]
+    uid = callback.from_user.id
+    item = await get_pending_confirmation(token, uid)
+    if not item or item["status"] != "pending":
+        await callback.answer("⚠️ هذا الطلب لم يعد متاحاً للتعديل.", show_alert=True)
+        return
+    fields = get_editable_fields(item["action_type"], item["payload"])
+    chosen = next((f for f in fields if f["key"] == field_key), None)
+    if not chosen:
+        await callback.answer("⚠️ الخانة غير موجودة.", show_alert=True)
+        return
+
+    card_chat_id = callback.message.chat.id if callback.message else uid
+    card_msg_id = callback.message.message_id if callback.message else 0
+    start_confirmation_edit_session(
+        user_id=uid,
+        token=token,
+        field_key=field_key,
+        field_label=chosen["label"],
+        card_chat_id=card_chat_id,
+        card_message_id=card_msg_id,
+    )
+    await callback.answer(f"ابعت التعديل لـ {chosen['label']} ✏️")
+
+    cur_val = str(chosen["value"] or "").strip()
+    safe_lbl = html.escape(chosen["label"])
+    cancel_kb = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="❌ إلغاء التعديل", callback_data=f"act_ec:{token}")]]
+    )
+    if len(cur_val) > 65 or "\n" in cur_val:
+        copy_val = html.escape(cur_val[:3400])
+        prompt_txt = (
+            f"✏️ <b>تعديل «{safe_lbl}»</b>\n"
+            "ابعت النص الجديد هنا في الشات فوراً (تقدر تضغط على النص الحالي تحت عشان تنسخه وتعدّل عليه وتبعته):\n\n"
+            f"<pre>{copy_val}</pre>"
+        )
+    else:
+        prompt_txt = (
+            f"✏️ <b>تعديل «{safe_lbl}»</b>\n"
+            f"القيمة الحالية: <code>{html.escape(cur_val)}</code>\n\n"
+            "ابعت القيمة الجديدة هنا في الشات دلوقتي:"
+        )
+    await callback.message.answer(prompt_txt, parse_mode="HTML", reply_markup=cancel_kb)
+
+
+@callbacks_router.callback_query(F.data.startswith("act_ec:"))
+async def handle_action_confirm_edit_cancel(callback: CallbackQuery) -> None:
+    from core.action_confirm import clear_confirmation_edit_session
+
+    clear_confirmation_edit_session(callback.from_user.id)
+    await callback.answer("تم إلغاء التعديل ↩️")
+    try:
+        await callback.message.edit_text("↩️ تم إلغاء التعديل وبطاقة التأكيد الأصلية لسه جاهزة فوق.", reply_markup=None)
+    except Exception:
+        pass
+
+
 @callbacks_router.callback_query(F.data.startswith("neg:"))
 async def handle_daily_negotiator_cb(callback: CallbackQuery, bot: Bot) -> None:
     from features.daily_negotiator import handle_negotiator_action

@@ -2219,6 +2219,76 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("ACTION_LOG:", msg_fail)
         self.assertNotIn("LINKS:", msg_fail)
 
+        # 7. Full untruncated proposal text + interactive ✏️ Edit flow updates payload & sends edited values on confirm!
+        from core.action_confirm import (
+            get_editable_fields,
+            get_pending_confirmation,
+            start_confirmation_edit_session,
+            try_apply_pending_confirmation_edit,
+        )
+
+        long_proposal = (
+            "السلام عليكم أستاذة رضوى،\n\n"
+            "لقد اطلعت على تفاصيل مشروعك بعناية، ويسعدني جداً التقدم لإنتاج الـ 20 فيديو تعليمي القصير بالذكاء الاصطناعي بدقة واحترافية عالية.\n\n"
+            "بصفتي مطور ومختص في تقنيات الذكاء الاصطناعي وبناء سير العمل (Pipelines)، أضمن لك جودة صوت وصورة ممتازة، "
+            "وسيناريوهات تعليمية مبسطة ومراجعة مجانية قبل التسليم النهائي، مع الالتزام الكامل بالجدول الزمني المتفق عليه.\n\n"
+            "خاتمة العرض الكاملة التي يجب أن تظهر بدون أي قص!"
+        )
+        self.assertGreater(len(long_proposal), 350)
+        long_fields = json.dumps([
+            {"target": 'input[name="cost"]', "value": "50"},
+            {"target": 'input[name="period"]', "value": "20"},
+            {"target": 'textarea[name="details"]', "value": long_proposal},
+        ], ensure_ascii=False)
+
+        edit_bot = _FakeBot()
+        tok_edit, _ = await create_pending_confirmation(
+            edit_bot, uid, uid, "web_interact",
+            {"url": "https://mostaql.com/project/1297977", "fields_json": long_fields, "click_text": "أضف عرضك"},
+            "",
+        )
+        sent_card = edit_bot.sent_messages[-1]
+        # Full ending sentence MUST appear untruncated!
+        self.assertIn("خاتمة العرض الكاملة التي يجب أن تظهر بدون أي قص!", sent_card["text"])
+        # Edit button MUST be present on the keyboard
+        btn_callbacks = [
+            btn.callback_data
+            for row in sent_card["kwargs"]["reply_markup"].inline_keyboard
+            for btn in row
+        ]
+        self.assertIn(f"act_ed:{tok_edit}", btn_callbacks)
+
+        item_before = await get_pending_confirmation(tok_edit, uid)
+        editable = get_editable_fields(item_before["action_type"], item_before["payload"])
+        self.assertEqual([f["label"] for f in editable], ["القيمة / الميزانية", "مدة التنفيذ (بالأيام)", "تفاصيل العرض"])
+
+        # User edits the budget from 50 -> 75 and the proposal text
+        start_confirmation_edit_session(uid, tok_edit, "0", "القيمة / الميزانية")
+        handled_cost = await try_apply_pending_confirmation_edit(edit_bot, uid, uid, "75")
+        self.assertTrue(handled_cost)
+        self.assertIn("تم تعديل «القيمة / الميزانية»", edit_bot.sent_messages[-1]["text"])
+        self.assertIn("75", edit_bot.sent_messages[-1]["text"])
+
+        edited_proposal = "السلام عليكم أستاذة رضوى، ده النص المعدّل بالكامل وجاهز للإرسال فوراً!"
+        start_confirmation_edit_session(uid, tok_edit, "2", "تفاصيل العرض")
+        handled_prop = await try_apply_pending_confirmation_edit(edit_bot, uid, uid, edited_proposal)
+        self.assertTrue(handled_prop)
+        self.assertIn(edited_proposal, edit_bot.sent_messages[-1]["text"])
+
+        # Confirming now MUST transmit the edited values (75 + edited_proposal)!
+        captured_fields: list[str] = []
+
+        async def _capture_ok(u, action, params, timeout_sec=28.0):
+            captured_fields.append(str(params.get("fields_json") or ""))
+            return True, "ACTION_LOG: SET_OK: cost | SET_OK: details | CLICKED: أضف عرضك\n\nURL: https://mostaql.com/project/1297977\n\nTEXT:\nتم إضافة عرضك بنجاح\n"
+
+        with patch("phone.android_bridge.send_command_to_phone", new=_capture_ok):
+            ok_ed, _ = await execute_confirmed_action(edit_bot, uid, tok_edit)
+        self.assertTrue(ok_ed)
+        sent_parsed = json.loads(captured_fields[0])
+        self.assertEqual(sent_parsed[0]["value"], "75")
+        self.assertEqual(sent_parsed[2]["value"], edited_proposal)
+
 
 if __name__ == "__main__":
     unittest.main()

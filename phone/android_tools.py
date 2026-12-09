@@ -752,8 +752,6 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
         from core.web_session_memory import (
             build_canonical_short_url,
             clear_web_session_memory,
-            format_short_display_url,
-            humanize_form_field_label,
             record_browsed_output,
             sanitize_and_repair_url,
             score_links_against_query,
@@ -776,42 +774,20 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
             clean_fields = fields_json.strip() or "[]"
             clean_btn = submit_button_text.strip()
             if bot is not None:
-                import html as _html
-                import json as _json
-                from core.action_confirm import create_pending_confirmation
+                from core.action_confirm import create_pending_confirmation, render_confirmation_preview
 
-                fields_lines: list[str] = []
-                try:
-                    parsed_f = _json.loads(clean_fields)
-                    if isinstance(parsed_f, list):
-                        for item in parsed_f[:6]:
-                            if isinstance(item, dict):
-                                raw_t = str(item.get("label") or item.get("target") or item.get("name") or "")
-                                friendly_lbl = _html.escape(humanize_form_field_label(raw_t))
-                                raw_v = str(item.get("value") or "").strip()
-                                v_preview = _html.escape(raw_v[:220] + ("…" if len(raw_v) > 220 else ""))
-                                fields_lines.append(f"• <b>{friendly_lbl}:</b> {v_preview}")
-                except Exception:
-                    fields_lines.append("• بيانات النموذج جاهزة للإرسال")
-
-                short_lbl = _html.escape(format_short_display_url(clean_url))
-                safe_href = _html.escape(clean_url, quote=True)
-                preview = (
-                    "🌐 <b>إرسال طلب على الموقع</b>\n"
-                    f"• الرابط: <a href=\"{safe_href}\">{short_lbl}</a>\n"
-                    f"• الإجراء: <b>{_html.escape(clean_btn or 'حفظ / إرسال')}</b>\n\n"
-                    + ("\n".join(fields_lines) if fields_lines else "• جاهز للتنفيذ المباشر")
-                )
+                payload = {
+                    "url": clean_url,
+                    "fields_json": clean_fields,
+                    "click_text": clean_btn,
+                }
+                preview = render_confirmation_preview("web_interact", payload)
                 _, status_msg = await create_pending_confirmation(
                     bot,
                     user_id,
                     chat_id or user_id,
                     action_type="web_interact",
-                    payload={
-                        "url": clean_url,
-                        "fields_json": clean_fields,
-                        "click_text": clean_btn,
-                    },
+                    payload=payload,
                     preview_text=preview,
                 )
                 return status_msg

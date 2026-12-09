@@ -180,20 +180,16 @@ def build_web_and_doc_tools(
         """Send an email via Gmail (shows a Preview Confirmation Card first if OAuth is connected) or send a 1-tap pre-filled Gmail compose button."""
         _mark("send_or_draft_gmail", subject=subject[:80])
         if to_email and subject and await get_valid_google_access_token(user_id):
-            import html as _html
+            from core.action_confirm import render_confirmation_preview
 
-            preview = (
-                "📧 <b>إرسال بريد إلكتروني عبر Gmail</b>\n"
-                f"• إلى: <code>{_html.escape(to_email)}</code>\n"
-                f"• الموضوع: {_html.escape(subject)}\n"
-                f"• المحتوى:\n{_html.escape(body[:500])}"
-            )
+            payload = {"to_email": to_email, "subject": subject, "body": body}
+            preview = render_confirmation_preview("send_gmail", payload)
             _, status_msg = await create_pending_confirmation(
                 bot,
                 user_id,
                 chat_id,
                 action_type="send_gmail",
-                payload={"to_email": to_email, "subject": subject, "body": body},
+                payload=payload,
                 preview_text=preview,
             )
             return status_msg
