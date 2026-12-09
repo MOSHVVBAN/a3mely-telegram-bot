@@ -1,6 +1,6 @@
 # A3MELY | اعملي — Complete Project Handoff & AI Context (Single Source of Truth)
 
-> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (v48.0, 34/34 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`.
+> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (v48.0, 36/36 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`.
 
 ---
 
@@ -46,6 +46,7 @@
 - `core/tool_router.py` — Dynamic domain tool router (`detect_tool_domains`, `filter_tools_for_message`), routes multi-site apply follow-ups (`قدملي علي ده`, `ابعت عرض`) to `browse_website_via_phone`, routes chat reminders vs phone clock alarms accurately.
 - `core/tools.py`, `core/tools_productivity.py`, `core/tools_web_docs.py` — Modular agent tool builders (`send_or_draft_gmail` uses shared `render_confirmation_preview`, `create_pdf_document` preserves full multi-page text, chat reminders vs native phone clock alarms clearly separated).
 - `core/scheduler.py` — APScheduler reminders (fires directly in Telegram chat when user asks "فكرني في الشات الساعة 10", with timezone-safe Cairo scheduling + Nag Alarm support in `core/nag_alarm.py`).
+- `core/language_policy.py` — Smart Context-Aware Language Policy & Post-Response Anti-Drift Guard (`resolve_target_language`, `is_unexpected_english_drift`): defaults normal Arabic chat (even with English tech names/URLs/tool outputs) to natural Arabic, answers English exams/quizzes in exam-ready English unless `"اشرح بالعربي"` is requested, and rewrites accidental English drift into Arabic before sending.
 - `core/disambiguation.py`, `core/intent_guard.py`, `core/progress_tracker.py`, `core/session_store.py`, `core/security.py`, `core/file_guard.py`, `core/google_workspace.py`, `core/brain_backup.py`, `core/db.py`.
 
 ### `handlers/` (Telegram Callbacks, Media, UI Views)
@@ -116,7 +117,7 @@
 ---
 
 ## 4. Verification & Deploy Commands
-- **Python Syntax & Full Automated Suite (33/33 tests with real SQLite + Java/XML/CI audits):**
+- **Python Syntax & Full Automated Suite (36/36 tests with real SQLite + Java/XML/CI audits):**
   ```bash
   python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v
   ```

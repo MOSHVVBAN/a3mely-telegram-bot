@@ -1020,7 +1020,8 @@ def format_evaluation_for_agent(ev: dict) -> str:
         lines.append("VERIFIED_USER_SKILLS_ONLY: (Profile empty — do NOT invent years of experience, fake clients, or fake portfolio links!)")
     lines.append(
         "STRICT RULE: Only apply if suitable (or warn the user clearly if match is weak / risk is high). "
-        "NEVER fabricate skills, years of experience, or portfolio links not in VERIFIED_USER_SKILLS_ONLY."
+        "NEVER fabricate skills, years of experience, or portfolio links not in VERIFIED_USER_SKILLS_ONLY. "
+        "Present your evaluation to the user in ARABIC whenever the user wrote in Arabic (never switch to English just because tool metadata is in English)."
     )
     return "\n".join(lines)
 

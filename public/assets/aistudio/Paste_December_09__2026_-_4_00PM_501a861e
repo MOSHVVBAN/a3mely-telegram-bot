@@ -1,0 +1,273 @@
+
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+INFO:httpx:HTTP Request: GET https://api.gradio.app/pkg-version "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: GET https://huggingface.co/api/agent-harnesses "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: GET https://huggingface.co/api/agent-harnesses "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: HEAD https://huggingface.co/api/telemetry/https%3A/api.gradio.app/gradio-initiated-analytics "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: POST https://huggingface.co/api/repos/create "HTTP/1.1 409 Conflict"
+INFO:httpx2:HTTP Request: HEAD https://huggingface.co/datasets/moshvvban/a3mely-brain-db/resolve/main/a3mely.db "HTTP/1.1 302 Found"
+INFO:httpx:HTTP Request: POST http://device-api.zero/startup-report "HTTP/1.1 200 OK"
+INFO:httpx2:HTTP Request: GET https://huggingface.co/api/datasets/moshvvban/a3mely-brain-db/xet-read-token/7b93e2a8a9b1793d96d9cfe940e8c42b9d279172 "HTTP/1.1 200 OK"
+
+* Running on local URL:  http://0.0.0.0:7860
+a3mely.db: reconstructing file:   0%|          |  0.00B / 2.26MB            
+a3mely.db: downloading bytes:           |  0.00B            
+a3mely.db: downloading bytes: ██████████|  622kB, 61.5kB/s  
+a3mely.db: downloading bytes: ██████████|  622kB, 61.5kB/s  
+a3mely.db: reconstructing file: 100%|██████████| 2.26MB / 2.26MB,  224kB/s  
+INFO:httpx:HTTP Request: GET http://localhost:7860/gradio_api/startup-events "HTTP/1.1 200 OK"
+INFO:root:Restored self-learning DB (2260992 bytes) from moshvvban/a3mely-brain-db/a3mely.db
+INFO:httpx:HTTP Request: HEAD http://localhost:7860/ "HTTP/1.1 200 OK"
+* To create a public link, set `share=True` in `launch()`.
+INFO:httpx2:HTTP Request: HEAD https://huggingface.co/api/telemetry/https%3A/api.gradio.app/gradio-launched-telemetry "HTTP/1.1 200 OK"
+INFO:apscheduler.scheduler:Scheduler started
+INFO:apscheduler.scheduler:Added job "_run_watchdog_checks" to job store "default"
+INFO:apscheduler.scheduler:Added job "_send_reminder" to job store "default"
+INFO:apscheduler.scheduler:Added job "_send_reminder" to job store "default"
+INFO:apscheduler.scheduler:Added job "_send_reminder" to job store "default"
+INFO:apscheduler.scheduler:Added job "_send_reminder" to job store "default"
+INFO:apscheduler.scheduler:Added job "_send_reminder" to job store "default"
+INFO:apscheduler.scheduler:Added job "_send_reminder" to job store "default"
+INFO:apscheduler.scheduler:Added job "_send_reminder" to job store "default"
+INFO:apscheduler.scheduler:Added job "_send_reminder" to job store "default"
+INFO:apscheduler.scheduler:Added job "_send_reminder" to job store "default"
+INFO:apscheduler.scheduler:Added job "_run_hourly_briefings" to job store "default"
+INFO:apscheduler.scheduler:Added job "_check_prayer_alerts_tick" to job store "default"
+INFO:apscheduler.scheduler:Added job "_exam_coach_tick" to job store "default"
+INFO:apscheduler.scheduler:Added job "register_bills_reminder_job.<locals>._check_due_bills" to job store "default"
+INFO:apscheduler.scheduler:Added job "register_freelance_radar_job.<locals>._radar_tick" to job store "default"
+INFO:apscheduler.scheduler:Added job "register_med_tracker_job.<locals>._check_due_meds" to job store "default"
+INFO:apscheduler.scheduler:Added job "_run_evening_negotiator" to job store "default"
+INFO:apscheduler.scheduler:Added job "run_due_web_workflows" to job store "default"
+INFO:apscheduler.scheduler:Added job "_auto_teach_tick" to job store "default"
+INFO:aiogram.dispatcher:Start polling
+INFO:aiogram.dispatcher:Run polling for bot @A3mely_bot id=9030533572 - 'A3MELY | اعملي'
+ERROR:aiogram.dispatcher:Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+WARNING:aiogram.dispatcher:Sleep for 1.000000 seconds and try again... (tryings = 0, bot id = 9030533572)
+ERROR:aiogram.dispatcher:Failed to fetch updates - TelegramConflictError: Telegram server says - Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+WARNING:aiogram.dispatcher:Sleep for 1.348851 seconds and try again... (tryings = 1, bot id = 9030533572)
+INFO:aiogram.dispatcher:Connection established (tryings = 2, bot id = 9030533572)
+INFO:aiogram.event:Update id=888114172 is handled. Duration 542 ms by bot id=9030533572
+INFO:aiogram.event:Update id=888114173 is handled. Duration 131 ms by bot id=9030533572
+INFO:apscheduler.executors.default:Running job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:50:00 EET)" (scheduled at 2026-12-09 15:49:00+02:00)
+INFO:apscheduler.executors.default:Job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:50:00 EET)" executed successfully
+INFO:apscheduler.executors.default:Running job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:50:25 CET)" (scheduled at 2026-12-09 14:49:25.975618+01:00)
+INFO:apscheduler.executors.default:Running job "_auto_teach_tick (trigger: interval[6:00:00], next run at: 2026-12-09 20:49:25 CET)" (scheduled at 2026-12-09 13:49:25.976708+00:00)
+INFO:apscheduler.executors.default:Job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:50:25 CET)" executed successfully
+INFO:primp:response: https://ar.wikipedia.org/w/api.php?action=opensearch&profile=fuzzy&limit=1&search=%D8%A3%D9%81%D8%B6%D9%84%20%D8%B7%D8%B1%D9%82%20%D8%AA%D9%84%D8%AE%D9%8A%D8%B5%20%D8%A7%D9%84%D9%85%D8%AD%D8%A7%D8%B6%D8%B1%D8%A7%D8%AA%20%D9%88%D8%B9%D9%85%D9%84%20%D8%A8%D8%B7%D8%A7%D9%82%D8%A7%D8%AA%20%D9%85%D8%B1%D8%A7%D8%AC%D8%B9%D8%A9%20Flashcards 200
+INFO:primp:response: https://grokipedia.com/api/typeahead?query=%D8%A3%D9%81%D8%B6%D9%84+%D8%B7%D8%B1%D9%82+%D8%AA%D9%84%D8%AE%D9%8A%D8%B5+%D8%A7%D9%84%D9%85%D8%AD%D8%A7%D8%B6%D8%B1%D8%A7%D8%AA+%D9%88%D8%B9%D9%85%D9%84+%D8%A8%D8%B7%D8%A7%D9%82%D8%A7%D8%AA+%D9%85%D8%B1%D8%A7%D8%AC%D8%B9%D8%A9+Flashcards&limit=1 200
+INFO:primp:response: https://search.brave.com/search?q=%D8%A3%D9%81%D8%B6%D9%84+%D8%B7%D8%B1%D9%82+%D8%AA%D9%84%D8%AE%D9%8A%D8%B5+%D8%A7%D9%84%D9%85%D8%AD%D8%A7%D8%B6%D8%B1%D8%A7%D8%AA+%D9%88%D8%B9%D9%85%D9%84+%D8%A8%D8%B7%D8%A7%D9%82%D8%A7%D8%AA+%D9%85%D8%B1%D8%A7%D8%AC%D8%B9%D8%A9+Flashcards&source=web 429
+INFO:primp:response: https://www.startpage.com/ 200
+INFO:primp:response: https://www.startpage.com/sp/search 200
+INFO:primp:response: https://www.mojeek.com/search?q=%D8%A3%D9%81%D8%B6%D9%84+%D8%B7%D8%B1%D9%82+%D8%AA%D9%84%D8%AE%D9%8A%D8%B5+%D8%A7%D9%84%D9%85%D8%AD%D8%A7%D8%B6%D8%B1%D8%A7%D8%AA+%D9%88%D8%B9%D9%85%D9%84+%D8%A8%D8%B7%D8%A7%D9%82%D8%A7%D8%AA+%D9%85%D8%B1%D8%A7%D8%AC%D8%B9%D8%A9+Flashcards 403
+INFO:primp:response: https://search.yahoo.com/search;_ylt=5RbkvfmwvC-XL-7ByBRquhxZ;_ylu=Q4LEPq0XJaXf4kvG6TvYQsrTe82Hk61oyCVbkLJ_nIgg8EU?p=%D8%A3%D9%81%D8%B6%D9%84+%D8%B7%D8%B1%D9%82+%D8%AA%D9%84%D8%AE%D9%8A%D8%B5+%D8%A7%D9%84%D9%85%D8%AD%D8%A7%D8%B6%D8%B1%D8%A7%D8%AA+%D9%88%D8%B9%D9%85%D9%84+%D8%A8%D8%B7%D8%A7%D9%82%D8%A7%D8%AA+%D9%85%D8%B1%D8%A7%D8%AC%D8%B9%D8%A9+Flashcards 200
+INFO:primp:response: https://html.duckduckgo.com/html/ 202
+INFO:google_genai.chats:AFC is enabled with max remote calls: 10.
+INFO:root:Synthetic teacher saved 8 validated traces (topic=أفضل طرق تلخيص المحاضرات وعمل بطاقات مراجعة Flashcards)
+INFO:root:Auto-teacher cycle finished: +8 traces
+INFO:apscheduler.executors.default:Job "_auto_teach_tick (trigger: interval[6:00:00], next run at: 2026-12-09 20:49:25 CET)" executed successfully
+INFO:google_genai.chats:AFC remote call 1 is done.
+INFO:google_genai.chats:AFC remote call 2 is done.
+INFO:apscheduler.executors.default:Running job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:51:00 EET)" (scheduled at 2026-12-09 15:50:00+02:00)
+INFO:apscheduler.executors.default:Job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:51:00 EET)" executed successfully
+INFO:google_genai.chats:AFC remote call 3 is done.
+INFO:google_genai.chats:AFC remote call 4 is done.
+INFO:apscheduler.executors.default:Running job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:51:25 CET)" (scheduled at 2026-12-09 14:50:25.975618+01:00)
+INFO:apscheduler.executors.default:Job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:51:25 CET)" executed successfully
+INFO:google_genai.chats:AFC remote call 5 is done.
+INFO:google_genai.chats:AFC remote call 6 is done.
+INFO:google_genai.chats:AFC is enabled with max remote calls: 10.
+INFO:apscheduler.executors.default:Running job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:52:00 EET)" (scheduled at 2026-12-09 15:51:00+02:00)
+INFO:apscheduler.executors.default:Job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:52:00 EET)" executed successfully
+INFO:google_genai.chats:AFC remote call 1 is done.
+INFO:aiogram.event:Update id=888114174 is handled. Duration 95229 ms by bot id=9030533572
+INFO:apscheduler.executors.default:Running job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:52:25 CET)" (scheduled at 2026-12-09 14:51:25.975618+01:00)
+INFO:apscheduler.executors.default:Job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:52:25 CET)" executed successfully
+INFO:apscheduler.executors.default:Running job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:53:00 EET)" (scheduled at 2026-12-09 15:52:00+02:00)
+INFO:apscheduler.executors.default:Job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:53:00 EET)" executed successfully
+INFO:apscheduler.executors.default:Running job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:53:25 CET)" (scheduled at 2026-12-09 14:52:25.975618+01:00)
+INFO:apscheduler.executors.default:Job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:53:25 CET)" executed successfully
+INFO:httpx2:HTTP Request: POST https://huggingface.co/api/repos/create "HTTP/1.1 409 Conflict"
+INFO:httpx2:HTTP Request: POST https://huggingface.co/api/datasets/moshvvban/a3mely-brain-db/preupload/main "HTTP/1.1 200 OK"
+Processing Files (0 / 0)      : |          |  0.00B /  0.00B            
+New Data Upload               : |          |  0.00B /  0.00B            
+
+  /app/a3mely_snapshot.db     : 100%|█████████▉| 2.29MB / 2.29MB            
+
+  /app/a3mely_snapshot.db     : 100%|█████████▉| 2.29MB / 2.29MB            
+
+  /app/a3mely_snapshot.db     : 100%|█████████▉| 2.29MB / 2.29MB            
+
+  /app/a3mely_snapshot.db     : 100%|█████████▉| 2.29MB / 2.29MB            
+
+  /app/a3mely_snapshot.db     : 100%|██████████| 2.29MB / 2.29MB            
+
+
+Validating                    :           |   0%            
+
+
+Validating                    :           |   0%            
+
+  /app/a3mely_snapshot.db     : 100%|██████████| 2.29MB / 2.29MB            
+
+
+Validating                    : ██████████| 100%            
+Processing Files (1 / 1)      : 100%|██████████| 2.29MB / 2.29MB,  221kB/s  
+New Data Upload               : 100%|██████████| 2.29MB / 2.29MB,  221kB/s  
+Validating                    : ██████████| 100%            
+  /app/a3mely_snapshot.db     : 100%|██████████| 2.29MB / 2.29MB            
+INFO:httpx2:HTTP Request: POST https://huggingface.co/api/datasets/moshvvban/a3mely-brain-db/commit/main "HTTP/1.1 200 OK"
+INFO:apscheduler.executors.default:Running job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:54:00 EET)" (scheduled at 2026-12-09 15:53:00+02:00)
+INFO:apscheduler.executors.default:Job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:54:00 EET)" executed successfully
+INFO:apscheduler.executors.default:Running job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:54:25 CET)" (scheduled at 2026-12-09 14:53:25.975618+01:00)
+INFO:apscheduler.executors.default:Running job "register_med_tracker_job.<locals>._check_due_meds (trigger: interval[0:05:00], next run at: 2026-12-09 14:58:25 CET)" (scheduled at 2026-12-09 14:53:25.976205+01:00)
+INFO:apscheduler.executors.default:Job "register_med_tracker_job.<locals>._check_due_meds (trigger: interval[0:05:00], next run at: 2026-12-09 14:58:25 CET)" executed successfully
+INFO:apscheduler.executors.default:Job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:54:25 CET)" executed successfully
+INFO:apscheduler.executors.default:Running job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:55:00 EET)" (scheduled at 2026-12-09 15:54:00+02:00)
+INFO:apscheduler.executors.default:Job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:55:00 EET)" executed successfully
+INFO:apscheduler.executors.default:Running job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:55:25 CET)" (scheduled at 2026-12-09 14:54:25.975618+01:00)
+INFO:apscheduler.executors.default:Job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:55:25 CET)" executed successfully
+INFO:apscheduler.executors.default:Running job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:56:00 EET)" (scheduled at 2026-12-09 15:55:00+02:00)
+INFO:apscheduler.executors.default:Job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:56:00 EET)" executed successfully
+INFO:apscheduler.executors.default:Running job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:56:25 CET)" (scheduled at 2026-12-09 14:55:25.975618+01:00)
+INFO:apscheduler.executors.default:Job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:56:25 CET)" executed successfully
+INFO:apscheduler.executors.default:Running job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:57:00 EET)" (scheduled at 2026-12-09 15:56:00+02:00)
+INFO:apscheduler.executors.default:Job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:57:00 EET)" executed successfully
+INFO:apscheduler.executors.default:Running job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:57:25 CET)" (scheduled at 2026-12-09 14:56:25.975618+01:00)
+INFO:apscheduler.executors.default:Job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:57:25 CET)" executed successfully
+INFO:httpx2:HTTP Request: POST https://huggingface.co/api/repos/create "HTTP/1.1 409 Conflict"
+INFO:httpx2:HTTP Request: POST https://huggingface.co/api/datasets/moshvvban/a3mely-brain-db/preupload/main "HTTP/1.1 200 OK"
+Processing Files (0 / 0)      : |          |  0.00B /  0.00B            
+New Data Upload               : |          |  0.00B /  0.00B            
+
+  /app/a3mely_snapshot.db     : 100%|██████████| 2.29MB / 2.29MB            
+
+  /app/a3mely_snapshot.db     : 100%|██████████| 2.29MB / 2.29MB            
+
+
+Validating                    :           |   0%            
+
+
+Validating                    :           |   0%            
+
+  /app/a3mely_snapshot.db     : 100%|██████████| 2.29MB / 2.29MB            
+
+
+Validating                    :           |   0%            
+
+  /app/a3mely_snapshot.db     : 100%|██████████| 2.29MB / 2.29MB            
+
+
+Validating                    : ██████████| 100%            
+Processing Files (1 / 1)      : 100%|██████████| 2.29MB / 2.29MB,  226kB/s  
+New Data Upload               : |          |  0.00B /  0.00B,  0.00B/s  
+Validating                    : ██████████| 100%            
+  /app/a3mely_snapshot.db     : 100%|██████████| 2.29MB / 2.29MB            
+No files have been modified since last commit. Skipping to prevent empty commit.
+WARNING:huggingface_hub.hf_api:No files have been modified since last commit. Skipping to prevent empty commit.
+INFO:httpx2:HTTP Request: GET https://huggingface.co/api/datasets/moshvvban/a3mely-brain-db/revision/main "HTTP/1.1 200 OK"
+INFO:apscheduler.executors.default:Running job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:58:00 EET)" (scheduled at 2026-12-09 15:57:00+02:00)
+INFO:apscheduler.executors.default:Job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:58:00 EET)" executed successfully
+INFO:apscheduler.executors.default:Running job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:58:25 CET)" (scheduled at 2026-12-09 14:57:25.975618+01:00)
+INFO:apscheduler.executors.default:Job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:58:25 CET)" executed successfully
+INFO:apscheduler.executors.default:Running job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:59:00 EET)" (scheduled at 2026-12-09 15:58:00+02:00)
+INFO:apscheduler.executors.default:Job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 15:59:00 EET)" executed successfully
+INFO:apscheduler.executors.default:Running job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:59:25 CET)" (scheduled at 2026-12-09 14:58:25.975618+01:00)
+INFO:apscheduler.executors.default:Running job "register_freelance_radar_job.<locals>._radar_tick (trigger: interval[0:10:00], next run at: 2026-12-09 15:08:25 CET)" (scheduled at 2026-12-09 14:58:25.976105+01:00)
+INFO:apscheduler.executors.default:Running job "register_med_tracker_job.<locals>._check_due_meds (trigger: interval[0:05:00], next run at: 2026-12-09 15:03:25 CET)" (scheduled at 2026-12-09 14:58:25.976205+01:00)
+INFO:apscheduler.executors.default:Job "register_freelance_radar_job.<locals>._radar_tick (trigger: interval[0:10:00], next run at: 2026-12-09 15:08:25 CET)" executed successfully
+INFO:apscheduler.executors.default:Job "register_med_tracker_job.<locals>._check_due_meds (trigger: interval[0:05:00], next run at: 2026-12-09 15:03:25 CET)" executed successfully
+INFO:apscheduler.executors.default:Job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 14:59:25 CET)" executed successfully
+INFO:apscheduler.executors.default:Running job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 16:00:00 EET)" (scheduled at 2026-12-09 15:59:00+02:00)
+INFO:apscheduler.executors.default:Job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 16:00:00 EET)" executed successfully
+INFO:apscheduler.executors.default:Running job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 15:00:25 CET)" (scheduled at 2026-12-09 14:59:25.975618+01:00)
+INFO:apscheduler.executors.default:Job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 15:00:25 CET)" executed successfully
+INFO:google_genai.chats:AFC is enabled with max remote calls: 10.
+INFO:google_genai.chats:AFC is enabled with max remote calls: 10.
+INFO:google_genai.chats:AFC remote call 1 is done.
+INFO:google_genai.chats:AFC remote call 2 is done.
+INFO:google_genai.chats:AFC remote call 3 is done.
+INFO:primp:response: https://en.wikipedia.org/w/api.php?action=opensearch&profile=fuzzy&limit=1&search=site%3Amostaql.com/project%20%D8%A8%D8%B1%D9%85%D8%AC%D8%A9%20%D8%A8%D8%A7%D9%8A%D8%AB%D9%88%D9%86%20python 200
+INFO:primp:response: https://grokipedia.com/api/typeahead?query=site%3Amostaql.com%2Fproject+%D8%A8%D8%B1%D9%85%D8%AC%D8%A9+%D8%A8%D8%A7%D9%8A%D8%AB%D9%88%D9%86+python&limit=1 200
+INFO:primp:response: https://www.mojeek.com/search?q=site%3Amostaql.com%2Fproject+%D8%A8%D8%B1%D9%85%D8%AC%D8%A9+%D8%A8%D8%A7%D9%8A%D8%AB%D9%88%D9%86+python 403
+INFO:primp:response: https://www.startpage.com/ 200
+INFO:primp:response: https://www.startpage.com/sp/search 200
+INFO:apscheduler.executors.default:Running job "_run_hourly_briefings (trigger: cron[minute='0'], next run at: 2026-12-09 17:00:00 EET)" (scheduled at 2026-12-09 16:00:00+02:00)
+INFO:apscheduler.executors.default:Running job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 16:01:00 EET)" (scheduled at 2026-12-09 16:00:00+02:00)
+INFO:apscheduler.executors.default:Job "_run_hourly_briefings (trigger: cron[minute='0'], next run at: 2026-12-09 17:00:00 EET)" executed successfully
+INFO:apscheduler.executors.default:Job "run_due_web_workflows (trigger: cron[minute='*'], next run at: 2026-12-09 16:01:00 EET)" executed successfully
+INFO:primp:response: https://search.brave.com/search?q=site%3Amostaql.com%2Fproject+%D8%A8%D8%B1%D9%85%D8%AC%D8%A9+%D8%A8%D8%A7%D9%8A%D8%AB%D9%88%D9%86+python&source=web 200
+ERROR:root:Error in handle_text
+Traceback (most recent call last):
+  File "/app/core/bot.py", line 451, in _process_text_message
+    reply, cache_id = await run_agent(
+                      ^^^^^^^^^^^^^^^^
+  File "/app/core/agent.py", line 392, in run_agent
+    response = await chat.send_message(message_parts)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/google/genai/chats.py", line 827, in send_message
+    response = await self._modules.generate_content(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/google/genai/models.py", line 8399, in generate_content
+    return await self._generate_content_with_continuation(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/google/genai/models.py", line 8246, in _generate_content_with_continuation
+    response = await self._generate_content(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/google/genai/models.py", line 6838, in _generate_content
+    response = await self._api_client.async_request(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/google/genai/_api_client.py", line 2432, in async_request
+    result = await self._async_request(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/google/genai/_api_client.py", line 2365, in _async_request
+    return await self._async_retry(  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/tenacity/asyncio/__init__.py", line 112, in __call__
+    do = await self.iter(retry_state=retry_state)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/tenacity/asyncio/__init__.py", line 157, in iter
+    result = await action(retry_state)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/tenacity/_utils.py", line 111, in inner
+    return call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/tenacity/__init__.py", line 413, in exc_check
+    raise retry_exc.reraise()
+          ^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/tenacity/__init__.py", line 184, in reraise
+    raise self.last_attempt.result()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 449, in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 401, in __get_result
+    raise self._exception
+  File "/usr/local/lib/python3.12/site-packages/tenacity/asyncio/__init__.py", line 116, in __call__
+    result = await fn(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/google/genai/_api_client.py", line 2286, in _async_request_once
+    await errors.APIError.raise_for_async_response(response)
+  File "/usr/local/lib/python3.12/site-packages/google/genai/errors.py", line 279, in raise_for_async_response
+    await cls.raise_error_async(status_code, response_json, response)
+  File "/usr/local/lib/python3.12/site-packages/google/genai/errors.py", line 303, in raise_error_async
+    raise ServerError(status_code, response_json, response)
+google.genai.errors.ServerError: 503 UNAVAILABLE. {'error': {'code': 503, 'message': 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.', 'status': 'UNAVAILABLE'}}
+INFO:aiogram.event:Update id=888114175 is handled. Duration 44822 ms by bot id=9030533572
+INFO:apscheduler.executors.default:Running job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 15:01:25 CET)" (scheduled at 2026-12-09 15:00:25.975618+01:00)
+INFO:apscheduler.executors.default:Job "_check_prayer_alerts_tick (trigger: interval[0:01:00], next run at: 2026-12-09 15:01:25 CET)" executed successfully
+ERROR:root:DB snapshot upload failed
+Traceback (most recent call last):
+  File "/app/core/brain_backup.py", line 56, in backup_db_snapshot
+    await db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+  File "/usr/local/lib/python3.12/site-packages/aiosqlite/core.py", line 223, in execute
+    cursor = await self._execute(self._conn.execute, sql, parameters)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/aiosqlite/core.py", line 160, in _execute
+    return await future
+           ^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/aiosqlite/core.py", line 63, in _connection_worker_thread
+    result = function()
+             ^^^^^^^^^^
+sqlite3.OperationalError: database table is locked
+ 

@@ -2594,8 +2594,239 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
             self.assertIn("init_job_applications_table", (root_dir / "app.py").read_text(encoding="utf-8"))
             self.assertIn("init_job_applications_table", (root_dir / "core" / "bot.py").read_text(encoding="utf-8"))
 
+    # 35. Smart Context-Aware Language Policy, Sticky-Dialect Fix & Post-Response Anti-Drift Guard
+    async def test_smart_contextual_language_policy_and_anti_drift_guard(self):
+        from pathlib import Path
+        from core.language_policy import is_unexpected_english_drift, resolve_target_language
+        from knowledge.fts_store import init_knowledge_tables
+        from knowledge.style_learner import (
+            build_style_prompt_hint,
+            get_user_style,
+            observe_user_style,
+        )
+
+        await init_knowledge_tables()
+        uid = 935
+
+        # 1. Exact Arabic Mostaql evaluation prompt (even if stored_dialect was stuck on 'en'!) -> MUST resolve to Arabic
+        mostaql_ar_prompt = (
+            "قيم لي 5 مشاريع حالية على مستقل بحيث تعرض:\n"
+            "- اسم المشروع ورابطه.\n"
+            "- المتطلبات الأساسية.\n"
+            "- المهارات المطلوبة.\n"
+            "- نسبة الملاءمة مع توضيح أساس التقييم.\n"
+            "- مستوى المخاطرة.\n"
+            "- سبب ترشيحه أو استبعاده.\n\n"
+            "لا تقدم على أي مشروع، ولا تجهز عروضاً في هذه المرحلة."
+        )
+        d_ar = resolve_target_language(mostaql_ar_prompt, stored_dialect="en")
+        self.assertEqual(d_ar["target"], "ar")
+        self.assertEqual(d_ar["reason"], "arabic_message")
+        self.assertIn("ARABIC", d_ar["prompt_directive"])
+
+        # Style hint must NEVER inject "Reply in English" when target_lang="ar"!
+        hint_ar = build_style_prompt_hint({"dialect": "en", "avg_words": 20, "emoji_rate": 0.1}, target_lang="ar")
+        self.assertNotIn("English", hint_ar)
+        self.assertIn("Arabic", hint_ar)
+
+        # 2. Root-cause fix: sending ONE English message followed by a clean Arabic message (no Egyptian/MSA markers)
+        #    MUST unlock dialect back to Arabic and NOT stay stuck on 'en'!
+        await observe_user_style(uid, "Please explain Python decorators briefly with an example")
+        st_en = await get_user_style(uid)
+        self.assertEqual(st_en["dialect"], "en")
+
+        await observe_user_style(uid, mostaql_ar_prompt)
+        st_unlocked = await get_user_style(uid)
+        self.assertIn(st_unlocked["dialect"], ("ar_eg", "ar_msa"))
+
+        # Arabic message with URLs & English tech keywords must STAY Arabic (never flip to 'en')
+        await observe_user_style(
+            uid,
+            "شوف المشروع ده على https://mostaql.com/project/1297982-python-fastapi-wordpress وقولي رأيك",
+        )
+        st_still_ar = await get_user_style(uid)
+        self.assertIn(st_still_ar["dialect"], ("ar_eg", "ar_msa"))
+
+        # 3. English exam / academic MCQ WITHOUT Arabic explanation request -> answers in exam-ready ENGLISH!
+        exam_q = (
+            "Which of the following is true about B-Trees in database indexing?\n"
+            "A) All leaf nodes are at the same depth\n"
+            "B) Search time is O(n)\n"
+            "C) They cannot be stored on disk"
+        )
+        d_exam = resolve_target_language(exam_q, stored_dialect="ar_eg")
+        self.assertEqual(d_exam["target"], "en")
+        self.assertEqual(d_exam["reason"], "english_exam_question")
+
+        # 4. Same English exam question WITH explicit Arabic explanation request -> explains in ARABIC!
+        exam_ar_req = f"اشرحلي السؤال ده بالعربي:\n{exam_q}"
+        d_exam_ar = resolve_target_language(exam_ar_req, stored_dialect="ar_eg")
+        self.assertEqual(d_exam_ar["target"], "ar")
+        self.assertEqual(d_exam_ar["reason"], "explicit_arabic")
+
+        # 5. Explicit English deliverable request in Arabic -> allows English output
+        d_en_req = resolve_target_language("اكتبلي cover letter بالإنجليزي لشركة برمجة", stored_dialect="ar_eg")
+        self.assertIn(d_en_req["target"], ("en", "en_deliverable"))
+        d_upwork = resolve_target_language("جهزلي upwork proposal للمشروع ده", stored_dialect="ar_eg")
+        self.assertEqual(d_upwork["target"], "en_deliverable")
+
+        # 6. Image-only turn -> context_auto (English exam photo answers in English; Arabic photo answers in Arabic)
+        d_img = resolve_target_language("", has_image=True, stored_dialect="ar_eg")
+        self.assertEqual(d_img["target"], "context_auto")
+
+        # 7. Post-response Anti-Drift Guard catches accidental English replies on Arabic turns,
+        #    while allowing normal Arabic replies with inline English tech terms/URLs & valid English exam replies.
+        leaked_english_reply = (
+            "Here is a comprehensive evaluation of 5 current projects on Mostaql based strictly on your verified "
+            "profile (Python, Machine Learning, Web Development, FastAPI, React, SQL, and Git/GitHub) without any fabrication:\n"
+            "1. Project: برمجة موقع إعلانات ووردبريس سوق تيم\n"
+            "• Link: https://mostaql.com/project/1297982\n"
+            "• Core Requirements: Build an Arabic RTL classified ads website matching 6 provided UI layouts.\n"
+            "• Match Rate: 50% — WordPress/Salla ecosystem is outside your primary core stack."
+        )
+        self.assertTrue(is_unexpected_english_drift(leaked_english_reply, d_ar))
+
+        good_arabic_reply = (
+            "ده تقييم شامل لـ 5 مشاريع حالية على مستقل بناءً على مهاراتك الحقيقية (Python, FastAPI, React, SQL) بدون أي مبالغة:\n"
+            "1. برمجة موقع إعلانات ووردبريس سوق تيم\n"
+            "• الرابط: https://mostaql.com/project/1297982\n"
+            "• نسبة الملاءمة: 50% — المشروع يحتاج WordPress و Salla وهما خارج تخصصك الأساسي."
+        )
+        self.assertFalse(is_unexpected_english_drift(good_arabic_reply, d_ar))
+        self.assertFalse(is_unexpected_english_drift("The correct answer is A) All leaf nodes are at the same depth.", d_exam))
+
+        # 8. Agent wiring audit
+        root_dir = Path(__file__).resolve().parent.parent
+        agent_src = (root_dir / "core" / "agent.py").read_text(encoding="utf-8")
+        self.assertIn("resolve_target_language", agent_src)
+        self.assertIn("is_unexpected_english_drift", agent_src)
+        self.assertIn("target_lang=", agent_src)
+
+    # 36. Resilient 503 Multi-Model Failover, Groq Last-Resort Fallback & Lock-Safe SQLite Backup
+    async def test_resilient_503_model_failover_and_lock_safe_db_backup(self):
+        import sqlite3
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+
+        import core.agent as agent_mod
+        import core.brain_backup as backup_mod
+        import core.db as db_mod
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_knowledge_tables()
+
+        # 1. Model chain & transient error classification
+        chain = agent_mod.get_agent_model_chain("gemini-3.5-flash-lite")
+        self.assertEqual(chain[0], "gemini-3.5-flash-lite")
+        self.assertIn("gemini-2.5-flash", chain)
+        self.assertEqual(len(chain), len(set(chain)))
+
+        exc_503 = RuntimeError(
+            "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'This model is currently experiencing high demand.'}}"
+        )
+        self.assertTrue(agent_mod._is_transient_model_error(exc_503))
+        self.assertTrue(agent_mod._is_transient_model_error(RuntimeError("429 RESOURCE_EXHAUSTED")))
+        self.assertFalse(agent_mod._is_transient_model_error(ValueError("invalid argument")))
+
+        # 2. Primary model throws 503 -> seamlessly fails over to fallback Gemini model with fresh chat!
+        attempted_models: list[str] = []
+
+        class _FakeChat:
+            def __init__(self, model_id: str, fail_all: bool = False):
+                self.model_id = model_id
+                self.fail_all = fail_all
+
+            async def send_message(self, _parts):
+                attempted_models.append(self.model_id)
+                if self.fail_all or self.model_id == "gemini-3.5-flash-lite":
+                    raise exc_503
+                return SimpleNamespace(text="تم تقييم المشاريع بنجاح بالعربي على الموديل الاحتياطي.")
+
+        class _FakeClient:
+            def __init__(self, fail_all: bool = False):
+                self.fail_all = fail_all
+                self.aio = SimpleNamespace(
+                    chats=SimpleNamespace(
+                        create=lambda model, history=None, config=None: _FakeChat(model, fail_all=self.fail_all)
+                    )
+                )
+
+        fake_types = SimpleNamespace(
+            Part=SimpleNamespace(from_text=lambda text="": text, from_bytes=lambda **kw: kw),
+            Content=lambda **kw: kw,
+            GenerateContentConfig=lambda **kw: kw,
+        )
+
+        bot = _FakeBot()
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "get_genai_client", return_value=_FakeClient(fail_all=False)
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYSTEM PROMPT")
+        ), patch.object(agent_mod, "build_user_tools", return_value=[]), patch.object(
+            agent_mod, "record_training_trace", new=AsyncMock()
+        ), patch.object(agent_mod.asyncio, "sleep", new=AsyncMock()):
+            reply_ok, _ = await agent_mod.run_agent(
+                bot, user_id=936, chat_id=936, user_message="قيم لي مشاريع بايثون على مستقل", user_first_name="محمد"
+            )
+        self.assertIn("تم تقييم المشاريع بنجاح", reply_ok)
+        self.assertEqual(attempted_models[:2], ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite"])
+        self.assertEqual(attempted_models[2], "gemini-2.5-flash")
+
+        # 3. ALL Gemini models throw 503 -> seamlessly falls back to Groq text engine instead of crashing!
+        attempted_models.clear()
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "get_genai_client", return_value=_FakeClient(fail_all=True)
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYSTEM PROMPT")
+        ), patch.object(agent_mod, "build_user_tools", return_value=[]), patch.object(
+            agent_mod, "record_training_trace", new=AsyncMock()
+        ), patch.object(agent_mod.asyncio, "sleep", new=AsyncMock()), patch.object(
+            agent_mod, "groq_chat_sync", return_value="رد سريع وواضح بالعربي من المحرك الاحتياطي."
+        ):
+            reply_groq, _ = await agent_mod.run_agent(
+                bot, user_id=936, chat_id=936, user_message="اشرحلي فكرة FastAPI باختصار", user_first_name="محمد"
+            )
+        self.assertIn("المحرك الاحتياطي", reply_groq)
+        self.assertGreaterEqual(len(attempted_models), 4)
+
+        # 4. Lock-safe SQLite backup: never uses exclusive TRUNCATE and survives busy WAL checkpoint!
+        root_dir = Path(__file__).resolve().parent.parent
+        backup_src = (root_dir / "core" / "brain_backup.py").read_text(encoding="utf-8")
+        self.assertIn("wal_checkpoint(PASSIVE)", backup_src)
+        self.assertNotIn("wal_checkpoint(TRUNCATE)", backup_src)
+
+        uploaded_files: list[str] = []
+
+        class _FakeHfApi:
+            def __init__(self, token: str):
+                self.token = token
+
+            def create_repo(self, **kwargs):
+                return None
+
+            def upload_file(self, **kwargs):
+                uploaded_files.append(kwargs["path_in_repo"])
+
+        class _LockedCheckpointDb:
+            async def execute(self, sql: str, *args, **kwargs):
+                if "wal_checkpoint" in sql.lower():
+                    raise sqlite3.OperationalError("database table is locked")
+                return None
+
+        with patch.object(backup_mod, "DB_PATH", Path(db_mod.DB_PATH)), patch.object(
+            backup_mod, "_get_hf_token", return_value="hf_test_tok"
+        ), patch.object(
+            backup_mod, "get_db", new=AsyncMock(return_value=_LockedCheckpointDb())
+        ), patch.object(backup_mod, "HfApi", _FakeHfApi):
+            ok_snap = await backup_mod.backup_db_snapshot()
+        self.assertTrue(ok_snap)
+        self.assertEqual(uploaded_files, ["a3mely.db"])
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
 
 

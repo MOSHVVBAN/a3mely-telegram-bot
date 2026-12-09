@@ -53,11 +53,15 @@ async def backup_db_snapshot() -> bool:
     snap_path = DB_PATH.parent / "a3mely_snapshot.db"
     try:
         db = await get_db()
-        await db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        try:
+            await db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        except Exception as ckpt_exc:
+            logging.debug("Skipping passive WAL checkpoint before snapshot (%s)", ckpt_exc)
 
         def _make_atomic_snapshot() -> None:
-            with sqlite3.connect(str(DB_PATH), timeout=10) as src, sqlite3.connect(str(snap_path)) as dst:
-                src.backup(dst)
+            with sqlite3.connect(str(DB_PATH), timeout=30) as src, sqlite3.connect(str(snap_path)) as dst:
+                src.execute("PRAGMA busy_timeout = 30000")
+                src.backup(dst, pages=100, sleep=0.05)
 
         await asyncio.to_thread(_make_atomic_snapshot)
 
