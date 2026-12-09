@@ -16,6 +16,7 @@ from core.local_brain_helpers import (
     _has_compound_intents,
     _parse_currency,
     is_developer_info_request,
+    try_compound_local_reminders,
     try_google_shortcuts,
     try_local_alarms_and_core_nlu,
     try_user_shortcuts_and_teaching,
@@ -293,6 +294,13 @@ async def try_local_brain(
     sc_res = await try_user_shortcuts_and_teaching(user_id, norm, today_str)
     if sc_res is not None:
         return sc_res
+
+    # Zero-Failure Compound & Conversational Timed Reminders ($0 API, immune to 503 spikes)
+    compound_rem_res = await try_compound_local_reminders(
+        bot, user_id, chat_id, norm, clean_raw, now, tz, today_str, _is_question
+    )
+    if compound_rem_res is not None:
+        return compound_rem_res
 
     if _has_compound_intents(norm):
         return None

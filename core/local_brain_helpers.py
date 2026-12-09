@@ -7,6 +7,8 @@ from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from core.alarm_parser import (
+    format_remaining_duration_ar,
+    parse_compound_reminders,
     parse_daily_reminder,
     parse_relative_minutes,
     parse_scheduled_alarm,
@@ -230,6 +232,95 @@ async def try_user_shortcuts_and_teaching(
         await record_local_brain_hit(today_str)
         return f"🧠 اتعلمتها! أول ما تقولي «{trigger}» هضيف مهمة «{title}» فوراً!", None
     return None
+
+
+async def try_compound_local_reminders(
+    bot: Bot | None,
+    user_id: int,
+    chat_id: int,
+    norm: str,
+    clean_raw: str,
+    now: datetime,
+    tz: ZoneInfo,
+    today_str: str,
+    is_question: bool,
+) -> tuple[str, InlineKeyboardMarkup | None] | None:
+    """Zero-API scheduler for natural conversational & compound multi-reminder prompts."""
+    if is_question:
+        return None
+    items = parse_compound_reminders(norm, now)
+    if not items:
+        return None
+
+    await record_local_brain_hit(today_str)
+    summary_lines: list[str] = []
+    ref_clock_now = now.replace(second=0, microsecond=0)
+
+    for idx, item in enumerate(items, 1):
+        label = item["label"]
+        wants_alarm = bool(item.get("wants_alarm"))
+        kind = item["kind"]
+
+        if kind == "daily":
+            hour = int(item["hour"])
+            minute = int(item["minute"])
+            run_at = item["run_at"]
+            if wants_alarm:
+                _, ph_msg = await set_alarm_with_smart_fallback(
+                    bot=bot, user_id=user_id, chat_id=chat_id, tz=tz,
+                    hour=hour, minute=minute, message=label, daily=True,
+                )
+                summary_lines.append(f"{idx}. {ph_msg}")
+                continue
+            cron_expr = f"{hour:02d}:{minute:02d}"
+            rem_id = await add_reminder(user_id, chat_id, label, run_at.isoformat(), cron_expr=cron_expr)
+            if bot is not None:
+                schedule_daily_reminder(bot, rem_id, chat_id, label, hour, minute, user_id=user_id)
+            summary_lines.append(f"{idx}. «{label}» — يومياً الساعة {run_at.strftime('%I:%M %p')} في الشات")
+            continue
+
+        run_at = item["run_at"]
+        if wants_alarm:
+            _, ph_msg = await set_alarm_with_smart_fallback(
+                bot=bot, user_id=user_id, chat_id=chat_id, tz=tz,
+                hour=run_at.hour, minute=run_at.minute, message=label, daily=False, run_at=run_at,
+            )
+            summary_lines.append(f"{idx}. {ph_msg}")
+            continue
+
+        rem_id = await add_reminder(user_id, chat_id, label, run_at.isoformat())
+        if bot is not None:
+            schedule_reminder(bot, rem_id, chat_id, label, run_at, user_id=user_id)
+
+        if kind == "relative":
+            rem_ar = format_remaining_duration_ar(int(item["minutes"]) * 60)
+        else:
+            rem_ar = format_remaining_duration_ar((run_at - ref_clock_now).total_seconds())
+        date_tag = f" ({run_at.strftime('%Y-%m-%d')})" if run_at.date() != now.date() else ""
+        summary_lines.append(
+            f"{idx}. «{label}» — الساعة {run_at.strftime('%I:%M %p')}{date_tag} (بعد {rem_ar})"
+        )
+
+    if len(items) == 1:
+        item0 = items[0]
+        if item0.get("wants_alarm"):
+            return summary_lines[0].split(". ", 1)[-1], None
+        if item0["kind"] == "daily":
+            return f"💬 تمام! هبعتلك تذكير يومي هنا في الشات الساعة {item0['run_at'].strftime('%I:%M %p')}: «{item0['label']}» ✅", None
+        rem_ar0 = (
+            format_remaining_duration_ar(int(item0["minutes"]) * 60)
+            if item0["kind"] == "relative"
+            else format_remaining_duration_ar((item0["run_at"] - ref_clock_now).total_seconds())
+        )
+        return (
+            f"💬 تمام! هبعتلك رسالة هنا في الشات الساعة {item0['run_at'].strftime('%I:%M %p')} "
+            f"(بعد {rem_ar0}) أفكرك بـ: «{item0['label']}» ✅"
+        ), None
+
+    header = "💬 تمام! سجلتلك التذكيرات في الشات وهبعتلك في مواعيدها:"
+    if all(i.get("wants_alarm") for i in items):
+        header = "⏰ تمام! ظبطتلك المنبهات دي:"
+    return header + "\n" + "\n".join(summary_lines) + "\n✅", None
 
 
 async def try_local_alarms_and_core_nlu(

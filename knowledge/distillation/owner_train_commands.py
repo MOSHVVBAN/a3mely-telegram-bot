@@ -7,7 +7,13 @@ from aiogram.types import BufferedInputFile, Message
 from core.brain_backup import backup_db_snapshot
 from core.db import get_db
 from core.groq_client import groq_chat_sync
-from core.student_model import LORA_REPO, ask_student_model
+from core.student_model import (
+    LORA_REPO,
+    VALID_ROUTING_MODES,
+    ask_student_model,
+    get_student_eval_summary,
+    set_student_routing_mode,
+)
 from features.owner_bridge import is_verified_owner_async
 from features.pdf_visuals import fetch_pdf_topic_images_html
 from features.rich_pdf_maker import render_rich_markdown_pdf_bytes
@@ -75,6 +81,7 @@ async def handle_train_status(message: Message) -> None:
         return
     await init_training_traces_table()
     stats = await get_trace_stats()
+    eval_stats = await get_student_eval_summary()
     db = await get_db()
     recent_lines: list[str] = []
     async with db.execute(
@@ -84,8 +91,25 @@ async def handle_train_status(message: Message) -> None:
             tag = hint.replace("topic:", "").strip() if hint.startswith("topic:") else src
             recent_lines.append(f"• [{tag[:25]}] {prompt[:65]}")
 
+    mode_labels = {
+        "off": "متوقف (API فقط)",
+        "shadow": "مرحلة الظل Shadow (مراقبة وتقييم بالخلفية)",
+        "hybrid": "هجين Hybrid (الموديل الخاص للمهام اليومية)",
+        "primary": "اعتماد كامل Primary (الموديل الخاص أولاً)",
+    }
+    active_mode = eval_stats.get("mode", "off")
+    readiness = (
+        "✅ جاهز للتحويل لـ primary"
+        if eval_stats.get("ready_for_primary")
+        else ("🟢 جاهز للتشغيل الهجين hybrid" if eval_stats.get("ready_for_hybrid") else "🟡 جاري جمع تقييمات الظل")
+    )
+
     summary = (
-        "📊 حالة تدريب موديل A3MELY:\n\n"
+        "📊 حالة تدريب وتشغيل موديل A3MELY:\n\n"
+        f"• وضع التشغيل الحالي (/student_mode): {active_mode} — {mode_labels.get(active_mode, active_mode)}\n"
+        f"• تقييمات الظل والتشغيل: {eval_stats.get('total', 0)} عينة "
+        f"(نجاح {round(eval_stats.get('pass_rate', 0) * 100)}٪ | دقة الأدوات {round(eval_stats.get('tool_match_rate', 0) * 100)}٪ | اللغة {round(eval_stats.get('lang_match_rate', 0) * 100)}٪)\n"
+        f"• الجاهزية: {readiness}\n\n"
         f"• إجمالي أمثلة التدريب المسجلة: {stats.get('total', 0)}\n"
         f"• من تنفيذ الأدوات: {stats.get('gemini_tool', 0)}\n"
         f"• من المحادثات: {stats.get('gemini_chat', 0)}\n"
@@ -97,6 +121,33 @@ async def handle_train_status(message: Message) -> None:
         + f"\n\n🔗 الموديل المتدرب: https://huggingface.co/{LORA_REPO}"
     )
     await message.answer(summary)
+
+
+@train_admin_router.message(Command("student_mode"))
+async def handle_student_mode(message: Message) -> None:
+    if not await is_verified_owner_async(message.from_user.id, message.from_user.username):
+        return
+    arg = (message.text or "").partition(" ")[2].strip().lower()
+    if not arg:
+        ev = await get_student_eval_summary()
+        await message.answer(
+            "🧠 تحكم وضع الموديل الخاص (Qwen LoRA):\n\n"
+            f"• الوضع الحالي: {ev.get('mode', 'off')}\n"
+            f"• عدد التقييمات: {ev.get('total', 0)} | متوسط النتيجة: {round(ev.get('avg_score', 0) * 100)}٪\n"
+            f"• دقة الأدوات: {round(ev.get('tool_match_rate', 0) * 100)}٪\n\n"
+            "لتغيير الوضع ابعت:\n"
+            "• /student_mode shadow — تشغيل وتقييم بالخلفية من غير تأثير عليك\n"
+            "• /student_mode hybrid — يشيل المهام والتذكيرات والمحادثات اليومية\n"
+            "• /student_mode primary — الاعتماد الأساسي عليه مع احتياطي أمان\n"
+            "• /student_mode off — إيقاف مؤقت"
+        )
+        return
+    if arg not in VALID_ROUTING_MODES:
+        await message.answer(f"⚠️ الوضع لازم يكون واحد من: {', '.join(VALID_ROUTING_MODES)}")
+        return
+    new_mode = await set_student_routing_mode(arg)
+    await backup_db_snapshot()
+    await message.answer(f"✅ تم تحويل وضع الموديل الخاص إلى: {new_mode} وحفظ الإعداد في النسخة الاحتياطية 🚀")
 
 
 @train_admin_router.message(Command("train_on"))

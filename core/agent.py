@@ -25,8 +25,18 @@ from core.groq_client import groq_chat_sync
 from core.language_policy import is_unexpected_english_drift, resolve_target_language
 from core.progress_tracker import LiveProgressTracker
 from core.security import redact_sensitive_output
+from core.student_model import (
+    LORA_REPO as STUDENT_LORA_REPO,
+    evaluate_student_shadow_turn,
+    execute_student_agent_turn,
+    get_effective_student_routing_mode,
+    is_student_hybrid_eligible,
+    log_student_eval,
+    score_shadow_comparison,
+    should_run_student_runtime,
+)
 from core.tools import build_user_tools
-from core.web_session_memory import format_recent_web_links_for_agent
+from core.web_session_memory import format_recent_web_links_for_agent, has_active_web_session
 from features.photo_workflows import PHOTO_WORKFLOW_PIPELINE_PROMPT, build_photo_workflow_prompt
 
 BASE_SYSTEM_PROMPT = """You are A3MELY (اعملي), an action-first OS & Smartphone Controller AI Agent on Telegram developed by VORA (company founded by Mohamed; Portfolio: https://vora-portfolio.vercel.app ; WhatsApp: https://wa.me/201098290657). NEVER invent any other developer name or portfolio link!
@@ -406,9 +416,8 @@ async def run_agent(
     media_bytes: bytes | None = None,
     media_mime_type: str | None = None,
 ) -> tuple[str, int | None]:
-    """Run Gemini agent and distill new knowledge + user slang patterns into the local DB.
+    """Run agent (with optional Student Shadow/Hybrid/Primary routing) and distill new knowledge.
     Returns (clean_reply, optional_kb_cache_id_for_voting)."""
-    client = get_genai_client()
     tz = ZoneInfo(os.getenv("DEFAULT_TIMEZONE", "Africa/Cairo"))
     max_input_chars = int(os.getenv("MAX_INPUT_CHARS", "12000"))
     configured_max_tokens = int(os.getenv("MAX_OUTPUT_TOKENS", "2048") or "2048")
@@ -438,13 +447,7 @@ async def run_agent(
     )
 
     history = await get_recent_messages(user_id, limit=14)
-    chat_history = [
-        types.Content(
-            role="user" if m["role"] == "user" else "model",
-            parts=[types.Part.from_text(text=m["content"])],
-        )
-        for m in history
-    ]
+    routing_mode = await get_effective_student_routing_mode()
 
     model_name = (
         os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
@@ -452,247 +455,356 @@ async def run_agent(
         else os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     )
 
-    message_parts: list = []
-    if media_bytes and media_mime_type:
-        message_parts.append(types.Part.from_bytes(data=media_bytes, mime_type=media_mime_type))
-    if is_image:
-        message_parts.append(types.Part.from_text(text=build_photo_workflow_prompt(trimmed_msg)))
-    elif trimmed_msg:
-        message_parts.append(types.Part.from_text(text=trimmed_msg))
-    elif media_bytes:
-        prompt_hint = (
-            "اسمع الرسالة الصوتية دي كويس ورد عليها بشكل طبيعي ومختصر، ولو فيها طلب نفذه فوراً."
-            if (media_mime_type and media_mime_type.startswith("audio/"))
-            else build_photo_workflow_prompt("")
-        )
-        message_parts.append(types.Part.from_text(text=prompt_hint))
-
-    model_chain = get_agent_model_chain(model_name)
-    active_model = model_chain[0]
-
     sem = get_ai_semaphore()
     clean_reply = _EMPTY_EXECUTION_FALLBACK_MSG
+    served_by_student = False
+    _CLAIM_KWS = (
+        "ظبطت", "ضبطت", "عدلت", "منبهك", "المنبه", "الكشاف", "صامت", "قفلت الشاشه", "قفلت الموبايل",
+        "هبعتلك تذكير", "هبعتلك رساله", "هبعتلك رسالة", "هبعتلك في الشات", "هبعتلك ف الشات",
+        "هيبعتلك", "هيوصل", "هفكرك", "سجلتلك", "سجلت التذكير", "تم جدولة", "جدولتلك",
+        "متسجل", "متسجلين", "متسجلة", "متسجله", "شغالين تمام", "من المرة اللي فاتت", "مضبوطة", "مظبوط",
+        "فتحته قدامك", "فتحتلك", "بحثتلك", "دورتلك",
+        "will remind you", "i'll remind you", "scheduled a reminder", "already scheduled", "opened it for you",
+        "بعتلك ال pdf", "بعتلك الملف", "بعتّهولك", "جهزتلك ال pdf", "جهزتلك الملف", "ارسلت الملف",
+        "sent the pdf", "generated and sent", "sent you the file",
+        "تم تحديث", "تم تعديل", "تم تاجيل", "تم تأجيل", "تم حذف", "تم الغاء", "تم إلغاء",
+        "حدثت ميعاد", "عدلت ميعاد", "اجلت كويز", "أجلت كويز", "وبقى الأسبوع", "وبقي الاسبوع",
+    )
+    _u_low = trimmed_msg.lower()
+    _explicit_timed_reminder_req = (
+        any(k in _u_low for k in ("فكرني", "تفكرني", "ذكرني", "تذكرني", "نبهني", "تنبهني", "remind me"))
+        and any(
+            t in _u_low
+            for t in ("بعد", "كمان", "دقايق", "دقيقة", "دقيقه", "ساعة", "ساعه", "ساعتين", "الساعة", "الساعه", "بكرة", "بكره", "minutes", "min", "hour", "at ")
+        )
+    )
     try:
         async with sem:
+            if (
+                not media_bytes
+                and trimmed_msg
+                and routing_mode in ("hybrid", "primary")
+                and (
+                    routing_mode == "primary"
+                    or is_student_hybrid_eligible(trimmed_msg, has_media=False, active_web=has_active_web_session(user_id))
+                )
+            ):
+                import time as _time
+
+                _st_t0 = _time.perf_counter()
+                st_res = await execute_student_agent_turn(
+                    user_prompt=trimmed_msg,
+                    system_prompt=system_instruction,
+                    tools=tools,
+                    history_messages=history,
+                )
+                if st_res.get("ok"):
+                    st_reply = st_res["reply"]
+                    st_clean = "__SILENT__" if st_reply == "__SILENT__" else _clean_telegram_text(st_reply)
+                    st_claimed_without_tool = not tool_tracker["calls"] and (
+                        _explicit_timed_reminder_req or any(k in st_clean.lower() for k in _CLAIM_KWS)
+                    )
+                    if not st_claimed_without_tool:
+                        clean_reply = st_clean
+                        model_name = f"student:{STUDENT_LORA_REPO}"
+                        served_by_student = True
+                        user_style_st = await get_user_style(user_id)
+                        lang_st = resolve_target_language(
+                            trimmed_msg, has_image=False, stored_dialect=user_style_st.get("dialect", "ar_eg")
+                        )
+                        if is_unexpected_english_drift(clean_reply, lang_st):
+                            try:
+                                ar_st = await asyncio.to_thread(
+                                    groq_chat_sync,
+                                    f"Rewrite this response clearly in natural Arabic. Keep technical terms, URLs, and numbers intact. Output ONLY the Arabic text:\n\n{clean_reply}",
+                                    system_prompt="You are a precise Arabic translator and editor. Output ONLY the natural Arabic version without markdown asterisks.",
+                                    temperature=0.2,
+                                    max_tokens=max_output_tokens,
+                                    record_trace=False,
+                                ) or ""
+                                if ar_st and not is_unexpected_english_drift(ar_st, lang_st):
+                                    clean_reply = _clean_telegram_text(ar_st)
+                            except Exception:
+                                pass
+                        _st_score = score_shadow_comparison(
+                            user_prompt=trimmed_msg,
+                            teacher_tools=st_res.get("tool_calls") or [],
+                            student_calls=st_res.get("tool_calls") or [],
+                            student_reply="" if clean_reply == "__SILENT__" else clean_reply,
+                            target_lang=lang_st["target"],
+                        )
+                        await log_student_eval(
+                            mode=routing_mode,
+                            user_prompt=trimmed_msg,
+                            teacher_model=model_name,
+                            teacher_tools=st_res.get("tool_calls") or [],
+                            student_tools=st_res.get("tool_calls") or [],
+                            student_reply="" if clean_reply == "__SILENT__" else clean_reply,
+                            score_dict=_st_score,
+                            latency_ms=int((_time.perf_counter() - _st_t0) * 1000),
+                        )
+
             chat = None
             raw_text = ""
             last_exc: Exception | None = None
 
-            expanded_all_tools = False
-            for idx, candidate_model in enumerate(model_chain):
-                max_attempts = 2 if idx == 0 else 1
-                attempt = 0
-                while attempt < max_attempts:
-                    try:
-                        # Always create a fresh chat session per attempt/model so partial failed AFC state never leaks
-                        chat = client.aio.chats.create(
-                            model=candidate_model,
-                            history=chat_history,
-                            config=types.GenerateContentConfig(
-                                system_instruction=system_instruction,
-                                tools=tools,
-                                temperature=0.5,
-                                max_output_tokens=max_output_tokens,
-                            ),
-                        )
-                        response = await chat.send_message(message_parts)
-                        raw_text = _extract_response_text(response)
-                        active_model = candidate_model
-                        last_exc = None
-                        break
-                    except KeyError as missing_tool_err:
-                        last_exc = missing_tool_err
-                        if not expanded_all_tools:
-                            logging.warning(
-                                "Gemini AFC called filtered-out tool %s; auto-retrying with full toolset.",
-                                missing_tool_err,
+            if not served_by_student:
+                client = get_genai_client()
+                chat_history = [
+                    types.Content(
+                        role="user" if m["role"] == "user" else "model",
+                        parts=[types.Part.from_text(text=m["content"])],
+                    )
+                    for m in history
+                ]
+                message_parts: list = []
+                if media_bytes and media_mime_type:
+                    message_parts.append(types.Part.from_bytes(data=media_bytes, mime_type=media_mime_type))
+                if is_image:
+                    message_parts.append(types.Part.from_text(text=build_photo_workflow_prompt(trimmed_msg)))
+                elif trimmed_msg:
+                    message_parts.append(types.Part.from_text(text=trimmed_msg))
+                elif media_bytes:
+                    prompt_hint = (
+                        "اسمع الرسالة الصوتية دي كويس ورد عليها بشكل طبيعي ومختصر، ولو فيها طلب نفذه فوراً."
+                        if (media_mime_type and media_mime_type.startswith("audio/"))
+                        else build_photo_workflow_prompt("")
+                    )
+                    message_parts.append(types.Part.from_text(text=prompt_hint))
+
+                model_chain = get_agent_model_chain(model_name)
+                active_model = model_chain[0]
+                expanded_all_tools = False
+                for idx, candidate_model in enumerate(model_chain):
+                    max_attempts = 2 if idx == 0 else 1
+                    attempt = 0
+                    while attempt < max_attempts:
+                        try:
+                            # Always create a fresh chat session per attempt/model so partial failed AFC state never leaks
+                            chat = client.aio.chats.create(
+                                model=candidate_model,
+                                history=chat_history,
+                                config=types.GenerateContentConfig(
+                                    system_instruction=system_instruction,
+                                    tools=tools,
+                                    temperature=0.5,
+                                    max_output_tokens=max_output_tokens,
+                                ),
                             )
-                            expanded_all_tools = True
-                            try:
-                                tools = build_user_tools(
-                                    bot,
-                                    user_id,
-                                    chat_id,
-                                    tz,
-                                    tool_tracker,
-                                    user_message="",
-                                    has_media=bool(media_bytes),
-                                    progress_tracker=progress,
-                                    include_all_tools=True,
+                            response = await chat.send_message(message_parts)
+                            raw_text = _extract_response_text(response)
+                            active_model = candidate_model
+                            last_exc = None
+                            break
+                        except KeyError as missing_tool_err:
+                            last_exc = missing_tool_err
+                            if not expanded_all_tools:
+                                logging.warning(
+                                    "Gemini AFC called filtered-out tool %s; auto-retrying with full toolset.",
+                                    missing_tool_err,
                                 )
-                            except TypeError:
-                                tools = build_user_tools(
-                                    bot,
-                                    user_id,
-                                    chat_id,
-                                    tz,
-                                    tool_tracker,
-                                    user_message="",
-                                    has_media=bool(media_bytes),
-                                    progress_tracker=progress,
-                                )
-                            continue
-                        raise
-                    except Exception as exc:
-                        last_exc = exc
-                        if _is_transient_model_error(exc):
-                            logging.warning(
-                                "Gemini model %s transient error (attempt %d/%d): %s",
-                                candidate_model,
-                                attempt + 1,
-                                max_attempts,
-                                str(exc)[:180],
-                            )
-                            attempt += 1
-                            if attempt < max_attempts:
-                                await asyncio.sleep(1.2 * attempt)
+                                expanded_all_tools = True
+                                try:
+                                    tools = build_user_tools(
+                                        bot,
+                                        user_id,
+                                        chat_id,
+                                        tz,
+                                        tool_tracker,
+                                        user_message="",
+                                        has_media=bool(media_bytes),
+                                        progress_tracker=progress,
+                                        include_all_tools=True,
+                                    )
+                                except TypeError:
+                                    tools = build_user_tools(
+                                        bot,
+                                        user_id,
+                                        chat_id,
+                                        tz,
+                                        tool_tracker,
+                                        user_message="",
+                                        has_media=bool(media_bytes),
+                                        progress_tracker=progress,
+                                    )
                                 continue
-                            # Advance to next healthy fallback model
-                            break
-                        if idx > 0 and _is_model_not_found_error(exc):
-                            logging.warning("Fallback Gemini model %s not available; trying next.", candidate_model)
-                            break
-                        raise
-                if last_exc is None:
-                    break
+                            raise
+                        except Exception as exc:
+                            last_exc = exc
+                            if _is_transient_model_error(exc):
+                                logging.warning(
+                                    "Gemini model %s transient error (attempt %d/%d): %s",
+                                    candidate_model,
+                                    attempt + 1,
+                                    max_attempts,
+                                    str(exc)[:180],
+                                )
+                                attempt += 1
+                                if attempt < max_attempts:
+                                    await asyncio.sleep(1.2 * attempt)
+                                    continue
+                                # Advance to next healthy fallback model
+                                break
+                            if idx > 0 and _is_model_not_found_error(exc):
+                                logging.warning("Fallback Gemini model %s not available; trying next.", candidate_model)
+                                break
+                            raise
+                    if last_exc is None:
+                        break
 
-            if last_exc is not None:
-                # Last-resort text failover to Groq if ALL Gemini models are experiencing a 503/429 outage
-                if not media_bytes and trimmed_msg and _is_transient_model_error(last_exc):
-                    groq_history = "\n".join(
-                        f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content'][:400]}"
-                        for m in history[-6:]
-                    )
-                    groq_prompt = (
-                        f"Recent chat context:\n{groq_history}\n\nLatest user message:\n{trimmed_msg}"
-                        if groq_history
-                        else trimmed_msg
-                    )
-                    groq_reply = await asyncio.to_thread(
-                        groq_chat_sync,
-                        groq_prompt,
-                        system_prompt=system_instruction[:6000],
-                        temperature=0.4,
-                        max_tokens=max_output_tokens,
-                        record_trace=False,
-                    )
-                    if groq_reply:
-                        logging.warning("All Gemini models unavailable; answered cleanly via Groq fallback.")
-                        raw_text = groq_reply
-                        active_model = "groq-fallback"
-                        last_exc = None
-                        chat = None
                 if last_exc is not None:
-                    raise last_exc
-
-            model_name = active_model
-
-            resolved, needs_retry = resolve_agent_reply(raw_text, tool_tracker["calls"])
-            if needs_retry and chat is not None:
-                # Model returned empty text without calling ANY tool (e.g. truncated tool call).
-                # Retry once with a clean, user-invisible recovery instruction before falling back honestly.
-                try:
-                    retry_resp = await chat.send_message(
-                        "SYSTEM: Your previous turn produced empty text without calling any tool. "
-                        "Execute the exact tool matching the user's latest request right now (or answer directly in the user's language). "
-                        "NEVER mention system glitches, internal tools, or unrelated features."
-                    )
-                    retry_text = _extract_response_text(retry_resp)
-                    resolved, still_empty = resolve_agent_reply(retry_text, tool_tracker["calls"])
-                    if still_empty:
-                        resolved = _EMPTY_EXECUTION_FALLBACK_MSG
-                except Exception:
-                    resolved = _EMPTY_EXECUTION_FALLBACK_MSG
-            elif needs_retry:
-                resolved = _EMPTY_EXECUTION_FALLBACK_MSG
-
-            clean_reply = "__SILENT__" if resolved == "__SILENT__" else _clean_telegram_text(resolved)
-
-            # Anti-hallucination guard: if model claimed a phone/DB/reminder/file mutation (or skipped an explicit timed reminder request) without calling ANY tool, force a real tool call!
-            _CLAIM_KWS = (
-                "ظبطت", "ضبطت", "عدلت", "منبهك", "المنبه", "الكشاف", "صامت", "قفلت الشاشه", "قفلت الموبايل",
-                "هبعتلك تذكير", "هبعتلك رساله", "هبعتلك رسالة", "هبعتلك في الشات", "هبعتلك ف الشات",
-                "هيبعتلك", "هيوصل", "هفكرك", "سجلتلك", "سجلت التذكير", "تم جدولة", "جدولتلك",
-                "متسجل", "متسجلين", "متسجلة", "متسجله", "شغالين تمام", "من المرة اللي فاتت", "مضبوطة", "مظبوط",
-                "فتحته قدامك", "فتحتلك", "بحثتلك", "دورتلك",
-                "will remind you", "i'll remind you", "scheduled a reminder", "already scheduled", "opened it for you",
-                "بعتلك ال pdf", "بعتلك الملف", "بعتّهولك", "جهزتلك ال pdf", "جهزتلك الملف", "ارسلت الملف",
-                "sent the pdf", "generated and sent", "sent you the file",
-                "تم تحديث", "تم تعديل", "تم تاجيل", "تم تأجيل", "تم حذف", "تم الغاء", "تم إلغاء",
-                "حدثت ميعاد", "عدلت ميعاد", "اجلت كويز", "أجلت كويز", "وبقى الأسبوع", "وبقي الاسبوع",
-            )
-            _u_low = trimmed_msg.lower()
-            _explicit_timed_reminder_req = (
-                any(k in _u_low for k in ("فكرني", "تفكرني", "ذكرني", "تذكرني", "نبهني", "تنبهني", "remind me"))
-                and any(
-                    t in _u_low
-                    for t in ("بعد", "كمان", "دقايق", "دقيقة", "دقيقه", "ساعة", "ساعه", "ساعتين", "الساعة", "الساعه", "بكرة", "بكره", "minutes", "min", "hour", "at ")
-                )
-            )
-            _claimed_without_tool = not tool_tracker["calls"] and (
-                _explicit_timed_reminder_req or any(k in clean_reply.lower() for k in _CLAIM_KWS)
-            )
-            if _claimed_without_tool:
-                if chat is not None:
-                    try:
-                        retry_resp = await chat.send_message(
-                            "SYSTEM: You either claimed in text that a reminder/action is already scheduled/done OR ignored an explicit timed reminder request WITHOUT calling ANY tool! "
-                            "NEVER assume an earlier reminder from chat history (like 'بعد 5 دقايق') is still pending — check `Active Reminders` and call `create_reminder` RIGHT NOW for every requested new reminder/time "
-                            "(or call the exact tool needed: `read_phone_alarms_and_reminders`, `launch_phone_app_or_action`, `update_exam_or_quiz`), "
-                            "then give a brief, natural confirmation in the user's language. "
-                            "STRICTLY NEVER mention system glitches, internal tools, or unrelated actions!"
+                    # Last-resort text failover to Groq if ALL Gemini models are experiencing a 503/429 outage
+                    if not media_bytes and trimmed_msg and _is_transient_model_error(last_exc):
+                        groq_history = "\n".join(
+                            f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content'][:400]}"
+                            for m in history[-6:]
                         )
-                        retry_text = _extract_response_text(retry_resp)
-                        retry_resolved, still_empty = resolve_agent_reply(retry_text, tool_tracker["calls"])
-                        if not still_empty:
-                            clean_reply = "__SILENT__" if retry_resolved == "__SILENT__" else _clean_telegram_text(retry_resolved)
-                    except Exception:
-                        pass
-                elif _explicit_timed_reminder_req:
-                    # Text-only Groq failover cannot execute tools — never lie that a reminder was scheduled!
-                    clean_reply = (
-                        "⚠️ حصل ضغط مؤقت على السيرفر فالتذكير ماتسجلش فعلياً دلوقتي — "
-                        "ابعتلي التذكير تاني بعد ثواني عشان أسجلهولك بأمان ويوصلك في ميعاده بالظبط."
-                    )
-
-            # Smart Language Anti-Drift Guard: if the user wrote in Arabic (not an English exam/deliverable)
-            # and the model accidentally replied in English (e.g. influenced by English tool outputs/profile),
-            # silently rewrite the exact response into clean, natural Arabic before sending!
-            user_style_now = await get_user_style(user_id)
-            lang_decision = resolve_target_language(
-                trimmed_msg, has_image=is_image, stored_dialect=user_style_now.get("dialect", "ar_eg")
-            )
-            if is_unexpected_english_drift(clean_reply, lang_decision):
-                ar_text = ""
-                if chat is not None:
-                    try:
-                        ar_resp = await chat.send_message(
-                            "SYSTEM: Your previous reply was written in English, but the user wrote in Arabic and did NOT ask for English. "
-                            "Rewrite the EXACT same answer clearly in natural Arabic right now (keep technical terms like Python, FastAPI, WordPress, URLs, and numbers intact, "
-                            "and keep every bullet point and link accurate). Output ONLY the Arabic reply with no apology or meta-commentary."
+                        groq_prompt = (
+                            f"Recent chat context:\n{groq_history}\n\nLatest user message:\n{trimmed_msg}"
+                            if groq_history
+                            else trimmed_msg
                         )
-                        ar_text = _extract_response_text(ar_resp)
-                    except Exception:
-                        ar_text = ""
-                if not ar_text or is_unexpected_english_drift(ar_text, lang_decision):
-                    try:
-                        ar_text = await asyncio.to_thread(
+                        groq_reply = await asyncio.to_thread(
                             groq_chat_sync,
-                            f"Rewrite this response clearly in natural Arabic. Keep technical terms (Python, FastAPI, WordPress, React, etc.), URLs, and numbers intact. Output ONLY the Arabic text:\n\n{clean_reply}",
-                            system_prompt="You are a precise Arabic translator and editor. Output ONLY the natural Arabic version without markdown asterisks.",
-                            temperature=0.2,
+                            groq_prompt,
+                            system_prompt=system_instruction[:6000],
+                            temperature=0.4,
                             max_tokens=max_output_tokens,
                             record_trace=False,
-                        ) or ""
+                        )
+                        if groq_reply:
+                            logging.warning("All Gemini models unavailable; answered cleanly via Groq fallback.")
+                            raw_text = groq_reply
+                            active_model = "groq-fallback"
+                            last_exc = None
+                            chat = None
+                    if last_exc is not None:
+                        raise last_exc
+
+                model_name = active_model
+
+                resolved, needs_retry = resolve_agent_reply(raw_text, tool_tracker["calls"])
+                if needs_retry and chat is not None:
+                    # Model returned empty text without calling ANY tool (e.g. truncated tool call).
+                    # Retry once with a clean, user-invisible recovery instruction before falling back honestly.
+                    try:
+                        retry_resp = await chat.send_message(
+                            "SYSTEM: Your previous turn produced empty text without calling any tool. "
+                            "Execute the exact tool matching the user's latest request right now (or answer directly in the user's language). "
+                            "NEVER mention system glitches, internal tools, or unrelated features."
+                        )
+                        retry_text = _extract_response_text(retry_resp)
+                        resolved, still_empty = resolve_agent_reply(retry_text, tool_tracker["calls"])
+                        if still_empty:
+                            resolved = _EMPTY_EXECUTION_FALLBACK_MSG
                     except Exception:
-                        ar_text = ""
-                if ar_text and not is_unexpected_english_drift(ar_text, lang_decision):
-                    clean_reply = _clean_telegram_text(ar_text)
+                        resolved = _EMPTY_EXECUTION_FALLBACK_MSG
+                elif needs_retry:
+                    resolved = _EMPTY_EXECUTION_FALLBACK_MSG
+
+                clean_reply = "__SILENT__" if resolved == "__SILENT__" else _clean_telegram_text(resolved)
+
+                # Anti-hallucination guard: if model claimed a phone/DB/reminder/file mutation (or skipped an explicit timed reminder request) without calling ANY tool, force a real tool call!
+                _claimed_without_tool = not tool_tracker["calls"] and (
+                    _explicit_timed_reminder_req or any(k in clean_reply.lower() for k in _CLAIM_KWS)
+                )
+                if _claimed_without_tool:
+                    if chat is not None:
+                        try:
+                            retry_resp = await chat.send_message(
+                                "SYSTEM: You either claimed in text that a reminder/action is already scheduled/done OR ignored an explicit timed reminder request WITHOUT calling ANY tool! "
+                                "NEVER assume an earlier reminder from chat history (like 'بعد 5 دقايق') is still pending — check `Active Reminders` and call `create_reminder` RIGHT NOW for every requested new reminder/time "
+                                "(or call the exact tool needed: `read_phone_alarms_and_reminders`, `launch_phone_app_or_action`, `update_exam_or_quiz`), "
+                                "then give a brief, natural confirmation in the user's language. "
+                                "STRICTLY NEVER mention system glitches, internal tools, or unrelated actions!"
+                            )
+                            retry_text = _extract_response_text(retry_resp)
+                            retry_resolved, still_empty = resolve_agent_reply(retry_text, tool_tracker["calls"])
+                            if not still_empty:
+                                clean_reply = "__SILENT__" if retry_resolved == "__SILENT__" else _clean_telegram_text(retry_resolved)
+                        except Exception:
+                            pass
+                    elif _explicit_timed_reminder_req:
+                        # Text-only Groq failover cannot execute tools — never lie that a reminder was scheduled!
+                        clean_reply = (
+                            "⚠️ حصل ضغط مؤقت على السيرفر فالتذكير ماتسجلش فعلياً دلوقتي — "
+                            "ابعتلي التذكير تاني بعد ثواني عشان أسجلهولك بأمان ويوصلك في ميعاده بالظبط."
+                        )
+
+                # Smart Language Anti-Drift Guard: if the user wrote in Arabic (not an English exam/deliverable)
+                # and the model accidentally replied in English (e.g. influenced by English tool outputs/profile),
+                # silently rewrite the exact response into clean, natural Arabic before sending!
+                user_style_now = await get_user_style(user_id)
+                lang_decision = resolve_target_language(
+                    trimmed_msg, has_image=is_image, stored_dialect=user_style_now.get("dialect", "ar_eg")
+                )
+                if is_unexpected_english_drift(clean_reply, lang_decision):
+                    ar_text = ""
+                    if chat is not None:
+                        try:
+                            ar_resp = await chat.send_message(
+                                "SYSTEM: Your previous reply was written in English, but the user wrote in Arabic and did NOT ask for English. "
+                                "Rewrite the EXACT same answer clearly in natural Arabic right now (keep technical terms like Python, FastAPI, WordPress, URLs, and numbers intact, "
+                                "and keep every bullet point and link accurate). Output ONLY the Arabic reply with no apology or meta-commentary."
+                            )
+                            ar_text = _extract_response_text(ar_resp)
+                        except Exception:
+                            ar_text = ""
+                    if not ar_text or is_unexpected_english_drift(ar_text, lang_decision):
+                        try:
+                            ar_text = await asyncio.to_thread(
+                                groq_chat_sync,
+                                f"Rewrite this response clearly in natural Arabic. Keep technical terms (Python, FastAPI, WordPress, React, etc.), URLs, and numbers intact. Output ONLY the Arabic text:\n\n{clean_reply}",
+                                system_prompt="You are a precise Arabic translator and editor. Output ONLY the natural Arabic version without markdown asterisks.",
+                                temperature=0.2,
+                                max_tokens=max_output_tokens,
+                                record_trace=False,
+                            ) or ""
+                        except Exception:
+                            ar_text = ""
+                    if ar_text and not is_unexpected_english_drift(ar_text, lang_decision):
+                        clean_reply = _clean_telegram_text(ar_text)
     finally:
         await progress.finish_all(delete_message=True)
 
+    # Non-blocking Shadow Mode background evaluation alongside Cloud API replies
+    if (
+        not served_by_student
+        and routing_mode == "shadow"
+        and not media_bytes
+        and trimmed_msg
+        and should_run_student_runtime()
+    ):
+        async def _bg_shadow_eval() -> None:
+            try:
+                u_style = await get_user_style(user_id)
+                lang_dec = resolve_target_language(
+                    trimmed_msg, has_image=False, stored_dialect=u_style.get("dialect", "ar_eg")
+                )
+                await evaluate_student_shadow_turn(
+                    user_prompt=trimmed_msg,
+                    system_prompt=system_instruction,
+                    tools=tools,
+                    teacher_model=model_name,
+                    teacher_tools=list(tool_tracker["calls"]),
+                    history_messages=history,
+                    target_lang=lang_dec["target"],
+                )
+            except Exception:
+                logging.debug("Shadow evaluation background task skipped", exc_info=True)
+
+        try:
+            asyncio.create_task(_bg_shadow_eval())
+        except RuntimeError:
+            pass
+
     learned_cache_id: int | None = None
-    if not media_bytes and trimmed_msg and clean_reply not in ("__SILENT__", _EMPTY_EXECUTION_FALLBACK_MSG):
+    if (
+        not served_by_student
+        and not media_bytes
+        and trimmed_msg
+        and clean_reply not in ("__SILENT__", _EMPTY_EXECUTION_FALLBACK_MSG)
+    ):
         active_web_ctx = format_recent_web_links_for_agent(user_id, user_query=trimmed_msg, limit=3)
         trace_hint = f"ctx:{active_web_ctx[:320]}" if active_web_ctx else ""
         if not tool_tracker["calls"]:
@@ -722,3 +834,4 @@ async def run_agent(
                 await learn_from_gemini_tool_calls(trimmed_msg, tool_tracker["calls"])
 
     return clean_reply, learned_cache_id
+

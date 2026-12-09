@@ -21,10 +21,12 @@ from handlers.bot_callbacks import callbacks_router
 from handlers.bot_feature_handlers import feature_router
 from handlers.bot_media_handlers import handle_reply_shortcut, media_router
 from knowledge.distillation.owner_train_commands import (
+    handle_student_mode,
     handle_test_model,
     handle_train_on,
     handle_train_status,
 )
+from core.student_model import init_student_model_tables
 from core.db import clear_messages, close_db, get_memories, init_db, save_message, upsert_user
 from core.google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
 from features.exam_coach import init_exams_table, register_exam_coach_job
@@ -192,6 +194,12 @@ async def handle_train_status_root_cmd(message: Message) -> None:
 async def handle_train_on_root_cmd(message: Message) -> None:
     await _touch_user(message)
     await handle_train_on(message)
+
+
+@dp.message(Command("student_mode"))
+async def handle_student_mode_root_cmd(message: Message) -> None:
+    await _touch_user(message)
+    await handle_student_mode(message)
 
 
 @dp.message(Command("tasks"))
@@ -520,6 +528,7 @@ async def main() -> None:
     await init_knowledge_tables()
     await init_feedback_trainer_table()
     await init_training_traces_table()
+    await init_student_model_tables()
     await purge_low_quality_traces()
     await init_google_tables()
     await init_device_tables()

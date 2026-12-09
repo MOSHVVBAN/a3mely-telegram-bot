@@ -144,11 +144,44 @@ def _install_minimal_shims_if_needed() -> None:
         exc_mod.TelegramForbiddenError = _TelegramForbiddenError
         exc_mod.TelegramRetryAfter = _TelegramRetryAfter
 
+        class _Router:
+            def __init__(self, name: str = ""):
+                self.name = name
+
+            def message(self, *args, **kwargs):
+                return lambda fn: fn
+
+            def callback_query(self, *args, **kwargs):
+                return lambda fn: fn
+
+        aiogram_mod.Router = _Router
+        filters_mod = types.ModuleType("aiogram.filters")
+
+        class _Command:
+            def __init__(self, *args, **kwargs):
+                pass
+
+        filters_mod.Command = _Command
+        filters_mod.CommandStart = _Command
+
         aiogram_mod.types = types_mod
         aiogram_mod.exceptions = exc_mod
+        aiogram_mod.filters = filters_mod
         sys.modules["aiogram"] = aiogram_mod
         sys.modules["aiogram.types"] = types_mod
         sys.modules["aiogram.exceptions"] = exc_mod
+        sys.modules["aiogram.filters"] = filters_mod
+
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        pil_mod = types.ModuleType("PIL")
+        pil_mod.__path__ = []
+        for sub in ("Image", "ImageChops", "ImageDraw", "ImageEnhance", "ImageFilter", "ImageOps"):
+            sub_mod = types.ModuleType(f"PIL.{sub}")
+            setattr(pil_mod, sub, sub_mod)
+            sys.modules[f"PIL.{sub}"] = sub_mod
+        sys.modules["PIL"] = pil_mod
 
     try:
         import apscheduler  # noqa: F401
@@ -3394,9 +3427,265 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         st_formal = await observe_user_style(uid, "لو سمحت ممكن تذكرني بالاجتماع القادم")
         self.assertEqual(st_formal["tone"], "formal")
 
+    # 44. Zero-Failure Compound & Multi-Clause Timed Reminders ($0 API, Immune to 503 Outages)
+    async def test_zero_failure_compound_multi_reminder_local_nlu(self):
+        from datetime import datetime
+        from unittest.mock import AsyncMock, patch
+        from zoneinfo import ZoneInfo
+
+        import core.local_brain as lb_mod
+        from core.db import get_user_active_reminders
+        from features.bills_splitter import init_bills_table
+        from features.exam_coach import init_exams_table
+        from features.habits import init_habits_tables
+        from features.med_tracker import init_med_tracker_table
+        from features.pomodoro import init_pomodoro_tables
+        from features.price_watchdog import init_watchdog_table
+        from features.vault import init_vault_table
+        from features.web_workflows import init_web_workflows_table
+        from knowledge.fts_store import init_knowledge_tables
+        from phone.android_tools import init_learned_apps_table
+        from phone.context_triggers import init_context_triggers_table
+        from phone.smart_routines import init_routines_table
+
+        await init_knowledge_tables()
+        await init_routines_table()
+        await init_context_triggers_table()
+        await init_habits_tables()
+        await init_pomodoro_tables()
+        await init_exams_table()
+        await init_med_tracker_table()
+        await init_bills_table()
+        await init_vault_table()
+        await init_watchdog_table()
+        await init_learned_apps_table()
+        await init_web_workflows_table()
+        tz = ZoneInfo("Africa/Cairo")
+        fixed_now = datetime(2026, 12, 9, 17, 50, 10, tzinfo=tz)
+
+        class _FixedDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed_now if tz is not None else fixed_now.replace(tzinfo=None)
+
+        uid = 944
+        exact_user_prompt = (
+            "عايزك تفكرني بعد 5 دقايق اذاكر السوفت وير علشان البروجيكت "
+            "وفي ميتنج الساعه 7 يعني بعد ساعتين"
+        )
+
+        with patch.object(lb_mod, "datetime", _FixedDatetime), patch(
+            "core.local_brain_helpers.set_alarm_with_smart_fallback", new=AsyncMock()
+        ) as mock_alarm:
+            res = await lb_mod.try_local_brain(None, uid, uid, exact_user_prompt, tz)
+
+        self.assertIsNotNone(res)
+        reply, _ = res
+        mock_alarm.assert_not_awaited()
+        self.assertIn("في الشات", reply)
+        self.assertIn("بعد 5 دقايق", reply)
+        self.assertIn("ساعة و10 دقايق", reply)
+        self.assertNotIn("يا وحش", reply)
+        self.assertNotIn("يا غالي", reply)
+
+        active = await get_user_active_reminders(uid)
+        self.assertEqual(len(active), 2)
+        run_times = sorted(r["run_at"][11:16] for r in active)
+        self.assertEqual(run_times, ["17:55", "19:00"])
+
+        # Multi-clause with quarter-hour & explicit evening clock time
+        uid2 = 9441
+        prompt2 = "فكرني بعد ربع ساعة أكلم أحمد والساعة 9 بالليل أراجع الشبكات"
+        with patch.object(lb_mod, "datetime", _FixedDatetime):
+            res2 = await lb_mod.try_local_brain(None, uid2, uid2, prompt2, tz)
+        self.assertIsNotNone(res2)
+        active2 = await get_user_active_reminders(uid2)
+        self.assertEqual(len(active2), 2)
+        self.assertEqual(sorted(r["run_at"][11:16] for r in active2), ["18:05", "21:00"])
+
+        # Conditional/exam entity rules & mixed non-reminder commands MUST bypass to full AI Agent!
+        for bypass_prompt in (
+            "عايزك تفكرني قبل كل كويز ب يومين ان اذاكرله",
+            "عايزك تنبهني قبل كل فاتورة ب 3 ايام عشان مادفعش غرامة",
+            "فكرني بعد 5 دقايق أشرب مية وصرفت 50 جنيه قهوة",
+        ):
+            with patch.object(lb_mod, "datetime", _FixedDatetime):
+                self.assertIsNone(
+                    await lb_mod.try_local_brain(None, 9442, 9442, bypass_prompt, tz),
+                    f"Must bypass to full AI Agent: {bypass_prompt}",
+                )
+
+    # 45. Gradual Student Model Live Rollout: Shadow Telemetry, Hybrid Tool Execution & Safe Fallback
+    async def test_gradual_student_model_shadow_hybrid_primary_and_tool_exec(self):
+        import types as py_types
+        from zoneinfo import ZoneInfo
+
+        import core.agent as agent_mod
+        import core.student_model as sm
+        from core.db import get_user_active_reminders
+        from knowledge.distillation.owner_train_commands import handle_student_mode
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_knowledge_tables()
+        await sm.init_student_model_tables()
+
+        uid = 945
+        bot = _FakeBot()
+
+        # 1. Owner switches to 'shadow' mode -> persisted in DB
+        await sm.set_student_routing_mode("shadow")
+        self.assertEqual(await sm.get_effective_student_routing_mode(), "shadow")
+
+        fake_types = py_types.SimpleNamespace(
+            Content=lambda role, parts: {"role": role, "parts": parts},
+            Part=py_types.SimpleNamespace(from_text=lambda text: text, from_bytes=lambda data, mime_type: data),
+            GenerateContentConfig=lambda **kw: py_types.SimpleNamespace(**kw),
+        )
+
+        class _ChatShadow:
+            async def send_message(self, parts):
+                return py_types.SimpleNamespace(text="أهلاً يا محمد، تقدر تبدأ بالمراجعة الأساسية.")
+
+        class _ClientShadow:
+            def __init__(self):
+                self.aio = py_types.SimpleNamespace(
+                    chats=py_types.SimpleNamespace(create=lambda model, history, config: _ChatShadow())
+                )
+
+        async def _fake_shadow_student(user_prompt="", system_prompt="", max_new_tokens=600, messages=None):
+            return {
+                "raw": "ممكن تبدأ بالمفاهيم الأساسية خطوة بخطوة.",
+                "tool_calls": [],
+                "reply": "ممكن تبدأ بالمفاهيم الأساسية خطوة بخطوة.",
+            }
+
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "get_genai_client", return_value=_ClientShadow()
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYS")
+        ), patch.object(
+            agent_mod, "build_user_tools", return_value=[]
+        ), patch.object(
+            agent_mod, "record_training_trace", new=AsyncMock()
+        ), patch.object(
+            sm, "ask_student_model_structured", side_effect=_fake_shadow_student
+        ):
+            reply_shadow, _ = await agent_mod.run_agent(
+                bot, user_id=uid, chat_id=uid, user_message="اشرحلي قواعد البيانات باختصار", user_first_name="محمد"
+            )
+            await asyncio.sleep(0.05)
+
+        self.assertIn("بالمراجعة", reply_shadow)
+        summary = await sm.get_student_eval_summary()
+        self.assertGreaterEqual(summary["shadow_count"], 1)
+        self.assertEqual(summary["tool_match_rate"], 1.0)
+        self.assertEqual(summary["lang_match_rate"], 1.0)
+
+        # 2. Switch to 'hybrid' mode -> Student Model executes real Python `create_reminder` tool directly ($0 Cloud API!)
+        await sm.set_student_routing_mode("hybrid")
+        self.assertTrue(sm.is_student_hybrid_eligible("فكرني بعد 20 دقيقة أشرب مية"))
+        self.assertFalse(sm.is_student_hybrid_eligible("قدملي علي المشروع ده في مستقل"))
+
+        step_responses = [
+            {
+                "raw": '<tool_call>\n{"name": "create_reminder", "arguments": {"text": "أشرب مية", "minutes_from_now": "20"}}\n</tool_call>',
+                "tool_calls": [{"name": "create_reminder", "arguments": {"text": "أشرب مية", "minutes_from_now": "20"}}],
+                "reply": "",
+            },
+            {
+                "raw": "تمام يا محمد، هبعتلك في الشات بعد 20 دقيقة عشان تشرب مية.",
+                "tool_calls": [],
+                "reply": "تمام يا محمد، هبعتلك في الشات بعد 20 دقيقة عشان تشرب مية.",
+            },
+        ]
+
+        async def _fake_hybrid_student(user_prompt="", system_prompt="", max_new_tokens=600, messages=None):
+            return step_responses.pop(0)
+
+        from core.tools_productivity import build_productivity_tools
+
+        def _fake_build_prod_tools(b, u, c, tz_arg, tracker, **kwargs):
+            def _mk_fn(name: str = "other", args: dict | None = None, **kw):
+                tracker["called"] = True
+                merged = dict(args or {})
+                merged.update(kw)
+                tracker.setdefault("calls", []).append({"name": name, "arguments": merged, "args": merged})
+            return build_productivity_tools(b, u, c, tz_arg, _mk_fn)
+
+        gemini_should_not_run = AsyncMock(side_effect=AssertionError("Gemini must NOT run when hybrid succeeds!"))
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "get_genai_client", side_effect=gemini_should_not_run
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYS")
+        ), patch.object(
+            agent_mod, "build_user_tools", side_effect=_fake_build_prod_tools
+        ), patch.object(
+            agent_mod, "record_training_trace", new=AsyncMock()
+        ), patch.object(
+            sm, "ask_student_model_structured", side_effect=_fake_hybrid_student
+        ):
+            reply_hybrid, _ = await agent_mod.run_agent(
+                bot, user_id=uid, chat_id=uid, user_message="فكرني بعد 20 دقيقة أشرب مية", user_first_name="محمد"
+            )
+
+        self.assertIn("20 دقيقة", reply_hybrid)
+        rems_hybrid = await get_user_active_reminders(uid)
+        self.assertEqual(len(rems_hybrid), 1)
+        self.assertEqual(rems_hybrid[0]["text"], "أشرب مية")
+
+        # 3. Safe fallback in 'primary' mode if student emits unknown tool -> transparently falls back to Gemini
+        await sm.set_student_routing_mode("primary")
+
+        class _GeminiBackupChat:
+            async def send_message(self, parts):
+                return py_types.SimpleNamespace(text="تم التعامل عبر الاحتياطي بأمان.")
+
+        class _GeminiBackupClient:
+            def __init__(self):
+                self.aio = py_types.SimpleNamespace(
+                    chats=py_types.SimpleNamespace(create=lambda model, history, config: _GeminiBackupChat())
+                )
+
+        async def _failing_student(user_prompt="", system_prompt="", max_new_tokens=600, messages=None):
+            return {
+                "raw": '<tool_call>{"name": "nonexistent_tool", "arguments": {}}</tool_call>',
+                "tool_calls": [{"name": "nonexistent_tool", "arguments": {}}],
+                "reply": "",
+            }
+
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "get_genai_client", return_value=_GeminiBackupClient()
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYS")
+        ), patch.object(
+            agent_mod, "build_user_tools", return_value=[]
+        ), patch.object(
+            agent_mod, "record_training_trace", new=AsyncMock()
+        ), patch.object(
+            sm, "ask_student_model_structured", side_effect=_failing_student
+        ):
+            reply_fallback, _ = await agent_mod.run_agent(
+                bot, user_id=uid, chat_id=uid, user_message="نفذ طلب متقدم", user_first_name="محمد"
+            )
+        self.assertIn("الاحتياطي", reply_fallback)
+
+        # 4. Owner command `/student_mode off` updates SQLite routing mode cleanly
+        fake_owner_msg = py_types.SimpleNamespace(
+            from_user=py_types.SimpleNamespace(id=uid, username="owner"),
+            text="/student_mode off",
+            answer=AsyncMock(),
+        )
+        with patch("knowledge.distillation.owner_train_commands.is_verified_owner_async", new=AsyncMock(return_value=True)), patch(
+            "knowledge.distillation.owner_train_commands.backup_db_snapshot", new=AsyncMock()
+        ):
+            await handle_student_mode(fake_owner_msg)
+        self.assertEqual(await sm.get_effective_student_routing_mode(), "off")
+        fake_owner_msg.answer.assert_awaited_once()
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
 
