@@ -55,6 +55,7 @@ _JOB_DOMAINS: tuple[str, ...] = (
 _JOB_PATH_SEGMENTS: tuple[str, ...] = (
     "/project/",
     "/projects/",
+    "/requests/",
     "/job/",
     "/jobs/",
     "/vacancy/",
@@ -71,6 +72,8 @@ _JOB_PATH_SEGMENTS: tuple[str, ...] = (
 _APPLY_BUTTON_CUES: tuple[str, ...] = (
     "اضف عرضك",
     "أضف عرضك",
+    "اضف تعليق",
+    "أضف تعليق",
     "ارسال العرض",
     "إرسال العرض",
     "تقديم العرض",

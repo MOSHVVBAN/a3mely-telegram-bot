@@ -29,6 +29,7 @@ from features.exam_coach import try_local_exam_command
 from features.file_compressor import try_local_compress_command
 from features.flashcards import try_local_flashcards_command
 from features.format_converter import try_local_convert_last_photo
+from features.freelance_radar import try_local_freelance_radar
 from features.fridge_chef import try_local_fridge_chef
 from features.gold_currency import try_local_gold_currency
 from features.habits import try_local_habit_command
@@ -248,6 +249,7 @@ async def try_local_brain(
             try_local_weather_command(user_id, norm, today_str),
             try_local_egypt_directory(norm, today_str),
             try_local_exam_command(user_id, norm, tz, today_str),
+            try_local_freelance_radar(bot, user_id, chat_id, norm, clean_raw, today_str),
         ):
             res = await fn_call
             if res is not None:

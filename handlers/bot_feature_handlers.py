@@ -304,6 +304,17 @@ async def handle_freelance_proposal_cb(callback: CallbackQuery) -> None:
     await callback.message.answer(res)
 
 
+@feature_router.callback_query(F.data.startswith("fr_apply:"))
+async def handle_freelance_apply_cb(callback: CallbackQuery, bot: Bot) -> None:
+    from features.freelance_radar import open_one_tap_apply_card
+
+    pid = callback.data.split(":", 1)[1]
+    await callback.answer("جاري فحص الـ 8 بوابات وتجهيز بطاقة التقديم... 🚀")
+    status = await open_one_tap_apply_card(bot, callback.from_user.id, callback.message.chat.id, pid)
+    if status and status.startswith(("⚠️", "🛑")):
+        await callback.message.answer(status)
+
+
 @feature_router.callback_query(F.data == "txtpdf:build")
 async def handle_txtpdf_build_cb(callback: CallbackQuery) -> None:
     await callback.answer("جاري تصميم وتنسيق ملف الـ PDF... 📄✨")

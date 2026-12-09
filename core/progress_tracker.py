@@ -45,6 +45,7 @@ _TOOL_PROGRESS_LABELS: dict[str, str] = {
     "manage_scheduled_web_workflow": "إعداد المتابعة اليومية للموقع",
     "evaluate_job_opportunity": "تقييم توافق المشروع والمخاطر والسعر",
     "list_applied_jobs": "مراجعة سجل تقديماتك السابقة",
+    "manage_freelance_radar": "إدارة رادار الفريلانس والـ 8 بوابات",
     "save_personal_memory": "حفظ المعلومة في ذاكرتك",
 }
 

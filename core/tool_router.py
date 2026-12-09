@@ -71,6 +71,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "manage_scheduled_web_workflow",
         "browse_website_securely",
         "login_to_website_securely",
+        "manage_freelance_radar",
     },
     "study": {
         "create_interactive_telegram_quiz",
@@ -116,7 +117,7 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     "finance": (
         "مصروف", "مصاريف", "صرفت", "دفعت", "اشتريت", "سعر", "اسعار", "ارخص",
         "فاتور", "حساب", "ميزاني", "فلوس", "جنيه", "دولار", "ريال", "شراء",
-        "راقب", "عروض", "امازون", "نون", "جوميا", "بي تك", "expense", "price", "budget", "buy",
+        "راقب", "عروض", "امازون", "نون", "جوميا", "بي تك", "تحت", "اقل من", "نزل عن", "expense", "price", "budget", "buy",
     ),
     "alarms": (
         "منبه", "منبهات", "فكرن", "تفكرن", "ذكرن", "تذكرن", "نبهن", "تنبهن", "تذكير", "مؤقت", "تايمر", "اصح", "صحي",
@@ -155,9 +156,9 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "سجل دخول", "تسجيل دخول", "تسجيل الدخول", "سجلني", "دخول", "خروج", "بوابه", "صفحه", "مقال", "اخبار", "خبر", "جوجل", "شوفلي", "تابع", "راقب",
         "بورتفوليو", "بروتفوليو", "معرض الاعمال", "معرض", "داشبورد", "حسابي", "بروفايل", "بروفايلي", "الرسايل", "الطلبات", "ارباحي", "جوا", "اللي جوا",
         "نبذه", "النبذه", "وصف", "الوصف", "مكتوب", "مكتوبه", "المكتوب", "المكتوبه", "مهارات", "مهاراتي", "اقرا",
-        "جدول يومي", "كل يوم ادخل", "search", "web", "site", "url", "login", "sign in", "logout",
+        "جدول يومي", "كل يوم ادخل", "رادار", "تلقائي", "من غير ما ترجعلي", "بدون ما ترجعلي", "ميرجعليش", "اول ما يتوفر", "اول ما ينزل", "فرص قويه", "search", "web", "site", "url", "login", "sign in", "logout",
         "portfolio", "dashboard", "orders", "inbox", "messages", "earnings", "seller", "about", "bio", "description", "skills", "projects",
-        "mostaql", "khamsat", "fiverr", "upwork", "wuzzuf", "freelancer", "kafiil", "nafezly", "bahr", "indeed", "bayt", "linkedin", "apply", "applied", "proposal", "job", "gig", "gigs",
+        "mostaql", "khamsat", "fiverr", "upwork", "wuzzuf", "freelancer", "kafiil", "nafezly", "bahr", "indeed", "bayt", "linkedin", "apply", "applied", "proposal", "job", "gig", "gigs", "autopilot",
     ),
     "study": (
         "امتحان", "امتحانات", "مذاكر", "اذاكر", "ذاكر", "محاضر", "جدول", "كويز", "كويزات", "كويزاتي",

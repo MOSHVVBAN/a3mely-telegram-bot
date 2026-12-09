@@ -3866,6 +3866,236 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         good_dyn = [d for d in res_good["details"] if d["id"] == dyn["id"]][0]
         self.assertTrue(good_dyn["passed"])
 
+    # 48. Smart 8-Gate Mostaql & Khamsat Radar + 1-Tap Review Card + Optional Autopilot
+    async def test_smart_8gate_freelance_radar_one_tap_and_autopilot(self):
+        import types as py_types
+        import features.freelance_radar as fr
+        from core.action_confirm import init_action_confirmations_table
+        from core.tool_router import filter_tools_for_message
+        from features.job_apply_engine import check_duplicate_application, init_job_applications_table
+        from features.smart_profile import init_smart_profile_table, upsert_smart_profile
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_knowledge_tables()
+        await init_action_confirmations_table()
+        await init_smart_profile_table()
+        await init_job_applications_table()
+        await fr.init_freelance_radar_table()
+
+        uid = 948
+        await upsert_smart_profile(
+            uid,
+            full_name="محمد",
+            role_title="Python & FastAPI Backend Developer",
+            skills="Python, FastAPI, Django, SQL, Telegram Bot, Automation",
+            bio_summary="مطور بايثون وأنظمة خلفية",
+            portfolio_url="https://vora-portfolio.vercel.app",
+        )
+
+        # Dynamic router exposes manage_freelance_radar on radar / autopilot phrasing
+        def manage_freelance_radar():
+            pass
+
+        def add_user_task():
+            pass
+
+        routed = filter_tools_for_message(
+            [manage_freelance_radar, add_user_task],
+            "لو لقيت وظيفة مناسبة في مستقل أو خمسات قدّم عليها من غير ما ترجعلي",
+        )
+        self.assertIn("manage_freelance_radar", [fn.__name__ for fn in routed])
+
+        sample_feed = [
+            {
+                "id": "m_7001",
+                "raw_id": "7001",
+                "platform": "Mostaql",
+                "platform_ar": "مستقل",
+                "title": "تصميم لوجو وهوية بصرية كاملة ببرنامج اليستريتور",
+                "url": "https://mostaql.com/project/7001",
+                "snippet": "مطلوب مصمم جرافيك محترف Illustrator Photoshop Branding.",
+            },
+            {
+                "id": "m_7002",
+                "raw_id": "7002",
+                "platform": "Mostaql",
+                "platform_ar": "مستقل",
+                "title": "بناء API بـ FastAPI و Python",
+                "url": "https://mostaql.com/project/7002",
+                "snippet": "مطلوب عينة مجانية قبل التعاقد والتواصل والدفع خارج المنصة على واتساب مجانا.",
+            },
+            {
+                "id": "k_8003",
+                "raw_id": "8003",
+                "platform": "Khamsat",
+                "platform_ar": "خمسات",
+                "title": "برمجة بوت تليجرام وربطه بـ FastAPI و SQL",
+                "url": "https://khamsat.com/community/requests/8003",
+                "snippet": "مطلوب مطور Python لبناء بوت تليجرام احترافي مع FastAPI وقاعدة بيانات SQL لمدة 5 أيام بميزانية 100 دولار.",
+            },
+        ]
+
+        full_details_map = {
+            "https://mostaql.com/project/7001": "مطلوب مصمم جرافيك Illustrator و Photoshop لتصميم شعار وهوية بصرية.",
+            "https://mostaql.com/project/7002": "مطلوب مطور Python ولكن بشرط عمل عينة مجانية أولاً والدفع خارج المنصة على تلجرام.",
+            "https://khamsat.com/community/requests/8003": (
+                "مطلوب مطور Python و FastAPI و SQL لبناء بوت تليجرام وربطه بقاعدة بيانات SQLite "
+                "لمدة 5 أيام بميزانية 100 دولار، وصف واضح ومحدد."
+            ),
+        }
+
+        sent_messages: list[dict] = []
+
+        class _RadarBot:
+            async def send_message(self, chat_id, text, reply_markup=None, parse_mode=None, disable_web_page_preview=None):
+                sent_messages.append({"chat_id": chat_id, "text": text, "reply_markup": reply_markup})
+                return py_types.SimpleNamespace(message_id=len(sent_messages))
+
+        radar_bot = _RadarBot()
+
+        # 1) Default Alert Mode (auto_apply=False): filters weak + high-risk, alerts ONLY on Khamsat strong match!
+        await fr.subscribe_radar(uid, uid, keywords="", platforms="mostaql,khamsat", auto_apply=False, min_match_score=70)
+        with patch.object(fr, "_fetch_all_platform_feeds_sync", return_value=sample_feed), patch.object(
+            fr, "_fetch_project_full_details_sync", side_effect=lambda u, fallback_text="": full_details_map.get(u, fallback_text)
+        ), patch.object(
+            fr,
+            "_generate_proposal_sync",
+            return_value="مرحباً، يمكنني تنفيذ بوت التليجرام وربطه بـ FastAPI و SQL خلال 5 أيام وفق خطة واضحة.",
+        ):
+            notified = await fr.run_freelance_radar_scan(radar_bot, target_user_id=uid)
+
+        self.assertEqual(notified, 1)
+        self.assertEqual(len(sent_messages), 1)
+        self.assertIn("خمسات", sent_messages[0]["text"])
+        self.assertIn("FastAPI", sent_messages[0]["text"])
+        cb_data = [btn.callback_data for row in sent_messages[0]["reply_markup"].inline_keyboard for btn in row if btn.callback_data]
+        self.assertIn("fr_apply:k_8003", cb_data)
+        self.assertIn("fr_prop:k_8003", cb_data)
+
+        # Clicking 1-tap Review & Apply opens pending confirmation card without fabricating skills!
+        with patch.object(
+            fr,
+            "_generate_proposal_sync",
+            return_value="مرحباً، مستعد لبناء بوت التليجرام باستخدام Python و FastAPI و SQL في 5 أيام.",
+        ):
+            status = await fr.open_one_tap_apply_card(radar_bot, uid, uid, "k_8003")
+        self.assertIn("PENDING_USER_CONFIRMATION", status)
+        self.assertEqual(len(sent_messages), 2)
+
+        # 2) Autopilot Mode (auto_apply=True): submits new strong low-risk Mostaql match silently WITHOUT confirmation card!
+        autopilot_item = [
+            {
+                "id": "m_7009",
+                "raw_id": "7009",
+                "platform": "Mostaql",
+                "platform_ar": "مستقل",
+                "title": "تطوير نظام Backend بـ Python و FastAPI",
+                "url": "https://mostaql.com/project/7009",
+                "snippet": "مطلوب مطور Python لبناء FastAPI backend مع SQL لمدة 4 أيام بميزانية 150 دولار.",
+                "full_text": "مطلوب مطور Python لبناء FastAPI backend وربطه بقاعدة بيانات SQL لمدة 4 أيام بميزانية 150 دولار.",
+            }
+        ]
+        phone_exec_calls: list[tuple] = []
+
+        async def _fake_phone_submit(user_id_arg, action, params, timeout_sec=36.0):
+            phone_exec_calls.append((action, params))
+            return (
+                True,
+                "ACTION_LOG: SET_OK:period=4 | SET_OK:cost=150 | SET_OK:details=ok | CLICKED:أضف عرضك\n\nTEXT: تم إضافة عرضك بنجاح",
+            )
+
+        await fr.subscribe_radar(uid, uid, keywords="", platforms="mostaql,khamsat", auto_apply=True, min_match_score=75)
+        with patch.object(fr, "_fetch_all_platform_feeds_sync", return_value=autopilot_item), patch.object(
+            fr,
+            "_generate_proposal_sync",
+            return_value="مرحباً، جاهز لتطوير النظام باستخدام Python و FastAPI و SQL خلال 4 أيام.",
+        ), patch("phone.android_bridge.get_paired_device", new=AsyncMock(return_value={"device_name": "SM-A075F"})), patch(
+            "phone.android_bridge.send_command_to_phone", side_effect=_fake_phone_submit
+        ):
+            auto_count = await fr.run_freelance_radar_scan(radar_bot, target_user_id=uid)
+
+        self.assertEqual(auto_count, 1)
+        self.assertEqual(len(phone_exec_calls), 1)
+        self.assertEqual(phone_exec_calls[0][0], "web_interact")
+        self.assertIn("تم التقديم التلقائي بنجاح بدون الرجوع إليك", sent_messages[-1]["text"])
+        dup_rec = await check_duplicate_application(uid, "https://mostaql.com/project/7009")
+        self.assertIsNotNone(dup_rec)
+        self.assertEqual(dup_rec["status"], "submitted")
+
+    # 49. Smart Condition, Price-Drop Threshold & Keyword Event Watchdogs
+    async def test_condition_price_drop_and_keyword_event_watchdogs(self):
+        import features.price_watchdog as pw
+        from core.local_brain import try_local_brain
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_knowledge_tables()
+        await pw.init_watchdog_table()
+        uid = 949
+        tz = ZoneInfo("Africa/Cairo")
+
+        # 1) Register Price-Drop threshold watchdog + Keyword Event watchdog
+        snaps = {
+            "https://store.example.com/iphone16": ("iPhone 16 Pro", "sig_p1", "44500 EGP"),
+            "https://jobs.example.com/status": ("حالة التقديم - مغلق الآن", "sig_k1", ""),
+        }
+
+        with patch.object(pw, "_fetch_page_snapshot", side_effect=lambda u: snaps[u]):
+            ok1, msg1 = await pw.add_watch_item(
+                uid, uid, "https://store.example.com/iphone16", label="iPhone 16", target_max_price=40000.0
+            )
+            ok2, msg2 = await pw.add_watch_item(
+                uid, uid, "https://jobs.example.com/status", label="تقديم المنحة", target_keyword="مفتوح الآن"
+            )
+        self.assertTrue(ok1)
+        self.assertIn("40000", msg1)
+        self.assertTrue(ok2)
+        self.assertIn("مفتوح الآن", msg2)
+
+        alerts: list[str] = []
+
+        class _WatchBot:
+            async def send_message(self, chat_id, text, reply_markup=None):
+                alerts.append(text)
+
+        watch_bot = _WatchBot()
+
+        # Pass 1: Price dropped to 42000 (still ABOVE 40000!) & random DOM change without keyword -> ZERO false alerts!
+        snaps["https://store.example.com/iphone16"] = ("iPhone 16 Pro", "sig_p2", "42000 EGP")
+        snaps["https://jobs.example.com/status"] = ("حالة التقديم - تحديث عام", "sig_k2", "")
+        with patch.object(pw, "_fetch_page_snapshot", side_effect=lambda u: snaps[u]), patch.object(
+            pw, "get_paired_device", new=AsyncMock(return_value=None)
+        ):
+            await pw._run_watchdog_checks(watch_bot)
+        self.assertEqual(len(alerts), 0)
+
+        # Pass 2: Price drops below 40000 (38900 EGP) AND keyword "مفتوح الآن" appears -> BOTH alert immediately!
+        snaps["https://store.example.com/iphone16"] = ("iPhone 16 Pro", "sig_p3", "38900 EGP")
+        snaps["https://jobs.example.com/status"] = ("تحديث: التقديم مفتوح الآن", "sig_k3", "")
+        with patch.object(pw, "_fetch_page_snapshot", side_effect=lambda u: snaps[u]), patch.object(
+            pw, "get_paired_device", new=AsyncMock(return_value=None)
+        ):
+            await pw._run_watchdog_checks(watch_bot)
+        self.assertEqual(len(alerts), 2)
+        self.assertIn("38900", alerts[0])
+        self.assertIn("40000", alerts[0])
+        self.assertIn("مفتوح الآن", alerts[1])
+
+        # Pass 3: Re-checking unchanged state does NOT spam duplicate alerts
+        alerts.clear()
+        with patch.object(pw, "_fetch_page_snapshot", side_effect=lambda u: snaps[u]), patch.object(
+            pw, "get_paired_device", new=AsyncMock(return_value=None)
+        ):
+            await pw._run_watchdog_checks(watch_bot)
+        self.assertEqual(len(alerts), 0)
+
+        # 2) $0 Local Brain handles natural Arabic price-threshold request cleanly
+        with patch("features.price_hunter._sync_hunt_prices", return_value=[{"store": "Amazon.eg", "url": "https://www.amazon.eg/dp/B099"}]), patch.object(
+            pw, "_fetch_page_snapshot", return_value=("Galaxy Watch", "sig_g1", "11500 EGP")
+        ):
+            local_res, _ = await try_local_brain(None, uid, uid, "راقب سعر ساعة سامسونج لو نزل تحت 10000", tz)
+        self.assertIsNotNone(local_res)
+        self.assertIn("10000", local_res)
+
 
 if __name__ == "__main__":
     unittest.main()

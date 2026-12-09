@@ -211,15 +211,62 @@ def build_web_and_doc_tools(
             return "No unread emails in Gmail."
         return "\n".join(f"- From {m['from']} | {m['subject']}: {m['snippet']}" for m in msgs)
 
-    async def monitor_webpage_or_price(url: str = "", label: str = "", target_keyword: str = "", product_name: str = "") -> str:
-        """Monitor a product price or webpage every 15 minutes in the background!
-        Provide EITHER `url` OR `product_name` (if no URL is given, automatically searches Egyptian stores for `product_name` and watches the best offer)."""
-        _mark("monitor_webpage_or_price", url=url[:100], product_name=product_name[:80])
+    async def monitor_webpage_or_price(
+        url: str = "",
+        label: str = "",
+        target_keyword: str = "",
+        product_name: str = "",
+        target_max_price: float = 0.0,
+        watch_mode: str = "general",
+        auto_apply: bool = False,
+    ) -> str:
+        """Monitor a product price, webpage event/condition, or job page every 15 minutes in the background!
+        Provide EITHER `url` OR `product_name` (if monitoring a product price without URL, searches Egyptian stores automatically).
+        - `target_max_price`: alert ONLY when price drops to or below this amount (e.g. 40000).
+        - `target_keyword`: alert ONLY when this specific word/event/condition appears on the page (e.g. 'متوفر الآن', 'Python').
+        - `watch_mode`: 'general', 'price', 'event', or 'job' (runs 8-gate evaluation on job pages; set `auto_apply=True` to submit automatically when strong & safe without asking)."""
+        _mark(
+            "monitor_webpage_or_price",
+            url=url[:100],
+            product_name=product_name[:80],
+            target_keyword=target_keyword[:60],
+            target_max_price=target_max_price,
+            watch_mode=watch_mode,
+        )
         from features.price_watchdog import add_watch_item, add_watch_item_by_name
+
+        max_p = float(target_max_price) if target_max_price and float(target_max_price) > 0 else None
         if url.strip():
-            _, msg = await add_watch_item(user_id, chat_id, url, label=label, target_keyword=target_keyword)
+            _, msg = await add_watch_item(
+                user_id,
+                chat_id,
+                url,
+                label=label,
+                target_keyword=target_keyword,
+                target_max_price=max_p,
+                watch_mode=watch_mode,
+                auto_apply=bool(auto_apply),
+            )
             return msg
-        _, msg = await add_watch_item_by_name(user_id, chat_id, product_name or label, target_keyword=target_keyword)
+        if (watch_mode or "").lower() == "job":
+            from features.freelance_radar import subscribe_radar
+
+            await subscribe_radar(
+                user_id,
+                chat_id,
+                keywords=target_keyword or label or product_name,
+                auto_apply=bool(auto_apply),
+            )
+            return "✅ تم تفعيل رادار الوظائف وفرص الفريلانس بالـ 8 بوابات" + (
+                " مع التقديم التلقائي بدون رجوع إليك!" if auto_apply else "!"
+            )
+        _, msg = await add_watch_item_by_name(
+            user_id,
+            chat_id,
+            product_name or label,
+            target_keyword=target_keyword,
+            target_max_price=max_p,
+        )
         return msg
 
     async def compare_product_prices_egypt(product_name: str) -> str:
