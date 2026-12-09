@@ -2719,7 +2719,7 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         # 1. Model chain & transient error classification
         chain = agent_mod.get_agent_model_chain("gemini-3.5-flash-lite")
         self.assertEqual(chain[0], "gemini-3.5-flash-lite")
-        self.assertIn("gemini-2.5-flash", chain)
+        self.assertIn("gemini-4-hydrogen", chain)
         self.assertEqual(len(chain), len(set(chain)))
 
         exc_503 = RuntimeError(
@@ -2771,7 +2771,7 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
             )
         self.assertIn("تم تقييم المشاريع بنجاح", reply_ok)
         self.assertEqual(attempted_models[:2], ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite"])
-        self.assertEqual(attempted_models[2], "gemini-2.5-flash")
+        self.assertEqual(attempted_models[2], "gemini-4-hydrogen")
 
         # 3. ALL Gemini models throw 503 -> seamlessly falls back to Groq text engine instead of crashing!
         attempted_models.clear()
@@ -3113,6 +3113,87 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(evaluate_predictions({cid: good_reply}, cases=case)["pass_rate"], 1.0)
         self.assertEqual(evaluate_predictions({cid: bad_reply_fake}, cases=case)["pass_rate"], 0.0)
+
+    # 40. Active Web Session Keeps Web Tools Always Routed + Self-Healing AFC KeyError Recovery
+    async def test_active_web_session_routing_and_afc_keyerror_self_healing(self):
+        import types as py_types
+
+        import core.agent as agent_mod
+        from core.tool_router import filter_tools_for_message
+        from core.web_session_memory import clear_web_session_memory, has_active_web_session, record_browsed_links
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_knowledge_tables()
+        uid = 940
+        clear_web_session_memory(uid)
+        self.assertFalse(has_active_web_session(uid))
+
+        # 1. Recording an active website forces web domain inclusion via extra_domains even on non-web wording
+        record_browsed_links(uid, "https://www.fiverr.com/moshvvban", [])
+        self.assertTrue(has_active_web_session(uid))
+
+        def browse_website_via_phone():
+            pass
+
+        def get_islamic_prayer_times():
+            pass
+
+        routed = [
+            f.__name__
+            for f in filter_tools_for_message(
+                [browse_website_via_phone, get_islamic_prayer_times],
+                "شوف مواقيت الصلاة",
+                extra_domains={"web"} if has_active_web_session(uid) else None,
+            )
+        ]
+        self.assertIn("browse_website_via_phone", routed)
+
+        # 2. If Gemini AFC ever throws KeyError('browse_website_via_phone'), run_agent auto-expands to full toolset and succeeds!
+        tool_builds: list[bool] = []
+
+        def _fake_build_tools(*args, **kwargs):
+            inc_all = bool(kwargs.get("include_all_tools", False))
+            tool_builds.append(inc_all)
+            return ["ALL_TOOLS"] if inc_all else ["FILTERED_TOOLS"]
+
+        class _KeyErrorThenOkChat:
+            def __init__(self, tools_list):
+                self.tools_list = tools_list
+
+            async def send_message(self, parts):
+                if self.tools_list != ["ALL_TOOLS"]:
+                    raise KeyError("browse_website_via_phone")
+                return py_types.SimpleNamespace(text="تم فتح البورتفوليو بنجاح بعد توسيع الأدوات.")
+
+        class _FakeClient:
+            def __init__(self):
+                self.aio = py_types.SimpleNamespace(
+                    chats=py_types.SimpleNamespace(
+                        create=lambda model, history, config: _KeyErrorThenOkChat(config.tools)
+                    )
+                )
+
+        fake_types = py_types.SimpleNamespace(
+            Content=lambda role, parts: {"role": role, "parts": parts},
+            Part=py_types.SimpleNamespace(from_text=lambda text: text, from_bytes=lambda data, mime_type: data),
+            GenerateContentConfig=lambda **kw: py_types.SimpleNamespace(**kw),
+        )
+        bot = _FakeBot()
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "get_genai_client", return_value=_FakeClient()
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYSTEM PROMPT")
+        ), patch.object(
+            agent_mod, "build_user_tools", side_effect=_fake_build_tools
+        ), patch.object(
+            agent_mod, "record_training_trace", new=AsyncMock()
+        ):
+            reply, _ = await agent_mod.run_agent(
+                bot, user_id=uid, chat_id=uid, user_message="افتحلي القسم ده", user_first_name="محمد"
+            )
+
+        self.assertIn("تم فتح البورتفوليو بنجاح", reply)
+        self.assertEqual(tool_builds, [False, True])
 
 
 if __name__ == "__main__":

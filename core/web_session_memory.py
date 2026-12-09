@@ -207,6 +207,14 @@ def clear_web_session_memory(user_id: int) -> None:
     _WEB_SESSIONS.pop(user_id, None)
 
 
+def has_active_web_session(user_id: int) -> bool:
+    """Return True if `user_id` has an active logged-in or recently browsed website in session memory."""
+    entry = _prune_if_expired(user_id)
+    if not entry:
+        return False
+    return bool(entry.get("last_url") or entry.get("links") or entry.get("read_pages"))
+
+
 def record_browsed_links(
     user_id: int,
     page_url: str,

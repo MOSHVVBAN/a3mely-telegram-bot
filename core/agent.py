@@ -124,8 +124,7 @@ _EMPTY_EXECUTION_FALLBACK_MSG = (
 )
 
 _DEFAULT_GEMINI_FALLBACK_MODELS = (
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
+    "gemini-4-hydrogen",
     "gemini-3.1-flash-lite",
 )
 
@@ -464,9 +463,11 @@ async def run_agent(
             raw_text = ""
             last_exc: Exception | None = None
 
+            expanded_all_tools = False
             for idx, candidate_model in enumerate(model_chain):
                 max_attempts = 2 if idx == 0 else 1
-                for attempt in range(max_attempts):
+                attempt = 0
+                while attempt < max_attempts:
                     try:
                         # Always create a fresh chat session per attempt/model so partial failed AFC state never leaks
                         chat = client.aio.chats.create(
@@ -484,6 +485,39 @@ async def run_agent(
                         active_model = candidate_model
                         last_exc = None
                         break
+                    except KeyError as missing_tool_err:
+                        last_exc = missing_tool_err
+                        if not expanded_all_tools:
+                            logging.warning(
+                                "Gemini AFC called filtered-out tool %s; auto-retrying with full toolset.",
+                                missing_tool_err,
+                            )
+                            expanded_all_tools = True
+                            try:
+                                tools = build_user_tools(
+                                    bot,
+                                    user_id,
+                                    chat_id,
+                                    tz,
+                                    tool_tracker,
+                                    user_message="",
+                                    has_media=bool(media_bytes),
+                                    progress_tracker=progress,
+                                    include_all_tools=True,
+                                )
+                            except TypeError:
+                                tools = build_user_tools(
+                                    bot,
+                                    user_id,
+                                    chat_id,
+                                    tz,
+                                    tool_tracker,
+                                    user_message="",
+                                    has_media=bool(media_bytes),
+                                    progress_tracker=progress,
+                                )
+                            continue
+                        raise
                     except Exception as exc:
                         last_exc = exc
                         if _is_transient_model_error(exc):
@@ -494,8 +528,9 @@ async def run_agent(
                                 max_attempts,
                                 str(exc)[:180],
                             )
-                            if attempt + 1 < max_attempts:
-                                await asyncio.sleep(1.2 * (attempt + 1))
+                            attempt += 1
+                            if attempt < max_attempts:
+                                await asyncio.sleep(1.2 * attempt)
                                 continue
                             # Advance to next healthy fallback model
                             break

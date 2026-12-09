@@ -251,6 +251,7 @@ def filter_tools_for_message(
     all_tools: Iterable[Callable],
     user_message: str = "",
     has_media: bool = False,
+    extra_domains: Iterable[str] | None = None,
 ) -> list[Callable]:
     """Filter full tool list down to only relevant domains (fallback to all if message is empty)."""
     tools_list = list(all_tools)
@@ -258,6 +259,8 @@ def filter_tools_for_message(
         return tools_list
 
     domains = detect_tool_domains(user_message, has_media=has_media)
+    if extra_domains:
+        domains.update(extra_domains)
     allowed_names: set[str] = set()
     known_names: set[str] = set()
     for d_name, names in TOOL_DOMAINS.items():

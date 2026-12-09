@@ -15,6 +15,7 @@ from core.tools_web_docs import (  # noqa: F401
     _sync_web_search,
     build_web_and_doc_tools,
 )
+from core.web_session_memory import has_active_web_session
 from phone.android_tools import build_android_agent_tools
 
 
@@ -27,6 +28,7 @@ def build_user_tools(
     user_message: str = "",
     has_media: bool = False,
     progress_tracker=None,
+    include_all_tools: bool = False,
 ) -> list:
     """Create user-scoped async tools, emit live progress updates, and dynamically route relevant tools."""
 
@@ -67,4 +69,12 @@ def build_user_tools(
         *__import__("features.smart_profile", fromlist=["*"]).build_smart_profile_agent_tools(user_id, _mark),
         *__import__("features.job_apply_engine", fromlist=["*"]).build_job_apply_agent_tools(user_id, _mark),
     ]
-    return filter_tools_for_message(all_tools, user_message=user_message, has_media=has_media)
+    if include_all_tools:
+        return all_tools
+    extra_domains = {"web"} if has_active_web_session(user_id) else None
+    return filter_tools_for_message(
+        all_tools,
+        user_message=user_message,
+        has_media=has_media,
+        extra_domains=extra_domains,
+    )
