@@ -1280,8 +1280,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         build_yml = (root_dir / ".github" / "workflows" / "build_apk.yml").read_text(encoding="utf-8")
         sync_yml = (root_dir / ".github" / "workflows" / "sync-to-huggingface.yml").read_text(encoding="utf-8")
         self.assertIn("apk_meta.json", build_yml)
-        self.assertIn("paths-ignore:", sync_yml)
-        self.assertIn("android-app/**", sync_yml)
+        self.assertIn("apk_gate", sync_yml)
+        self.assertIn("android-app/", sync_yml)
 
     # 26. Regression: Uninstalled apps NEVER hijack to Google Play + open_note verifies launch honestly
     async def test_uninstalled_app_no_playstore_and_verified_open_note_screen(self):
@@ -1382,20 +1382,47 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(remaining), 1)
         self.assertEqual(remaining[0]["message_id"], 1003)
 
-        # 2. Smart APK meta check never nags ahead of the actually built binary version
+        # 2. Smart APK binary AXML parser & meta check never nag ahead of the actual APK binary on disk
+        import struct
+        import zipfile
         from pathlib import Path
+        from handlers.ui_views import render_phone_hub_view
+
+        # Build a minimal valid Android binary XML (AXML) declaring android:versionCode = 39
+        res_map = struct.pack("<HHII", 0x0180, 8, 12, 0x0101021B)
+        attr_bytes = struct.pack("<IIIHBBI", 0xFFFFFFFF, 0, 0xFFFFFFFF, 8, 0, 0x10, 39)
+        start_elem_body = struct.pack("<IIHHHHHH", 0xFFFFFFFF, 1, 20, 20, 1, 0, 0, 0) + attr_bytes
+        start_elem = struct.pack("<HHII", 0x0102, 16, 16 + len(start_elem_body), 1) + struct.pack("<I", 0xFFFFFFFF) + start_elem_body
+        axml_payload = struct.pack("<HHI", 0x0003, 8, 8 + len(res_map) + len(start_elem)) + res_map + start_elem
+
         with tempfile.TemporaryDirectory() as tmp_static:
             tmp_dir = Path(tmp_static)
-            (tmp_dir / "a3mely-companion.apk").write_bytes(b"PK\x03\x04" + b"\x00" * 30_000)
-            (tmp_dir / "apk_meta.json").write_text(
-                json.dumps({"version_code": 39, "version_name": "39.0"}), encoding="utf-8"
-            )
+            apk_zip = tmp_dir / "a3mely-companion.apk"
+            with zipfile.ZipFile(apk_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr("AndroidManifest.xml", axml_payload)
+                zf.writestr("classes.dex", b"\x00" * 25_000)
 
+            # Even WITHOUT apk_meta.json, binary AXML detects versionCode=39 accurately!
             with patch.object(ab, "_STATIC_DIR", tmp_dir):
                 info = ab.get_available_apk_info()
                 self.assertTrue(info["is_valid_binary"])
-                self.assertEqual(info["meta_version"], 39)
+                self.assertEqual(info["binary_version"], 39)
                 self.assertEqual(ab.get_effective_latest_apk_version(), 39)
+
+                # And /phone renders "✅ التطبيق على أحدث إصدار" when user's phone is on 39!
+                fake_dev = {
+                    "device_token": "tok_927_abcdef1234567890",
+                    "device_name": "samsung SM-A075F",
+                    "battery_pct": 27,
+                    "last_seen": 1_900_000_000,
+                    "app_version": 39,
+                    "anti_theft_armed": False,
+                    "online": True,
+                }
+                with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=fake_dev)):
+                    txt, kb = await render_phone_hub_view(927)
+                self.assertIn("على أحدث إصدار", txt)
+                self.assertEqual(kb.inline_keyboard[0][0].text, "✅ التطبيق على أحدث إصدار")
 
         # 3. Universal Screen Agent tool: open_and_read + run_steps + ACCESSIBILITY_REQUIRED + routing
         sent_ui: list[tuple] = []

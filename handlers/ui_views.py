@@ -55,13 +55,19 @@ async def render_phone_hub_view(
     is_connected = bool(dev and int(dev.get("last_seen") or 0) > 0)
     code = await create_pairing_code(user_id) if (generate_code or not is_connected) else ""
 
+    is_armed = bool(dev and dev.get("anti_theft_armed"))
+    app_ver = int(dev.get("app_version", 0)) if dev else 0
+    effective_latest = get_effective_latest_apk_version()
+    is_latest = bool(is_connected and app_ver >= effective_latest)
+
     if is_connected:
         state_icon = "🟢 متصل الآن" if dev["online"] else "🟡 مربوط (في الخلفية)"
         bat = f" | 🔋 {dev['battery_pct']}%" if dev["battery_pct"] >= 0 else ""
+        ver_line = "\n✅ حالة التطبيق: على أحدث إصدار" if is_latest else "\n⬆️ يتوفر تحديث جديد للتطبيق"
         code_line = f"\n🔑 كود إعادة الربط (اضغط للنسخ): <code>{code}</code>" if code else ""
         text = (
             "📱 ربط والتحكم في الهاتف:\n\n"
-            f"📱 جهازك: {dev['device_name']} ({state_icon}{bat}){code_line}\n\n"
+            f"📱 جهازك: {dev['device_name']} ({state_icon}{bat}){ver_line}{code_line}\n\n"
             "اطلب مني اللي تحتاجه في الشات وهنفذه على موبايلك فوراً!\n"
             "🛡️ خصوصيتك محفوظة: التطبيق لا يطلب SMS أو صور أو جهات اتصال، وكل صلاحية اختيارية وتقدر توقفها في أي وقت."
         )
@@ -76,10 +82,6 @@ async def render_phone_hub_view(
             "3️⃣ بعدها اطلب مني اللي تحتاجه بس!\n\n"
             "🛡️ خصوصيتك محفوظة: التطبيق لا يطلب SMS أو صور أو جهات اتصال، وكل صلاحية اختيارية تماماً."
         )
-    is_armed = bool(dev and dev.get("anti_theft_armed"))
-    app_ver = int(dev.get("app_version", 0)) if dev else 0
-    effective_latest = get_effective_latest_apk_version()
-    is_latest = bool(is_connected and app_ver >= effective_latest)
 
     apk_btn = (
         InlineKeyboardButton(text="✅ التطبيق على أحدث إصدار", callback_data="apk_up_to_date")

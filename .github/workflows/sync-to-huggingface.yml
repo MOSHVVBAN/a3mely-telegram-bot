@@ -4,9 +4,6 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - "android-app/**"
-      - ".github/workflows/build_apk.yml"
   workflow_run:
     workflows: ["Build A3MELY Android APK"]
     types: [completed]
@@ -26,14 +23,30 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 2
           lfs: true
 
+      - name: Check if waiting for Android APK build
+        id: apk_gate
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
+            if echo "$CHANGED" | grep -qE '^(android-app/|\.github/workflows/build_apk\.yml)'; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "Android sources changed in this push — deferring HF sync until Build A3MELY Android APK commits the new APK."
+              exit 0
+            fi
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
       - name: Set up Python
+        if: steps.apk_gate.outputs.skip != 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
       - name: Upload to Hugging Face Space via HfApi
+        if: steps.apk_gate.outputs.skip != 'true'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |

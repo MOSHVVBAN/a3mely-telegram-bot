@@ -18,44 +18,118 @@ from phone.firebase_relay import (
     send_command_via_firebase,
 )
 
+import hashlib
 import json
+import struct
+import zipfile
 from pathlib import Path
 
 LATEST_APK_VERSION = 40
 device_router = APIRouter(prefix="/api/device")
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+_apk_info_cache: dict = {"key": None, "info": None}
+
+
+def _read_apk_version_code(apk_path: Path) -> int:
+    """Read android:versionCode directly from binary AndroidManifest.xml inside an APK (stdlib only)."""
+    try:
+        with zipfile.ZipFile(apk_path, "r") as zf:
+            axml = zf.read("AndroidManifest.xml")
+    except Exception:
+        return 0
+    if len(axml) < 8:
+        return 0
+    res_type, hdr_size, _ = struct.unpack_from("<HHI", axml, 0)
+    if res_type != 0x0003:
+        return 0
+
+    pos = hdr_size
+    version_code_idx = -1
+    n = len(axml)
+    while pos + 8 <= n:
+        c_type, c_hdr, c_size = struct.unpack_from("<HHI", axml, pos)
+        if c_size < 8 or pos + c_size > n:
+            break
+        if c_type == 0x0180:  # RES_XML_RESOURCE_MAP_TYPE
+            count = (c_size - c_hdr) // 4
+            for i in range(count):
+                rid = struct.unpack_from("<I", axml, pos + c_hdr + i * 4)[0]
+                if rid == 0x0101021B:  # android:attr/versionCode
+                    version_code_idx = i
+                    break
+        elif c_type == 0x0102 and version_code_idx >= 0:  # RES_XML_START_ELEMENT_TYPE
+            body = pos + c_hdr
+            if body + 20 <= pos + c_size:
+                _, _, attr_start, attr_size, attr_count = struct.unpack_from("<IIHHH", axml, body)
+                if attr_size >= 20:
+                    a_base = body + attr_start
+                    for k in range(attr_count):
+                        a_off = a_base + k * attr_size
+                        if a_off + 20 > pos + c_size:
+                            break
+                        _, a_name, _, _, _, v_type, v_data = struct.unpack_from("<IIIHBBI", axml, a_off)
+                        if a_name == version_code_idx and v_type in (0x10, 0x11) and v_data > 0:
+                            return int(v_data)
+        pos += c_size
+    return 0
 
 
 def get_available_apk_info() -> dict:
-    """Inspect the actual built APK binary & static/apk_meta.json on disk."""
+    """Inspect the actual built APK binary & verify static/apk_meta.json SHA-256 on disk."""
     apk_path = _STATIC_DIR / "a3mely-companion.apk"
     meta_path = _STATIC_DIR / "apk_meta.json"
-    size_bytes = apk_path.stat().st_size if apk_path.exists() else 0
+    apk_stat = apk_path.stat() if apk_path.exists() else None
+    meta_stat = meta_path.stat() if meta_path.exists() else None
+    cache_key = (
+        str(apk_path),
+        apk_stat.st_mtime_ns if apk_stat else 0,
+        apk_stat.st_size if apk_stat else 0,
+        meta_stat.st_mtime_ns if meta_stat else 0,
+        meta_stat.st_size if meta_stat else 0,
+    )
+    if _apk_info_cache["key"] == cache_key and _apk_info_cache["info"] is not None:
+        return dict(_apk_info_cache["info"])
+
+    size_bytes = apk_stat.st_size if apk_stat else 0
     is_valid_binary = size_bytes >= 20_000
+    apk_sha256 = hashlib.sha256(apk_path.read_bytes()).hexdigest() if is_valid_binary else ""
+
     meta_ver = 0
     ver_name = ""
-    if meta_path.exists():
+    if meta_stat is not None:
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            meta_ver = int(meta.get("version_code") or 0)
-            ver_name = str(meta.get("version_name") or "")
+            meta_sha = str(meta.get("sha256") or "").strip().lower()
+            # Only trust apk_meta.json if it has no sha256 or its sha256 matches the actual APK binary!
+            if not meta_sha or (apk_sha256 and meta_sha == apk_sha256):
+                meta_ver = int(meta.get("version_code") or 0)
+                ver_name = str(meta.get("version_name") or "")
         except Exception:
             pass
-    return {
+
+    binary_ver = _read_apk_version_code(apk_path) if is_valid_binary else 0
+    actual_ver = binary_ver or meta_ver
+
+    info = {
         "path": apk_path,
-        "exists": apk_path.exists(),
+        "exists": apk_stat is not None,
         "size_bytes": size_bytes,
         "is_valid_binary": is_valid_binary,
         "meta_version": meta_ver,
+        "binary_version": binary_ver,
+        "actual_version": actual_ver,
         "version_name": ver_name,
     }
+    _apk_info_cache["key"] = cache_key
+    _apk_info_cache["info"] = info
+    return dict(info)
 
 
 def get_effective_latest_apk_version() -> int:
-    """Return the actual deployable APK version so users are NEVER nagged before the new APK binary is built."""
+    """Return the exact version compiled inside static/a3mely-companion.apk so users NEVER get nagged for an already-installed version."""
     info = get_available_apk_info()
-    if info["meta_version"] > 0:
-        return min(LATEST_APK_VERSION, info["meta_version"])
+    if info["actual_version"] > 0:
+        return min(LATEST_APK_VERSION, info["actual_version"])
     return LATEST_APK_VERSION
 
 # In-memory command queues and result waiters for instant (<100ms) execution
