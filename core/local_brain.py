@@ -41,7 +41,17 @@ from features.price_hunter import try_local_price_hunt
 from features.price_watchdog import try_local_watchdog_command
 from features.qr_maker import try_local_qr_command
 from features.reply_coach import try_local_reply_coach
-from features.rich_pdf_maker import convert_text_bytes_to_pdf_file, get_user_text_doc
+from features.rich_pdf_maker import (
+    build_full_lecture_pdf_file,
+    convert_text_bytes_to_pdf_file,
+    get_user_text_doc,
+)
+from core.message_coalescer import (
+    get_recent_long_user_text,
+    is_pdf_export_request,
+    remember_long_user_text,
+    strip_pdf_command_wrapper,
+)
 from features.smart_summarizer import extract_youtube_url, summarize_youtube
 from features.study_planner import try_local_study_planner
 from features.translator import try_local_translate_command
@@ -173,19 +183,40 @@ async def try_local_brain(
         if res is not None:
             return res, None
 
-    if bot is not None and len(clean_raw) > 250 and any(k in norm for k in ("اعملي pdf", "اعمله pdf", "حوله pdf", "اعمل pdf", "حوله ل pdf")):
-        await record_local_brain_hit(today_str)
-        pdf_doc = await convert_text_bytes_to_pdf_file(clean_raw.encode("utf-8"), "A3MELY_Lecture.txt")
-        await bot.send_document(chat_id=chat_id, document=pdf_doc, caption="📄 تم تحويل المحاضرة لـ PDF منظم بنجاح ✅✨")
-        return "__QR_SENT__", None
+    if is_pdf_export_request(clean_raw):
+        body_in_msg = strip_pdf_command_wrapper(clean_raw)
+        if bot is not None and len(body_in_msg) >= 250:
+            await record_local_brain_hit(today_str)
+            remember_long_user_text(user_id, body_in_msg)
+            pdf_doc, doc_title = await build_full_lecture_pdf_file(
+                body_in_msg,
+                filename="A3MELY_Lecture.pdf",
+                allow_ai_structuring=True,
+            )
+            await bot.send_document(
+                chat_id=chat_id,
+                document=pdf_doc,
+                caption=f"📄 {doc_title}\nتم تحويل المحتوى بالكامل لـ PDF منظم بنجاح ✅✨",
+            )
+            return "__QR_SENT__", None
 
-    if any(k in norm for k in ("اعمل pdf من الكلام", "حول الكلام ل pdf", "حول النص ل pdf", "جهز pdf", "جمع الكلام pdf", "عايز اعمل pdf")):
-        await record_local_brain_hit(today_str)
-        return "__START_TEXT_PDF__", None
+        recent_long = get_recent_long_user_text(user_id)
+        if bot is not None and recent_long:
+            await record_local_brain_hit(today_str)
+            pdf_doc, doc_title = await build_full_lecture_pdf_file(
+                recent_long,
+                filename="A3MELY_Lecture.pdf",
+                allow_ai_structuring=True,
+            )
+            await bot.send_document(
+                chat_id=chat_id,
+                document=pdf_doc,
+                caption=f"📄 {doc_title}\nتم تجميع وتحويل المحتوى بالكامل لـ PDF منظم بنجاح ✅✨",
+            )
+            return "__QR_SENT__", None
 
-    if bot is not None and any(k in norm for k in ("اعمله pdf", "حوله pdf", "اعمله ملف pdf", "حوله ل pdf", "حوله لـ pdf")):
         last_doc = get_user_text_doc(user_id)
-        if last_doc:
+        if bot is not None and last_doc:
             import io
             await record_local_brain_hit(today_str)
             file_id, fname = last_doc
@@ -194,6 +225,10 @@ async def try_local_brain(
             pdf_doc = await convert_text_bytes_to_pdf_file(buf.getvalue(), fname)
             await bot.send_document(chat_id=chat_id, document=pdf_doc, caption="📄 تم تحويل الملف بالكامل لـ PDF منظم بنجاح ✅✨")
             return "__QR_SENT__", None
+
+    if any(k in norm for k in ("اعمل pdf من الكلام", "حول الكلام ل pdf", "حول النص ل pdf", "جهز pdf", "جمع الكلام pdf", "عايز اعمل pdf")):
+        await record_local_brain_hit(today_str)
+        return "__START_TEXT_PDF__", None
 
     if not _needs_ai:
         pw_reply = await try_local_password_command(norm, clean_raw, today_str)

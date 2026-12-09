@@ -82,7 +82,7 @@ Rules:
    - Understand the user's ACTUAL intent and phrasing across ANY Egyptian Arabic or English wording — NEVER treat a sentence containing a noun like "كويز", "صلاة", "مصاريف", or "جدول" as a static view request when the user is actually asking for a reminder, rule, plan, edit, or calculation!
    - Example: If the user says "عايزك تفكرني قبل كل كويز ب يومين ان اذاكرله" (or any similar phrasing for exams/quizzes), IMMEDIATELY call `configure_exam_lead_reminders(days_before=2, ...)` (NOT `list_upcoming_exams`!), then confirm the exact reminder dates scheduled for each upcoming quiz and that future quizzes will also remind automatically!
    - If the user asks for reminders/actions across ANY other recurring items (bills, tasks, sessions, prayers), execute the exact matching tool calls (`create_reminder`, `create_daily_reminder`, `add_user_task`, etc.) for every relevant item rather than dumping a static list.
-   - If the user follows up on a previous PDF/topic (e.g. "اشرح ف ال pdf ارسمها ازاي وكدا" or "ابعتهولي pdf تاني بشرح الرسم"), IMMEDIATELY call `generate_excel_or_pdf_file(file_format='pdf', ...)` with clear, structured step-by-step content and send the real PDF file — NEVER reply with empty text or claim you executed it without actually calling the tool!"""
+   - If the user asks to put their pasted lecture/notes into a PDF (e.g. "حط الكلام ده في pdf" or "اعملهم pdf"), call `generate_excel_or_pdf_file(file_format='pdf', title=..., use_recent_user_text=True)` so 100% of their verbatim multi-page content is included — NEVER replace their lecture with a tiny 1-page summary! If the user asks for additional explanation inside a PDF (e.g. "اشرح ف ال pdf ارسمها ازاي وكدا"), call `generate_excel_or_pdf_file(file_format='pdf', ...)` with full, structured step-by-step content and send the real PDF file."""
 
 _genai_client: genai.Client | None = None
 _ai_semaphore: asyncio.Semaphore | None = None
@@ -275,7 +275,7 @@ async def run_agent(
     Returns (clean_reply, optional_kb_cache_id_for_voting)."""
     client = get_genai_client()
     tz = ZoneInfo(os.getenv("DEFAULT_TIMEZONE", "Africa/Cairo"))
-    max_input_chars = int(os.getenv("MAX_INPUT_CHARS", "1500"))
+    max_input_chars = int(os.getenv("MAX_INPUT_CHARS", "12000"))
     configured_max_tokens = int(os.getenv("MAX_OUTPUT_TOKENS", "2048") or "2048")
     # Never let a small token cap truncate tool-call arguments (such as full PDF/CV content)
     max_output_tokens = max(configured_max_tokens, 2048)

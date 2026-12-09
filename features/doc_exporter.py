@@ -4,12 +4,22 @@ from datetime import datetime, timedelta
 import io
 from pathlib import Path
 from aiogram.types import BufferedInputFile
-import arabic_reshaper
-from bidi.algorithm import get_display
-from fpdf import FPDF
-from openpyxl import Workbook
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
+
+try:
+    import arabic_reshaper
+    from bidi.algorithm import get_display
+    from fpdf import FPDF
+except ImportError:  # pragma: no cover - installed in production
+    arabic_reshaper = None  # type: ignore[assignment]
+    get_display = None  # type: ignore[assignment]
+    FPDF = None  # type: ignore[assignment]
+
+try:
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+except ImportError:  # pragma: no cover - installed in production
+    Workbook = Alignment = Border = Font = PatternFill = Side = get_column_letter = None  # type: ignore[assignment]
 
 from core.db import get_db
 

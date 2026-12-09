@@ -54,7 +54,7 @@ def _structure_chunk_sync(chunk: str, chunk_idx: int = 0) -> str:
         temperature=0.15,
         max_tokens=3000,
     )
-    if groq_out and len(groq_out) >= len(chunk) * 0.4:
+    if groq_out and len(groq_out) >= len(chunk) * 0.80:
         return groq_out
 
     # 2. Fallback to Gemini if Groq is unavailable
@@ -68,7 +68,7 @@ def _structure_chunk_sync(chunk: str, chunk_idx: int = 0) -> str:
     try:
         resp = client.models.generate_content(model=model_name, contents=prompt)
         out = (resp.text or "").strip()
-        if len(out) >= len(chunk) * 0.4:
+        if len(out) >= len(chunk) * 0.80:
             return out
     except Exception:
         logging.exception("PDF chunk structuring failed; keeping original chunk")

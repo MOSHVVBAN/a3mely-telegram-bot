@@ -48,7 +48,7 @@ def build_user_tools(
 
     all_tools = [
         *build_productivity_tools(bot, user_id, chat_id, tz, _mark),
-        *build_web_and_doc_tools(bot, user_id, chat_id, tz, _mark),
+        *build_web_and_doc_tools(bot, user_id, chat_id, tz, _mark, user_message=user_message),
         *build_android_agent_tools(user_id, _mark, bot=bot, chat_id=chat_id, tz=tz),
         *__import__("phone.phone_notes", fromlist=["*"]).build_phone_notes_agent_tools(user_id, _mark),
         *__import__("features.habits", fromlist=["*"]).build_habit_agent_tools(user_id, tz, _mark),

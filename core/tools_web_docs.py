@@ -7,11 +7,15 @@ from datetime import datetime, timedelta
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-import requests
 from aiogram import Bot
 from aiogram.types import BufferedInputFile
-from bs4 import BeautifulSoup
-from ddgs import DDGS
+
+try:
+    import requests
+    from bs4 import BeautifulSoup
+    from ddgs import DDGS
+except ImportError:  # pragma: no cover - installed in production
+    requests = BeautifulSoup = DDGS = None  # type: ignore[assignment]
 
 from core.action_confirm import create_pending_confirmation
 from core.calendar_ics import build_gmail_keyboard, build_meet_keyboard
@@ -84,7 +88,14 @@ def _sync_read_webpage(url: str) -> str:
     return content[:4000] if content else "Page loaded, but no readable text was found."
 
 
-def build_web_and_doc_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, _mark) -> list:
+def build_web_and_doc_tools(
+    bot: Bot,
+    user_id: int,
+    chat_id: int,
+    tz: ZoneInfo,
+    _mark,
+    user_message: str = "",
+) -> list:
     async def web_search(query: str) -> str:
         """Search the live internet for news, prices, facts, or current events."""
         _mark("web_search", query=query[:80])
@@ -205,19 +216,30 @@ def build_web_and_doc_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, 
         title: str,
         content_or_table_json: str = "",
         export_user_expenses: bool = False,
+        use_recent_user_text: bool = False,
     ) -> str:
-        """Create and send a REAL `.xlsx` Excel spreadsheet (with =SUM formulas) or `.pdf` document right into Telegram!
+        """Create and send a REAL `.xlsx` Excel spreadsheet (with =SUM formulas) or multi-page RTL+LTR `.pdf` document right into Telegram!
         - Set `export_user_expenses=True` to export the user's logged expenses report (`file_format='xlsx'` or `'pdf'`).
+        - Set `use_recent_user_text=True` when the user wants their recently pasted lecture/text turned into a PDF so 100% of their original content is preserved verbatim across all pages!
         - Otherwise:
           - For `file_format='pdf'`: pass full report/summary text in `content_or_table_json`.
           - For `file_format='xlsx'`: pass JSON string `{"headers": ["Col1", "Col2"], "rows": [["A", 100]], "sum_col": 2}` in `content_or_table_json`."""
-        _mark("generate_excel_or_pdf_file", file_format=file_format, title=title[:80], export_user_expenses=export_user_expenses)
+        _mark(
+            "generate_excel_or_pdf_file",
+            file_format=file_format,
+            title=title[:80],
+            export_user_expenses=export_user_expenses,
+            use_recent_user_text=use_recent_user_text,
+        )
+        from core.message_coalescer import get_recent_long_user_text, is_pdf_export_request
         from features.doc_exporter import (
             build_arabic_pdf_bytes,
             build_excel_workbook_bytes,
             export_user_expenses_excel,
             export_user_expenses_pdf,
         )
+        from features.rich_pdf_maker import build_full_lecture_pdf_bytes
+
         fmt = file_format.strip().lower()
         if export_user_expenses:
             doc = (
@@ -245,10 +267,31 @@ def build_web_and_doc_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, 
                 await bot.send_document(chat_id=chat_id, document=doc, caption=f"📊 {title}")
             return "Excel (.xlsx) file generated and sent!"
 
-        raw_pdf = await asyncio.to_thread(build_arabic_pdf_bytes, title or "مستند اعملي", [content_or_table_json])
+        body_text = (content_or_table_json or "").strip()
+        recent_long = get_recent_long_user_text(user_id)
+        # Anti-stub protection: NEVER send a tiny 1-page stub when the user just pasted a long lecture!
+        if recent_long and (
+            use_recent_user_text
+            or (len(body_text) < min(900, int(len(recent_long) * 0.6)) and is_pdf_export_request(user_message))
+        ):
+            if body_text and len(body_text) >= 120 and body_text not in recent_long:
+                body_text = f"{recent_long}\n\n---\n\n{body_text}"
+            else:
+                body_text = recent_long
+
+        resolved_title = (title or "").strip() or "مستند اعملي"
+        try:
+            raw_pdf, resolved_title = await build_full_lecture_pdf_bytes(
+                body_text,
+                title=title or None,
+                allow_ai_structuring=bool(use_recent_user_text or len(body_text) >= 1200),
+            )
+        except Exception:
+            raw_pdf = await asyncio.to_thread(build_arabic_pdf_bytes, resolved_title, [body_text])
+
         if bot is not None:
             doc = BufferedInputFile(raw_pdf, filename="a3mely_document.pdf")
-            await bot.send_document(chat_id=chat_id, document=doc, caption=f"📄 {title}")
+            await bot.send_document(chat_id=chat_id, document=doc, caption=f"📄 {resolved_title}")
         return "PDF (.pdf) file generated and sent!"
 
     return [

@@ -53,6 +53,7 @@ from features.rich_pdf_maker import (
     is_collecting_text_pdf,
     start_text_pdf_session,
 )
+from core.message_coalescer import coalesce_incoming_text, remember_long_user_text
 from features.islamic_hub import (
     init_islamic_tables,
     is_islamic_hub_hidden,
@@ -291,7 +292,6 @@ async def handle_text(message: Message, bot: Bot) -> None:
 
     await _touch_user(message)
     acknowledge_all_chat_nags(chat_id)
-    trigger_smart_reaction(bot, message)
     if await try_handle_owner_reply(bot, message):
         return
     if is_collecting_text_pdf(user_id):
@@ -300,6 +300,28 @@ async def handle_text(message: Message, bot: Bot) -> None:
         return
     if await try_buffer_memory_paste(bot, chat_id, user_id, user_text):
         return
+
+    async def _on_coalesced(primary_msg: Message, merged_text: str) -> None:
+        await _process_text_message(primary_msg, bot, merged_text)
+
+    if await coalesce_incoming_text(user_id, message, user_text, _on_coalesced):
+        return
+
+    await _process_text_message(message, bot, user_text)
+
+
+async def _process_text_message(message: Message, bot: Bot, user_text: str) -> None:
+    user_id, chat_id = message.from_user.id, message.chat.id
+    trigger_smart_reaction(bot, message, text_override=user_text)
+
+    # Preserve full verbatim pasted text (medium or long) for follow-up PDF export
+    if len(user_text.strip()) >= 350:
+        remember_long_user_text(user_id, user_text)
+    elif message.reply_to_message:
+        replied_raw = (message.reply_to_message.text or message.reply_to_message.caption or "").strip()
+        if len(replied_raw) >= 250:
+            remember_long_user_text(user_id, replied_raw)
+
     if await handle_reply_shortcut(message, bot):
         return
 
@@ -419,7 +441,7 @@ async def handle_text(message: Message, bot: Bot) -> None:
                 if not rep_txt:
                     rep_txt = "صورة مرفقة"
             if rep_txt:
-                agent_input = f"[المستخدم يعمل Reply على رسالة سابقة: «{rep_txt[:700]}»]\nرد المستخدم: {user_text}"
+                agent_input = f"[المستخدم يعمل Reply على رسالة سابقة: «{rep_txt[:4000]}»]\nرد المستخدم: {user_text}"
         async with smart_wait_indicator(bot, chat_id, delay_sec=2.5):
             reply, cache_id = await run_agent(
                 bot,

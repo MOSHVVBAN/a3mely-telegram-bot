@@ -117,9 +117,21 @@ def _install_minimal_shims_if_needed() -> None:
                 self.data = data
                 self.filename = filename
 
+        class _Message:
+            def __init__(self, text: str = "", caption: str = "", message_id: int = 1):
+                self.text = text
+                self.caption = caption
+                self.message_id = message_id
+
+        class _ReactionTypeEmoji:
+            def __init__(self, emoji: str = ""):
+                self.emoji = emoji
+
         types_mod.InlineKeyboardButton = _InlineKeyboardButton
         types_mod.InlineKeyboardMarkup = _InlineKeyboardMarkup
         types_mod.BufferedInputFile = _BufferedInputFile
+        types_mod.Message = _Message
+        types_mod.ReactionTypeEmoji = _ReactionTypeEmoji
 
         exc_mod = types.ModuleType("aiogram.exceptions")
 
@@ -1617,6 +1629,139 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(evaluate_predictions({"chat_reminder_not_phone_alarm": good_rem}, cases=case)["pass_rate"], 1.0)
         self.assertEqual(evaluate_predictions({"chat_reminder_not_phone_alarm": bad_alarm}, cases=case)["pass_rate"], 0.0)
+
+    # 30. Regression: Context-aware reactions (no 😢 on lectures), multi-part coalescer, and full-fidelity anti-stub PDF
+    async def test_contextual_reactions_message_coalescer_and_full_multipage_pdf(self):
+        from unittest.mock import AsyncMock, patch
+        from core.message_coalescer import (
+            clear_recent_long_user_text,
+            coalesce_incoming_text,
+            get_recent_long_user_text,
+            is_pdf_export_request,
+            remember_long_user_text,
+            strip_pdf_command_wrapper,
+        )
+        from core.tools_web_docs import build_web_and_doc_tools
+        from features.rich_pdf_maker import auto_format_lecture_markdown, build_full_lecture_pdf_bytes
+        from features.smart_reactions import pick_contextual_reaction_text
+
+        # 1. Context-aware reactions: NEVER react with 😢 on pasted academic lectures containing "المشكلة"
+        lecture_excerpt = (
+            'Pages 1-6Aggregation (التجميع) المشكلة الأساسية (Why do we need Aggregation?)'
+            '"Consider the ternary relationship proj_guide, which we saw earlier"'
+            '"Suppose we want to record evaluations of a student by a guide on a project"'
+            " تخيل إن عندنا علاقة ثلاثية (Ternary Relationship) اسمها proj_guide بتربط بين تلات حاجات: "
+            "الطالب (student)، والمشروع (project)، والدكتور المشرف (instructor)."
+        )
+        self.assertIsNone(pick_contextual_reaction_text(lecture_excerpt))
+        # Genuine short personal situations still get natural contextual reactions
+        self.assertEqual(pick_contextual_reaction_text("عندي مشكلة كبيرة في الموبايل مش راضي يفتح"), "😢")
+        self.assertEqual(pick_contextual_reaction_text("أنا تعبان ومخنوق النهاردة"), "🤗")
+        self.assertEqual(pick_contextual_reaction_text("شكراً جداً يا صاحبي"), "❤️")
+        self.assertEqual(pick_contextual_reaction_text("السلام عليكم"), "👋")
+        self.assertEqual(pick_contextual_reaction_text("عاش عليك بجد شغل ممتاز"), "🔥")
+
+        # 2. Message coalescer: 0ms bypass for short text, single merged callback for rapid split chunks
+        uid = 930
+        clear_recent_long_user_text(uid)
+        merged_calls: list[tuple[object, str]] = []
+
+        async def _on_ready(primary_msg, merged_text: str) -> None:
+            merged_calls.append((primary_msg, merged_text))
+
+        short_absorbed = await coalesce_incoming_text(
+            uid, "msg_short", "صباح الخير", _on_ready, debounce_sec=0.05
+        )
+        self.assertFalse(short_absorbed)
+        self.assertEqual(len(merged_calls), 0)
+
+        chunk1 = "Pages 1-6Aggregation (التجميع) المشكلة الأساسية:\n" + ("شرح الجزء الأول من المحاضرة عن Aggregation و ER Diagram. " * 35)
+        chunk2 = "Pages 7-12 Specialization and Generalization:\n" + ("شرح الجزء الثاني بالتفصيل عن التخصيص والتعميم في قواعد البيانات. " * 35)
+        chunk3 = "Pages 13-18 Reduction to Relational Schemas:\n" + ("شرح الجزء الأخير وتحويل المخطط لجداول SQL مع الأمثلة الكاملة. " * 35)
+
+        self.assertTrue(await coalesce_incoming_text(uid, "msg_1", chunk1, _on_ready, debounce_sec=0.06))
+        await asyncio.sleep(0.02)
+        self.assertTrue(await coalesce_incoming_text(uid, "msg_2", chunk2, _on_ready, debounce_sec=0.06))
+        await asyncio.sleep(0.02)
+        self.assertTrue(await coalesce_incoming_text(uid, "msg_3", chunk3, _on_ready, debounce_sec=0.06))
+
+        await asyncio.sleep(0.15)
+        self.assertEqual(len(merged_calls), 1, "Split lecture chunks must trigger ONE unified handler, not 3!")
+        self.assertEqual(merged_calls[0][0], "msg_1")
+        merged_full = merged_calls[0][1]
+        self.assertIn("Pages 1-6", merged_full)
+        self.assertIn("Pages 7-12", merged_full)
+        self.assertIn("Pages 13-18", merged_full)
+        self.assertGreater(len(merged_full), 5500)
+
+        # Recent long document buffer retains 100% of all 3 chunks verbatim
+        cached_long = get_recent_long_user_text(uid)
+        self.assertIsNotNone(cached_long)
+        self.assertIn("Pages 13-18", cached_long)
+        self.assertGreater(len(cached_long), 5500)
+
+        # 3. PDF intent recognition & wrapper stripping (zero content loss)
+        for req in ("حط الكلام ده في pdf", "اعملهم pdf", "حوله لـ pdf", "put this in a pdf"):
+            self.assertTrue(is_pdf_export_request(req), f"Should detect PDF request: {req}")
+        for non_req in ("اعمل pdf من الصور", "ادمج pdf", "اشرحلي الـ pdf ده"):
+            self.assertFalse(is_pdf_export_request(non_req), f"Should NOT hijack non-text PDF request: {non_req}")
+
+        wrapped = f"حط الكلام ده في pdf\n\n{chunk1}"
+        stripped_body = strip_pdf_command_wrapper(wrapped)
+        self.assertNotIn("حط الكلام ده في pdf", stripped_body)
+        self.assertIn("المشكلة الأساسية", stripped_body)
+
+        # 4. Deterministic Markdown formatter & anti-truncation guard preserve 100% of all pages
+        formatted = auto_format_lecture_markdown(merged_full)
+        self.assertIn("## Pages 1-6 — Aggregation", formatted)
+        self.assertIn("Pages 7-12", formatted)
+        self.assertIn("Pages 13-18", formatted)
+        self.assertGreaterEqual(len(formatted), len(merged_full))
+
+        rendered_payloads: list[tuple[str, str]] = []
+
+        def _capture_render(md_text: str, title: str) -> bytes:
+            rendered_payloads.append((md_text, title))
+            return b"%PDF-1.4\n%mock-multipage\n"
+
+        # Even if AI structurer returns a tiny 40-char stub, build_full_lecture_pdf_bytes REJECTS it and renders FULL lecture!
+        with patch("features.pdf_structurer.structure_text_for_pdf", new=AsyncMock(return_value="# ملخص قصير\nسطر واحد")), patch(
+            "features.rich_pdf_maker.render_rich_markdown_pdf_bytes", side_effect=_capture_render
+        ):
+            pdf_bytes, resolved_title = await build_full_lecture_pdf_bytes(merged_full, allow_ai_structuring=True)
+        self.assertTrue(pdf_bytes.startswith(b"%PDF"))
+        self.assertEqual(len(rendered_payloads), 1)
+        self.assertIn("Pages 1-6", rendered_payloads[0][0])
+        self.assertIn("Pages 7-12", rendered_payloads[0][0])
+        self.assertIn("Pages 13-18", rendered_payloads[0][0])
+        self.assertGreater(len(rendered_payloads[0][0]), 5500)
+        self.assertIn("Pages 1-6", resolved_title)
+
+        # 5. Anti-stub guard inside generate_excel_or_pdf_file overrides a tiny LLM stub with the FULL user lecture!
+        remember_long_user_text(uid, merged_full)
+        rendered_payloads.clear()
+        tools = build_web_and_doc_tools(
+            bot=None,
+            user_id=uid,
+            chat_id=uid,
+            tz=ZoneInfo("Africa/Cairo"),
+            _mark=lambda *a, **kw: None,
+            user_message="حط الكلام ده في pdf",
+        )
+        gen_pdf_fn = next(f for f in tools if f.__name__ == "generate_excel_or_pdf_file")
+        with patch("features.pdf_structurer.structure_text_for_pdf", new=AsyncMock(return_value="ملخص صغير")), patch(
+            "features.rich_pdf_maker.render_rich_markdown_pdf_bytes", side_effect=_capture_render
+        ):
+            tool_res = await gen_pdf_fn(
+                file_format="pdf",
+                title="ملخص",
+                content_or_table_json="صفحة واحدة فاضية",
+            )
+        self.assertIn("PDF", tool_res)
+        self.assertEqual(len(rendered_payloads), 1)
+        self.assertIn("Pages 1-6", rendered_payloads[0][0])
+        self.assertIn("Pages 13-18", rendered_payloads[0][0])
+        self.assertGreater(len(rendered_payloads[0][0]), 5500)
 
 
 if __name__ == "__main__":

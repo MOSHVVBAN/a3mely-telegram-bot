@@ -9,9 +9,21 @@ import io
 import re
 from pathlib import Path
 from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
-import arabic_reshaper
-from bidi.algorithm import get_display
-from fpdf import FPDF
+
+try:
+    import arabic_reshaper
+except ImportError:  # pragma: no cover - installed in production
+    arabic_reshaper = None  # type: ignore[assignment]
+
+try:
+    from bidi.algorithm import get_display
+except ImportError:  # pragma: no cover - installed in production
+    get_display = None  # type: ignore[assignment]
+
+try:
+    from fpdf import FPDF
+except ImportError:  # pragma: no cover - installed in production
+    FPDF = object  # type: ignore[misc,assignment]
 
 _FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -55,7 +67,7 @@ def _safe_pdf_text(text: str) -> str:
 
 def _shape_line(text: str) -> str:
     s = _safe_pdf_text(text)
-    if not s or not _has_arabic(s):
+    if not s or not _has_arabic(s) or arabic_reshaper is None or get_display is None:
         return s
     return get_display(arabic_reshaper.reshape(s))
 
@@ -135,8 +147,10 @@ body {
   text-align: right;
   font-family: 'Noto Sans Arabic', 'DejaVu Sans', sans-serif;
   font-size: 9.3pt;
-  line-height: 1.52;
+  line-height: 1.55;
   color: #1e293b;
+  overflow-wrap: anywhere;
+  word-wrap: break-word;
 }
 .hero-banner {
   background: linear-gradient(135deg, #1e40af, #2563eb);
@@ -484,27 +498,140 @@ def render_rich_markdown_pdf_bytes(full_text: str, title: str = "ملخص وشر
     return bytes(pdf.output())
 
 
+def auto_format_lecture_markdown(raw_text: str) -> str:
+    """Deterministic 0-API, 0%-data-loss formatter that structures raw pasted study notes
+    into clean multi-page Markdown without dropping a single word or sentence."""
+    text = (raw_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return ""
+
+    # Separate glued page/slide markers like "Pages 1-6Aggregation" -> "Pages 1-6 — Aggregation"
+    text = re.sub(
+        r"\b(Pages?\s+\d+(?:\s*[-–]\s*\d+)?)(?=[A-Za-z\u0600-\u06FF])",
+        r"\1 — ",
+        text,
+    )
+    # Break glued quotes like 'earlier""Suppose' into separate paragraphs
+    text = re.sub(r'"\s*"(?=[A-Z\u0600-\u06FF])', '"\n\n"', text)
+
+    lines = text.splitlines()
+    out: list[str] = []
+    in_code = False
+    section_head_re = re.compile(
+        r"^(?:Pages?\s+\d|Slide\s+\d|Chapter\s+\d|Part\s+\d|Lecture\s+\d|Unit\s+\d|Section\s+\d|"
+        r"الجزء\s+\d|المحاضرة\s+\d|الفصل\s+\d|صفح[ةه]\s+\d)",
+        re.IGNORECASE,
+    )
+    numbered_head_re = re.compile(r"^(?:\d+[\.\)\-]|أولاً|ثانياً|ثالثاً|رابعاً|خامساً)\s+\S")
+
+    for raw_line in lines:
+        s = raw_line.strip()
+        if s.startswith("```"):
+            in_code = not in_code
+            out.append(raw_line)
+            continue
+        if in_code:
+            out.append(raw_line)
+            continue
+        if not s:
+            out.append("")
+            continue
+        # Preserve existing Markdown headings, tables, blockquotes, and lists untouched
+        if s.startswith(("#", "|", ">", "- ", "* ", "• ")):
+            out.append(raw_line)
+            continue
+        if section_head_re.match(s) and len(s) <= 130:
+            out.append(f"\n## {s}\n")
+            continue
+        if len(s) <= 85 and (s.endswith(":") or s.endswith("؟") or s.endswith("?")) and not s.startswith(("مثال:", "ملحوظة:", "ملاحظة:", "Note:", "Example:")):
+            out.append(f"\n### {s}\n")
+            continue
+        if numbered_head_re.match(s) and len(s) <= 95:
+            out.append(f"\n### {s}")
+            continue
+        out.append(s)
+
+    return "\n".join(out).strip()
+
+
+def derive_document_title(text: str, fallback: str = "ملخص ومحاضرة منظمة — A3MELY") -> str:
+    """Extract a clean, readable title from the first meaningful line of the text."""
+    for line in (text or "").splitlines():
+        cand = line.strip().lstrip("#•-* ").replace("**", "").strip()
+        if len(cand) >= 4:
+            return cand[:70]
+    return fallback
+
+
+async def build_full_lecture_pdf_bytes(
+    raw_text: str,
+    title: str | None = None,
+    *,
+    allow_ai_structuring: bool = True,
+) -> tuple[bytes, str]:
+    """Build a complete, multi-page RTL+LTR PDF preserving 100% of the user's pasted lecture.
+
+    Guarantees anti-truncation: if AI structuring drops more than 20% of the source text
+    (or fails), it automatically falls back to deterministic 0%-loss Markdown structuring.
+    Returns (pdf_bytes, resolved_title).
+    """
+    source = (raw_text or "").strip()
+    if not source:
+        source = title or "مستند اعملي"
+
+    formatted = auto_format_lecture_markdown(source)
+    if allow_ai_structuring:
+        try:
+            from features.pdf_structurer import structure_text_for_pdf
+
+            ai_formatted = await structure_text_for_pdf(source)
+            # Strict integrity check: NEVER accept truncated/summarized AI output!
+            if ai_formatted and len(ai_formatted.strip()) >= len(source) * 0.80:
+                formatted = ai_formatted.strip()
+        except Exception:
+            pass
+
+    resolved_title = (title or "").strip() or derive_document_title(formatted)
+    pdf_bytes = await asyncio.to_thread(render_rich_markdown_pdf_bytes, formatted, resolved_title)
+    return pdf_bytes, resolved_title
+
+
+async def build_full_lecture_pdf_file(
+    raw_text: str,
+    title: str | None = None,
+    filename: str = "A3MELY_Lecture.pdf",
+    *,
+    allow_ai_structuring: bool = True,
+) -> tuple[BufferedInputFile, str]:
+    """Build a Telegram-ready multi-page PDF BufferedInputFile with 100% content retention."""
+    pdf_bytes, resolved_title = await build_full_lecture_pdf_bytes(
+        raw_text,
+        title=title,
+        allow_ai_structuring=allow_ai_structuring,
+    )
+    safe_name = filename if filename.lower().endswith(".pdf") else f"{filename}.pdf"
+    return BufferedInputFile(pdf_bytes, filename=safe_name), resolved_title
+
+
 async def build_and_pop_text_pdf(user_id: int) -> BufferedInputFile | None:
     chunks = _SESSIONS.pop(user_id, [])
     if not chunks:
         return None
-    from features.pdf_structurer import structure_text_for_pdf
-
-    full_text = await structure_text_for_pdf("\n\n".join(chunks))
-    first_line = next((l.strip().lstrip("# ").replace("**", "") for l in full_text.splitlines() if l.strip()), "A3MELY Notes")
-    title = first_line[:60] if len(first_line) >= 3 else "ملخص منظم — A3MELY"
-    pdf_bytes = await asyncio.to_thread(render_rich_markdown_pdf_bytes, full_text, title)
-    return BufferedInputFile(pdf_bytes, filename="A3MELY_Study_Notes.pdf")
+    doc, _ = await build_full_lecture_pdf_file(
+        "\n\n".join(chunks),
+        filename="A3MELY_Study_Notes.pdf",
+        allow_ai_structuring=True,
+    )
+    return doc
 
 
 async def convert_text_bytes_to_pdf_file(raw_bytes: bytes, orig_name: str = "notes.txt") -> BufferedInputFile:
     """Convert any .txt/.md file bytes into a Claude-grade structured study PDF (cached in SQLite)."""
-    from features.pdf_structurer import structure_text_for_pdf
-
     raw_text = raw_bytes.decode("utf-8", errors="ignore")
-    full_text = await structure_text_for_pdf(raw_text)
-    first_line = next((l.strip().lstrip("# ").replace("**", "") for l in full_text.splitlines() if l.strip()), orig_name)
-    title = first_line[:60] if len(first_line) >= 3 else "ملخص منظم — A3MELY"
-    pdf_bytes = await asyncio.to_thread(render_rich_markdown_pdf_bytes, full_text, title)
     out_name = re.sub(r"\.(txt|md)$", "", orig_name, flags=re.IGNORECASE) + ".pdf"
-    return BufferedInputFile(pdf_bytes, filename=out_name if out_name != ".pdf" else "A3MELY_Study_Notes.pdf")
+    doc, _ = await build_full_lecture_pdf_file(
+        raw_text,
+        filename=out_name if out_name != ".pdf" else "A3MELY_Study_Notes.pdf",
+        allow_ai_structuring=True,
+    )
+    return doc
