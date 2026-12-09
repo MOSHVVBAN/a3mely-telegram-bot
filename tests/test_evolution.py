@@ -3267,6 +3267,93 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn(502, _active_nag_tasks)
         acknowledge_nag(502)
 
+    # 42. Repeated Timed Reminder Requests Force Real Tool Execution (Never Falsely Claim 'متسجلين من المرة اللي فاتت')
+    async def test_repeated_timed_reminder_forces_real_tool_execution_no_fake_already_scheduled(self):
+        import types as py_types
+
+        import core.agent as agent_mod
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_knowledge_tables()
+        uid = 942
+        user_msg = "عايزك تفكرني بعد 5 دقايق اذاكر السوفت وير علشان البروجيكت وفي ميتنج الساعه 7 يعني بعد ساعتين"
+
+        # 1. Gemini first replies "التذكيرين متسجلين من المرة اللي فاتت" with ZERO tool calls -> guard forces retry!
+        sent_prompts: list[str] = []
+
+        class _FakeRetryChat:
+            async def send_message(self, parts):
+                sent_prompts.append(str(parts))
+                if len(sent_prompts) == 1:
+                    return py_types.SimpleNamespace(
+                        text="ولا يهمك يا وحش، التذكيرين متسجلين وشغالين تمام التمام من المرة اللي فاتت!"
+                    )
+                return py_types.SimpleNamespace(text="تم تسجيل التذكيرين من جديد بنجاح ✅")
+
+        class _FakeClient:
+            def __init__(self):
+                self.aio = py_types.SimpleNamespace(
+                    chats=py_types.SimpleNamespace(
+                        create=lambda model, history, config: _FakeRetryChat()
+                    )
+                )
+
+        fake_types = py_types.SimpleNamespace(
+            Content=lambda role, parts: {"role": role, "parts": parts},
+            Part=py_types.SimpleNamespace(from_text=lambda text: text, from_bytes=lambda data, mime_type: data),
+            GenerateContentConfig=lambda **kw: py_types.SimpleNamespace(**kw),
+        )
+        bot = _FakeBot()
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "get_genai_client", return_value=_FakeClient()
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYSTEM PROMPT")
+        ), patch.object(
+            agent_mod, "build_user_tools", return_value=[]
+        ), patch.object(
+            agent_mod, "record_training_trace", new=AsyncMock()
+        ):
+            reply, _ = await agent_mod.run_agent(
+                bot, user_id=uid, chat_id=uid, user_message=user_msg, user_first_name="محمد"
+            )
+
+        self.assertEqual(len(sent_prompts), 2, "Anti-hallucination guard must force a retry when 0 tools ran!")
+        self.assertIn("create_reminder", sent_prompts[1])
+        self.assertIn("تم تسجيل التذكيرين", reply)
+
+        # 2. During a Gemini 503 outage (Groq text-only fallback), NEVER lie that the reminder was scheduled!
+        class _Fail503Chat:
+            async def send_message(self, parts):
+                raise RuntimeError("503 UNAVAILABLE")
+
+        class _FailClient:
+            def __init__(self):
+                self.aio = py_types.SimpleNamespace(
+                    chats=py_types.SimpleNamespace(
+                        create=lambda model, history, config: _Fail503Chat()
+                    )
+                )
+
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "get_genai_client", return_value=_FailClient()
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYSTEM PROMPT")
+        ), patch.object(
+            agent_mod, "build_user_tools", return_value=[]
+        ), patch.object(
+            agent_mod, "groq_chat_sync", return_value="ظبطتهالك يا وحش هفكرك بعد 5 دقايق!"
+        ), patch.object(
+            agent_mod, "record_training_trace", new=AsyncMock()
+        ), patch.object(
+            agent_mod.asyncio, "sleep", new=AsyncMock()
+        ):
+            reply_groq, _ = await agent_mod.run_agent(
+                bot, user_id=uid, chat_id=uid, user_message=user_msg, user_first_name="محمد"
+            )
+
+        self.assertIn("ماتسجلش فعلياً", reply_groq)
+        self.assertNotIn("ظبطتهالك", reply_groq)
+
 
 if __name__ == "__main__":
     unittest.main()

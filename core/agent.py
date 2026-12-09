@@ -40,6 +40,7 @@ Rules:
    - `read_phone_alarms_and_reminders(open_clock_screen=False)` reads the phone's REAL next scheduled system alarm (`AlarmManager.getNextAlarmClock()`), A3MELY-registered phone alarms, AND all active Telegram chat reminders! ALWAYS call this whenever the user asks "ايه المنبهات الموجودة؟", "في منبهات تاني؟ خش الموبايل وشوف", or "شوف منبهاتي"!
    - `set_phone_native_alarm` / `set_phone_native_timer` sets native Android Clock alarms — ONLY use when the user EXPLICITLY asks for a phone alarm or wake-up ("منبه", "صحيني", "alarm", "wake me up")!
    - CHAT REMINDERS vs PHONE ALARMS (STRICT RULE): Whenever the user says "فكرني...", "ذكرني...", "نبهني...", "ابعتلي في الشات", "وابعتلي ف الشات برضو", or "remind me..." WITHOUT explicitly asking for a phone alarm -> ALWAYS call `create_reminder` (or `create_daily_reminder`) so A3MELY sends a **real Telegram chat reminder message** at that time — NEVER call `set_phone_native_alarm` AND NEVER say "هبعتلك تذكير في الشات" without actually calling `create_reminder`!
+     * NEVER ASSUME OLD CHAT REMINDERS ARE STILL PENDING: Treat EVERY new relative-time reminder request (like "بعد 5 دقايق", "كمان ساعة") as a BRAND-NEW reminder from `Now` and IMMEDIATELY call `create_reminder`! NEVER reply "متسجلين من المرة اللي فاتت" based on chat history — earlier relative reminders already fired! Only rely on the authoritative `Active Reminders` DB section above.
      * LATE-NIGHT "بكرة الصبح" CLARITY: When `Now` is late night (`00:00`–`04:59` AM) and the user says "بكرة الصبح الساعة 10" or "بكرة الساعة 10", they mean the UPCOMING 10:00 AM (same calendar date, just hours away) — ALWAYS include the exact weekday and date (e.g., "النهاردة الأربعاء 9 ديسمبر الساعة 10:00 ص") in your confirmation!
    - `configure_phone_shake_or_find_gps` programs physical phone shake gestures or sends live Find-My-Phone GPS pins.
    - `toggle_smart_secretary_mode` turns on/off Focus Secretary Mode on the phone.
@@ -593,33 +594,52 @@ async def run_agent(
 
             clean_reply = "__SILENT__" if resolved == "__SILENT__" else _clean_telegram_text(resolved)
 
-            # Anti-hallucination guard: if model claimed a phone/DB/reminder/file mutation without calling ANY tool, force a real tool call!
+            # Anti-hallucination guard: if model claimed a phone/DB/reminder/file mutation (or skipped an explicit timed reminder request) without calling ANY tool, force a real tool call!
             _CLAIM_KWS = (
                 "ظبطت", "ضبطت", "عدلت", "منبهك", "المنبه", "الكشاف", "صامت", "قفلت الشاشه", "قفلت الموبايل",
                 "هبعتلك تذكير", "هبعتلك رساله", "هبعتلك رسالة", "هبعتلك في الشات", "هبعتلك ف الشات",
-                "هفكرك", "سجلتلك", "سجلت التذكير", "تم جدولة", "جدولتلك",
+                "هيبعتلك", "هيوصل", "هفكرك", "سجلتلك", "سجلت التذكير", "تم جدولة", "جدولتلك",
+                "متسجل", "متسجلين", "متسجلة", "متسجله", "شغالين تمام", "من المرة اللي فاتت", "مضبوطة", "مظبوط",
                 "فتحته قدامك", "فتحتلك", "بحثتلك", "دورتلك",
-                "will remind you", "i'll remind you", "scheduled a reminder", "opened it for you",
+                "will remind you", "i'll remind you", "scheduled a reminder", "already scheduled", "opened it for you",
                 "بعتلك ال pdf", "بعتلك الملف", "بعتّهولك", "جهزتلك ال pdf", "جهزتلك الملف", "ارسلت الملف",
                 "sent the pdf", "generated and sent", "sent you the file",
                 "تم تحديث", "تم تعديل", "تم تاجيل", "تم تأجيل", "تم حذف", "تم الغاء", "تم إلغاء",
                 "حدثت ميعاد", "عدلت ميعاد", "اجلت كويز", "أجلت كويز", "وبقى الأسبوع", "وبقي الاسبوع",
             )
-            if chat is not None and not tool_tracker["calls"] and any(k in clean_reply.lower() for k in _CLAIM_KWS):
-                try:
-                    retry_resp = await chat.send_message(
-                        "SYSTEM: You claimed in text that you scheduled/updated/opened/sent something WITHOUT calling ANY tool! "
-                        "Call the EXACT tool needed for the user's latest request RIGHT NOW (e.g. `create_reminder` to save a real Telegram chat reminder, "
-                        "`read_phone_alarms_and_reminders` to inspect alarms, `launch_phone_app_or_action` to open/search an app, or `update_exam_or_quiz`), "
-                        "and then give a brief, natural confirmation in the user's language. "
-                        "STRICTLY NEVER mention system glitches, internal tools, or unrelated actions!"
+            _u_low = trimmed_msg.lower()
+            _explicit_timed_reminder_req = (
+                any(k in _u_low for k in ("فكرني", "تفكرني", "ذكرني", "تذكرني", "نبهني", "تنبهني", "remind me"))
+                and any(
+                    t in _u_low
+                    for t in ("بعد", "كمان", "دقايق", "دقيقة", "دقيقه", "ساعة", "ساعه", "ساعتين", "الساعة", "الساعه", "بكرة", "بكره", "minutes", "min", "hour", "at ")
+                )
+            )
+            _claimed_without_tool = not tool_tracker["calls"] and (
+                _explicit_timed_reminder_req or any(k in clean_reply.lower() for k in _CLAIM_KWS)
+            )
+            if _claimed_without_tool:
+                if chat is not None:
+                    try:
+                        retry_resp = await chat.send_message(
+                            "SYSTEM: You either claimed in text that a reminder/action is already scheduled/done OR ignored an explicit timed reminder request WITHOUT calling ANY tool! "
+                            "NEVER assume an earlier reminder from chat history (like 'بعد 5 دقايق') is still pending — check `Active Reminders` and call `create_reminder` RIGHT NOW for every requested new reminder/time "
+                            "(or call the exact tool needed: `read_phone_alarms_and_reminders`, `launch_phone_app_or_action`, `update_exam_or_quiz`), "
+                            "then give a brief, natural confirmation in the user's language. "
+                            "STRICTLY NEVER mention system glitches, internal tools, or unrelated actions!"
+                        )
+                        retry_text = _extract_response_text(retry_resp)
+                        retry_resolved, still_empty = resolve_agent_reply(retry_text, tool_tracker["calls"])
+                        if not still_empty:
+                            clean_reply = "__SILENT__" if retry_resolved == "__SILENT__" else _clean_telegram_text(retry_resolved)
+                    except Exception:
+                        pass
+                elif _explicit_timed_reminder_req:
+                    # Text-only Groq failover cannot execute tools — never lie that a reminder was scheduled!
+                    clean_reply = (
+                        "⚠️ حصل ضغط مؤقت على السيرفر فالتذكير ماتسجلش فعلياً دلوقتي — "
+                        "ابعتلي التذكير تاني بعد ثواني عشان أسجلهولك بأمان ويوصلك في ميعاده بالظبط."
                     )
-                    retry_text = _extract_response_text(retry_resp)
-                    retry_resolved, still_empty = resolve_agent_reply(retry_text, tool_tracker["calls"])
-                    if not still_empty:
-                        clean_reply = "__SILENT__" if retry_resolved == "__SILENT__" else _clean_telegram_text(retry_resolved)
-                except Exception:
-                    pass
 
             # Smart Language Anti-Drift Guard: if the user wrote in Arabic (not an English exam/deliverable)
             # and the model accidentally replied in English (e.g. influenced by English tool outputs/profile),
