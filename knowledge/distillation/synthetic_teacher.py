@@ -16,7 +16,7 @@ TOOL_CURRICULUM = (
     "delete_exam_or_quiz (حذف أو إلغاء كويز أو امتحان من الجدول زي 'الغي كويز السوفتوير' باستخدام subject_query)",
     "generate_excel_or_pdf_file (عمل ملف PDF منسق لمحاضرة أو شرح أو رسمة ER أو شيت Excel، حتى لو المستخدم طلب تعديل أو متابعة زي 'اشرح في الـ PDF أرسمها إزاي')",
     "create_interactive_telegram_quiz (عمل كويز تفاعلي على تليجرام من محاضرة أو موضوع)",
-    "set_phone_native_alarm (ضبط منبه على الموبايل لوقت محدد)",
+    "create_reminder vs set_phone_native_alarm (الفرق الجوهري: لما المستخدم يقول 'فكرني بكرة أخلص اللي ورايا' أو 'ذكرني بعد ساعة أكلم أحمد' -> استدعي create_reminder عشان تبعتله رسالة تذكير في شات تليجرام وممنوع تظبطله منبه موبايل! أما set_phone_native_alarm فتستدعيها فقط لما يطلب صراحة منبه أو يصحيه زي 'صحيني الساعة 7' أو 'ظبط منبه الساعة 6')",
     "control_phone_screen_or_hardware (تشغيل الكشاف، صامت، قفل الشاشة focus_lock للتركيز)",
     "generate_ats_cv_pdf (عمل سيرة ذاتية ATS احترافية PDF)",
     "compare_product_prices_egypt (مقارنة أسعار منتج في مصر)",

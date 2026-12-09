@@ -18,15 +18,26 @@ from core.calendar_ics import (
 )
 from core.db import (
     add_expense,
+    add_reminder,
     add_task,
     get_user_shortcut,
     record_local_brain_hit,
     save_user_shortcut,
 )
 from core.google_workspace import build_google_oauth_url, create_google_calendar_or_meet_event
+from core.scheduler import schedule_daily_reminder, schedule_reminder
 from knowledge import match_learned_pattern
 from phone.android_bridge import get_paired_device, send_command_to_phone
 from phone.smart_fallback import set_alarm_with_smart_fallback
+
+_EXPLICIT_PHONE_ALARM_CUES = (
+    "منبه", "المنبه", "صحيني", "صحينى", "اصحى", "اصحي",
+    "رن عليا", "برنه", "برنة", "alarm", "wake me", "wake up",
+)
+
+
+def _wants_phone_clock_alarm(norm: str) -> bool:
+    return any(cue in norm for cue in _EXPLICIT_PHONE_ALARM_CUES)
 
 _CAPABILITIES_REPLY = (
     "أقدر أساعدك في كل ده بضغطة أو رسالة سريعة 👇\n\n"
@@ -236,36 +247,56 @@ async def try_local_alarms_and_core_nlu(
         return "__VIEW_BRIEFING__", None
 
     if not is_question:
+        wants_alarm = _wants_phone_clock_alarm(norm)
         rel_rem = parse_relative_minutes(norm)
         if rel_rem and 1 <= rel_rem[0] <= 525_600 and rel_rem[1]:
             await record_local_brain_hit(today_str)
             run_at = now + timedelta(minutes=rel_rem[0])
-            _, ph_msg = await set_alarm_with_smart_fallback(
-                bot=bot, user_id=user_id, chat_id=chat_id, tz=tz,
-                hour=run_at.hour, minute=run_at.minute, message=rel_rem[1], daily=False, run_at=run_at,
-            )
-            return ph_msg, None
+            if wants_alarm:
+                _, ph_msg = await set_alarm_with_smart_fallback(
+                    bot=bot, user_id=user_id, chat_id=chat_id, tz=tz,
+                    hour=run_at.hour, minute=run_at.minute, message=rel_rem[1], daily=False, run_at=run_at,
+                )
+                return ph_msg, None
+            rem_id = await add_reminder(user_id, chat_id, rel_rem[1], run_at.isoformat())
+            if bot is not None:
+                schedule_reminder(bot, rem_id, chat_id, rel_rem[1], run_at, user_id=user_id)
+            return f"💬 تمام! هبعتلك رسالة هنا في الشات الساعة {run_at.strftime('%I:%M %p')} أفكرك بـ: «{rel_rem[1]}» ✅", None
 
         daily_rem = parse_daily_reminder(norm)
         if daily_rem:
             await record_local_brain_hit(today_str)
             hour, minute, rem_text = daily_rem
-            _, ph_msg = await set_alarm_with_smart_fallback(
-                bot=bot, user_id=user_id, chat_id=chat_id, tz=tz,
-                hour=hour, minute=minute, message=rem_text, daily=True,
-            )
-            return ph_msg, None
+            if wants_alarm:
+                _, ph_msg = await set_alarm_with_smart_fallback(
+                    bot=bot, user_id=user_id, chat_id=chat_id, tz=tz,
+                    hour=hour, minute=minute, message=rem_text, daily=True,
+                )
+                return ph_msg, None
+            next_run = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if next_run <= now:
+                next_run += timedelta(days=1)
+            cron_expr = f"{hour:02d}:{minute:02d}"
+            rem_id = await add_reminder(user_id, chat_id, rem_text, next_run.isoformat(), cron_expr=cron_expr)
+            if bot is not None:
+                schedule_daily_reminder(bot, rem_id, chat_id, rem_text, hour, minute, user_id=user_id)
+            return f"💬 تمام! هبعتلك تذكير يومي هنا في الشات الساعة {next_run.strftime('%I:%M %p')}: «{rem_text}» ✅", None
 
         sched_alarm = parse_scheduled_alarm(norm, now)
         if sched_alarm:
             run_at, rem_text = sched_alarm
             if run_at > now:
                 await record_local_brain_hit(today_str)
-                _, ph_msg = await set_alarm_with_smart_fallback(
-                    bot=bot, user_id=user_id, chat_id=chat_id, tz=tz,
-                    hour=run_at.hour, minute=run_at.minute, message=rem_text, daily=False, run_at=run_at,
-                )
-                return ph_msg, None
+                if wants_alarm:
+                    _, ph_msg = await set_alarm_with_smart_fallback(
+                        bot=bot, user_id=user_id, chat_id=chat_id, tz=tz,
+                        hour=run_at.hour, minute=run_at.minute, message=rem_text, daily=False, run_at=run_at,
+                    )
+                    return ph_msg, None
+                rem_id = await add_reminder(user_id, chat_id, rem_text, run_at.isoformat())
+                if bot is not None:
+                    schedule_reminder(bot, rem_id, chat_id, rem_text, run_at, user_id=user_id)
+                return f"💬 تمام! هبعتلك رسالة هنا في الشات يوم {run_at.strftime('%Y-%m-%d')} الساعة {run_at.strftime('%I:%M %p')} أفكرك بـ: «{rem_text}» ✅", None
 
     m_exp1 = (
         None

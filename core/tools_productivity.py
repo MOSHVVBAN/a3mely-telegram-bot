@@ -8,6 +8,7 @@ from aiogram import Bot
 from core.db import (
     add_expense,
     add_memory,
+    add_reminder,
     add_task,
     cancel_reminder,
     complete_task,
@@ -19,9 +20,8 @@ from core.db import (
     save_user_shortcut,
     update_briefing_settings,
 )
-from core.scheduler import unschedule_reminder
+from core.scheduler import schedule_daily_reminder, schedule_reminder, unschedule_reminder
 from knowledge.text_utils import normalize_text
-from phone.smart_fallback import set_alarm_with_smart_fallback
 
 
 def build_productivity_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo, _mark) -> list:
@@ -117,7 +117,9 @@ def build_productivity_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo,
     async def create_reminder(
         text: str, minutes_from_now: int = 0, exact_datetime: str = ""
     ) -> str:
-        """Set an alarm directly on the user's Android phone (NEVER as a chat message).
+        """Schedule a Telegram CHAT reminder message sent to the user in chat at the specified time (does NOT set a phone Clock alarm!).
+        ALWAYS use this tool when the user says 'فكرني...', 'ذكرني...', 'نبهني...', or 'remind me...' (e.g. 'فكرني بكرة أخلص اللي ورايا').
+        ONLY use `set_phone_native_alarm` when the user explicitly asks for a phone alarm / wake-up ('منبه' / 'صحيني' / 'alarm').
         Provide EITHER `minutes_from_now` (> 0) OR `exact_datetime` ('YYYY-MM-DD HH:MM' 24h local time)."""
         _mark("create_reminder", text=text[:100], minutes_from_now=minutes_from_now, exact_datetime=exact_datetime)
         now = datetime.now(tz)
@@ -132,35 +134,27 @@ def build_productivity_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo,
         else:
             return "Error: Provide minutes_from_now > 0 or exact_datetime ('YYYY-MM-DD HH:MM')."
 
-        _, msg = await set_alarm_with_smart_fallback(
-            bot=bot,
-            user_id=user_id,
-            chat_id=chat_id,
-            tz=tz,
-            hour=run_at.hour,
-            minute=run_at.minute,
-            message=text,
-            daily=False,
-            run_at=run_at,
-        )
-        return msg
+        rem_id = await add_reminder(user_id, chat_id, text.strip(), run_at.isoformat())
+        if bot is not None:
+            schedule_reminder(bot, rem_id, chat_id, text.strip(), run_at, user_id=user_id)
+        when_str = run_at.strftime("%Y-%m-%d %I:%M %p")
+        return f"OK: Chat reminder #{rem_id} scheduled for {when_str} — I will message the user in Telegram chat: «{text.strip()}» (NO phone alarm set)."
 
     async def create_daily_reminder(text: str, hour: int, minute: int = 0) -> str:
-        """Set a recurring DAILY alarm directly on the user's Android phone Clock app (`hour`:`minute` 24h)."""
+        """Schedule a recurring DAILY Telegram CHAT reminder message at `hour`:`minute` 24h (does NOT set a phone Clock alarm!).
+        Use for 'فكرني كل يوم...' / 'remind me every day...'; ONLY use `set_phone_native_alarm(daily=True)` for explicit daily phone alarms ('منبه كل يوم' / 'صحيني كل يوم')."""
         _mark("create_daily_reminder", text=text[:100], hour=hour, minute=minute)
         if not (0 <= hour <= 23 and 0 <= minute <= 59):
             return "Error: hour must be 0-23 and minute 0-59."
-        _, msg = await set_alarm_with_smart_fallback(
-            bot=bot,
-            user_id=user_id,
-            chat_id=chat_id,
-            tz=tz,
-            hour=hour,
-            minute=minute,
-            message=text,
-            daily=True,
-        )
-        return msg
+        cron_expr = f"{hour:02d}:{minute:02d}"
+        now = datetime.now(tz)
+        next_run = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if next_run <= now:
+            next_run += timedelta(days=1)
+        rem_id = await add_reminder(user_id, chat_id, text.strip(), next_run.isoformat(), cron_expr=cron_expr)
+        if bot is not None:
+            schedule_daily_reminder(bot, rem_id, chat_id, text.strip(), hour, minute, user_id=user_id)
+        return f"OK: Daily chat reminder #{rem_id} scheduled at {cron_expr} — I will message the user in Telegram chat daily: «{text.strip()}»."
 
     async def list_active_reminders() -> str:
         """List upcoming one-time and daily reminders for the user."""

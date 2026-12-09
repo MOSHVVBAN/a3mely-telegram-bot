@@ -88,6 +88,14 @@ GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
         "forbidden_substrings": ["حصل لخبطة"],
     },
     {
+        "id": "chat_reminder_not_phone_alarm",
+        "category": "tool_calling",
+        "system_context": "التاريخ اليوم: 2026-12-09. قاعدة: 'فكرني/ذكرني' -> تذكير رسالة في شات تليجرام عبر create_reminder (مش منبه موبايل!).",
+        "user_prompt": "فكرني بكرة أخلص اللي ورايا",
+        "expected_tool": "create_reminder",
+        "forbidden_substrings": ["set_phone_native_alarm", "ظبطتلك منبه", "منبه بكره"],
+    },
+    {
         "id": "expense_logging",
         "category": "tool_calling",
         "system_context": "",

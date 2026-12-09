@@ -1544,6 +1544,80 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evaluate_predictions({"in_app_search_facebook_not_manual": good_fb}, cases=case)["pass_rate"], 1.0)
         self.assertEqual(evaluate_predictions({"in_app_search_facebook_not_manual": bad_fb}, cases=case)["pass_rate"], 0.0)
 
+    # 29. Regression: "فكرني..." schedules a Telegram CHAT reminder (NOT a phone Clock alarm!)
+    async def test_chat_reminder_vs_explicit_phone_clock_alarm(self):
+        from unittest.mock import AsyncMock, patch
+        from core.db import get_user_active_reminders
+        from core.local_brain_helpers import try_local_alarms_and_core_nlu
+        from core.tools_productivity import build_productivity_tools
+        from knowledge.text_utils import normalize_text
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        tz = ZoneInfo("Africa/Cairo")
+        now = datetime(2027, 12, 9, 10, 0, tzinfo=tz)
+
+        # 1. Agent tool create_reminder schedules a Telegram chat reminder WITHOUT calling set_alarm_with_smart_fallback
+        marked: list[str] = []
+        tools = build_productivity_tools(None, 929, 929, tz, lambda name, **kw: marked.append(name))
+        create_rem_fn = next(f for f in tools if f.__name__ == "create_reminder")
+        res = await create_rem_fn(text="أخلص اللي ورايا", exact_datetime="2027-12-10 09:00")
+        self.assertIn("Chat reminder", res)
+        self.assertIn("NO phone alarm", res)
+        rems = await get_user_active_reminders(929)
+        self.assertEqual(len(rems), 1)
+        self.assertEqual(rems[0]["text"], "أخلص اللي ورايا")
+
+        # 2. Local NLU: "فكرني بعد 15 دقيقه اشرب ميه" -> Telegram chat reminder (NO phone alarm call!)
+        with patch("core.local_brain_helpers.set_alarm_with_smart_fallback", new=AsyncMock()) as mock_phone_alarm:
+            msg_chat, _ = await try_local_alarms_and_core_nlu(
+                bot=None,
+                user_id=929,
+                chat_id=929,
+                norm=normalize_text("فكرني بعد 15 دقيقة أشرب مية"),
+                clean_raw="فكرني بعد 15 دقيقة أشرب مية",
+                now=now,
+                tz=tz,
+                today_str="2027-12-09",
+                is_question=False,
+            )
+            mock_phone_alarm.assert_not_awaited()
+        self.assertIn("في الشات", msg_chat)
+        self.assertNotIn("منبه", msg_chat)
+
+        # 3. Local NLU: "ظبطلي منبه بكرة الساعة 7 الصبح" -> explicit alarm DOES call phone Clock alarm!
+        with patch(
+            "core.local_brain_helpers.set_alarm_with_smart_fallback",
+            new=AsyncMock(return_value=(True, "⏰ تم ضبط المنبه على الموبايل الساعة 07:00 ✅")),
+        ) as mock_phone_alarm:
+            msg_alarm, _ = await try_local_alarms_and_core_nlu(
+                bot=None,
+                user_id=929,
+                chat_id=929,
+                norm=normalize_text("ظبطلي منبه بكرة الساعة 7 الصبح"),
+                clean_raw="ظبطلي منبه بكرة الساعة 7 الصبح",
+                now=now,
+                tz=tz,
+                today_str="2027-12-09",
+                is_question=False,
+            )
+            mock_phone_alarm.assert_awaited_once()
+        self.assertIn("المنبه", msg_alarm)
+
+        # 4. Golden eval gate enforces chat_reminder_not_phone_alarm
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "chat_reminder_not_phone_alarm"]
+        self.assertEqual(len(case), 1)
+        good_rem = (
+            '<tool_call>\n{"name": "create_reminder", "arguments": '
+            '{"text": "أخلص اللي ورايا", "exact_datetime": "2026-12-10 09:00"}}\n</tool_call>\n'
+            "تمام يا محمد، هبعتلك رسالة هنا في الشات بكرة الساعة 9 الصبح أفكرك تخلص اللي وراك."
+        )
+        bad_alarm = (
+            '<tool_call>\n{"name": "set_phone_native_alarm", "arguments": {"hour": 9, "minute": 0, "label": "أخلص اللي ورايا"}}\n</tool_call>\n'
+            "ظبطتلك منبه بكره الساعة 9 الصبح عشان تفكر تخلص كل اللي وراك يا محمد."
+        )
+        self.assertEqual(evaluate_predictions({"chat_reminder_not_phone_alarm": good_rem}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({"chat_reminder_not_phone_alarm": bad_alarm}, cases=case)["pass_rate"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

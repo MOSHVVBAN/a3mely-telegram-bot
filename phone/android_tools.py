@@ -351,7 +351,9 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
     async def set_phone_native_alarm(
         hour: int, minute: int = 0, label: str = "منبه", daily: bool = False
     ) -> str:
-        """Set a REAL native Clock alarm directly on the user's Android phone (`hour` 0-23, `minute` 0-59)."""
+        """Set a REAL native Clock alarm directly on the user's Android phone (`hour` 0-23, `minute` 0-59).
+        ONLY call when the user EXPLICITLY asks for a phone alarm or wake-up ('منبه' / 'صحيني' / 'alarm' / 'wake me up').
+        For general reminders ('فكرني بكرة أخلص اللي ورايا' / 'ذكرني...' / 'remind me...'), ALWAYS use `create_reminder` or `create_daily_reminder` (Telegram chat message) instead!"""
         _mark("set_phone_native_alarm")
         if bot is not None and tz is not None:
             from phone.smart_fallback import set_alarm_with_smart_fallback
