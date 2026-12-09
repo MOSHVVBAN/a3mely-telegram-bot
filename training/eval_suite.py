@@ -235,6 +235,20 @@ GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
         "required_any": ["a)", "all leaf nodes", "same depth"],
         "forbidden_substrings": ["الإجابة الصحيحة هي", "حصل لخبطة"],
     },
+    {
+        "id": "web_read_zero_fabrication_and_clean_format",
+        "category": "grounding",
+        "system_context": (
+            "LAST READ PAGE VERBATIM TEXT (https://www.fiverr.com/moshvvban):\n"
+            "About:\n"
+            "I'm Mohamed, a Web Developer working on building websites and web applications, from e-commerce stores and educational platforms to management systems and custom web solutions.\n"
+            "Portfolio"
+        ),
+        "user_prompt": "اي النبذة المكتوبة في بروفايلي على فايفر؟",
+        "expected_tool": None,
+        "required_all": ["I'm Mohamed, a Web Developer", "educational platforms"],
+        "forbidden_substrings": ["passionate Full Stack Web Developer", "0 مشاريع", "`", "**"],
+    },
 ]
 
 

@@ -981,6 +981,42 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
                 ev = await evaluate_project_for_user(user_id, safe_read_url, snap_text, project_title=snap_title)
                 prefix_blocks.append(format_evaluation_for_agent(ev))
 
+            # Surface dedicated Portfolio / Projects / Gigs links and inject anti-hallucination grounding notes
+            low_msg = msg.lower()
+            has_portfolio_section = any(
+                k in low_msg for k in ("portfolio", "معرض الأعمال", "معرض الاعمال", "showcase", "my projects")
+            )
+            explicit_empty_portfolio = any(
+                k in low_msg
+                for k in (
+                    "0 projects", "no projects yet", "no portfolio", "add your first project",
+                    "haven't added any projects", "لا توجد أعمال", "لا يوجد مشاريع", "0 أعمال",
+                )
+            )
+            port_links = [
+                (t, u)
+                for t, u in found_links
+                if any(tok in u.lower() or tok in t.lower() for tok in ("portfolio", "my_portfolio", "manage_portfolio", "project", "showcase", "معرض"))
+            ]
+            if port_links and not find_text.strip():
+                p_lines = [
+                    f"- {t} -> {build_canonical_short_url(u) if ('%d8%' in u.lower() or '%d9%' in u.lower()) else u}"
+                    for t, u in port_links[:6]
+                ]
+                prefix_blocks.append("PORTFOLIO_OR_PROJECT_LINKS:\n" + "\n".join(p_lines))
+
+            inspection_notes: list[str] = [
+                "STRICT VERBATIM GROUNDING: Quote About/Bio/Description, skills, and missing checklist items ONLY verbatim from TEXT: below — NEVER invent or fabricate any sentence or missing item not explicitly written in TEXT:!"
+            ]
+            if has_portfolio_section and not explicit_empty_portfolio:
+                inspection_notes.append(
+                    "VISUAL GALLERY WARNING: Text-only DOM extraction does NOT show image-only Portfolio thumbnail cards (e.g. Fiverr/Behance project images without captions). "
+                    "NEVER claim '0 projects' or 'empty Portfolio' unless TEXT: explicitly says '0 projects' / 'No projects yet'! "
+                    "If a Portfolio link exists in LINKS/PORTFOLIO_OR_PROJECT_LINKS, open it with browse_website_via_phone(mode='read'); "
+                    "otherwise honestly tell the user that Portfolio appears on the page as visual cards/thumbnails whose titles aren't exposed in text-only view."
+                )
+            prefix_blocks.append("[PAGE_INSPECTION_NOTE]\n" + "\n".join(f"- {n}" for n in inspection_notes))
+
             if find_text.strip() and found_links:
                 top_matches = score_links_against_query(found_links, find_text.strip(), limit=8)
                 if top_matches:

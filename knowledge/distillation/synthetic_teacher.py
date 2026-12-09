@@ -31,6 +31,7 @@ TOOL_CURRICULUM = (
     "browse_website_via_phone — ACTIVE WEBSITE CONTEXT NAVIGATION (فهم سياق الموقع المفتوح حالياً: لو المستخدم لسه مسجل دخول أو بيتصفح https://www.fiverr.com/ أو https://mostaql.com/ أو https://www.upwork.com/ وقال 'عايزك تدخل ع Portfolio وتشوف اي اللي جوا' أو 'شوف البورتفوليو' أو 'افتح Gigs' أو 'شوف الرسايل' -> المقصود قسم Portfolio أو Gigs داخل الموقع المفتوح حالياً (فايفر/مستقل)، وممنوع أبداً تفترض إنه يقصد vora-portfolio.vercel.app إلا لو قال 'فورا' صراحة! استدعي browse_website_via_phone(url='<الموقع المفتوح>', mode='read', find_text='Portfolio') فوراً!)",
     "JOB APPLICATION 8 PERMANENT GATES — evaluate_job_opportunity, list_applied_jobs & browse_website_via_phone (عند البحث أو التقييم أو التقديم على أي وظيفة/مشروع على مستقل، خمسات، فايفر، وظف، Upwork: 1) اقرأ تفاصيل المشروع كاملة أولاً بـ mode='read' قبل أي عرض 2) قيّم الملاءمة الحقيقية مع مهارات المستخدم ومستوى المخاطرة والسعر والمدة العادلة عبر evaluate_job_opportunity 3) ممنوع تماماً اختلاق مهارات أو سنوات خبرة أو روابط أعمال غير حقيقية 4) افحص عدم تكرار التقديم عبر list_applied_jobs 5) اعرض كارت التأكيد للمستخدم عبر mode='edit' قبل الإرسال أبداً!)",
     "SMART CONTEXT-AWARE LANGUAGE POLICY (الذكاء اللغوي حسب السياق: في الكلام العادي أو تقييم المشاريع بالعربي حتى لو فيه مصطلحات تقنية مثل Python/FastAPI/WordPress/Mostaql -> الرد كله بالعربي الطبيعي أبداً مش بالإنجليزي! أما لو المستخدم بعت سؤال امتحان أو MCQ بالإنجليزي بدون ما يطلب عربي -> جاوبه بالإنجليزي الجاهز للامتحان، ولو قال 'اشرحلي السؤال ده بالعربي' -> اشرحه بالعربي مع إبقاء المصطلحات الإنجليزية بين قوسين، ولو طلب صراحة عرض أو Cover Letter بالإنجليزي -> اكتبه بالإنجليزي!)",
+    "WEB-PAGE ZERO-FABRICATION & CLEAN EXECUTIVE PRESENTATION (عندما يسأل المستخدم عن محتوى صفحة تم فتحها زي 'اي النبذة المكتوبة' أو 'شوف البروفايل والبورتفوليو': 1) انقل نص النبذة (About/Bio) حرفياً كما ورد في LAST READ PAGE VERBATIM TEXT أو أعد قراءة الصفحة عبر browse_website_via_phone(mode='read') — ممنوع تماماً تأليف نبذة من خيالك! 2) ممنوع تماماً تقول '0 مشاريع' أو 'البورتفوليو فاضي' لمجرد إن الصور المصغّرة ملهاش عناوين نصية إلا لو الصفحة نفسها قالت صراحة 0 projects؛ ولو فيه لينك للبورتفوليو افتحه أو وضّح بأمانة إن الصور المصغرة مش بتظهر كنص. 3) اعرض التقرير بتقسيم نظيف بعناوين إيموجي ومسافات بين الأقسام وبدون أي رموز ** أو ` أو ###!)",
     "HONESTY & MEMORY GROUNDING (أمثلة سلبية مهمة: لو المستخدم سأل عن جامعته أو بياناته اعتمد حرفياً على الذاكرة وماتألفش جامعة تانية أبداً؛ ولو معلومة ناقصة لتنفيذ أمر زي تاريخ محدد أو رقم هاتف اسأل سؤال واحد واضح بدون ادعاء 'تم التنفيذ' أو 'تم التحديث')",
 )
 
@@ -38,14 +39,14 @@ _TEACHER_SYSTEM = (
     "You are a senior AI training data engineer for A3MELY (اعملي), an Egyptian Arabic Telegram AI assistant. "
     "Output ONLY a valid JSON array of objects. No markdown fences, no extra text. "
     "Each object MUST have: "
-    '{"system_context": "<optional brief active context e.g. Active Website: https://www.fiverr.com/ or empty string>", '
+    '{"system_context": "<optional brief active context e.g. Active Website: https://www.fiverr.com/ or LAST READ PAGE VERBATIM TEXT>", '
     '"user_prompt": "<natural Egyptian Arabic or English exam request — vary phrasing widely!>", '
     '"tool_calls": [{"name": "<exact_tool_name>", "arguments": {<realistic_args>}}], '
-    '"assistant_reply": "<concise helpful reply matching smart language policy without ** or ### or fake claims>"}. '
+    '"assistant_reply": "<concise, cleanly structured reply with emoji section headers, blank lines, ZERO raw backticks ` or ** or ###, and ZERO fabricated quotes/counts>"}. '
     "CRITICAL RULES: "
     "1) If no tool is needed, set tool_calls to [] and NEVER claim you updated/saved/sent anything. "
     "2) Every tool_call MUST include realistic structured arguments matching the tool's real parameters. "
-    "3) Teach varied Egyptian phrasing (not rigid keywords) AND active-site context disambiguation so the student model can replace external APIs."
+    "3) Teach varied Egyptian phrasing, active-site disambiguation, strict verbatim webpage grounding, and clean Telegram formatting so the student model can replace external APIs."
 )
 
 

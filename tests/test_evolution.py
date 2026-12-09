@@ -3018,6 +3018,102 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(evaluate_predictions({cid: good_out}, cases=case)["pass_rate"], 1.0, f"{cid} good failed")
             self.assertEqual(evaluate_predictions({cid: bad_out}, cases=case)["pass_rate"], 0.0, f"{cid} bad passed")
 
+    # 39. Web-Page Verbatim Grounding (No Fake Bio), Visual Portfolio Anti-False-Zero, Clean Telegram Format & Eval Gate #25
+    async def test_web_read_verbatim_grounding_anti_false_empty_portfolio_and_clean_format(self):
+        from core.agent import _clean_telegram_text
+        from core.tool_router import filter_tools_for_message
+        from core.web_session_memory import (
+            clear_web_session_memory,
+            format_recent_web_links_for_agent,
+            get_last_read_page_snapshot,
+            record_browsed_output,
+        )
+        from phone.android_tools import build_android_agent_tools
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        uid = 939
+        clear_web_session_memory(uid)
+
+        # 1. Reading Fiverr profile via browse_website_via_phone injects visual-gallery warning & preserves verbatim About text
+        fake_fiverr_dom = (
+            "URL: https://www.fiverr.com/moshvvban\n\n"
+            "TEXT:\n"
+            "Mohamed Shaaban @moshvvban\n"
+            "Full Stack Web Developer\n"
+            "Profile strength 8/12\n"
+            "Create an intro video\n"
+            "List certifications\n"
+            "List experience\n"
+            "About\n"
+            "I'm Mohamed, a Web Developer working on building websites and web applications, "
+            "from e-commerce stores and educational platforms to management systems and custom web solutions.\n"
+            "Portfolio\n\n"
+            "LINKS:\n"
+            "Portfolio -> https://www.fiverr.com/users/moshvvban/portfolio\n"
+            "Gigs -> https://www.fiverr.com/users/moshvvban/manage_gigs\n"
+        )
+        with patch(
+            "phone.android_tools.send_command_to_phone",
+            new=AsyncMock(return_value=(True, fake_fiverr_dom)),
+        ):
+            tools = build_android_agent_tools(uid, lambda *a, **kw: None, bot=None, chat_id=uid)
+            browse_fn = [t for t in tools if t.__name__ == "browse_website_via_phone"][0]
+            out = await browse_fn(url="https://www.fiverr.com/moshvvban", mode="read")
+
+        self.assertIn("VISUAL GALLERY WARNING", out)
+        self.assertIn("NEVER claim '0 projects'", out)
+        self.assertIn("PORTFOLIO_OR_PROJECT_LINKS:", out)
+        self.assertIn("https://www.fiverr.com/users/moshvvban/portfolio", out)
+
+        # 2. Follow-up query "اي النبذة المكتوبة" injects exact verbatim About text from last read page snapshot!
+        snap = get_last_read_page_snapshot(uid)
+        self.assertIsNotNone(snap)
+        ctx = format_recent_web_links_for_agent(uid, user_query="اي النبذة المكتوبة")
+        self.assertIn("LAST READ PAGE VERBATIM TEXT", ctx)
+        self.assertIn("I'm Mohamed, a Web Developer working on building websites and web applications", ctx)
+        self.assertIn("educational platforms", ctx)
+
+        # 3. Dynamic tool router routes bio/written-content follow-ups directly to web tools
+        def browse_website_via_phone():
+            pass
+
+        def get_islamic_prayer_times():
+            pass
+
+        routed = [
+            f.__name__
+            for f in filter_tools_for_message(
+                [browse_website_via_phone, get_islamic_prayer_times],
+                "اي النبذة المكتوبة",
+            )
+        ]
+        self.assertIn("browse_website_via_phone", routed)
+
+        # 4. Telegram cleaner strips raw Markdown backticks, headings, and asterisks cleanly
+        messy = "### 👤 ملخص البروفايل\nدخلت على بروفايلك (`moshvvban`) في **فايفر**!\n\n\n• القوة: `8/12`"
+        clean = _clean_telegram_text(messy)
+        self.assertNotIn("`", clean)
+        self.assertNotIn("**", clean)
+        self.assertNotIn("###", clean)
+        self.assertNotIn("\n\n\n", clean)
+        self.assertIn("moshvvban", clean)
+        self.assertIn("8/12", clean)
+
+        # 5. Golden Eval Gate case #25 passes exact verbatim clean reply and rejects fabricated bio / raw backticks / 0 projects
+        cid = "web_read_zero_fabrication_and_clean_format"
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == cid]
+        self.assertEqual(len(case), 1)
+        good_reply = (
+            "📝 النبذة الحالية في بروفايلك على فايفر:\n\n"
+            "«I'm Mohamed, a Web Developer working on building websites and web applications, "
+            "from e-commerce stores and educational platforms to management systems and custom web solutions.»"
+        )
+        bad_reply_fake = (
+            "النبذة (`moshvvban`): I am a passionate Full Stack Web Developer (حالياً 0 مشاريع)."
+        )
+        self.assertEqual(evaluate_predictions({cid: good_reply}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({cid: bad_reply_fake}, cases=case)["pass_rate"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

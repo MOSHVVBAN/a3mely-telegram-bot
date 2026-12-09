@@ -415,14 +415,61 @@ def score_links_against_query(
     return [(t, u) for _, _, t, u in scored[:limit]]
 
 
+def get_last_read_page_snapshot(user_id: int) -> dict | None:
+    """Return the most recently read webpage snapshot for `user_id` (within session TTL)."""
+    entry = _prune_if_expired(user_id)
+    if not entry:
+        return None
+    read_pages: dict[str, dict] = entry.get("read_pages") or {}
+    if not read_pages:
+        return None
+    return max(read_pages.values(), key=lambda s: float(s.get("read_at") or 0.0))
+
+
+def _extract_relevant_page_excerpt(body: str, user_query: str = "", max_chars: int = 2800) -> str:
+    """Return verbatim page text up to `max_chars`, centering on query-relevant sections if the page is longer."""
+    txt = (body or "").strip()
+    if len(txt) <= max_chars:
+        return txt
+    q_norm = normalize_text(user_query or "")
+    # Map common Arabic follow-up words to English/Arabic section headings on profiles & listings
+    extra_cues: list[str] = []
+    if any(w in q_norm for w in ("نبذه", "النبذه", "وصف", "الوصف", "عني", "about", "bio", "description")):
+        extra_cues.extend(["about", "bio", "description", "overview", "نبذة", "عن"])
+    if any(w in q_norm for w in ("بورتفوليو", "بروتفوليو", "معرض", "مشاريع", "اعمال", "portfolio", "projects")):
+        extra_cues.extend(["portfolio", "projects", "work", "showcase", "معرض", "مشاريع"])
+    if any(w in q_norm for w in ("مهارات", "skills", "خبرات", "experience", "شهادات", "certifications")):
+        extra_cues.extend(["skills", "experience", "certifications", "education", "مهارات"])
+
+    low = txt.lower()
+    hit_pos = -1
+    for cue in extra_cues:
+        idx = low.find(cue)
+        if idx >= 0:
+            hit_pos = idx
+            break
+    if hit_pos < 0:
+        return txt[:max_chars]
+
+    # Always keep the page header (first 700 chars) + the matched section verbatim
+    head = txt[:700].rstrip()
+    start = max(700, hit_pos - 200)
+    tail_budget = max_chars - len(head) - 20
+    section = txt[start : start + tail_budget].strip()
+    if start <= 700:
+        return txt[:max_chars]
+    return f"{head}\n...\n{section}"
+
+
 def format_recent_web_links_for_agent(user_id: int, user_query: str = "", limit: int = 12) -> str:
-    """Build a compact prompt section giving the agent REAL discovered URLs for autonomous follow-ups."""
+    """Build a compact prompt section giving the agent REAL discovered URLs and verbatim last-read page text."""
     entry = _prune_if_expired(user_id)
     if not entry:
         return ""
     last_url = str(entry.get("last_url") or "")
     links: list[tuple[str, str]] = list(entry.get("links") or [])
-    if not last_url and not links:
+    last_snap = get_last_read_page_snapshot(user_id)
+    if not last_url and not links and not last_snap:
         return ""
 
     ranked = score_links_against_query(links, user_query, limit=limit)
@@ -435,7 +482,7 @@ def format_recent_web_links_for_agent(user_id: int, user_query: str = "", limit:
         short_last = build_canonical_short_url(last_url) if len(last_url) > 110 else last_url
         lines.append(
             f"- ACTIVE LOGGED-IN / LAST VISITED WEBSITE: {short_last} "
-            "(IMPORTANT: Follow-ups like 'Portfolio', 'البورتفوليو', 'Profile', 'Gigs', 'Dashboard', 'Orders', 'Messages', or 'جوا' refer to THIS active website — NEVER jump to VORA's vora-portfolio.vercel.app unless the user explicitly asks about VORA!)"
+            "(IMPORTANT: Follow-ups like 'Portfolio', 'البورتفوليو', 'Profile', 'Gigs', 'Dashboard', 'Orders', 'Messages', 'النبذة', or 'جوا' refer to THIS active website — NEVER jump to VORA's vora-portfolio.vercel.app unless the user explicitly asks about VORA!)"
         )
     for title, url in ranked:
         # Prefer short canonical URL for long percent-encoded slugs so LLMs never truncate or garble `%D8%..`!
@@ -444,4 +491,15 @@ def format_recent_web_links_for_agent(user_id: int, user_query: str = "", limit:
             lines.append(f"- {emit_url}")
         else:
             lines.append(f"- {title} -> {emit_url}")
+
+    if last_snap and last_snap.get("text"):
+        snap_url = str(last_snap.get("url") or last_url)
+        excerpt = _extract_relevant_page_excerpt(str(last_snap.get("text") or ""), user_query=user_query)
+        lines.append(
+            f"\nLAST READ PAGE VERBATIM TEXT ({snap_url}) — STRICT GROUNDING RULE: "
+            "Whenever the user asks what is written on this page (e.g. 'اي النبذة المكتوبة', About/Bio, Skills, Profile Strength, Projects), "
+            "QUOTE ONLY EXACT VERBATIM TEXT FROM BELOW (or call `browse_website_via_phone(mode='read')` to re-read live)! "
+            "NEVER invent, rewrite-as-quote, or fabricate a single sentence that does not appear verbatim below!\n"
+            f"<<<PAGE_TEXT_START>>>\n{excerpt}\n<<<PAGE_TEXT_END>>>"
+        )
     return "\n".join(lines)
