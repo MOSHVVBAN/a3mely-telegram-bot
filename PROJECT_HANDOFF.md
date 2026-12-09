@@ -24,7 +24,7 @@
   - **Local Voice STT:** `faster-whisper` (`base`, `device="cpu"`, `compute_type="int8"`, `cpu_threads=4`, `language="ar"`) in `voice/local_stt.py`.
 - **Android Companion Relay ($0 Forever):** Firebase Realtime Database (`https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay`) using Short REST GET (scales to 1,000+ devices on $0 Spark tier; ZERO HF URL inside the APK). Firebase Rules cover `pair_codes` (6-digit), `devices` (token len >= 20), and `secure_login`.
 - **Android Companion App:** Pure Java, Android SDK 34, `minSdk 26`, built with `javac -g:none --release 11`, signed with `a3mely.keystore`.
-  - **Source Version:** **v41.0** (`LATEST_APK_VERSION = 41`, `versionCode="41"`, `versionName="41.0"` — 100% Play Protect Enhanced Fraud Protection clean: ZERO `BIND_NOTIFICATION_LISTENER_SERVICE`, ZERO `BIND_ACCESSIBILITY_SERVICE`).
+  - **Source Version:** **v42.0** (`LATEST_APK_VERSION = 42`, `versionCode="42"`, `versionName="42.0"` — 100% Play Protect Enhanced Fraud Protection clean: ZERO `BIND_NOTIFICATION_LISTENER_SERVICE`, ZERO `BIND_ACCESSIBILITY_SERVICE`; sleek custom-drawn vector floating mic + muted voice earcons, real phone Notes app integration, and universal multi-app `app_search` / `email` / `sms` / `calendar` intents).
   - **Current Signed Binary in `static/a3mely-companion.apk` + `static/apk_meta.json`:** Rebuilt & signed automatically via GitHub Actions on push to `main`, then synced atomically to Hugging Face via `workflow_run`.
 - **Secure Login Web Page:** Deployed on Vercel at `https://a3mely-telegram-bot-web-secure-logi.vercel.app` (source in `web-secure-login/{index.html,logo.png}`).
 - **Python Environment (Production/Codespace):** `/workspaces/portfolio/instinct-bot/.venv/bin/python`.

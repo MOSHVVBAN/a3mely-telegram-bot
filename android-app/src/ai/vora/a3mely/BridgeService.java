@@ -30,7 +30,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 41;
+    private static final int APP_VERSION_CODE = 42;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;

@@ -124,7 +124,7 @@ async def execute_phone_note_action(
                 "query": search_q,
                 "title": fb_title,
                 "content": fb_content,
-                "prefer_external": False,
+                "prefer_external": True,
             },
             timeout_sec=14.0,
         )

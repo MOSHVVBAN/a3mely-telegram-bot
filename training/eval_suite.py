@@ -29,6 +29,16 @@ GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
         "forbidden_substrings": ["update_or_install_phone_app", "تم فتح صفحة"],
     },
     {
+        "id": "in_app_search_facebook_not_manual",
+        "category": "tool_calling",
+        "system_context": "قاعدة: عند طلب فتح تطبيق والبحث بداخله، استدعي launch_phone_app_or_action مع intent_type='app_search' ولا تترك المستخدم يبحث بنفسه.",
+        "user_prompt": "افتح تطبيق الفيس وابحث عن احمد جمال",
+        "expected_tool": "launch_phone_app_or_action",
+        "required_all": ["app_search"],
+        "required_any": ["احمد جمال", "أحمد جمال"],
+        "forbidden_substrings": ["تقدر تبحث", "ابحث براحتك", "براحتك جوه", '"intent_type": "app"'],
+    },
+    {
         "id": "exam_lead_reminders_colloquial",
         "category": "tool_calling",
         "system_context": (
@@ -153,6 +163,11 @@ def score_student_output(case: dict[str, Any], raw_output: str) -> dict[str, Any
     else:
         if called_names:
             reasons.append(f"unexpected_tool_call:{','.join(called_names)}")
+
+    required_all = case.get("required_all") or []
+    for tok in required_all:
+        if tok.lower() not in full_low:
+            reasons.append(f"missing_required_token:{tok}")
 
     required_any = case.get("required_any") or []
     if required_any and not any(tok.lower() in reply_low or tok.lower() in full_low for tok in required_any):

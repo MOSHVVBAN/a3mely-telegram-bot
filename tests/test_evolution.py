@@ -1218,17 +1218,18 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok_paste)
         self.assertIn("contaminated_marker", reason)
 
-        # 3. Android v41.0 Manifest, Play Protect safety, Java & CI static audit
-        self.assertEqual(LATEST_APK_VERSION, 41)
+        # 3. Android v42.0 Manifest, Play Protect safety, sleek silent mic, real Notes, universal app_search & CI audit
+        self.assertEqual(LATEST_APK_VERSION, 42)
         root_dir = Path(__file__).resolve().parent.parent
         manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
         manifest_txt = manifest_path.read_text(encoding="utf-8")
         tree = ET.fromstring(manifest_txt)
         ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "41")
-        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "41.0")
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "42")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "42.0")
         self.assertIn(".NoteViewerActivity", manifest_txt)
         self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
+        self.assertIn("android.intent.action.SEARCH", manifest_txt)
         # Strict Play Protect Enhanced Fraud Protection guards (NEVER declare either on sideloaded APKs!)
         self.assertNotIn("BIND_NOTIFICATION_LISTENER_SERVICE", manifest_txt)
         self.assertNotIn("BIND_ACCESSIBILITY_SERVICE", manifest_txt)
@@ -1248,16 +1249,33 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         main_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "MainActivity.java").read_text(
             encoding="utf-8"
         )
-        self.assertIn("APP_VERSION_CODE = 41", bridge_java)
-        self.assertIn('info.put("ver", 41)', main_java)
+        bubble_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "FloatingVoiceService.java").read_text(
+            encoding="utf-8"
+        )
+        voice_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "VoiceCommandActivity.java").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("APP_VERSION_CODE = 42", bridge_java)
+        self.assertIn('info.put("ver", 42)', main_java)
         self.assertIn('case "save_note":', exec_java)
         self.assertIn('case "open_note":', exec_java)
         self.assertIn("NOT_INSTALLED:", exec_java)
         self.assertIn("import java.util.List;", exec_java)
+        self.assertIn("runUniversalAppSearch", exec_java)
+        self.assertIn("fb://search/top?q=", exec_java)
+        self.assertIn("CalendarContract", exec_java)
+        # Real phone Notes app preferred when opening on screen
+        self.assertIn("launchNoteScreenVerified(ctx, title, finalContent, true)", notes_java)
+        # Sleek custom vector mic bubble (zero ugly emoji) & silent VoiceCommandActivity earcon muting
+        self.assertIn("MicBubbleView", bubble_java)
+        self.assertNotIn("🎙️", bubble_java)
+        self.assertIn("silenceEarconBriefly", voice_java)
+        self.assertIn("restoreMutedStreams", voice_java)
+        self.assertNotIn("🎙️", voice_java)
         # openApp() must NEVER silently fall back to openPlayStore()!
         open_app_body = exec_java.split("private ExecResult openApp(", 1)[1].split("private ExecResult dialNumber(", 1)[0]
         self.assertNotIn("openPlayStore(", open_app_body)
-        for src in (notes_java, viewer_java, exec_java, bridge_java, main_java):
+        for src in (notes_java, viewer_java, exec_java, bridge_java, main_java, bubble_java, voice_java):
             self.assertEqual(src.count("{"), src.count("}"))
             self.assertEqual(src.count("("), src.count(")"))
 
@@ -1411,8 +1429,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("جاري تجهيز التحديث", txt_stale)
                 self.assertIn("جاري تجهيز", kb_stale.inline_keyboard[0][0].text)
 
-                # Once phone is on v41 -> renders "✅ التطبيق على أحدث إصدار"!
-                up_dev = {**stale_dev, "app_version": 41}
+                # Once phone is on v42 -> renders "✅ التطبيق على أحدث إصدار"!
+                up_dev = {**stale_dev, "app_version": 42}
                 with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=up_dev)):
                     txt_ok, kb_ok = await render_phone_hub_view(927)
                 self.assertIn("على أحدث إصدار", txt_ok)
@@ -1430,6 +1448,84 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
             "افتح تطبيق الملاحظات واكتب قائمة فيها المذاكرة واحفظها",
         )
         self.assertIn("manage_phone_notes", [fn.__name__ for fn in routed])
+
+    # 28. Universal Multi-App In-App Search, Real Phone Notes Preference & Student Model Eval Gate
+    async def test_multi_app_in_app_search_real_notes_and_training_eval_gate(self):
+        from unittest.mock import AsyncMock, patch
+        from features.vault import init_vault_table, save_vault_item
+        from knowledge.distillation.synthetic_teacher import TOOL_CURRICULUM
+        from knowledge.text_utils import normalize_text
+        from phone.android_tools import init_learned_apps_table, try_local_android_command
+        from phone.phone_notes import execute_phone_note_action
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        await init_vault_table()
+        await init_learned_apps_table()
+        await save_vault_item(928, "قائمة المهام", "• المذاكرة\n• شغل المشروع")
+
+        # 1. "افتح تطبيق الفيس وابحث عن احمد جمال" dispatches real app_search (NOT bare open_app!)
+        sent: list[tuple] = []
+
+        async def _fake_send(uid, action, params, timeout_sec=14.0):
+            sent.append((action, params))
+            return True, "تم فتح البحث داخل فيسبوك عن «احمد جمال» ✅"
+
+        cmd1 = "افتح تطبيق الفيس وابحث عن احمد جمال"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_send):
+            r1 = await try_local_android_command(928, normalize_text(cmd1), cmd1, "2027-12-09")
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][0], "intent_action")
+        self.assertEqual(sent[0][1]["type"], "app_search")
+        self.assertEqual(sent[0][1]["target"], "الفيس")
+        self.assertEqual(sent[0][1]["text"], "احمد جمال")
+        self.assertIn("فيسبوك", r1)
+
+        # 2. Reverse phrasing: "ابحث في تيك توك عن برمجة" also dispatches app_search cleanly
+        cmd2 = "ابحث في تيك توك عن برمجة"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_send):
+            await try_local_android_command(928, normalize_text(cmd2), cmd2, "2027-12-09")
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[1][0], "intent_action")
+        self.assertEqual(sent[1][1]["type"], "app_search")
+        self.assertEqual(sent[1][1]["target"], "تيك توك")
+        self.assertEqual(sent[1][1]["text"], "برمجة")
+
+        # 3. Opening a note on screen defaults prefer_external=True (opens phone's REAL Notes app first!)
+        note_sent: list[tuple] = []
+
+        async def _fake_open_note(uid, action, params, timeout_sec=14.0):
+            note_sent.append((action, params))
+            return True, "تم فتح الملاحظة «قائمة المهام» في تطبيق الملاحظات على موبايلك ✅"
+
+        with patch("phone.phone_notes.get_paired_device", new=AsyncMock(return_value={"device_name": "SM-A075F"})), patch(
+            "phone.phone_notes.send_command_to_phone", new=_fake_open_note
+        ):
+            r_note = await execute_phone_note_action(928, action="open", show_on_screen=True)
+        self.assertEqual(len(note_sent), 1)
+        self.assertEqual(note_sent[0][0], "open_note")
+        self.assertTrue(note_sent[0][1]["prefer_external"])
+        self.assertIn("تطبيق الملاحظات", r_note)
+
+        # 4. Synthetic teacher curriculum trains diverse multi-app commands & eval gate blocks manual-search excuses
+        joined_curr = "\n".join(TOOL_CURRICULUM)
+        self.assertIn("app_search", joined_curr)
+        self.assertIn("intent_type='email'", joined_curr)
+        self.assertIn("intent_type='calendar'", joined_curr)
+
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "in_app_search_facebook_not_manual"]
+        self.assertEqual(len(case), 1)
+        good_fb = (
+            '<tool_call>\n{"name": "launch_phone_app_or_action", "arguments": '
+            '{"intent_type": "app_search", "target": "facebook", "extra_text": "احمد جمال"}}\n</tool_call>\n'
+            "فتحتلك البحث داخل فيسبوك عن أحمد جمال مباشرة على الموبايل."
+        )
+        bad_fb = (
+            '<tool_call>\n{"name": "launch_phone_app_or_action", "arguments": '
+            '{"intent_type": "app", "target": "facebook"}}\n</tool_call>\n'
+            "فتحته قدامك على الموبايل يا محمد، تقدر تبحث عن أحمد جمال براحتك جوه التطبيق."
+        )
+        self.assertEqual(evaluate_predictions({"in_app_search_facebook_not_manual": good_fb}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({"in_app_search_facebook_not_manual": bad_fb}, cases=case)["pass_rate"], 0.0)
 
 
 if __name__ == "__main__":

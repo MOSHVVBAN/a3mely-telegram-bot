@@ -45,8 +45,8 @@ public final class PhoneNotesHelper {
     private static final String EXTRA_NOTE_TEXT = "com.google.android.gms.actions.extra.TEXT";
 
     private static final String[] KNOWN_NOTES_PACKAGES = new String[] {
-            "com.google.android.keep",
             "com.samsung.android.app.notes",
+            "com.google.android.keep",
             "com.miui.notes",
             "com.oneplus.note",
             "com.coloros.note",
@@ -116,11 +116,14 @@ public final class PhoneNotesHelper {
             boolean exportedToDocs = exportNoteToPublicDocuments(ctx, title, finalContent);
 
             if (showOnScreen) {
-                DeviceExecutor.ExecResult openRes = launchNoteScreenVerified(ctx, title, finalContent, false);
+                DeviceExecutor.ExecResult openRes = launchNoteScreenVerified(ctx, title, finalContent, true);
                 if (openRes.ok) {
+                    String where = "opened_external".equals(openRes.message)
+                            ? "في تطبيق الملاحظات على موبايلك"
+                            : "قدامك على شاشة الموبايل";
                     return new DeviceExecutor.ExecResult(
                             true,
-                            "تم حفظ الملاحظة «" + title + "» وفتحها مكتوبة جاهزة قدامك على شاشة الموبايل ✅"
+                            "تم حفظ الملاحظة «" + title + "» وفتحها مكتوبة جاهزة " + where + " ✅"
                     );
                 }
                 return new DeviceExecutor.ExecResult(
@@ -168,9 +171,12 @@ public final class PhoneNotesHelper {
 
             DeviceExecutor.ExecResult openRes = launchNoteScreenVerified(ctx, title, content, preferExternalApp);
             if (openRes.ok) {
+                String where = "opened_external".equals(openRes.message)
+                        ? "في تطبيق الملاحظات على موبايلك"
+                        : "قدامك على شاشة الموبايل";
                 return new DeviceExecutor.ExecResult(
                         true,
-                        "تم فتح الملاحظة «" + title + "» قدامك على شاشة الموبايل ✅"
+                        "تم فتح الملاحظة «" + title + "» " + where + " ✅"
                 );
             }
             return openRes;
@@ -306,32 +312,89 @@ public final class PhoneNotesHelper {
 
     private static Intent buildExternalNotesIntent(Context ctx, String title, String content) {
         PackageManager pm = ctx.getPackageManager();
-        try {
-            Intent createNote = new Intent(ACTION_CREATE_NOTE);
-            createNote.setType("text/plain");
-            createNote.putExtra(EXTRA_NOTE_NAME, title);
-            createNote.putExtra(EXTRA_NOTE_TEXT, content);
-            createNote.putExtra(Intent.EXTRA_SUBJECT, title);
-            createNote.putExtra(Intent.EXTRA_TEXT, content);
-            createNote.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ResolveInfo resolved = pm.resolveActivity(createNote, PackageManager.MATCH_DEFAULT_ONLY);
-            if (resolved != null && resolved.activityInfo != null) {
-                return createNote;
+        String selfPkg = ctx.getPackageName();
+        String formattedBody = (content == null || content.trim().isEmpty())
+                ? title
+                : (title + "\n\n" + content);
+
+        // 1. Prefer known phone Notes apps (Samsung Notes, Google Keep, Xiaomi Notes, etc.) via CREATE_NOTE
+        for (String pkg : KNOWN_NOTES_PACKAGES) {
+            try {
+                Intent createNote = new Intent(ACTION_CREATE_NOTE);
+                createNote.setType("text/plain");
+                createNote.setPackage(pkg);
+                createNote.putExtra(EXTRA_NOTE_NAME, title);
+                createNote.putExtra(EXTRA_NOTE_TEXT, content);
+                createNote.putExtra(Intent.EXTRA_SUBJECT, title);
+                createNote.putExtra(Intent.EXTRA_TEXT, formattedBody);
+                createNote.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                List<ResolveInfo> matches = pm.queryIntentActivities(createNote, 0);
+                if (matches != null && !matches.isEmpty()) {
+                    return createNote;
+                }
+            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
         }
 
-        try {
-            for (String pkg : KNOWN_NOTES_PACKAGES) {
+        // 2. Direct ACTION_SEND (text/plain) into the user's real installed Notes app (Samsung Notes / Keep / MIUI Notes)
+        for (String pkg : KNOWN_NOTES_PACKAGES) {
+            try {
                 Intent send = new Intent(Intent.ACTION_SEND);
                 send.setType("text/plain");
                 send.setPackage(pkg);
                 send.putExtra(Intent.EXTRA_SUBJECT, title);
-                send.putExtra(Intent.EXTRA_TEXT, title + "\n\n" + content);
+                send.putExtra(Intent.EXTRA_TEXT, formattedBody);
                 send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 List<ResolveInfo> matches = pm.queryIntentActivities(send, 0);
                 if (matches != null && !matches.isEmpty()) {
                     return send;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        // 3. Any other installed third-party app handling CREATE_NOTE (excluding A3MELY itself)
+        try {
+            Intent createAny = new Intent(ACTION_CREATE_NOTE);
+            createAny.setType("text/plain");
+            createAny.putExtra(EXTRA_NOTE_NAME, title);
+            createAny.putExtra(EXTRA_NOTE_TEXT, content);
+            createAny.putExtra(Intent.EXTRA_SUBJECT, title);
+            createAny.putExtra(Intent.EXTRA_TEXT, formattedBody);
+            createAny.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            List<ResolveInfo> resolvedList = pm.queryIntentActivities(createAny, 0);
+            if (resolvedList != null) {
+                for (ResolveInfo ri : resolvedList) {
+                    if (ri.activityInfo != null && !selfPkg.equals(ri.activityInfo.packageName)) {
+                        createAny.setPackage(ri.activityInfo.packageName);
+                        return createAny;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        // 4. Discover any OEM/custom Notes app by label that accepts text/plain ACTION_SEND
+        try {
+            Intent probe = new Intent(Intent.ACTION_SEND);
+            probe.setType("text/plain");
+            List<ResolveInfo> receivers = pm.queryIntentActivities(probe, 0);
+            if (receivers != null) {
+                for (ResolveInfo ri : receivers) {
+                    if (ri.activityInfo == null || selfPkg.equals(ri.activityInfo.packageName)) continue;
+                    String pkgLow = ri.activityInfo.packageName.toLowerCase(Locale.ROOT);
+                    CharSequence lblCs = ri.loadLabel(pm);
+                    String lblLow = lblCs != null ? lblCs.toString().toLowerCase(Locale.ROOT) : "";
+                    if (pkgLow.contains("note") || pkgLow.contains("keep") || pkgLow.contains("memo")
+                            || lblLow.contains("note") || lblLow.contains("ملاحظ") || lblLow.contains("مفكر")) {
+                        Intent send = new Intent(Intent.ACTION_SEND);
+                        send.setType("text/plain");
+                        send.setPackage(ri.activityInfo.packageName);
+                        send.putExtra(Intent.EXTRA_SUBJECT, title);
+                        send.putExtra(Intent.EXTRA_TEXT, formattedBody);
+                        send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        return send;
+                    }
                 }
             }
         } catch (Exception ignored) {

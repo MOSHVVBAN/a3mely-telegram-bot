@@ -5,6 +5,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.SearchManager;
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.ClipData;
@@ -23,6 +24,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.AlarmClock;
+import android.provider.CalendarContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
@@ -496,28 +498,267 @@ public class DeviceExecutor {
     }
 
     private ExecResult runIntentAction(String type, String target, String extraText) {
+        String t = type == null ? "" : type.trim().toLowerCase(Locale.ROOT);
+        String tgt = target == null ? "" : target.trim();
+        String extra = extraText == null ? "" : extraText.trim();
+
+        if ("app_search".equals(t) || "search".equals(t)) {
+            return runUniversalAppSearch(tgt, extra);
+        }
+        if ("facebook".equals(t) || "instagram".equals(t) || "tiktok".equals(t)
+                || "twitter".equals(t) || "x".equals(t) || "linkedin".equals(t)
+                || "spotify".equals(t) || "amazon".equals(t) || "noon".equals(t)
+                || "jumia".equals(t) || "telegram".equals(t) || "google".equals(t)
+                || "playstore".equals(t)) {
+            String q = extra.isEmpty() ? tgt : extra;
+            return runUniversalAppSearch(t, q);
+        }
+
         Intent i;
-        if ("youtube".equals(type)) {
-            i = new Intent(Intent.ACTION_SEARCH);
-            i.setPackage("com.google.android.youtube");
-            i.putExtra("query", target);
-            if (i.resolveActivity(ctx.getPackageManager()) == null) {
-                i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(target)));
+        if ("youtube".equals(t)) {
+            String q = extra.isEmpty() ? tgt : extra;
+            return runUniversalAppSearch("youtube", q);
+        } else if ("maps".equals(t)) {
+            String q = extra.isEmpty() ? tgt : extra;
+            i = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(q)));
+            return launchActivityFromBg(i, "تم فتح خرائط جوجل على «" + q + "» ✅");
+        } else if ("dial".equals(t)) {
+            return dialNumber(tgt);
+        } else if ("whatsapp".equals(t)) {
+            String cleanPhone = tgt.replaceAll("[^0-9+]", "");
+            if (!cleanPhone.isEmpty()) {
+                if (cleanPhone.startsWith("01") && cleanPhone.length() == 11) cleanPhone = "2" + cleanPhone;
+                String url = "https://api.whatsapp.com/send?phone=" + cleanPhone + "&text=" + Uri.encode(extra);
+                i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                return launchActivityFromBg(i, "تم فتح محادثة واتساب للرقم " + tgt + " ✅");
             }
-        } else if ("maps".equals(type)) {
-            i = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(target)));
-        } else if ("dial".equals(type)) {
-            return dialNumber(target);
-        } else if ("whatsapp".equals(type)) {
-            String cleanPhone = target.replaceAll("[^0-9+]", "");
-            if (cleanPhone.startsWith("01") && cleanPhone.length() == 11) cleanPhone = "2" + cleanPhone;
-            String url = "https://api.whatsapp.com/send?phone=" + cleanPhone + "&text=" + Uri.encode(extraText);
-            i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            if (!extra.isEmpty()) {
+                i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.setPackage("com.whatsapp");
+                i.putExtra(Intent.EXTRA_TEXT, extra);
+                if (i.resolveActivity(ctx.getPackageManager()) != null) {
+                    return launchActivityFromBg(i, "تم فتح واتساب والرسالة جاهزة للاختيار والإرسال ✅");
+                }
+            }
+            return openApp("com.whatsapp", "واتساب");
+        } else if ("sms".equals(t)) {
+            String cleanPhone = tgt.replaceAll("[^0-9+]", "");
+            i = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(cleanPhone)));
+            if (!extra.isEmpty()) {
+                i.putExtra("sms_body", extra);
+            }
+            return launchActivityFromBg(i, "تم فتح الرسائل للرقم " + tgt + " والرسالة جاهزة ✅");
+        } else if ("email".equals(t) || "mail".equals(t)) {
+            String subject = "";
+            String body = extra;
+            int sep = extra.indexOf("||");
+            if (sep >= 0) {
+                subject = extra.substring(0, sep).trim();
+                body = extra.substring(sep + 2).trim();
+            }
+            i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(tgt)));
+            if (!subject.isEmpty()) i.putExtra(Intent.EXTRA_SUBJECT, subject);
+            if (!body.isEmpty()) i.putExtra(Intent.EXTRA_TEXT, body);
+            return launchActivityFromBg(i, "تم فتح البريد الإلكتروني موجهاً إلى " + tgt + " ✅");
+        } else if ("calendar".equals(t)) {
+            i = new Intent(Intent.ACTION_INSERT);
+            i.setData(CalendarContract.Events.CONTENT_URI);
+            i.putExtra(CalendarContract.Events.TITLE, tgt.isEmpty() ? "موعد جديد" : tgt);
+            if (!extra.isEmpty()) {
+                i.putExtra(CalendarContract.Events.DESCRIPTION, extra);
+            }
+            return launchActivityFromBg(i, "تم فتح التقويم لإضافة الحدث «" + tgt + "» ✅");
         } else {
-            String url = target.startsWith("http") ? target : ("https://" + target);
+            String url = tgt.startsWith("http") ? tgt : ("https://" + tgt);
             i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
         }
-        return launchActivityFromBg(i, "تم فتح «" + target + "» على الهاتف ✅");
+        return launchActivityFromBg(i, "تم فتح «" + tgt + "» على الهاتف ✅");
+    }
+
+    private Intent buildTargetedViewIntent(String uriStr, String[] preferredPackages) {
+        PackageManager pm = ctx.getPackageManager();
+        Uri uri = Uri.parse(uriStr);
+        if (preferredPackages != null) {
+            for (String pkg : preferredPackages) {
+                Intent targeted = new Intent(Intent.ACTION_VIEW, uri);
+                targeted.setPackage(pkg);
+                if (targeted.resolveActivity(pm) != null) {
+                    return targeted;
+                }
+            }
+        }
+        return new Intent(Intent.ACTION_VIEW, uri);
+    }
+
+    private ExecResult runUniversalAppSearch(String rawApp, String rawQuery) {
+        String appNorm = normalizeAppToken(rawApp);
+        String query = rawQuery == null ? "" : rawQuery.trim();
+        if (query.isEmpty()) {
+            return openApp("", rawApp);
+        }
+        String enc = Uri.encode(query);
+        PackageManager pm = ctx.getPackageManager();
+
+        // 1. Facebook (in-app search deep link -> fb:// or Facebook App Link -> browser fallback)
+        if (appNorm.contains("facebook") || appNorm.equals("fb") || appNorm.contains("فيسبوك") || appNorm.equals("فيس") || appNorm.equals("الفيس") || appNorm.equals("الفيسبوك")) {
+            String[] fbPkgs = new String[] { "com.facebook.katana", "com.facebook.lite" };
+            for (String pkg : fbPkgs) {
+                Intent webInApp = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.facebook.com/search/top?q=" + enc));
+                webInApp.setPackage(pkg);
+                if (webInApp.resolveActivity(pm) != null) {
+                    return launchActivityFromBg(webInApp, "تم فتح البحث داخل فيسبوك عن «" + query + "» ✅");
+                }
+                Intent schemeInApp = new Intent(Intent.ACTION_VIEW, Uri.parse("fb://search/top?q=" + enc));
+                schemeInApp.setPackage(pkg);
+                if (schemeInApp.resolveActivity(pm) != null) {
+                    return launchActivityFromBg(schemeInApp, "تم فتح البحث داخل فيسبوك عن «" + query + "» ✅");
+                }
+            }
+            Intent fbWeb = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.facebook.com/search/top?q=" + enc));
+            return launchActivityFromBg(fbWeb, "تم فتح البحث في فيسبوك عن «" + query + "» ✅");
+        }
+
+        // 2. YouTube
+        if (appNorm.contains("youtube") || appNorm.contains("يوتيوب")) {
+            Intent yt = new Intent(Intent.ACTION_SEARCH);
+            yt.setPackage("com.google.android.youtube");
+            yt.putExtra(SearchManager.QUERY, query);
+            yt.putExtra("query", query);
+            if (yt.resolveActivity(pm) != null) {
+                return launchActivityFromBg(yt, "تم فتح البحث داخل يوتيوب عن «" + query + "» ✅");
+            }
+            Intent ytWeb = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + enc));
+            return launchActivityFromBg(ytWeb, "تم فتح البحث في يوتيوب عن «" + query + "» ✅");
+        }
+
+        // 3. Google Maps
+        if (appNorm.contains("maps") || appNorm.contains("خرائط") || appNorm.contains("مابس")) {
+            Intent gm = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + enc));
+            return launchActivityFromBg(gm, "تم فتح البحث في خرائط جوجل عن «" + query + "» ✅");
+        }
+
+        // 4. Instagram
+        if (appNorm.contains("instagram") || appNorm.contains("انستجرام") || appNorm.contains("انستا")) {
+            Intent ig = buildTargetedViewIntent(
+                    "https://www.instagram.com/explore/search/keyword/?q=" + enc,
+                    new String[] { "com.instagram.android" }
+            );
+            return launchActivityFromBg(ig, "تم فتح البحث في إنستجرام عن «" + query + "» ✅");
+        }
+
+        // 5. TikTok
+        if (appNorm.contains("tiktok") || appNorm.contains("تيك توك") || appNorm.contains("تيكتوك")) {
+            Intent tt = buildTargetedViewIntent(
+                    "https://www.tiktok.com/search?q=" + enc,
+                    new String[] { "com.zhiliaoapp.musically", "com.ss.android.ugc.trill" }
+            );
+            return launchActivityFromBg(tt, "تم فتح البحث في تيك توك عن «" + query + "» ✅");
+        }
+
+        // 6. X / Twitter
+        if (appNorm.equals("x") || appNorm.contains("twitter") || appNorm.contains("تويتر") || appNorm.equals("اكس")) {
+            Intent tw = buildTargetedViewIntent(
+                    "https://x.com/search?q=" + enc,
+                    new String[] { "com.twitter.android" }
+            );
+            return launchActivityFromBg(tw, "تم فتح البحث في X عن «" + query + "» ✅");
+        }
+
+        // 7. LinkedIn
+        if (appNorm.contains("linkedin") || appNorm.contains("لينكد")) {
+            Intent li = buildTargetedViewIntent(
+                    "https://www.linkedin.com/search/results/all/?keywords=" + enc,
+                    new String[] { "com.linkedin.android" }
+            );
+            return launchActivityFromBg(li, "تم فتح البحث في لينكدإن عن «" + query + "» ✅");
+        }
+
+        // 8. Spotify / Music apps
+        if (appNorm.contains("spotify") || appNorm.contains("سبوتيفاي") || appNorm.contains("انغامي") || appNorm.contains("anghami")) {
+            if (appNorm.contains("spotify") || appNorm.contains("سبوتيفاي")) {
+                Intent sp = new Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + enc));
+                sp.setPackage("com.spotify.music");
+                if (sp.resolveActivity(pm) != null) {
+                    return launchActivityFromBg(sp, "تم فتح البحث داخل سبوتيفاي عن «" + query + "» ✅");
+                }
+            }
+            Intent media = new Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH);
+            media.putExtra(SearchManager.QUERY, query);
+            if (appNorm.contains("انغامي") || appNorm.contains("anghami")) {
+                media.setPackage("com.anghami");
+            }
+            if (media.resolveActivity(pm) != null) {
+                return launchActivityFromBg(media, "تم تشغيل البحث الموسيقي عن «" + query + "» ✅");
+            }
+            Intent spWeb = new Intent(Intent.ACTION_VIEW, Uri.parse("https://open.spotify.com/search/" + enc));
+            return launchActivityFromBg(spWeb, "تم فتح البحث عن «" + query + "» ✅");
+        }
+
+        // 9. E-commerce (Amazon Egypt, Noon, Jumia)
+        if (appNorm.contains("amazon") || appNorm.contains("امازون")) {
+            Intent amz = buildTargetedViewIntent(
+                    "https://www.amazon.eg/s?k=" + enc,
+                    new String[] { "com.amazon.mShop.android.shopping" }
+            );
+            return launchActivityFromBg(amz, "تم فتح البحث في أمازون مصر عن «" + query + "» ✅");
+        }
+        if (appNorm.contains("noon") || appNorm.contains("نون")) {
+            Intent noon = buildTargetedViewIntent(
+                    "https://www.noon.com/egypt-ar/search/?q=" + enc,
+                    new String[] { "com.noon.buyerapp" }
+            );
+            return launchActivityFromBg(noon, "تم فتح البحث في نون عن «" + query + "» ✅");
+        }
+        if (appNorm.contains("jumia") || appNorm.contains("جوميا")) {
+            Intent jm = buildTargetedViewIntent(
+                    "https://www.jumia.com.eg/catalog/?q=" + enc,
+                    new String[] { "com.jumia.android" }
+            );
+            return launchActivityFromBg(jm, "تم فتح البحث في جوميا عن «" + query + "» ✅");
+        }
+
+        // 10. Play Store & Google Search & Telegram
+        if (appNorm.contains("play") || appNorm.contains("متجر") || appNorm.contains("بلاي")) {
+            Intent ps = new Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + enc + "&c=apps"));
+            return launchActivityFromBg(ps, "تم فتح البحث في جوجل بلاي عن «" + query + "» ✅");
+        }
+        if (appNorm.contains("google") || appNorm.contains("جوجل") || appNorm.contains("كروم") || appNorm.contains("chrome")) {
+            Intent gs = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + enc));
+            return launchActivityFromBg(gs, "تم فتح البحث في جوجل عن «" + query + "» ✅");
+        }
+        if (appNorm.contains("telegram") || appNorm.contains("تليجرام") || appNorm.contains("تيليجرام")) {
+            String cleanHandle = query.replace("@", "").trim();
+            if (!cleanHandle.contains(" ")) {
+                Intent tg = buildTargetedViewIntent(
+                        "https://t.me/" + Uri.encode(cleanHandle),
+                        new String[] { "org.telegram.messenger", "org.telegram.messenger.web" }
+                );
+                return launchActivityFromBg(tg, "تم فتح «" + query + "» في تليجرام ✅");
+            }
+        }
+
+        // 11. Generic fallback for ANY other installed app: try native ACTION_SEARCH targeted to that package!
+        Intent appLaunch = findLaunchIntentByLabel(rawApp);
+        if (appLaunch == null || appLaunch.getComponent() == null) {
+            return new ExecResult(
+                    false,
+                    "NOT_INSTALLED: تطبيق «" + rawApp + "» مش متثبت على موبايلك حالياً. لو تحب أفتحلك جوجل بلاي تحمله قولي."
+            );
+        }
+        String pkg = appLaunch.getComponent().getPackageName();
+        Intent genericSearch = new Intent(Intent.ACTION_SEARCH);
+        genericSearch.setPackage(pkg);
+        genericSearch.putExtra(SearchManager.QUERY, query);
+        genericSearch.putExtra("query", query);
+        if (genericSearch.resolveActivity(pm) != null) {
+            return launchActivityFromBg(genericSearch, "تم فتح البحث داخل «" + rawApp + "» عن «" + query + "» ✅");
+        }
+        // App does not expose ACTION_SEARCH externally -> open it cleanly & be honest
+        return launchActivityFromBg(
+                appLaunch,
+                "تم فتح «" + rawApp + "» على الهاتف (التطبيق ده مش بيدعم البحث التلقائي من بره، ففتحتهولك مباشرة على الشاشة)."
+        );
     }
 
     private ExecResult speakOutLoud(String text) {

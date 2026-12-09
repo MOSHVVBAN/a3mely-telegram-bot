@@ -260,13 +260,45 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
         )
         return msg
 
+    # 5a. Compound Multi-App In-App Search ($0 API!) — e.g. "افتح تطبيق الفيس وابحث عن احمد جمال"
+    if not any(w in norm for w in ("واكتب", "اكتب", "وسجل", "واحفظ", "ودون", "ملاحظه", "الملاحظات", "نوت")):
+        m_app_search = re.match(
+            r"^(?:عايزك\s+)?(?:(?:افتح|افتحلي|شغل|شغلي|ادخل)\s+(?:تطبيق\s+|برنامج\s+)?(.+?)\s+(?:وابحث|و\s*ابحث|ابحث|ودور|و\s*دور|دور|وشغل|و\s*شغل)\s+(?:عن|على|علي|في)?\s*(.+)|(?:ابحث|دور)\s+(?:في|جوه|على|علي)\s+(?:تطبيق\s+|برنامج\s+)?(.+?)\s+(?:عن|على|علي)\s+(.+))$",
+            clean_raw.strip(),
+        )
+        if m_app_search:
+            raw_app = (m_app_search.group(1) or m_app_search.group(3) or "").strip()
+            raw_query = (m_app_search.group(2) or m_app_search.group(4) or "").strip()
+            raw_app_clean = re.sub(r"^(?:تطبيق|برنامج|لعبه|لعبة)\s+", "", raw_app).strip()
+            if (
+                raw_app_clean
+                and raw_query
+                and len(raw_app_clean.split()) <= 3
+                and not is_non_app_open_target(normalize_text(raw_app_clean))
+            ):
+                await record_local_brain_hit(today_str)
+                ok, msg = await send_command_to_phone(
+                    user_id,
+                    "intent_action",
+                    {"type": "app_search", "target": raw_app_clean, "text": raw_query},
+                )
+                if not ok and msg.startswith("NOT_INSTALLED:"):
+                    return msg.replace("NOT_INSTALLED:", "ℹ️", 1).strip()
+                return msg
+
     m_open = re.match(
         r"^(?:عايزك\s+)?(?:افتح|افتحلي|شغل|شغلي)\s+(?:لعبه\s+|تطبيق\s+|برنامج\s+)?(?:اسمه\s+|اسمها\s+|باسم\s+)?(.+?)(?:\s+علي الموبايل|\s+في الموبايل)?$",
         norm,
     )
     if m_open:
         app_key = m_open.group(1).strip()
-        if any(w in app_key for w in ("واكتب", "اكتب", "وسجل", "سجل", "واحفظ", "ودون", "قائمه", "نوت", "ملاحظه", "الملاحظه")):
+        if any(
+            w in app_key
+            for w in (
+                "واكتب", "اكتب", "وسجل", "سجل", "واحفظ", "ودون", "قائمه", "نوت", "ملاحظه", "الملاحظه",
+                "وابحث", "ابحث", "ودور", "دور", "وشغل", "وابعت", "ابعت", "وارسل", "واتصل", "وضيف",
+            )
+        ):
             return None
         pkg = await resolve_app_package(app_key)
         if not is_non_app_open_target(app_key) and (pkg or (has_explicit_app_cue(norm) and len(app_key.split()) <= 3)):
@@ -427,15 +459,23 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
     async def launch_phone_app_or_action(
         intent_type: str, target: str, extra_text: str = "", android_package_id: str = ""
     ) -> str:
-        """Open an ALREADY-INSTALLED app, game, YouTube search, Google Maps navigation, phone dialer, or WhatsApp chat on the phone.
+        """Open an ALREADY-INSTALLED app, perform REAL IN-APP SEARCH across ANY major app, or launch deep actions (YouTube, Maps, Facebook, Instagram, TikTok, X, LinkedIn, Spotify, Amazon/Noon/Jumia, WhatsApp, SMS, Email, Calendar, Dialer).
         CRITICAL RULES (APPLY TO ALL APPS):
-        - ONLY use this when the user explicitly wants to OPEN an app visibly on screen.
-        - NEVER use this to open a Notes app and tell the user to paste text — use `manage_phone_notes` instead!
+        - WHENEVER the user asks to open an app AND search/play/find something inside it (e.g. 'افتح تطبيق الفيس وابحث عن احمد جمال', 'افتح تيك توك ودور على برمجة', 'افتح سبوتيفاي وشغل عمرو دياب', 'افتح امازون وابحث عن سماعات'):
+          ALWAYS call `intent_type='app_search'`, `target=<app name>` (e.g. 'facebook' / 'الفيس' / 'tiktok' / 'spotify' / 'amazon'), `extra_text=<search query>` (e.g. 'احمد جمال')!
+          NEVER just call `intent_type='app'` and tell the user to search manually!
+        - NEVER use this to open a Notes app and tell the user to paste text — use `manage_phone_notes(show_on_screen=True)` instead (it opens the user's real phone Notes app pre-filled!).
         - If this tool returns `NOT_INSTALLED:`, the app is NOT on the user's phone: DO NOT auto-call `update_or_install_phone_app` / Google Play! Tell the user intelligently that the app isn't installed and ask if they want to open Google Play to download it.
         - If this tool returns `FAILED:`, NEVER claim you opened the app on screen — report the exact reason honestly!
-        `intent_type`: 'app' (target=app name, pass `android_package_id` if known so the bot learns it permanently!),
-        'youtube' (target=search query), 'maps' (target=place), 'dial' (target=phone), 'whatsapp' (target=phone, extra_text=msg),
-        or 'url' (target=https URL)."""
+        `intent_type` options:
+        - `'app_search'`: in-app search (target=app name like 'facebook'/'instagram'/'tiktok'/'twitter'/'linkedin'/'spotify'/'amazon'/'noon'/'jumia'/'youtube'/'maps'/'google'/any app, extra_text=search query)
+        - `'app'`: open installed app home screen (target=app name, pass `android_package_id` when known)
+        - `'youtube'` (target=search query), `'maps'` (target=place), `'dial'` (target=phone),
+        - `'whatsapp'` (target=phone or empty, extra_text=pre-filled message),
+        - `'sms'` (target=phone, extra_text=sms body),
+        - `'email'` (target=email address, extra_text='subject||body' or body),
+        - `'calendar'` (target=event title, extra_text=event description),
+        - `'url'` (target=https URL)."""
         _mark("launch_phone_app_or_action")
         clean_target = re.sub(r"^(?:تطبيق|برنامج|لعبه|لعبة|اسمه|اسمها|باسم)\s+", "", (target or "").strip()).strip()
         if intent_type == "app":
