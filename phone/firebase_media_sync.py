@@ -127,10 +127,14 @@ async def _deliver_inbox_item(bot: Bot, user_id: int, item: dict) -> None:
         return
 
     if kind == "web_login_done":
-        url_str = str(item.get("url") or "")[:140]
+        url_str = str(item.get("url") or "")[:200]
+        if url_str:
+            from core.web_session_memory import record_browsed_links
+
+            record_browsed_links(user_id, url_str, [])
         await bot.send_message(
             chat_id=user_id,
-            text=f"✅ تم تسجيل دخولك بنجاح وحفظ الجلسة بأمان!\n🔗 {url_str}\n\nقولي دلوقتي عايزني أشوفلك أو أعملك إيه على الموقع في الخلفية! 🚀",
+            text=f"✅ تم تسجيل دخولك بنجاح وحفظ الجلسة بأمان!\n🔗 {url_str[:140]}\n\nقولي دلوقتي عايزني أشوفلك أو أقدم لك على إيه في الخلفية! 🚀",
             disable_web_page_preview=True,
         )
         return

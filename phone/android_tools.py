@@ -165,6 +165,32 @@ async def _find_saved_contact_phone(user_id: int, person_query: str) -> str | No
     return None
 
 
+_SOCIAL_ANTI_BAN_DOMAINS = (
+    "facebook.com", "fb.com", "messenger.com", "instagram.com",
+    "tiktok.com", "twitter.com", "x.com", "snapchat.com",
+)
+
+
+async def _find_saved_social_profile_url(
+    user_id: int, person_query: str, domains: tuple[str, ...]
+) -> str | None:
+    """Look up a saved direct social profile URL for a person in the user's personal memories."""
+    from core.db import get_memories
+
+    q = normalize_text(person_query)
+    if len(q) < 2:
+        return None
+    url_re = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+    for mem in await get_memories(user_id):
+        fact = str(mem.get("fact") or "")
+        if q in normalize_text(fact):
+            for match in url_re.findall(fact):
+                low = match.lower()
+                if any(dom in low for dom in domains):
+                    return match.rstrip(".,;:!)")
+    return None
+
+
 async def save_learned_app(alias: str, package_name: str) -> None:
     """Self-learn a new Arabic/slang app alias -> Android package ID permanently!"""
     norm_alias = normalize_text(alias)
@@ -332,6 +358,59 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
             user_id, "intent_action", {"type": "whatsapp", "target": wa_phone, "text": ""}
         )
         return msg
+
+    # 5a-0. Safe Facebook Friend Request Helper (100% Anti-Ban & Play-Protect Safe!)
+    m_fb_add = re.match(
+        r"^(?:عايزك\s+)?(?:ابعت|ارسل|ضيف|اضف|اعمل)\s+(?:طلب صداقه|صداقه|اد|add)?\s*(?:في|ف|علي|على|ع)?\s*(?:الفيس|الفيسبوك|فيس|فيسبوك|facebook|fb)?\s*(?:ل|لـ|ل )?\s*(.+?)(?:\s+(?:في|ف|علي|على|ع)\s+(?:الفيس|الفيسبوك|فيس|فيسبوك|facebook|fb))?$",
+        norm,
+    )
+    if (
+        m_fb_add
+        and any(k in norm for k in ("فيس", "فيسبوك", "facebook", "fb"))
+        and any(k in norm for k in ("صداقه", "ضيف", "اضف", "اد ", "add"))
+    ):
+        # Extract person cleanly from raw/normalized text
+        person_fb = re.sub(
+            r"^(?:عايزك\s+)?(?:ابعت|ارسل|ضيف|اضف|اعمل)\s+(?:طلب صداق[هة]\s+|صداق[هة]\s+|اد\s+|add\s+)?(?:(?:في|ف|علي|على|ع)\s+(?:ال)?(?:فيسبوك|فيس|facebook|fb)\s+)?(?:لـ\s*|ل\s+)?",
+            "",
+            clean_raw.strip(),
+            flags=re.IGNORECASE,
+        ).strip()
+        person_fb = re.sub(
+            r"\s+(?:في|ف|علي|على|ع)\s+(?:ال)?(?:فيسبوك|فيس|facebook|fb)$",
+            "",
+            person_fb,
+            flags=re.IGNORECASE,
+        ).strip()
+        if len(person_fb) >= 2:
+            await record_local_brain_hit(today_str)
+            saved_profile = await _find_saved_social_profile_url(
+                user_id, person_fb, ("facebook.com", "fb.com")
+            )
+            if saved_profile:
+                _, msg = await send_command_to_phone(
+                    user_id,
+                    "intent_action",
+                    {"type": "url", "target": saved_profile, "text": ""},
+                )
+                return (
+                    f"{msg}\n"
+                    f"🛡️ فتحتلك بروفايل «{person_fb}» المحفوظ مباشرة — دوس «إضافة صديق» بنفسك عشان حسابك على فيسبوك يفضل آمن 100% ومياخدش أي حظر!"
+                )
+            _, msg = await send_command_to_phone(
+                user_id,
+                "intent_action",
+                {
+                    "type": "app_search",
+                    "target": "facebook_people",
+                    "package": "com.facebook.katana",
+                    "text": person_fb,
+                },
+            )
+            return (
+                f"{msg}\n"
+                f"🛡️ فتحتلك تبويب «الأشخاص» مباشرة على «{person_fb}» — اختار الشخص الصح ودوس «إضافة صديق» بنفسك عشان فيسبوك ما يعتبرهاش بوت أو يدي حسابك حظر (ولو بعتلي لينك بروفايله مرة واحدة هحفظه وأفتحهولك مباشرة بعد كده)."
+            )
 
     # 5a. Compound Multi-App In-App Search ($0 API!) — e.g. "افتح تطبيق الفيس وابحث عن احمد جمال", "افتح الواتس ودور علي فاطمه"
     if not any(w in norm for w in ("واكتب", "اكتب", "وسجل", "واحفظ", "ودون", "ملاحظه", "الملاحظات", "نوت")):
@@ -651,22 +730,45 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
         mode: str = "read",
         fields_json: str = "",
         submit_button_text: str = "",
+        find_text: str = "",
     ) -> str:
-        """Browse, read, EDIT/SUBMIT forms & freelance proposals, log into, or log out of ANY website (including Mostaql, Khamsat, LinkedIn, job portals)
+        """Browse, read, EDIT/SUBMIT forms, proposals & job applications, log into, or log out of ANY website
+        (Mostaql, Khamsat, Wuzzuf, Upwork, Freelancer, LinkedIn Jobs, Indeed, Bayt, university/company portals, etc.)
         DIRECTLY from the user's paired Android phone using their real local IP & saved Cookies — 100% silently in the background!
-        - `mode='read'`: SILENTLY reads the URL and returns `TEXT:`, `FORM_FIELDS:` (with exact `[selector]` + current values like bio, period, cost, details!), `BUTTONS:`, and real clickable `LINKS:`.
-        - `mode='edit'`: Shows an interactive Preview Confirmation Card to the user before submitting/saving any form or proposal on the site!
-          Pass `fields_json` as a JSON array of objects, e.g. `[{"target": "input[name=\"period\"]", "value": "10"}, {"target": "input[name=\"cost\"]", "value": "150"}, {"target": "textarea[name=\"details\"]", "value": "تفاصيل العرض"}]` (use the exact `[selector]` from `FORM_FIELDS:`!), and `submit_button_text` (exact text from `BUTTONS:`).
-          STRICT EXECUTION RULE: When the user asks you to apply/submit a proposal/offer (e.g. on Mostaql/Khamsat) or edit/save a form, ALWAYS call `mode='read'` on the exact project/form URL FIRST to inspect `FORM_FIELDS:` & `BUTTONS:`. If a required field (like budget/cost or delivery days) is missing from the user's message, ask ONLY for that missing value; once you have all fields, IMMEDIATELY call `mode='edit'` to present the confirmation card!
+        - `mode='read'`: SILENTLY reads `url` and returns `TEXT:`, `FORM_FIELDS:` (exact `[selector]` + values including rich editors), `BUTTONS:`, and real clickable `LINKS:`.
+          Pass optional `find_text` (e.g. a project/job title or keywords) to automatically surface top `MATCHED_LINKS:` for that item!
+        - `mode='edit'`: Shows an interactive 1-tap Preview Confirmation Card to the user before submitting/saving any form, proposal, or job application on the site!
+          Pass `fields_json` as a JSON array of objects using the exact `[selector]` from `FORM_FIELDS:`, e.g.
+          `[{"target": "input[name=\"period\"]", "value": "10"}, {"target": "input[name=\"cost\"]", "value": "150"}, {"target": "textarea[name=\"details\"]", "value": "تفاصيل العرض"}]`,
+          and `submit_button_text` (exact text from `BUTTONS:`).
         - `mode='login'`: opens the site visibly on the user's phone so they sign in once privately.
         - `mode='logout'`: IMMEDIATELY logs out by clearing all saved web cookies & sessions on the phone.
-        CRITICAL ANTI-404 RULE: NEVER guess sub-URLs! First `mode='read'` the homepage/projects list, follow the exact real URL from `LINKS:`, inspect `FORM_FIELDS:` + `BUTTONS:`, then call `mode='edit'` on that exact URL!"""
-        _mark("browse_website_via_phone")
+        AUTONOMOUS MULTI-STEP APPLY RULE (ANY SITE):
+        NEVER ask the user to manually open a project/job page or send you the link!
+        1) Check `Recently Browsed Web Context` for the exact project/job URL. If not there yet, call `mode='read'` on the site's listings/search page with `find_text=<project keywords>` (or `web_search`) to find the exact real URL.
+        2) Call `mode='read'` on that exact project/job URL to inspect `FORM_FIELDS:` and `BUTTONS:`.
+        3) Draft a tailored proposal/application using the user's real skills/profile, choose sensible values within any stated budget/duration range if not specified by the user, and IMMEDIATELY call `mode='edit'` so the user confirms with 1 tap and submits live!"""
+        _mark("browse_website_via_phone", mode=mode, url=url[:100])
+        from core.web_session_memory import (
+            clear_web_session_memory,
+            record_browsed_output,
+            score_links_against_query,
+        )
+
         if mode == "logout":
+            clear_web_session_memory(user_id)
             _, msg = await send_command_to_phone(user_id, "web_logout", {}, timeout_sec=15.0)
             return msg
         if mode == "edit":
             clean_url = url.strip()
+            low_url = clean_url.lower()
+            if any(dom in low_url for dom in _SOCIAL_ANTI_BAN_DOMAINS):
+                return (
+                    "ANTI_BAN_BLOCKED: Automated clicking/adding/following on social networks "
+                    "(Facebook/Instagram/TikTok/X/Snapchat) is blocked to protect the user's account from bans/checkpoints. "
+                    "Use `launch_phone_app_or_action(intent_type='app_search', target='facebook_people', extra_text=...)` "
+                    "or open a saved profile URL inside the real app so the user completes the final tap safely."
+                )
             clean_fields = fields_json.strip() or "[]"
             clean_btn = submit_button_text.strip()
             if bot is not None:
@@ -718,6 +820,13 @@ def build_android_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0, t
             return msg
         action = "web_login" if mode == "login" else "web_read"
         _, msg = await send_command_to_phone(user_id, action, {"url": url.strip()}, timeout_sec=25.0)
+        if action == "web_read" and msg:
+            found_links = record_browsed_output(user_id, url.strip(), msg)
+            if find_text.strip() and found_links:
+                top_matches = score_links_against_query(found_links, find_text.strip(), limit=8)
+                if top_matches:
+                    matched_block = "MATCHED_LINKS:\n" + "\n".join(f"- {t} -> {u}" for t, u in top_matches)
+                    msg = f"{matched_block}\n\n{msg}"
         return msg
 
     return [

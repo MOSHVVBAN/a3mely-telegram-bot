@@ -4,7 +4,7 @@ import ipaddress
 import json
 import socket
 from datetime import datetime, timedelta
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot
@@ -25,6 +25,7 @@ from core.google_workspace import (
     get_valid_google_access_token,
 )
 from core.moderation import contains_profanity
+from core.web_session_memory import record_browsed_output
 
 _WEB_SEMAPHORE = asyncio.Semaphore(20)
 
@@ -78,14 +79,46 @@ def _sync_read_webpage(url: str) -> str:
     resp.raise_for_status()
 
     soup = BeautifulSoup(resp.text[:250_000], "html.parser")
+    base_url = getattr(resp, "url", None) or url.strip()
+    # Extract high-value content/listing links BEFORE decomposing layout tags
+    prio_links: list[str] = []
+    rest_links: list[str] = []
+    seen_urls: set[str] = set()
+    for a_tag in soup.find_all("a", href=True):
+        href = str(a_tag.get("href") or "").strip()
+        if not href or href.startswith(("#", "javascript:", "mailto:", "tel:")):
+            continue
+        abs_url = urljoin(base_url, href)
+        low_u = abs_url.lower()
+        if not low_u.startswith(("http://", "https://")) or abs_url in seen_urls:
+            continue
+        if any(bad in low_u for bad in ("/login", "/register", "/privacy", "/terms", "/cookies")):
+            continue
+        lbl = " ".join(a_tag.get_text(" ", strip=True).split())[:90]
+        if len(lbl) < 2:
+            continue
+        seen_urls.add(abs_url)
+        entry = f"{lbl} -> {abs_url}"
+        if any(
+            seg in low_u
+            for seg in ("/project", "/job", "/apply", "/bid", "/offer", "/service", "/gig", "/vacancy", "/career", "/opportunity", "/product", "/item", "/listing")
+        ) or len(lbl) >= 16:
+            if len(prio_links) < 30:
+                prio_links.append(entry)
+        elif len(rest_links) < 12:
+            rest_links.append(entry)
+
     for tag in soup(["script", "style", "noscript", "svg", "footer", "nav", "header"]):
         tag.decompose()
     title = soup.title.string.strip() if soup.title and soup.title.string else ""
     text = "\n".join(
         line.strip() for line in soup.get_text(separator="\n").splitlines() if line.strip()
     )
-    content = f"Title: {title}\n\n{text}" if title else text
-    return content[:4000] if content else "Page loaded, but no readable text was found."
+    content = f"URL: {base_url}\nTitle: {title}\n\n{text[:3200]}" if title else f"URL: {base_url}\n\n{text[:3200]}"
+    all_links = prio_links + rest_links
+    if all_links:
+        content += "\n\nLINKS:\n" + "\n".join(all_links[:35])
+    return content[:5200] if content else "Page loaded, but no readable text was found."
 
 
 def build_web_and_doc_tools(
@@ -103,18 +136,22 @@ def build_web_and_doc_tools(
             return "Blocked: unsafe search query."
         async with _WEB_SEMAPHORE:
             try:
-                return await asyncio.to_thread(_sync_web_search, query[:200])
+                out = await asyncio.to_thread(_sync_web_search, query[:200])
+                record_browsed_output(user_id, "", out)
+                return out
             except Exception as e:
                 return f"Search temporarily unavailable: {e}"
 
     async def read_webpage(url: str) -> str:
-        """Fetch and read the text content of any public HTTP/HTTPS webpage or article URL."""
+        """Fetch and read the text content AND clickable LINKS of any public HTTP/HTTPS webpage or article URL."""
         _mark("read_webpage", url=url[:100])
         if contains_profanity(url):
             return "Blocked: unsafe URL."
         async with _WEB_SEMAPHORE:
             try:
-                return await asyncio.to_thread(_sync_read_webpage, url[:500])
+                out = await asyncio.to_thread(_sync_read_webpage, url[:500])
+                record_browsed_output(user_id, url[:500], out)
+                return out
             except Exception as e:
                 return f"Failed to read webpage: {e}"
 

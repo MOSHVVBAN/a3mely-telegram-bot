@@ -147,9 +147,11 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     ),
     "web": (
         "http://", "https://", "www.", "موقع", "لينك", "رابط", "ابحث", "بحث", "دور",
-        "مستقل", "خمسات", "لينكدان", "قدم", "عرض", "سجل دخول", "دخول", "خروج",
-        "بوابه", "صفحه", "مقال", "اخبار", "خبر", "جوجل", "شوفلي", "تابع", "راقب",
-        "جدول يومي", "كل يوم ادخل", "search", "web", "site", "url", "login", "logout", "mostaql", "apply",
+        "مستقل", "خمسات", "لينكدان", "قدم", "قدملي", "تقديم", "بروبوزال", "عرض", "ابعت عرض",
+        "وظيفه", "وظائف", "مشروع", "مشاريع", "خدمه", "خدمات", "فرصه", "فرص", "وظف", "وظفني",
+        "سجل دخول", "دخول", "خروج", "بوابه", "صفحه", "مقال", "اخبار", "خبر", "جوجل", "شوفلي", "تابع", "راقب",
+        "جدول يومي", "كل يوم ادخل", "search", "web", "site", "url", "login", "logout",
+        "mostaql", "khamsat", "upwork", "wuzzuf", "freelancer", "indeed", "bayt", "linkedin", "apply", "proposal", "job",
     ),
     "study": (
         "امتحان", "امتحانات", "مذاكر", "اذاكر", "ذاكر", "محاضر", "جدول", "كويز", "كويزات", "كويزاتي",
@@ -222,9 +224,9 @@ def detect_tool_domains(user_message: str, has_media: bool = False) -> set[str]:
             selected.add(domain)
             matched_any = True
 
-    # Conversational follow-ups/corrections (e.g. "وابعتلي ف الشات برضو", "ابحث انت عنها") need documents + alarms + study + phone_hw
+    # Conversational follow-ups/corrections (e.g. "وابعتلي ف الشات برضو", "ابحث انت عنها", "قدملي علي ده")
     if any(cue in norm for cue in _FOLLOWUP_CUES):
-        selected.update({"documents", "alarms", "study", "phone_hw"})
+        selected.update({"documents", "alarms", "study", "phone_hw", "web"})
         matched_any = True
 
     # If the user asked a general question or short follow-up with no explicit domain match,

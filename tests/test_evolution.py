@@ -1230,15 +1230,15 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok_paste)
         self.assertIn("contaminated_marker", reason)
 
-        # 3. Android v45.0 Manifest, Play Protect safety, permanent signing key, drag-to-dismiss silent mic, real Notes, universal app_search & CI audit
-        self.assertEqual(LATEST_APK_VERSION, 45)
+        # 3. Android v47.0 Manifest, Play Protect safety, permanent signing key, Facebook People-Search, upgraded WebReader & CI audit
+        self.assertEqual(LATEST_APK_VERSION, 47)
         root_dir = Path(__file__).resolve().parent.parent
         manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
         manifest_txt = manifest_path.read_text(encoding="utf-8")
         tree = ET.fromstring(manifest_txt)
         ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "45")
-        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "45.0")
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "47")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "47.0")
         self.assertIn(".NoteViewerActivity", manifest_txt)
         self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
         self.assertIn("android.intent.action.SEARCH", manifest_txt)
@@ -1267,8 +1267,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         voice_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "VoiceCommandActivity.java").read_text(
             encoding="utf-8"
         )
-        self.assertIn("APP_VERSION_CODE = 45", bridge_java)
-        self.assertIn('info.put("ver", 45)', main_java)
+        self.assertIn("APP_VERSION_CODE = 47", bridge_java)
+        self.assertIn('info.put("ver", 47)', main_java)
         self.assertIn('case "save_note":', exec_java)
         self.assertIn('case "open_note":', exec_java)
         self.assertIn("NOT_INSTALLED:", exec_java)
@@ -1446,8 +1446,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("جاري تجهيز التحديث", txt_stale)
                 self.assertIn("جاري تجهيز", kb_stale.inline_keyboard[0][0].text)
 
-                # Once phone is on v45 -> renders "✅ التطبيق على أحدث إصدار"!
-                up_dev = {**stale_dev, "app_version": 45}
+                # Once phone is on v47 -> renders "✅ التطبيق على أحدث إصدار"!
+                up_dev = {**stale_dev, "app_version": 47}
                 with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=up_dev)):
                     txt_ok, kb_ok = await render_phone_hub_view(927)
                 self.assertIn("على أحدث إصدار", txt_ok)
@@ -1946,6 +1946,139 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(case), 1, f"Missing golden eval case: {cid}")
             self.assertEqual(evaluate_predictions({cid: good_out}, cases=case)["pass_rate"], 1.0, f"{cid} good failed")
             self.assertEqual(evaluate_predictions({cid: bad_out}, cases=case)["pass_rate"], 0.0, f"{cid} bad passed")
+
+        # 9. Safe Facebook Friend Request routing (People Search / Saved Profile) + Social Anti-Ban Guard
+        self.assertIn("https://www.facebook.com/search/people/?q=", exec_java)
+        fb_cmds: list[tuple] = []
+
+        async def _fake_fb_send(uid, action, params, timeout_sec=14.0):
+            fb_cmds.append((action, params))
+            return True, "تم الفتح ✅"
+
+        cmd_fb_add = "ابعت طلب صداقه ف الفيس ل احمد جمال"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_fb_send):
+            fb_reply = await try_local_android_command(931, normalize_text(cmd_fb_add), cmd_fb_add, "2027-12-09")
+        self.assertEqual(fb_cmds[0][0], "intent_action")
+        self.assertEqual(fb_cmds[0][1]["type"], "app_search")
+        self.assertEqual(fb_cmds[0][1]["target"], "facebook_people")
+        self.assertEqual(fb_cmds[0][1]["text"], "احمد جمال")
+        self.assertIn("الأشخاص", fb_reply)
+
+        # If a direct Facebook profile URL is saved in memory, opens that exact profile directly!
+        await add_memory(931, "حساب احمد جمال على الفيس https://www.facebook.com/ahmed.gamal.demo")
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_fb_send):
+            fb_prof_reply = await try_local_android_command(931, normalize_text(cmd_fb_add), cmd_fb_add, "2027-12-09")
+        self.assertEqual(fb_cmds[1][1]["type"], "url")
+        self.assertEqual(fb_cmds[1][1]["target"], "https://www.facebook.com/ahmed.gamal.demo")
+        self.assertIn("بروفايل", fb_prof_reply)
+
+        # Social Anti-Ban Guard blocks automated browse_website_via_phone(mode='edit') on Facebook/Instagram/TikTok
+        browse_fn = next(f for f in android_tools if f.__name__ == "browse_website_via_phone")
+        blocked_res = await browse_fn(url="https://m.facebook.com/ahmed.gamal.demo", mode="edit", submit_button_text="Add Friend")
+        self.assertIn("ANTI_BAN_BLOCKED", blocked_res)
+
+    # 32. Autonomous Multi-Site Web Applying: Link Session Memory, MATCHED_LINKS, rich form filler & Eval Gate
+    async def test_autonomous_multi_site_web_apply_link_memory_and_rich_form_filler(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from core.tool_router import filter_tools_for_message
+        from core.web_session_memory import (
+            clear_web_session_memory,
+            format_recent_web_links_for_agent,
+            record_browsed_output,
+        )
+        from phone.android_tools import build_android_agent_tools
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        uid = 932
+        clear_web_session_memory(uid)
+
+        # 1. Reading ANY listings page (Mostaql, Wuzzuf, Upwork, LinkedIn) caches real project/job URLs & surfaces MATCHED_LINKS
+        fake_page_out = (
+            "URL: https://mostaql.com/projects\n\n"
+            "TEXT:\nمشاريع الذكاء الاصطناعي والبرمجة المتاحة\n\n"
+            "LINKS:\n"
+            "الرئيسية -> https://mostaql.com/\n"
+            "مهندس AI و Backend: بناء نظام ذكاء اصطناعي لإدارة المنشآت الطبية -> https://mostaql.com/project/987654-ai-backend\n"
+            "مهندس أتمتة n8n و WhatsApp API -> https://mostaql.com/project/987655-n8n-whatsapp\n"
+            "Senior Python ML Engineer at TechCorp -> https://wuzzuf.net/jobs/p/12345-python-ml-engineer\n"
+        )
+
+        async def _fake_web_phone(u, action, params, timeout_sec=25.0):
+            if action == "web_read":
+                return True, fake_page_out
+            return True, "OK"
+
+        tools = build_android_agent_tools(uid, lambda *a, **kw: None)
+        browse_fn = next(f for f in tools if f.__name__ == "browse_website_via_phone")
+
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_web_phone):
+            read_out = await browse_fn(
+                url="https://mostaql.com/projects",
+                mode="read",
+                find_text="مهندس AI المنشآت الطبية",
+            )
+        self.assertIn("MATCHED_LINKS:", read_out)
+        self.assertIn("https://mostaql.com/project/987654-ai-backend", read_out)
+
+        # 2. Prompt context automatically injects the exact matching URL for follow-up "قدملي علي ده"
+        ctx_prompt = format_recent_web_links_for_agent(uid, "مهندس AI و Backend المنشآت الطبية قدملي علي ده")
+        self.assertIn("Recently Browsed Web Context", ctx_prompt)
+        self.assertIn("https://mostaql.com/project/987654-ai-backend", ctx_prompt)
+
+        # Also works across ANY other site (e.g. Wuzzuf / Upwork / LinkedIn)
+        ctx_wuzzuf = format_recent_web_links_for_agent(uid, "قدملي على وظيفة Python ML Engineer")
+        self.assertIn("https://wuzzuf.net/jobs/p/12345-python-ml-engineer", ctx_wuzzuf)
+
+        # Logout clears web session memory cleanly
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_web_phone):
+            await browse_fn(mode="logout")
+        self.assertEqual(format_recent_web_links_for_agent(uid, "مستقل"), "")
+
+        # 3. Record links from web_search format as well
+        record_browsed_output(
+            uid,
+            "",
+            "- Python Backend Job (Cairo): Apply now (https://wuzzuf.net/jobs/p/999-python-backend)",
+        )
+        self.assertIn("https://wuzzuf.net/jobs/p/999-python-backend", format_recent_web_links_for_agent(uid, "Python Backend"))
+
+        # 4. Dynamic Tool Router routes multi-site apply follow-ups to browse_website_via_phone
+        def browse_website_via_phone():
+            pass
+
+        def get_islamic_prayer_times():
+            pass
+
+        for msg in ("قدملي علي ده", "ابعت عرض للمشروع ده", "قدملي على الوظيفة في ووظف"):
+            routed = [f.__name__ for f in filter_tools_for_message([browse_website_via_phone, get_islamic_prayer_times], msg)]
+            self.assertIn("browse_website_via_phone", routed, f"Missing browse_website_via_phone for {msg!r}")
+
+        # 5. BackgroundWebReader.java supports rich contenteditable editors, SPA role=button, and listing link prioritization
+        root_dir = Path(__file__).resolve().parent.parent
+        web_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "BackgroundWebReader.java").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("isContentEditable", web_java)
+        self.assertIn("[role=button]", web_java)
+        self.assertIn("/project", web_java)
+        self.assertIn("/job", web_java)
+        self.assertEqual(web_java.count("{"), web_java.count("}"))
+        self.assertEqual(web_java.count("("), web_java.count(")"))
+
+        # 6. Golden Eval Gate blocks "ادخل على صفحة المشروع وقولي الرابط" excuses
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "autonomous_web_apply_no_url_excuse"]
+        self.assertEqual(len(case), 1)
+        good_apply = (
+            '<tool_call>\n{"name": "browse_website_via_phone", "arguments": '
+            '{"url": "https://mostaql.com/project/987654-ai-backend", "mode": "read"}}\n</tool_call>\n'
+            "بقرأ صفحة المشروع دلوقتي عشان أجهزلك العرض ونقدمه فوراً."
+        )
+        bad_excuse = (
+            "يا محمد، عشان أقدم لك على المشروع ده أنا محتاج منك تدخل على صفحة المشروع وتفتحها قدامي أو تقولي الرابط المباشر بتاعه."
+        )
+        self.assertEqual(evaluate_predictions({"autonomous_web_apply_no_url_excuse": good_apply}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({"autonomous_web_apply_no_url_excuse": bad_excuse}, cases=case)["pass_rate"], 0.0)
 
 
 if __name__ == "__main__":

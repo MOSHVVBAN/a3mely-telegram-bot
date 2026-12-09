@@ -791,23 +791,33 @@ public class DeviceExecutor {
             );
         }
 
-        // 1. Facebook (in-app search deep link -> fb:// or Facebook App Link -> browser fallback)
-        if (appNorm.contains("facebook") || appNorm.equals("fb") || appNorm.contains("فيسبوك") || appNorm.equals("فيس") || appNorm.equals("الفيس") || appNorm.equals("الفيسبوك")) {
+        // 1. Facebook (in-app People search or Top search deep link -> Facebook App Link -> browser fallback)
+        if (appNorm.contains("facebook") || appNorm.equals("fb") || appNorm.equals("fb_people") || appNorm.contains("فيسبوك") || appNorm.equals("فيس") || appNorm.equals("الفيس") || appNorm.equals("الفيسبوك")) {
+            boolean peopleOnly = appNorm.contains("people");
+            String webSearchUrl = peopleOnly
+                    ? ("https://www.facebook.com/search/people/?q=" + enc)
+                    : ("https://www.facebook.com/search/top?q=" + enc);
+            String schemeSearchUrl = peopleOnly
+                    ? ("fb://search/people?q=" + enc)
+                    : ("fb://search/top?q=" + enc);
+            String doneMsg = peopleOnly
+                    ? ("تم فتح بحث الأشخاص داخل فيسبوك عن «" + query + "» ✅")
+                    : ("تم فتح البحث داخل فيسبوك عن «" + query + "» ✅");
             String[] fbPkgs = new String[] { "com.facebook.katana", "com.facebook.lite" };
             for (String pkg : fbPkgs) {
-                Intent webInApp = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.facebook.com/search/top?q=" + enc));
+                Intent webInApp = new Intent(Intent.ACTION_VIEW, Uri.parse(webSearchUrl));
                 webInApp.setPackage(pkg);
                 if (webInApp.resolveActivity(pm) != null) {
-                    return launchActivityFromBg(webInApp, "تم فتح البحث داخل فيسبوك عن «" + query + "» ✅");
+                    return launchActivityFromBg(webInApp, doneMsg);
                 }
-                Intent schemeInApp = new Intent(Intent.ACTION_VIEW, Uri.parse("fb://search/top?q=" + enc));
+                Intent schemeInApp = new Intent(Intent.ACTION_VIEW, Uri.parse(schemeSearchUrl));
                 schemeInApp.setPackage(pkg);
                 if (schemeInApp.resolveActivity(pm) != null) {
-                    return launchActivityFromBg(schemeInApp, "تم فتح البحث داخل فيسبوك عن «" + query + "» ✅");
+                    return launchActivityFromBg(schemeInApp, doneMsg);
                 }
             }
-            Intent fbWeb = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.facebook.com/search/top?q=" + enc));
-            return launchActivityFromBg(fbWeb, "تم فتح البحث في فيسبوك عن «" + query + "» ✅");
+            Intent fbWeb = new Intent(Intent.ACTION_VIEW, Uri.parse(webSearchUrl));
+            return launchActivityFromBg(fbWeb, doneMsg);
         }
 
         // 2. YouTube

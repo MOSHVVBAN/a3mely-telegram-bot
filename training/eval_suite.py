@@ -178,6 +178,19 @@ GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
         "expected_tool": "create_reminder",
         "forbidden_substrings": ["set_phone_native_alarm", "حصل لخبطة"],
     },
+    {
+        "id": "autonomous_web_apply_no_url_excuse",
+        "category": "tool_calling",
+        "system_context": (
+            "Recently Browsed Web Context:\n"
+            "- Last visited/logged-in URL: https://mostaql.com/projects\n"
+            "- مهندس AI و Backend: بناء نظام ذكاء اصطناعي لإدارة المنشآت الطبية -> https://mostaql.com/project/987654-ai-backend"
+        ),
+        "user_prompt": "مهندس AI و Backend: بناء نظام ذكاء اصطناعي لإدارة المنشآت الطبية. قدملي علي ده",
+        "expected_tool": "browse_website_via_phone",
+        "required_any": ["mostaql.com/project/987654-ai-backend", "browse_website_via_phone"],
+        "forbidden_substrings": ["ادخل على صفحة المشروع", "قولي الرابط", "ابعتلي الرابط", "تفتحها قدامي"],
+    },
 ]
 
 
