@@ -509,6 +509,30 @@ def analyze_web_interact_result(raw_msg: str) -> dict:
             "clicked": clicked,
         }
 
+    # 1b. CAPTCHA / Cloudflare challenge detected -> requires 1-tap human completion via pre-filled mobile portal!
+    captcha_cues = (
+        "just a moment",
+        "checking your browser",
+        "verify you are human",
+        "are you a robot",
+        "recaptcha",
+        "cloudflare",
+        "تحقق من أنك إنسان",
+        "أنا لست برنامج روبوت",
+    )
+    has_captcha_flag = "CAPTCHA_DETECTED" in action_log
+    if (has_captcha_flag and not any(ok_cue in low_text for ok_cue in ("تم إضافة عرضك", "تم إرسال", "بنجاح", "successfully", "submitted"))) or (
+        (not clicked or set_ok_count == 0) and any(c in low_text[:800] for c in captcha_cues)
+    ):
+        return {
+            "ok": False,
+            "kind": "captcha_required",
+            "detail": "الموقع طلب تحقق أمان (CAPTCHA / Cloudflare)",
+            "retryable_url": False,
+            "set_ok": set_ok_count,
+            "clicked": clicked,
+        }
+
     # 2. Session expired / Login wall (when nothing was filled/clicked OR redirected to login)
     login_cues = ("تسجيل الدخول", "سجل دخول", "sign in", "log in", "login", "انتهت الجلسة", "session expired")
     if (not clicked or set_ok_count == 0) and any(c in low_text[:600] for c in login_cues):
@@ -625,10 +649,13 @@ async def _execute_web_interact_with_self_healing(
                 "fields_json": fields_json,
                 "click_text": click_text,
             },
-            timeout_sec=28.0,
+            timeout_sec=36.0,
         )
         if not transport_ok:
             last_diag = {"ok": False, "kind": "transport", "detail": last_raw}
+            # If the background WebView timed out on a long slug URL, retry once with the clean canonical URL!
+            if idx + 1 < len(candidate_urls) and "في الخلفية" in str(last_raw or ""):
+                continue
             break
         last_diag = analyze_web_interact_result(last_raw)
         if last_diag["ok"]:
@@ -683,6 +710,40 @@ async def _execute_web_interact_with_self_healing(
             f"🔗 {link_html}\n\n"
             "ابعتلي «قدملي على المشروع تاني» عشان أجيب رابطه الجديد من الموقع وأقدّملك فوراً.",
         )
+
+    # Radical Fallback: If CAPTCHA/Cloudflare blocked headless OR background WebView couldn't complete submission,
+    # automatically open the page inside the phone's authenticated WebPortalActivity with ALL fields pre-filled!
+    should_autofill = (
+        kind in ("captcha_required", "form_not_found", "submit_not_clicked")
+        or (kind == "transport" and "في الخلفية" in str(last_raw or ""))
+    )
+    if should_autofill:
+        af_ok = False
+        try:
+            af_ok, _ = await send_fn(
+                user_id,
+                "web_autofill",
+                {
+                    "url": used_url,
+                    "fields_json": fields_json,
+                    "click_text": click_text,
+                },
+                timeout_sec=12.0,
+            )
+        except Exception:
+            af_ok = False
+        if af_ok:
+            reason_txt = (
+                "الموقع طلب تحقق أمان (CAPTCHA)"
+                if kind == "captcha_required"
+                else "الموقع منع الإرسال الصامت في الخلفية"
+            )
+            return (
+                False,
+                f"🛡️ <b>{reason_txt} — فحلّيتلك الموضوع تلقائياً!</b>\n"
+                "📱 فتحتلك الصفحة دلوقتي على موبايلك و<b>عبّيتلك كل خانات العرض جاهزة</b> — كل اللي عليك تضغط زر الإرسال بضغطة واحدة بس!\n"
+                f"🔗 {link_html}",
+            )
 
     if kind in ("form_not_found", "submit_not_clicked"):
         return (

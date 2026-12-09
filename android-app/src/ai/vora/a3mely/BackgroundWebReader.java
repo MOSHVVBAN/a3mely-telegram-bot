@@ -3,7 +3,13 @@ package ai.vora.a3mely;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 import android.webkit.CookieManager;
+import android.webkit.JsResult;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
@@ -14,16 +20,17 @@ import org.json.JSONObject;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Silent, 100% Invisible Background WebView Reader & Form Interactor.
- * Loads URLs completely in the background using the phone's real IP & locally saved Cookies
- * WITHOUT opening any visible screen or interrupting the user.
- * Supports:
- * - readSilently: extracts TEXT, FORM_FIELDS (with selectors), BUTTONS, and LINKS (including dropdowns)
- * - interactSilently: fills form fields (React/Vue/standard compatible) and clicks Save/Submit, then verifies result
- * - clearAllSessions: logs out by wiping WebView cookies & storage
+ * Industrial-Grade Silent Background WebView Reader & Autonomous Form Engine (v48.0).
+ * Key root-cause engineering guarantees:
+ * 1. Real 1080x1920 offscreen viewport layout + clean Mobile Chrome UA (strips `; wv` WAF flag).
+ * 2. Smart DOM readiness polling (handles 301/302 redirects, Cloudflare interstitials & SPA hydration).
+ * 3. 100% crash-proof JSON passing via `JSON.parse(JSONObject.quote(...))` (immune to Arabic/newlines/quotes).
+ * 4. Multi-framework field filler (Native HTML, React, Vue, jQuery, TinyMCE, Quill, CKEditor, contenteditable).
+ * 5. Navigation-safe post-submit verification + WebChromeClient auto-confirm + CAPTCHA detection.
  */
 public class BackgroundWebReader {
     private final Context ctx;
@@ -31,11 +38,19 @@ public class BackgroundWebReader {
     private final String fieldsJson;
     private final String clickText;
     private final boolean interactMode;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final CountDownLatch latch = new CountDownLatch(1);
     private final AtomicReference<String> resultRef = new AtomicReference<>("");
+    private final AtomicReference<String> actionLogRef = new AtomicReference<>("");
+    private final AtomicReference<String> lastErrorRef = new AtomicReference<>("");
+    private final AtomicBoolean pollStarted = new AtomicBoolean(false);
+    private final AtomicBoolean primaryActionFired = new AtomicBoolean(false);
+    private final AtomicBoolean finalExtractFired = new AtomicBoolean(false);
+    private final AtomicBoolean destroyed = new AtomicBoolean(false);
+
     private WebView webView;
-    private boolean stepStarted = false;
-    private boolean interactApplied = false;
+    private int pollAttempts = 0;
+    private int extractRetries = 0;
 
     private BackgroundWebReader(Context ctx, String url, String fieldsJson, String clickText, boolean interactMode) {
         this.ctx = ctx.getApplicationContext();
@@ -47,24 +62,24 @@ public class BackgroundWebReader {
 
     public static String readSilently(Context ctx, String url, long timeoutSec) {
         BackgroundWebReader reader = new BackgroundWebReader(ctx, url, "", "", false);
-        new Handler(Looper.getMainLooper()).post(new StartRunnable(reader));
+        reader.mainHandler.post(new StartRunnable(reader));
         try {
             reader.latch.await(timeoutSec, TimeUnit.SECONDS);
         } catch (InterruptedException ignored) {
         }
-        new Handler(Looper.getMainLooper()).post(new DestroyRunnable(reader));
-        return reader.resultRef.get();
+        reader.mainHandler.post(new DestroyRunnable(reader));
+        return reader.buildFinalFallbackResult();
     }
 
     public static String interactSilently(Context ctx, String url, String fieldsJson, String clickText, long timeoutSec) {
         BackgroundWebReader reader = new BackgroundWebReader(ctx, url, fieldsJson, clickText, true);
-        new Handler(Looper.getMainLooper()).post(new StartRunnable(reader));
+        reader.mainHandler.post(new StartRunnable(reader));
         try {
             reader.latch.await(timeoutSec, TimeUnit.SECONDS);
         } catch (InterruptedException ignored) {
         }
-        new Handler(Looper.getMainLooper()).post(new DestroyRunnable(reader));
-        return reader.resultRef.get();
+        reader.mainHandler.post(new DestroyRunnable(reader));
+        return reader.buildFinalFallbackResult();
     }
 
     public static void clearAllSessions(Context ctx) {
@@ -86,56 +101,51 @@ public class BackgroundWebReader {
         }
     }
 
-    void startOnMainThread() {
+    public static void configureStealthSettings(WebView wv) {
+        WebSettings ws = wv.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setDatabaseEnabled(true);
+        ws.setUseWideViewPort(true);
+        ws.setLoadWithOverviewMode(true);
+        ws.setJavaScriptCanOpenWindowsAutomatically(true);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         try {
-            webView = new WebView(ctx);
-            WebSettings ws = webView.getSettings();
-            ws.setJavaScriptEnabled(true);
-            ws.setDomStorageEnabled(true);
-            ws.setDatabaseEnabled(true);
-
-            CookieManager cm = CookieManager.getInstance();
-            cm.setAcceptCookie(true);
-            cm.setAcceptThirdPartyCookies(webView, true);
-
-            webView.setWebViewClient(new SilentClient(this));
-            webView.loadUrl(url);
-        } catch (Exception e) {
-            resultRef.set("");
-            latch.countDown();
-        }
-    }
-
-    void onPageLoaded() {
-        CookieManager.getInstance().flush();
-        if (!stepStarted) {
-            stepStarted = true;
-            if (interactMode) {
-                new Handler(Looper.getMainLooper()).postDelayed(new InteractRunnable(this), 2400L);
-            } else {
-                new Handler(Looper.getMainLooper()).postDelayed(new ExtractRunnable(this), 2400L);
+            String ua = ws.getUserAgentString();
+            if (ua != null && !ua.isEmpty()) {
+                String cleanUa = ua.replace("; wv", "").replace("Version/4.0 ", "");
+                ws.setUserAgentString(cleanUa);
             }
+        } catch (Exception ignored) {
         }
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(wv, true);
     }
 
-    void applyInteraction() {
-        if (webView == null) {
-            latch.countDown();
-            return;
-        }
-        interactApplied = true;
-        String safeFields = fieldsJson.trim().isEmpty() ? "[]" : fieldsJson.trim();
-        String safeClick = JSONObject.quote(clickText.trim());
+    /**
+     * Shared crash-proof JS form filler used by BOTH silent BackgroundWebReader AND visible WebPortalActivity autofill!
+     */
+    public static String buildFillAndClickJs(String fieldsJson, String clickText, boolean autoClick) {
+        String safeFields = (fieldsJson == null || fieldsJson.trim().isEmpty()) ? "[]" : fieldsJson.trim();
+        String quotedFields = JSONObject.quote(safeFields);
+        String quotedClick = JSONObject.quote(clickText == null ? "" : clickText.trim());
 
-        String js =
-                "(function(){"
+        return "(function(){"
                 + "var edits = [];"
-                + "try { edits = " + safeFields + "; } catch(e) { return 'ERR_JSON: ' + e; }"
-                + "var clickTarget = " + safeClick + ";"
+                + "try { edits = JSON.parse(" + quotedFields + "); } catch(e) { return 'ERR_JSON: ' + e; }"
+                + "if (!Array.isArray(edits)) edits = [];"
+                + "var clickTarget = " + quotedClick + ";"
+                + "var autoClick = " + (autoClick ? "true" : "false") + ";"
                 + "var log = []; var lastForm = null;"
+                + "var hasCaptcha = !!(document.querySelector('.g-recaptcha, iframe[src*=\"recaptcha\"], .cf-turnstile, iframe[src*=\"challenges.cloudflare.com\"], .h-captcha, iframe[src*=\"hcaptcha\"]'));"
+                + "if (hasCaptcha) log.push('CAPTCHA_DETECTED');"
+                + "function isVis(e){ if(!e) return false; try { var r = e.getBoundingClientRect(); var s = window.getComputedStyle(e); return s.display !== 'none' && s.visibility !== 'hidden' && (r.width > 0 || r.height > 0 || e.offsetParent !== null); } catch(err){ return true; } }"
                 + "function setNative(el, val) {"
                 + "  try { el.scrollIntoView({block:'center'}); } catch(e) {}"
                 + "  try { el.focus(); } catch(e) {}"
+                + "  try { if (window.tinymce && el.id && window.tinymce.get(el.id)) { window.tinymce.get(el.id).setContent(val.replace(/\\n/g, '<br>')); window.tinymce.get(el.id).save(); } } catch(e) {}"
+                + "  try { if (window.CKEDITOR && window.CKEDITOR.instances && el.id && window.CKEDITOR.instances[el.id]) { window.CKEDITOR.instances[el.id].setData(val); } } catch(e) {}"
                 + "  if (el.isContentEditable || el.getAttribute('contenteditable') === 'true' || el.getAttribute('role') === 'textbox') {"
                 + "    el.innerText = val;"
                 + "    el.dispatchEvent(new Event('input', {bubbles:true}));"
@@ -145,70 +155,254 @@ public class BackgroundWebReader {
                 + "  var proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;"
                 + "  var desc = Object.getOwnPropertyDescriptor(proto, 'value');"
                 + "  if (desc && desc.set) desc.set.call(el, val); else el.value = val;"
+                + "  try { if (window.jQuery) window.jQuery(el).val(val).trigger('input').trigger('change').trigger('keyup'); } catch(e) {}"
                 + "  el.dispatchEvent(new Event('input', {bubbles:true}));"
                 + "  el.dispatchEvent(new Event('change', {bubbles:true}));"
+                + "  el.dispatchEvent(new Event('keyup', {bubbles:true}));"
                 + "  el.dispatchEvent(new Event('blur', {bubbles:true}));"
+                + "}"
+                + "function findField(q) {"
+                + "  var el = null;"
+                + "  if (!q) return null;"
+                + "  try { var list = document.querySelectorAll(q); for (var x = 0; x < list.length; x++) { if (isVis(list[x])) { el = list[x]; break; } } if (!el && list.length > 0) el = list[0]; } catch(e) {}"
+                + "  if (!el) { try { el = document.querySelector('[name=\"' + q.replace(/\"/g,'') + '\"]'); } catch(e) {} }"
+                + "  if (!el) el = document.getElementById(q);"
+                + "  if (!el) {"
+                + "    var mName = q.match(/name\\s*=\\s*['\"]?([^'\"\\]]+)/i);"
+                + "    if (mName) { try { el = document.querySelector('[name=\"' + mName[1] + '\"]'); } catch(e) {} }"
+                + "  }"
+                + "  if (!el) {"
+                + "    var all = document.querySelectorAll('textarea, input, select, [contenteditable=\"true\"], [role=\"textbox\"]');"
+                + "    var ql = q.toLowerCase();"
+                + "    for (var k = 0; k < all.length; k++) {"
+                + "      var a = all[k];"
+                + "      var tp = (a.type || '').toLowerCase();"
+                + "      if (tp === 'hidden' || tp === 'submit' || tp === 'button') continue;"
+                + "      var meta = ((a.name||'')+' '+(a.id||'')+' '+(a.placeholder||'')+' '+(a.getAttribute('aria-label')||'')+' '+(a.getAttribute('data-placeholder')||'')).toLowerCase();"
+                + "      if (a.id) { try { var lb = document.querySelector('label[for=\"'+a.id+'\"]'); if (lb) meta += ' ' + (lb.textContent||'').toLowerCase(); } catch(e){} }"
+                + "      if (meta.indexOf(ql) >= 0) { el = a; break; }"
+                + "    }"
+                + "  }"
+                + "  return el;"
                 + "}"
                 + "for (var i = 0; i < edits.length; i++) {"
                 + "  var item = edits[i] || {};"
                 + "  var q = (item.target || item.selector || item.name || '').trim();"
                 + "  var val = item.value !== undefined ? String(item.value) : '';"
-                + "  var el = null;"
-                + "  if (q) {"
-                + "    try { el = document.querySelector(q); } catch(e) {}"
-                + "    if (!el) el = document.querySelector('[name=\"' + q + '\"]');"
-                + "    if (!el) el = document.getElementById(q);"
-                + "    if (!el) {"
-                + "      var all = document.querySelectorAll('textarea, input, select, [contenteditable=\"true\"], [role=\"textbox\"]');"
-                + "      var ql = q.toLowerCase();"
-                + "      for (var k = 0; k < all.length; k++) {"
-                + "        var a = all[k];"
-                + "        var meta = ((a.name||'')+' '+(a.id||'')+' '+(a.placeholder||'')+' '+(a.getAttribute('aria-label')||'')+' '+(a.getAttribute('data-placeholder')||'')).toLowerCase();"
-                + "        if (a.id) { var lb = document.querySelector('label[for=\"'+a.id+'\"]'); if (lb) meta += ' ' + (lb.textContent||'').toLowerCase(); }"
-                + "        if (meta.indexOf(ql) >= 0) { el = a; break; }"
-                + "      }"
-                + "    }"
-                + "  }"
+                + "  var el = findField(q);"
                 + "  if (el) {"
                 + "    if (el.tagName === 'SELECT') {"
                 + "      for (var o = 0; o < el.options.length; o++) {"
                 + "        if (el.options[o].value === val || el.options[o].text.indexOf(val) >= 0) { el.selectedIndex = o; break; }"
                 + "      }"
                 + "      el.dispatchEvent(new Event('change', {bubbles:true}));"
+                + "    } else if ((el.type||'').toLowerCase() === 'checkbox' || (el.type||'').toLowerCase() === 'radio') {"
+                + "      el.checked = (val === 'true' || val === '1' || val === 'on' || val === el.value);"
+                + "      el.dispatchEvent(new Event('change', {bubbles:true}));"
                 + "    } else { setNative(el, val); }"
                 + "    if (el.form) lastForm = el.form;"
                 + "    log.push('SET_OK: ' + (el.name || el.id || q));"
                 + "  } else { log.push('NOT_FOUND: ' + q); }"
                 + "}"
-                + "var clicked = false;"
-                + "if (clickTarget) {"
-                + "  var ctl = clickTarget.toLowerCase();"
-                + "  var btns = document.querySelectorAll('button, input[type=submit], input[type=button], a.btn, [role=button]');"
-                + "  for (var b = 0; b < btns.length; b++) {"
-                + "    var bt = (btns[b].innerText || btns[b].value || btns[b].getAttribute('aria-label') || btns[b].textContent || '').trim();"
-                + "    if (bt && bt.toLowerCase().indexOf(ctl) >= 0) { try { btns[b].scrollIntoView({block:'center'}); } catch(e) {} btns[b].click(); clicked = true; log.push('CLICKED: ' + bt.substring(0,40)); break; }"
-                + "  }"
+                + "if (!autoClick) {"
+                + "  if (lastForm) { var sb = lastForm.querySelector('button[type=submit], input[type=submit], button:not([type])'); if (sb) { try { sb.scrollIntoView({block:'center'}); } catch(e) {} } }"
+                + "  return log.join(' | ');"
                 + "}"
+                + "var clicked = false;"
+                + "function pickAndClick(scope) {"
+                + "  if (!scope || !clickTarget) return false;"
+                + "  var ctl = clickTarget.toLowerCase();"
+                + "  var btns = scope.querySelectorAll('button, input[type=submit], input[type=button], a.btn, [role=button]');"
+                + "  var fallbackBtn = null;"
+                + "  for (var b = 0; b < btns.length; b++) {"
+                + "    var btn = btns[b];"
+                + "    if (btn.disabled) continue;"
+                + "    var bt = (btn.innerText || btn.value || btn.getAttribute('aria-label') || btn.textContent || '').trim().replace(/\\s+/g,' ');"
+                + "    if (bt && bt.toLowerCase().indexOf(ctl) >= 0) {"
+                + "      if (isVis(btn)) {"
+                + "        try { btn.scrollIntoView({block:'center'}); } catch(e) {}"
+                + "        try { btn.click(); } catch(e) { if (lastForm && lastForm.requestSubmit) lastForm.requestSubmit(btn); }"
+                + "        log.push('CLICKED: ' + bt.substring(0,40));"
+                + "        return true;"
+                + "      }"
+                + "      if (!fallbackBtn) fallbackBtn = btn;"
+                + "    }"
+                + "  }"
+                + "  if (fallbackBtn) {"
+                + "    try { fallbackBtn.click(); } catch(e) {}"
+                + "    var fbt = (fallbackBtn.innerText || fallbackBtn.value || '').trim();"
+                + "    log.push('CLICKED: ' + fbt.substring(0,40));"
+                + "    return true;"
+                + "  }"
+                + "  return false;"
+                + "}"
+                + "if (lastForm) clicked = pickAndClick(lastForm);"
+                + "if (!clicked) clicked = pickAndClick(document);"
                 + "if (!clicked && lastForm) {"
                 + "  var sub = lastForm.querySelector('button[type=submit], input[type=submit], button:not([type])');"
-                + "  if (sub) { sub.click(); clicked = true; log.push('FORM_BTN_CLICKED'); }"
-                + "  else { lastForm.submit(); clicked = true; log.push('FORM_SUBMITTED'); }"
+                + "  if (sub && !sub.disabled) {"
+                + "    try { sub.scrollIntoView({block:'center'}); } catch(e) {}"
+                + "    try { sub.click(); clicked = true; log.push('FORM_BTN_CLICKED'); } catch(e) {}"
+                + "  }"
+                + "  if (!clicked) {"
+                + "    try { if (lastForm.requestSubmit) lastForm.requestSubmit(); else lastForm.submit(); clicked = true; log.push('FORM_SUBMITTED'); } catch(e) { log.push('SUBMIT_ERR: ' + e); }"
+                + "  }"
                 + "}"
                 + "return log.join(' | ');"
                 + "})();";
+    }
+
+    private String buildFinalFallbackResult() {
+        String res = resultRef.get();
+        if (res != null && !res.trim().isEmpty()) {
+            return res;
+        }
+        String al = actionLogRef.get();
+        String err = lastErrorRef.get();
+        if (al != null && !al.trim().isEmpty()) {
+            return "ACTION_LOG: " + al + "\n\nURL: " + url + "\n\nTEXT:\n" + (err != null ? err : "");
+        }
+        if (err != null && !err.trim().isEmpty()) {
+            return "ACTION_LOG:\n\nURL: " + url + "\n\nTEXT:\n" + err;
+        }
+        return "";
+    }
+
+    void startOnMainThread() {
+        try {
+            webView = new WebView(ctx);
+            configureStealthSettings(webView);
+            // Lay out offscreen WebView to a real mobile viewport so forms & buttons are visible (`offsetParent !== null`)
+            int wSpec = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY);
+            int hSpec = View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY);
+            webView.measure(wSpec, hSpec);
+            webView.layout(0, 0, 1080, 1920);
+
+            webView.setWebChromeClient(new AutoConfirmChromeClient());
+            webView.setWebViewClient(new SilentClient(this));
+            webView.loadUrl(url);
+
+            // Safety fallback: start DOM polling even if a slow analytics script delays `onPageFinished`
+            mainHandler.postDelayed(new StartPollFallbackRunnable(this), 4500L);
+        } catch (Exception e) {
+            lastErrorRef.set("WebView init error: " + e.getMessage());
+            latch.countDown();
+        }
+    }
+
+    void onPageLoaded() {
+        if (destroyed.get()) return;
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Exception ignored) {
+        }
+        // If we ALREADY clicked submit and the form triggered a real page reload/redirect, extract the new page cleanly!
+        if (interactMode && primaryActionFired.get() && !finalExtractFired.get()) {
+            mainHandler.postDelayed(new ExtractRunnable(this), 1600L);
+            return;
+        }
+        if (pollStarted.compareAndSet(false, true)) {
+            mainHandler.postDelayed(new PollReadyRunnable(this), 900L);
+        }
+    }
+
+    void startPollIfNotStarted() {
+        if (destroyed.get() || primaryActionFired.get()) return;
+        if (pollStarted.compareAndSet(false, true)) {
+            mainHandler.post(new PollReadyRunnable(this));
+        }
+    }
+
+    void pollUntilDomReady() {
+        if (destroyed.get() || webView == null || primaryActionFired.get()) return;
+        pollAttempts++;
+        final boolean forceNow = pollAttempts >= 12;
+
+        String checkJs =
+                "(function(){"
+                + "var rs = document.readyState || '';"
+                + "var t = (document.body ? (document.body.innerText || '') : '').trim();"
+                + "var low = t.toLowerCase();"
+                + "var isCf = (low.indexOf('just a moment') >= 0 || low.indexOf('checking your browser') >= 0 || low.indexOf('verify you are human') >= 0);"
+                + "var hasInputs = document.querySelectorAll('textarea, input:not([type=hidden]), select, [contenteditable=\"true\"], [role=\"textbox\"]').length > 0;"
+                + "var hasText = t.length > 40;"
+                + "return JSON.stringify({rs: rs, cf: isCf, inputs: hasInputs, text: hasText});"
+                + "})();";
+
+        webView.evaluateJavascript(checkJs, raw -> {
+            if (destroyed.get() || primaryActionFired.get()) return;
+            boolean ready = forceNow;
+            try {
+                String decoded = decodeJsString(raw);
+                if (decoded != null && decoded.startsWith("{") && decoded.endsWith("}")) {
+                    JSONObject st = new JSONObject(decoded);
+                    String rs = st.optString("rs", "");
+                    boolean cf = st.optBoolean("cf", false);
+                    boolean hasInputs = st.optBoolean("inputs", false);
+                    boolean hasText = st.optBoolean("text", false);
+                    if (!cf && ("complete".equals(rs) || "interactive".equals(rs))) {
+                        if (interactMode) {
+                            if (hasInputs || (pollAttempts >= 4 && hasText)) {
+                                ready = true;
+                            }
+                        } else if (hasText || pollAttempts >= 4) {
+                            ready = true;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                if (pollAttempts >= 4) ready = true;
+            }
+
+            if (ready) {
+                if (primaryActionFired.compareAndSet(false, true)) {
+                    if (interactMode) {
+                        applyInteraction();
+                    } else {
+                        extractContent();
+                    }
+                }
+            } else {
+                mainHandler.postDelayed(new PollReadyRunnable(this), 650L);
+            }
+        });
+    }
+
+    void applyInteraction() {
+        if (destroyed.get() || webView == null) {
+            latch.countDown();
+            return;
+        }
+        String js = buildFillAndClickJs(fieldsJson, clickText, true);
         webView.evaluateJavascript(js, val -> onInteractStepDone(val));
     }
 
     void onInteractStepDone(String rawJson) {
+        if (destroyed.get()) return;
         String log = decodeJsString(rawJson);
+        actionLogRef.set(log);
         resultRef.set("ACTION_LOG: " + log);
-        CookieManager.getInstance().flush();
-        // Wait 3.2s for save/submit network request or redirect to finish, then read final page state!
-        new Handler(Looper.getMainLooper()).postDelayed(new ExtractRunnable(this), 3200L);
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Exception ignored) {
+        }
+        // Wait for AJAX submit OR page redirect (whichever comes first, capped cleanly at 3.8s)
+        mainHandler.postDelayed(new ExtractRunnable(this), 3800L);
     }
 
     void extractContent() {
-        if (webView == null) {
+        if (destroyed.get() || webView == null) {
+            latch.countDown();
+            return;
+        }
+        if (interactMode && !finalExtractFired.compareAndSet(false, true)) {
+            return;
+        }
+        runExtractJs();
+    }
+
+    private void runExtractJs() {
+        if (destroyed.get() || webView == null) {
             latch.countDown();
             return;
         }
@@ -229,7 +423,7 @@ public class BackgroundWebReader {
                 + "  else { v = (el.value || '').trim(); }"
                 + "  var sel = el.name ? (el.tagName.toLowerCase() + '[name=\"' + el.name + '\"]') : (el.id ? ('#' + el.id) : (el.isContentEditable ? '[contenteditable=\"true\"]' : el.tagName.toLowerCase()));"
                 + "  var lbl = el.placeholder || el.getAttribute('aria-label') || el.getAttribute('data-placeholder') || el.name || el.id || el.tagName;"
-                + "  if (el.id) { var lb = document.querySelector('label[for=\"' + el.id + '\"]'); if (lb && lb.textContent) lbl = lb.textContent.trim(); }"
+                + "  if (el.id) { try { var lb = document.querySelector('label[for=\"' + el.id + '\"]'); if (lb && lb.textContent) lbl = lb.textContent.trim(); } catch(e){} }"
                 + "  fields.push('[' + sel + '] ' + lbl.replace(/\\s+/g,' ').substring(0,45) + ': ' + v.replace(/\\s+/g,' ').substring(0,400));"
                 + "}"
                 + "var btns = []; var seenBtn = {};"
@@ -277,12 +471,31 @@ public class BackgroundWebReader {
 
     void onJsResult(String rawJson) {
         String clean = decodeJsString(rawJson).trim();
-        String prefix = interactApplied ? (resultRef.get() + "\n\n") : "";
-        resultRef.set((prefix + clean).trim());
+        // If navigation just unloaded the previous DOM right as extract ran, retry once 1.3s later!
+        if (clean.isEmpty() && extractRetries < 2 && !destroyed.get()) {
+            extractRetries++;
+            mainHandler.postDelayed(this::runExtractJs, 1300L);
+            return;
+        }
+        if (interactMode) {
+            String al = actionLogRef.get();
+            String prefix = "ACTION_LOG: " + (al != null ? al : "") + "\n\n";
+            resultRef.set((prefix + clean).trim());
+        } else {
+            resultRef.set(clean);
+        }
         latch.countDown();
     }
 
+    void onWebError(String detail) {
+        if (detail != null && !detail.isEmpty()) {
+            lastErrorRef.set(detail);
+        }
+    }
+
     void destroyOnMainThread() {
+        destroyed.set(true);
+        mainHandler.removeCallbacksAndMessages(null);
         try {
             if (webView != null) {
                 webView.stopLoading();
@@ -293,16 +506,36 @@ public class BackgroundWebReader {
         }
     }
 
+    private static class AutoConfirmChromeClient extends WebChromeClient {
+        @Override
+        public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+            result.confirm();
+            return true;
+        }
+
+        @Override
+        public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+            result.confirm();
+            return true;
+        }
+    }
+
     private static class StartRunnable implements Runnable {
         private final BackgroundWebReader r;
         StartRunnable(BackgroundWebReader r) { this.r = r; }
         @Override public void run() { r.startOnMainThread(); }
     }
 
-    private static class InteractRunnable implements Runnable {
+    private static class StartPollFallbackRunnable implements Runnable {
         private final BackgroundWebReader r;
-        InteractRunnable(BackgroundWebReader r) { this.r = r; }
-        @Override public void run() { r.applyInteraction(); }
+        StartPollFallbackRunnable(BackgroundWebReader r) { this.r = r; }
+        @Override public void run() { r.startPollIfNotStarted(); }
+    }
+
+    private static class PollReadyRunnable implements Runnable {
+        private final BackgroundWebReader r;
+        PollReadyRunnable(BackgroundWebReader r) { this.r = r; }
+        @Override public void run() { r.pollUntilDomReady(); }
     }
 
     private static class ExtractRunnable implements Runnable {
@@ -320,10 +553,32 @@ public class BackgroundWebReader {
     private static class SilentClient extends WebViewClient {
         private final BackgroundWebReader r;
         SilentClient(BackgroundWebReader r) { this.r = r; }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            return false;
+        }
+
         @Override
         public void onPageFinished(WebView view, String url) {
             super.onPageFinished(view, url);
             r.onPageLoaded();
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            super.onReceivedError(view, request, error);
+            if (request != null && request.isForMainFrame() && error != null) {
+                r.onWebError("Network Error " + error.getErrorCode() + ": " + error.getDescription());
+            }
+        }
+
+        @Override
+        public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+            super.onReceivedHttpError(view, request, errorResponse);
+            if (request != null && request.isForMainFrame() && errorResponse != null) {
+                r.onWebError(errorResponse.getStatusCode() + " " + errorResponse.getReasonPhrase());
+            }
         }
     }
 }

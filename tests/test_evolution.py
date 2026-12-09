@@ -1230,15 +1230,15 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok_paste)
         self.assertIn("contaminated_marker", reason)
 
-        # 3. Android v47.0 Manifest, Play Protect safety, permanent signing key, Facebook People-Search, upgraded WebReader & CI audit
-        self.assertEqual(LATEST_APK_VERSION, 47)
+        # 3. Android v48.0 Manifest, Play Protect safety, permanent signing key, Facebook People-Search, upgraded WebReader & CI audit
+        self.assertEqual(LATEST_APK_VERSION, 48)
         root_dir = Path(__file__).resolve().parent.parent
         manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
         manifest_txt = manifest_path.read_text(encoding="utf-8")
         tree = ET.fromstring(manifest_txt)
         ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "47")
-        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "47.0")
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "48")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "48.0")
         self.assertIn(".NoteViewerActivity", manifest_txt)
         self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
         self.assertIn("android.intent.action.SEARCH", manifest_txt)
@@ -1267,8 +1267,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         voice_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "VoiceCommandActivity.java").read_text(
             encoding="utf-8"
         )
-        self.assertIn("APP_VERSION_CODE = 47", bridge_java)
-        self.assertIn('info.put("ver", 47)', main_java)
+        self.assertIn("APP_VERSION_CODE = 48", bridge_java)
+        self.assertIn('info.put("ver", 48)', main_java)
         self.assertIn('case "save_note":', exec_java)
         self.assertIn('case "open_note":', exec_java)
         self.assertIn("NOT_INSTALLED:", exec_java)
@@ -1446,8 +1446,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("جاري تجهيز التحديث", txt_stale)
                 self.assertIn("جاري تجهيز", kb_stale.inline_keyboard[0][0].text)
 
-                # Once phone is on v47 -> renders "✅ التطبيق على أحدث إصدار"!
-                up_dev = {**stale_dev, "app_version": 47}
+                # Once phone is on v48 -> renders "✅ التطبيق على أحدث إصدار"!
+                up_dev = {**stale_dev, "app_version": 48}
                 with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=up_dev)):
                     txt_ok, kb_ok = await render_phone_hub_view(927)
                 self.assertIn("على أحدث إصدار", txt_ok)
@@ -2288,6 +2288,58 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         sent_parsed = json.loads(captured_fields[0])
         self.assertEqual(sent_parsed[0]["value"], "75")
         self.assertEqual(sent_parsed[2]["value"], edited_proposal)
+
+        # 8. CAPTCHA or background WebView block automatically triggers `web_autofill` pre-filled 1-tap portal on phone!
+        diag_cap = analyze_web_interact_result(
+            "ACTION_LOG: CAPTCHA_DETECTED | SET_OK: cost | CLICKED: أضف عرضك\n\n"
+            "URL: https://mostaql.com/project/1297977\n\nTEXT:\nيرجى التحقق من أنك إنسان\n"
+        )
+        self.assertFalse(diag_cap["ok"])
+        self.assertEqual(diag_cap["kind"], "captcha_required")
+
+        autofill_calls: list[dict] = []
+
+        async def _bg_fail_then_autofill(u, action, params, timeout_sec=36.0):
+            autofill_calls.append({"action": action, "params": params})
+            if action == "web_interact":
+                return False, "تعذر تنفيذ التعديل في الخلفية حالياً — جرب تاني بعد لحظة."
+            if action == "web_autofill":
+                return True, "فتحتلك صفحة المشروع على موبايلك وعبيتلك البيانات تلقائياً!"
+            return False, "unexpected"
+
+        tok_af, _ = await create_pending_confirmation(
+            edit_bot, uid, uid, "web_interact",
+            {"url": "https://mostaql.com/project/1297977", "fields_json": long_fields, "click_text": "أضف عرضك"},
+            "",
+        )
+        with patch("phone.android_bridge.send_command_to_phone", new=_bg_fail_then_autofill):
+            ok_af, msg_af = await execute_confirmed_action(edit_bot, uid, tok_af)
+        self.assertFalse(ok_af)
+        self.assertEqual([c["action"] for c in autofill_calls], ["web_interact", "web_autofill"])
+        self.assertEqual(autofill_calls[1]["params"]["url"], "https://mostaql.com/project/1297977")
+        self.assertIn("عبّيتلك كل خانات العرض جاهزة", msg_af)
+
+        # 9. Verify v48.0 Java engine guarantees (safe JSON.parse(JSONObject.quote), 1080 viewport, stealth UA, autofill)
+        from pathlib import Path
+        root_dir = Path(__file__).resolve().parent.parent
+        bg_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "BackgroundWebReader.java").read_text(encoding="utf-8")
+        portal_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "WebPortalActivity.java").read_text(encoding="utf-8")
+        exec_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "DeviceExecutor.java").read_text(encoding="utf-8")
+        self.assertIn("JSON.parse(", bg_java)
+        self.assertIn("JSONObject.quote(", bg_java)
+        self.assertIn("pollUntilDomReady", bg_java)
+        self.assertIn("CAPTCHA_DETECTED", bg_java)
+        self.assertIn("1080", bg_java)
+        self.assertIn('; wv', bg_java)
+        self.assertEqual(bg_java.count("{"), bg_java.count("}"))
+        self.assertEqual(bg_java.count("("), bg_java.count(")"))
+        self.assertIn("EXTRA_FIELDS_JSON", portal_java)
+        self.assertIn("buildFillAndClickJs", portal_java)
+        self.assertEqual(portal_java.count("{"), portal_java.count("}"))
+        self.assertEqual(portal_java.count("("), portal_java.count(")"))
+        self.assertIn('"web_autofill"', exec_java)
+        self.assertEqual(exec_java.count("{"), exec_java.count("}"))
+        self.assertEqual(exec_java.count("("), exec_java.count(")"))
 
 
 if __name__ == "__main__":

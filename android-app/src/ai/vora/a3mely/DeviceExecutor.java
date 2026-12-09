@@ -140,6 +140,12 @@ public class DeviceExecutor {
                             params.optString("fields_json", "[]"),
                             params.optString("click_text", "")
                     );
+                case "web_autofill":
+                    return openWebAutofill(
+                            params.optString("url", ""),
+                            params.optString("fields_json", "[]"),
+                            params.optString("click_text", "")
+                    );
                 case "web_logout":
                     BackgroundWebReader.clearAllSessions(ctx);
                     return new ExecResult(true, "تم تسجيل الخروج ومسح جلسات التصفح المحفوظة على موبايلك بالكامل ✅");
@@ -1061,13 +1067,31 @@ public class DeviceExecutor {
             return new ExecResult(false, "رابط غير صالح.");
         }
         try {
-            String result = BackgroundWebReader.interactSilently(ctx, url, fieldsJson, clickText, 22L);
+            String result = BackgroundWebReader.interactSilently(ctx, url, fieldsJson, clickText, 28L);
             if (result != null && !result.trim().isEmpty()) {
                 return new ExecResult(true, result);
             }
             return new ExecResult(false, "تعذر تنفيذ التعديل في الخلفية حالياً — جرب تاني بعد لحظة.");
         } catch (Exception e) {
             return new ExecResult(false, "تعذر تنفيذ التعديل: " + e.getMessage());
+        }
+    }
+
+    private ExecResult openWebAutofill(String url, String fieldsJson, String clickText) {
+        if (url == null || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+            return new ExecResult(false, "رابط غير صالح.");
+        }
+        try {
+            Intent i = new Intent(ctx, WebPortalActivity.class)
+                    .putExtra(WebPortalActivity.EXTRA_URL, url)
+                    .putExtra(WebPortalActivity.EXTRA_MODE, "autofill")
+                    .putExtra(WebPortalActivity.EXTRA_FIELDS_JSON, fieldsJson == null ? "[]" : fieldsJson)
+                    .putExtra(WebPortalActivity.EXTRA_CLICK_TEXT, clickText == null ? "" : clickText)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+            return new ExecResult(true, "فتحتلك صفحة المشروع على موبايلك وعبيتلك البيانات تلقائياً — اضغط زر الإرسال مباشرة! ✅");
+        } catch (Exception e) {
+            return new ExecResult(false, "تعذر فتح صفحة التعبئة التلقائية: " + e.getMessage());
         }
     }
 
