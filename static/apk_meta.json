@@ -1,7 +1,8 @@
 {
-  "version_code": 44,
-  "version_name": "44.0",
+  "version_code": 45,
+  "version_name": "45.0",
   "size_bytes": 189387,
-  "sha256": "b67bb7bf31a3053d38de95736cf0b5d32f9c0d22844e0c12b76b5c387864656b",
-  "built_at": 1796811508
+  "sha256": "94ff08366a17cb7f425fbf53427f0ecfcc49ed41fc9c12654f2be8bb2e7d3b8a",
+  "cert_sha256": "2be1089ef8bcccce2a2d75cb859e3f7ff0829252261058decc7054deed0158a9",
+  "built_at": 1796812096
 }
