@@ -372,6 +372,22 @@ public class BridgeService extends Service {
         }
     }
 
+    private boolean looksBlockedOrSparseRead(String outMsg) {
+        if (outMsg == null) return true;
+        String low = outMsg.toLowerCase();
+        if (low.contains("just a moment") || low.contains("verify you are human")
+                || low.contains("captcha") || low.contains("access denied")
+                || low.contains("checking your browser")) {
+            return true;
+        }
+        int idx = low.indexOf("\ntext:\n");
+        if (idx >= 0) {
+            String body = outMsg.substring(idx + 7).trim();
+            return body.length() < 60;
+        }
+        return outMsg.trim().length() < 60;
+    }
+
     private void executeAndReply(String token, JSONObject cmd) {
         try {
             String cmdId = cmd.getString("cmd_id");
@@ -389,6 +405,18 @@ public class BridgeService extends Service {
             } catch (Exception ignored) {}
 
             DeviceExecutor.ExecResult res = executor.execute(action, params);
+            if ("web_read".equals(action) && looksBlockedOrSparseRead(res != null ? res.message : "")) {
+                String targetUrl = params.optString("url", "");
+                if (!targetUrl.isEmpty()) {
+                    try {
+                        Intent portal = new Intent(this, WebPortalActivity.class);
+                        portal.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        portal.putExtra("mode", "read");
+                        portal.putExtra("url", targetUrl);
+                        startActivity(portal);
+                    } catch (Exception ignored) {}
+                }
+            }
             sendResult(token, cmdId, res, getBatteryPercent());
         } catch (Exception ignored) {
         }
