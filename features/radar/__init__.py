@@ -1,0 +1,1 @@
+"""Modular Universal Freelance & Job Radar package."""
