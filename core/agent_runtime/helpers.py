@@ -1,0 +1,142 @@
+"""Gemini client management, fallback chains, response text extraction, and Telegram formatting."""
+from __future__ import annotations
+
+import asyncio
+import os
+from google import genai
+
+from core.security import redact_sensitive_output
+
+_genai_client: genai.Client | None = None
+_ai_semaphore: asyncio.Semaphore | None = None
+
+_EMPTY_EXECUTION_FALLBACK_MSG = (
+    "⚠️ حصل تعثّر مؤقت ومقدرتش أنفّذ طلبك بالكامل — ابعتلي المطلوب تاني أو وضّحلي التفاصيل وهنفّذهولك فوراً 🙏"
+)
+
+_DEFAULT_GEMINI_FALLBACK_MODELS = (
+    "gemini-4-hydrogen",
+    "gemini-3.1-flash-lite",
+)
+
+
+def get_agent_model_chain(primary_model: str) -> list[str]:
+    """Return ordered, deduplicated Gemini models to try when primary hits 503/429 spikes."""
+    env_fallbacks = [
+        m.strip()
+        for m in (os.getenv("GEMINI_FALLBACK_MODELS", "") or "").split(",")
+        if m.strip()
+    ]
+    raw_chain = [primary_model.strip(), *env_fallbacks, *_DEFAULT_GEMINI_FALLBACK_MODELS]
+    deduped: list[str] = []
+    for m in raw_chain:
+        if m and m not in deduped:
+            deduped.append(m)
+    return deduped
+
+
+def _is_transient_model_error(exc: Exception) -> bool:
+    """Detect transient Gemini demand spikes / rate limits / gateway timeouts that warrant retry or failover."""
+    s = str(exc).upper()
+    return any(
+        tok in s
+        for tok in (
+            "503",
+            "429",
+            "500",
+            "504",
+            "UNAVAILABLE",
+            "OVERLOADED",
+            "RESOURCE_EXHAUSTED",
+            "HIGH DEMAND",
+            "DEADLINE_EXCEEDED",
+            "INTERNAL",
+        )
+    )
+
+
+def _is_model_not_found_error(exc: Exception) -> bool:
+    s = str(exc).upper()
+    return "404" in s or "NOT_FOUND" in s or "NOT FOUND" in s
+
+
+def get_genai_client() -> genai.Client:
+    global _genai_client
+    if _genai_client is None:
+        _genai_client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    return _genai_client
+
+
+def get_ai_semaphore() -> asyncio.Semaphore:
+    global _ai_semaphore
+    if _ai_semaphore is None:
+        max_conc = int(os.getenv("MAX_CONCURRENT_AI_CALLS", "50"))
+        _ai_semaphore = asyncio.Semaphore(max_conc)
+    return _ai_semaphore
+
+
+def _clean_telegram_text(text: str) -> str:
+    import re as _re
+
+    raw = redact_sensitive_output((text or "").strip())
+    # Strip raw Markdown formatting that renders as ugly literal symbols in plain-text Telegram messages
+    raw = raw.replace("**", "")
+    raw = _re.sub(r"```[a-zA-Z0-9_-]*\n?", "", raw)
+    raw = _re.sub(r"`([^`\n]{1,120})`", r"\1", raw)
+    raw = _re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", raw)
+    raw = _re.sub(r"\n{3,}", "\n\n", raw).strip()
+
+    # Add invisible RTL mark (\u200f) to Arabic lines containing English so Telegram never flips bullets/colons
+    out_lines: list[str] = []
+    for line in raw.splitlines():
+        s = line.rstrip()
+        has_ar = any("\u0600" <= ch <= "\u06ff" for ch in s)
+        has_en = any("a" <= ch.lower() <= "z" for ch in s)
+        if has_ar and has_en and not s.startswith("\u200f"):
+            s = "\u200f" + s
+        out_lines.append(s)
+    return "\n".join(out_lines)
+
+
+def _extract_response_text(response) -> str:
+    """Safely extract visible text from a Gemini response without crashing on thought/function parts."""
+    if response is None:
+        return ""
+    try:
+        txt = response.text
+        if txt and str(txt).strip():
+            return str(txt).strip()
+    except Exception:
+        pass
+    try:
+        candidates = getattr(response, "candidates", None) or []
+        parts_out: list[str] = []
+        for cand in candidates[:1]:
+            content = getattr(cand, "content", None)
+            for part in (getattr(content, "parts", None) or []):
+                if getattr(part, "thought", False):
+                    continue
+                ptxt = getattr(part, "text", None)
+                if ptxt and str(ptxt).strip():
+                    parts_out.append(str(ptxt).strip())
+        return "\n".join(parts_out).strip()
+    except Exception:
+        return ""
+
+
+def resolve_agent_reply(raw_text: str, tool_calls: list[dict]) -> tuple[str, bool]:
+    """Resolve final text safely without EVER faking 'تم التنفيذ ✅' when zero tools executed.
+    Returns `(resolved_text, needs_retry)`."""
+    cleaned = (raw_text or "").strip()
+    if cleaned:
+        return cleaned, False
+    if not tool_calls:
+        return "", True
+    called_names = {str(c.get("name") or c.get("tool") or "") for c in tool_calls}
+    if "generate_ats_cv_pdf" in called_names:
+        return "__SILENT__", False
+    if called_names & {"generate_excel_or_pdf_file", "edit_or_rewrite_recent_pdf", "generate_formal_letter_pdf", "create_qr_code"}:
+        return "📄 جهّزتلك الملف وبعتّهولك فوق ✅\nقولي لو تحب أعدّل أو أضيف فيه أي حاجة!", False
+    if "create_interactive_telegram_quiz" in called_names:
+        return "🎯 بعتلك أسئلة الكويز فوق — اختار الإجابة الصح وشوف نتيجتك فوراً!", False
+    return "✅ نفّذتلك المطلوب بنجاح — قولي لو تحب نكمّل أو نعدّل أي تفصيلة!", False
