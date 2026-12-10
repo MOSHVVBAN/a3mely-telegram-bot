@@ -1277,15 +1277,15 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok_paste)
         self.assertIn("contaminated_marker", reason)
 
-        # 3. Android v48.0 Manifest, Play Protect safety, permanent signing key, Facebook People-Search, upgraded WebReader & CI audit
-        self.assertEqual(LATEST_APK_VERSION, 48)
+        # 3. Android v49.0 Manifest, Play Protect safety, permanent signing key, Facebook People-Search, upgraded WebReader & CI audit
+        self.assertEqual(LATEST_APK_VERSION, 49)
         root_dir = Path(__file__).resolve().parent.parent
         manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
         manifest_txt = manifest_path.read_text(encoding="utf-8")
         tree = ET.fromstring(manifest_txt)
         ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "48")
-        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "48.0")
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "49")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "49.0")
         self.assertIn(".NoteViewerActivity", manifest_txt)
         self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
         self.assertIn("android.intent.action.SEARCH", manifest_txt)
@@ -1314,8 +1314,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         voice_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "VoiceCommandActivity.java").read_text(
             encoding="utf-8"
         )
-        self.assertIn("APP_VERSION_CODE = 48", bridge_java)
-        self.assertIn('info.put("ver", 48)', main_java)
+        self.assertIn("APP_VERSION_CODE = 49", bridge_java)
+        self.assertIn('info.put("ver", 49)', main_java)
         self.assertIn('case "save_note":', exec_java)
         self.assertIn('case "open_note":', exec_java)
         self.assertIn("NOT_INSTALLED:", exec_java)
@@ -1493,8 +1493,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("جاري تجهيز التحديث", txt_stale)
                 self.assertIn("جاري تجهيز", kb_stale.inline_keyboard[0][0].text)
 
-                # Once phone is on v48 -> renders "✅ التطبيق على أحدث إصدار"!
-                up_dev = {**stale_dev, "app_version": 48}
+                # Once phone is on v49 -> renders "✅ التطبيق على أحدث إصدار"!
+                up_dev = {**stale_dev, "app_version": 49}
                 with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=up_dev)):
                     txt_ok, kb_ok = await render_phone_hub_view(927)
                 self.assertIn("على أحدث إصدار", txt_ok)
@@ -2375,7 +2375,7 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(autofill_calls[1]["params"]["url"], "https://mostaql.com/project/1297977")
         self.assertIn("عبّيتلك كل خانات العرض جاهزة", msg_af)
 
-        # 9. Verify v48.0 Java engine guarantees (safe JSON.parse(JSONObject.quote), 1080 viewport, stealth UA, autofill)
+        # 9. Verify v49.0 Java engine guarantees (safe JSON.parse(JSONObject.quote), 1080 viewport, stealth UA, autofill)
         from pathlib import Path
         root_dir = Path(__file__).resolve().parent.parent
         bg_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "BackgroundWebReader.java").read_text(encoding="utf-8")
