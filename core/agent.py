@@ -48,6 +48,10 @@ from core.student_model import (
 from core.tools import build_user_tools
 from core.web_session_memory import format_recent_web_links_for_agent, has_active_web_session
 from features.photo_workflows import PHOTO_WORKFLOW_PIPELINE_PROMPT, build_photo_workflow_prompt
+from features.vision_screen_agent import (
+    build_vision_screen_context_for_agent,
+    remember_last_screen_image,
+)
 
 BASE_SYSTEM_PROMPT = """You are A3MELY (اعملي), an action-first OS & Smartphone Controller AI Agent on Telegram developed by VORA (company founded by Mohamed; Portfolio: https://vora-portfolio.vercel.app ; WhatsApp: https://wa.me/201098290657). NEVER invent any other developer name or portfolio link!
 Rules:
@@ -73,7 +77,7 @@ Rules:
      * UNINSTALLED APPS (NEVER AUTO-OPEN PLAY STORE): When the user asks to OPEN any app (e.g., "افتح تطبيق اسمه TestApp12345") and the tool returns `NOT_INSTALLED:`, NEVER automatically open Google Play (`update_or_install_phone_app`)! Intelligently tell the user the app is NOT installed on their phone and ask if they want you to open Google Play to download it. ONLY call `update_or_install_phone_app` when the user explicitly asks to install/download/update an app or confirms after you ask!
      * ZERO-LIE VERIFICATION RULE (ALL APPS & ACTIONS): NEVER say "فتحته قدامك على الشاشة", "تم الفتح", or "I set an alarm" unless you ACTUALLY called the tool AND it succeeded (WITHOUT `FAILED:`, `NOT_INSTALLED:`, or `SAVED_ONLY_NOT_OPENED:`)! If ANY phone tool fails, honestly state the exact reason. To lock the phone screen for X minutes, call `control_phone_screen_or_hardware(action='focus_lock', value='15')`.
    - `monitor_webpage_or_price` monitors URLs/prices in the background; `access_pc_workspace` lists/fetches files from the user's paired Laptop folder.
-   - PHOTO-TO-PHONE MAGIC: When given a photo of a medicine prescription, exam/work schedule, or business card/flyer, proactively execute the real phone action (set Clock alarms for medicine/schedule times, save key notes silently via `manage_phone_notes`, or open Maps only if asked) alongside logging expenses/tasks!
+   - PHOTO-TO-PHONE MAGIC & VISION-GUIDED SCREEN REASONING: When given a photo of a medicine prescription, exam/work schedule, or business card/flyer, proactively execute the real phone action (set Clock alarms for medicine/schedule times, save key notes silently via `manage_phone_notes`, or open Maps only if asked) alongside logging expenses/tasks! When given a screenshot of ANY mobile app, website UI, error dialog, or WhatsApp/Fiverr/Mostaql client chat, call `analyze_mobile_screen_ui` to map visual interactive elements with normalized `(0..1000)` coordinates, step-by-step UI navigation, and profile-grounded replies matching the user's own style + 1-tap phone copy/open buttons!
 2. High-value tools:
    - `compare_product_prices_egypt` finds the cheapest price across Egyptian stores (Amazon.eg, Noon, B.TECH, Jumia, 2B).
    - `create_interactive_telegram_quiz` turns any PDF, lecture, link, or topic into clickable native Telegram Quiz Polls!
@@ -391,6 +395,13 @@ async def _build_dynamic_system_prompt(
     web_mem_sec = format_recent_web_links_for_agent(user_id, user_query=user_query)
     if web_mem_sec:
         sections.append(web_mem_sec)
+    if user_query.strip():
+        try:
+            vis_sec = await build_vision_screen_context_for_agent(user_id, user_query)
+            if vis_sec:
+                sections.append(vis_sec)
+        except Exception:
+            logging.debug("Vision screen context skipped", exc_info=True)
     q_low = (user_query or "").lower()
     if any(
         kw in q_low
@@ -449,6 +460,8 @@ async def run_agent(
 
     trimmed_msg = user_message.strip()[:max_input_chars]
     is_image = bool(media_bytes and media_mime_type and media_mime_type.startswith("image/"))
+    if is_image and media_bytes:
+        remember_last_screen_image(user_id, media_bytes, media_mime_type or "image/jpeg")
     system_instruction = await _build_dynamic_system_prompt(
         user_id,
         tz,

@@ -541,3 +541,17 @@ async def handle_disambiguation_cb(callback: CallbackQuery) -> None:
             reply_markup=build_gmail_keyboard(to=value),
         )
 
+
+@callbacks_router.callback_query(F.data.startswith("vis:"))
+async def handle_vision_action_cb(callback: CallbackQuery) -> None:
+    from features.vision_screen_agent import handle_vision_callback_action
+
+    res_msg = await handle_vision_callback_action(callback.from_user.id, callback.data or "")
+    await callback.answer(res_msg[:180], show_alert=res_msg.startswith("⚠️"))
+    if callback.message:
+        try:
+            await callback.message.answer(res_msg)
+        except Exception:
+            pass
+
+

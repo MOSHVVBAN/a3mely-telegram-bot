@@ -4863,6 +4863,148 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(eval_sum["cascade_escalated"], 1)
         self.assertGreater(eval_sum["local_autonomy_rate"], 0.0)
 
+    # 56. Vision-Guided Mobile UI & Screen Reasoning (Gemini Vision coords + WhatsApp client reply grounded in profile + 1-tap phone actions)
+    async def test_vision_guided_mobile_ui_and_whatsapp_client_reply_reasoning(self):
+        import json as _json
+        import core.agent as agent_mod
+        import features.vision_screen_agent as vsa
+        from core.tool_router import filter_tools_for_message
+        from features.smart_profile import init_smart_profile_table, upsert_smart_profile
+        from features.memory_migration import init_migrated_memory_table
+        from features.exam_coach import init_exams_table
+        from core.web_session_memory import init_web_session_memory_tables
+        from knowledge.feedback_trainer import init_feedback_trainer_table
+        from knowledge.fts_store import init_knowledge_tables
+        from knowledge.semantic_memory_graph import init_semantic_memory_tables
+        from phone.android_bridge import init_device_tables
+        from phone.android_tools import init_learned_apps_table
+
+        await init_knowledge_tables()
+        await init_device_tables()
+        await init_learned_apps_table()
+        await init_smart_profile_table()
+        await init_migrated_memory_table()
+        await init_feedback_trainer_table()
+        await init_web_session_memory_tables()
+        await init_exams_table()
+        await init_semantic_memory_tables()
+        await vsa.init_vision_screen_tables()
+
+        uid = 956
+        tz = ZoneInfo("Africa/Cairo")
+        await upsert_smart_profile(
+            uid,
+            full_name="Mohamed",
+            role_title="Full-Stack Next.js & FastAPI Developer",
+            skills="Next.js, React, TypeScript, FastAPI, Python, PostgreSQL",
+            bio_summary="Built e-commerce stores and SaaS dashboards with Next.js & FastAPI",
+            portfolio_url="https://vora-portfolio.vercel.app",
+        )
+
+        # 1) Cache uploaded WhatsApp screenshot bytes & invoke `analyze_mobile_screen_ui` tool
+        fake_png = b"\x89PNG\r\n\x1a\nfake_whatsapp_screenshot"
+        vsa.remember_last_screen_image(uid, fake_png, "image/png")
+
+        captured_prompts: list[str] = []
+        mock_vision_json = _json.dumps(
+            {
+                "app_name": "WhatsApp",
+                "screen_type": "client_chat",
+                "context_summary": "محادثة شغل مع عميل على واتساب يسأل عن مدة وتكلفة بناء متجر إلكتروني بـ Next.js وربطه ببوابة دفع.",
+                "extracted_text": "العميل: محتاج متجر إلكتروني سريع بـ Next.js، تقدر تخلصه في كام يوم وبكام؟",
+                "ui_elements": [
+                    {
+                        "label": "مربع كتابة الرسالة",
+                        "type": "input",
+                        "bbox_1000": [900, 120, 970, 820],
+                        "action_hint": "لصق الرد المقترح هنا",
+                    },
+                    {
+                        "label": "زر الإرسال",
+                        "type": "button",
+                        "bbox_1000": [900, 840, 970, 960],
+                        "action_hint": "إرسال الرسالة للعميل",
+                    },
+                ],
+                "resolution_steps": [
+                    "انسخ الرد الأنسب بضغطة واحدة لحافظة الموبايل.",
+                    "افتح واتساب واضغط على مربع كتابة الرسالة في أسفل الشاشة واعمل لصق ثم اضغط زر الإرسال أسفل اليمين.",
+                ],
+                "suggested_replies": [
+                    {
+                        "tone": "عملي ومباشر",
+                        "text": "أهلاً بحضرتك، نفذت متاجر إلكترونية سريعة قبل كده بـ Next.js و FastAPI، وبناءً على عدد الصفحات وبوابة الدفع المطلوبة نقدر نحدد المدة والتكلفة بدقة؛ تقدر تبعتلي التفاصيل الأساسية؟",
+                    },
+                    {
+                        "tone": "مختصر مع البورتفوليو",
+                        "text": "أهلاً بك، أقدر أنفذ المتجر بـ Next.js بجودة عالية وده رابط أعمالي: https://vora-portfolio.vercel.app — قولي تفاصيل المنتجات وبوابة الدفع عشان أديك عرض واضح بالمدة والسعر.",
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        )
+
+        def _fake_vision_call(img_b: bytes, mime: str, prompt: str) -> str:
+            captured_prompts.append(prompt)
+            return mock_vision_json
+
+        bot = _FakeBot()
+        vis_tools = vsa.build_vision_screen_agent_tools(bot, uid, uid, tz, lambda *_a, **_kw: None)
+        analyze_fn = next(f for f in vis_tools if f.__name__ == "analyze_mobile_screen_ui")
+
+        with patch.object(vsa, "_call_gemini_vision_sync", side_effect=_fake_vision_call):
+            report = await analyze_fn(user_goal="اقرأ شات العميل ده واقترحلي أفضل رد عليه")
+
+        # Verify Gemini Vision prompt was grounded in user's real Smart Profile & portfolio
+        self.assertEqual(len(captured_prompts), 1)
+        self.assertIn("Next.js", captured_prompts[0])
+        self.assertIn("vora-portfolio.vercel.app", captured_prompts[0])
+
+        # Verify report includes normalized coordinates, visual locations, steps, & tailored replies
+        self.assertIn("WhatsApp", report)
+        self.assertIn("زر الإرسال", report)
+        self.assertIn("900,935", report)
+        self.assertIn("أسفل اليمين", report)
+        self.assertIn("vora-portfolio.vercel.app", report)
+
+        # Verify 1-Tap inline action keyboard was sent (`vis:copy:<sid>:0`, `vis:open:<sid>`)
+        self.assertEqual(len(bot.sent_messages), 1)
+        kb = bot.sent_messages[0]["kwargs"].get("reply_markup")
+        self.assertIsNotNone(kb)
+        cb_datas = [btn.callback_data for row in kb.inline_keyboard for btn in row]
+        copy_cb = next(c for c in cb_datas if c.startswith("vis:copy:") and c.endswith(":0"))
+        open_cb = next(c for c in cb_datas if c.startswith("vis:open:"))
+
+        # 2) Clicking 1-tap buttons dispatches real `clipboard` and `open_app` (`com.whatsapp`) commands to paired phone!
+        phone_cmds: list[tuple[str, dict]] = []
+
+        async def _fake_phone_send(_u, action, params, timeout_sec=12.0):
+            phone_cmds.append((action, params))
+            return True, "OK"
+
+        with patch.object(vsa, "send_command_to_phone", new=_fake_phone_send):
+            copy_res = await vsa.handle_vision_callback_action(uid, copy_cb)
+            open_res = await vsa.handle_vision_callback_action(uid, open_cb)
+
+        self.assertIn("تم نسخ الرد", copy_res)
+        self.assertIn("فتحتلك WhatsApp", open_res)
+        self.assertEqual(phone_cmds[0][0], "clipboard")
+        self.assertIn("Next.js", phone_cmds[0][1]["text"])
+        self.assertEqual(phone_cmds[1][0], "open_app")
+        self.assertEqual(phone_cmds[1][1]["package"], "com.whatsapp")
+
+        # 3) Follow-up turn automatically injects persisted SQLite `LAST ANALYZED MOBILE SCREEN` context into Agent prompt!
+        dyn_prompt = await agent_mod._build_dynamic_system_prompt(
+            uid, tz, user_first_name="محمد", user_query="فين زرار الإرسال في الشاشة اللي بعتها؟"
+        )
+        self.assertIn("LAST ANALYZED MOBILE SCREEN", dyn_prompt)
+        self.assertIn("WhatsApp", dyn_prompt)
+        self.assertIn("زر الإرسال", dyn_prompt)
+
+        # 4) Dynamic Tool Router routes `analyze_mobile_screen_ui` for both screenshots & UI queries
+        routed = [f.__name__ for f in filter_tools_for_message([analyze_fn], "شوف السكرين شوت ده وقولي أضغط على أنهي زرار")]
+        self.assertIn("analyze_mobile_screen_ui", routed)
+
 
 if __name__ == "__main__":
     unittest.main()

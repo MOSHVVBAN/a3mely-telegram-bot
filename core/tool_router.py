@@ -49,6 +49,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "set_phone_native_timer",
         "read_phone_alarms_and_reminders",
         "manage_phone_notes",
+        "analyze_mobile_screen_ui",
     },
     "phone_security": {
         "take_remote_phone_photo",
@@ -138,9 +139,10 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "ماسنجر", "تيك توك", "تيكتوك", "سبوتيفاي", "انغامي", "امازون", "نون", "جوميا",
         "اوبر", "كريم", "طلبات", "انستاباي", "سناب", "تويتر", "لينكد", "ديسكورد", "كروم",
         "منبه", "منبهات", "الساعه", "خش الموبايل", "شوف الموبايل", "ابحث انت", "دور انت",
+        "سكرين", "اسكرين", "زرار", "احداثيات", "واجهة", "الشاشه",
         "phone", "app", "open", "flash", "silent", "lock", "unlock", "battery", "whatsapp",
         "telegram", "facebook", "instagram", "tiktok", "spotify", "youtube", "maps", "alarm",
-        "clock", "note", "notes", "notepad", "keep", "list",
+        "clock", "note", "notes", "notepad", "keep", "list", "screenshot", "screen", "button",
     ),
     "phone_security": (
         "كاميرا", "صورني", "سيلفي", "سرقه", "حمايه", "امان", "لوكيشن", "مكان موبايلي",

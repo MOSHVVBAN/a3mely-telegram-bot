@@ -28,6 +28,11 @@ STRUCTURED PHOTO-TO-WORKFLOW PIPELINES (Execute automatically when matching imag
 4. Business Card / Flyer / Phone Number / Address:
    - Extract name, phone, email, and address cleanly.
    - Call `save_to_personal_vault` if helpful, and offer 1-tap dialing/maps or copy the phone number via `copy_to_phone_clipboard`.
+
+5. Mobile App / Website Screenshot & Client Chat Screen (Vision-Guided UI & Screen Reasoning):
+   - When the image is a screenshot of ANY mobile app, website UI, error dialog, settings screen, dashboard, or a WhatsApp/Telegram/Fiverr/Mostaql/Upwork chat:
+   - Call `analyze_mobile_screen_ui(user_goal=<user caption or goal>)` to extract interactive visual elements with normalized screen coordinates (`0..1000`), concrete step-by-step navigation/resolution steps, AND (for client work conversations) ready-to-send replies strictly grounded in the user's real Smart Profile, past projects, and personal communication style (plus 1-tap phone clipboard/open-app buttons)!
+   - NEVER fabricate skills, fake experience, or unverified portfolio items when drafting client replies from a chat screenshot.
 """.strip()
 
 
@@ -38,10 +43,12 @@ def build_photo_workflow_prompt(caption: str = "") -> str:
         return (
             f"{clean_cap}\n\n"
             "[توجيه داخلي: لو الصورة روشتة أو جدول امتحانات/محاضرات أو فاتورة أو كارت بيانات، "
-            "نفّذ خطوات الـ Photo-to-Workflow المناسبة مباشرة باستخدام الأدوات المتاحة ثم قدّم ملخصاً واضحاً بما تم تنفيذه.]"
+            "نفّذ خطوات الـ Photo-to-Workflow المناسبة مباشرة. ولو الصورة سكرين شوت لتطبيق موبايل أو موقع أو شاشة خطأ أو محادثة شغل مع عميل (مثل واتساب/مستقل/فايفر)، "
+            "استخدم `analyze_mobile_screen_ui` لتحليل العناصر البصرية وإحداثياتها وخطوات الحل أو صياغة الرد الأنسب بأسلوب المستخدم ومشاريعه الحقيقية مع أزرار النسخ السريع للموبايل.]"
         )
     return (
-        "حلل الصورة دي بدقة ونفّذ خطة الـ Photo-to-Workflow المناسبة فوراً:\n"
+        "حلل الصورة دي بدقة ونفّذ خطة الـ Photo-to-Workflow أو الرؤية البصرية المناسبة فوراً:\n"
+        "• لو سكرين شوت لتطبيق/موقع/شاشة خطأ أو محادثة عميل (واتساب/تليجرام/فايفر/مستقل): استدعِ `analyze_mobile_screen_ui` لتحليل العناصر التفاعلية وإحداثياتها على الشاشة وتقديم خطوات الحل أو أفضل ردود جاهزة بأسلوبك ومبنية على مشاريعك الحقيقية.\n"
         "• لو روشتة دواء: سجل الأدوية في متابع الأدوية + اضبط منبهات الموبايل + احفظ ملخص الروشتة في الخزنة.\n"
         "• لو جدول امتحانات/محاضرات: احفظه في جدول الامتحانات + اضبط منبه قبل أقرب موعد بساعة.\n"
         "• لو فاتورة: اقرأ الأصناف والإجمالي (ولو فاتورة خروج اقسمها بوضوح واعرض تسجيل نصيبك في المصاريف، ولو فاتورة شخصية سجلها).\n"

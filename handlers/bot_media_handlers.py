@@ -234,6 +234,9 @@ async def handle_photo(message: Message, bot: Bot) -> None:
     try:
         await bot.send_chat_action(chat_id=chat_id, action="typing")
         img_bytes = await _download_telegram_file(bot, selected_photo.file_id)
+        from features.vision_screen_agent import remember_last_screen_image
+
+        remember_last_screen_image(user_id, img_bytes, "image/jpeg")
         caption = message.caption or ""
         reply, _ = await run_agent(
             bot, user_id, chat_id, user_message=caption, user_first_name=message.from_user.first_name or "",
