@@ -1372,12 +1372,12 @@ def build_freelance_radar_agent_tools(bot: Bot, user_id: int, chat_id: int, _mar
         min_match_score: int = 70,
         custom_urls: str = "",
     ) -> str:
-        """Control A3MELY's Smart 8-Gate Universal Freelance & Job Radar across ANY site!
-        Works across Mostaql, Khamsat, Kafiil, Nafezly, Wuzzuf, RemoteOK, Upwork, LinkedIn, Indeed, Fiverr,
-        Freelancer, Bayt, Glassdoor, OR ANY arbitrary custom website/careers URL passed in `custom_urls`!
-        Filters opportunities via Project Matcher, Risk Analyzer, Fair Price/Duration Estimator,
-        Duplicate Prevention, and Anti-Fabrication Guard — alerting ONLY for strong viable matches
-        with 1-tap Review/Apply cards, OR auto-submitting without asking when `auto_apply=True`!
+        """Control A3MELY's simple continuous 8-Gate Freelance & Job Radar across ANY site!
+        ONLY use for simple open-ended radar toggles ('شغل الرادار', 'وقف الرادار', 'افحص الفرص دلوقتي', 'حالة الرادار')
+        OR explicit background Autopilot ('تقديم تلقائي بدون ما تسألني').
+        CRITICAL: DO NOT call this tool if the user gives ANY budget minimum, client rating filter,
+        approval-card proposal drafting, deadline ('لحد بكره الساعة 9'), market summary ('ملخص السوق'),
+        or silence-if-none condition ('لو ملقتش حاجة بلاش تبعتلي') — call `manage_autonomous_goal(action='create', ...)` instead!
         `action`: 'enable' (activate/update radar), 'scan' (scan & filter right now),
         'auto_apply_on', 'auto_apply_off', 'status', or 'disable'.
         `platforms`: 'all' (default — scans across platforms) or comma-separated names/domains (e.g. 'wuzzuf,linkedin,upwork').

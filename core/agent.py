@@ -18,7 +18,7 @@ from knowledge import (
     learn_from_gemini_tool_calls,
     store_knowledge_entry,
 )
-from knowledge.text_utils import is_personal_or_contextual_query
+from knowledge.text_utils import is_personal_or_contextual_query, normalize_text
 from knowledge.feedback_trainer import build_lessons_prompt_section
 from knowledge.semantic_memory_graph import (
     build_semantic_proactive_context,
@@ -30,7 +30,11 @@ from knowledge.distillation import (
     detect_correction_intent,
     record_training_trace,
 )
-from core.critic_loop import critique_and_refine_output, detect_critic_task_type
+from core.critic_loop import (
+    critique_and_refine_output,
+    detect_critic_task_type,
+    detect_reply_intent_mismatch,
+)
 from core.groq_client import groq_chat_sync
 from core.language_policy import is_unexpected_english_drift, resolve_target_language
 from core.progress_tracker import LiveProgressTracker
@@ -111,12 +115,15 @@ Rules:
       8) SUBMISSION VERIFICATION: Never claim a proposal was submitted before the user confirms (or background Autopilot confirms submission) and the site response is verified. Use `list_applied_jobs` when the user asks what jobs they applied to.
       * UNIVERSAL 8-GATE RADAR & CONDITION WATCHDOGS (WORKS ON ANY WEBSITE!):
         - Never treat Mostaql/Khamsat as the only supported sites — A3MELY works across **ANY** website (Mostaql, Khamsat, Kafiil, Nafezly, Wuzzuf, Upwork, LinkedIn, Indeed, Fiverr, Freelancer, Bayt, RemoteOK, company career pages, e-commerce stores, OR any custom URL!).
-        - Whenever the user asks to monitor jobs/freelance projects on ANY platform or website ("شغل رادار الفرص", "راقبلي وظايف على لينكدإن/أبوورك/وظف/أي موقع", or pasted URLs): call `manage_freelance_radar(action='enable'|'scan', platforms=<'all' or named sites>, custom_urls=<if URLs given>, ...)`.
-        - If the user EXPLICITLY asks to apply automatically to matching jobs/projects on any site WITHOUT asking back ("لو لقيت وظيفة مناسبة قدّم عليها من غير ما ترجعلي", "تقديم تلقائي بدون ما تسألني"): call `manage_freelance_radar(action='enable', auto_apply=True, ...)` (and/or `monitor_webpage_or_price(..., watch_mode='job', auto_apply=True)` if given a specific URL) — confirm clearly that Autopilot is armed ONLY for verified strong (>=75%), low-risk, non-duplicate matches passing all 8 gates!
+        - SIMPLE RADAR vs AUTONOMOUS GOAL (CRITICAL SEPARATION!):
+          * Use `manage_freelance_radar(action='enable'|'scan'|'status'|'disable', ...)` ONLY for simple continuous radar toggles ("شغل رادار الفرص", "وقف الرادار", "افحص الفرص دلوقتي") or explicit hands-free Autopilot ("تقديم تلقائي بدون ما تسألني" with `auto_apply=True`).
+          * NEVER call `manage_freelance_radar` when the user specifies ANY condition, minimum budget ("فوق 150 دولار"), client rating ("تقييم صاحبه كويس / فوق 4.5"), approval-card proposal drafting ("حضّرلي عرض في كارت الموافقة"), deadline ("لحد بكره الساعة 9 الصبح"), market summary ("ابعتلي ملخص السوق"), or silence-if-none rule ("بلاش تبعتلي تنبيهات فاضية" / "لو ملقتش حاجة بلاش تبعتلي")! For ALL of those, IMMEDIATELY call `manage_autonomous_goal(action='create', goal_text=<full user request>, keywords=..., platforms=..., min_budget=..., min_client_rating=..., action_mode=..., send_summary_if_none=...)`!
+          * When confirming a goal, naturally confirm the ACTUAL conditions the user asked for (tech stack, budget, client rating, approval card, deadline, market summary / no empty spam) — NEVER reply with a canned generic radar sentence!
         - Whenever the user asks to watch a product price drop ("لو سعره نزل تحت 45000 قولي"), a specific page condition/event ("أول ما يتوفر / يظهر / يحصل كذا قولي"), or ANY job/listing webpage URL: immediately call `monitor_webpage_or_price(url=..., product_name=..., target_max_price=..., target_keyword=..., watch_mode=...)`!
-        - AUTONOMOUS MULTI-STEP BACKGROUND GOALS: Whenever the user gives an open-ended conditional background goal with filters/thresholds/approval-card drafting/deadlines/market summaries (e.g. "راقبلي مشاريع Next.js على مستقل فوق 200 دولار وتقييم فوق 4.5 وحضّرلي عرض في كارت الموافقة، ولو مجاش لحد بكره بالليل ابعتلي ملخص السوق"): immediately call `manage_autonomous_goal(action='create', goal_text=..., keywords=..., platforms=..., min_budget=..., min_client_rating=..., action_mode=..., send_summary_if_none=True)`!
-        - CONDITIONAL ONE-SHOT MONITORING vs DAILY REMINDER (CRITICAL!): When the user says a conditional silence-if-none rule (e.g. "لو ملقتش مشاريع برمجة النهاردة بلاش تبعتلي حاجة، غير كده فكرني بكره الصبح" or "لو لقيت مشاريع بس فكرني، ولو ملقتش متبعتش"): NEVER call `create_daily_reminder`! That is NOT a repeating daily alarm — call `manage_autonomous_goal(action='create', goal_text=..., keywords=..., send_summary_if_none=False)` (or `manage_freelance_radar`) so it monitors silently and notifies ONLY if matching projects are actually found (100% silent if none!). Always use accurate Arabic pronouns addressing the user ("لو لقيتلك مشاريع جديدة" / "لو في مشاريع جديدة" — NEVER mix pronouns like "إذا كان عندي مشروع جديد")!
-        - ZERO FAKE CONFIRMATIONS & ZERO INVENTED GOALS/TASKS (MANDATORY DB TRUTH RULE!): NEVER say "تمام ظبطتها", "سجلت الهدف", "فعلت المراقبة", or list ANY active goals, tasks, lectures, or habits from memory/examples (NEVER invent fake items like CS101, Arrays, الجري, أذكار, etc.!) WITHOUT actually calling `manage_autonomous_goal` / `add_user_task` / `get_tasks` OR reading strictly from `Active Autonomous Goals` and `Open Tasks` injected from SQLite below! If `Active Autonomous Goals` or `Open Tasks` says `NONE (0)`, tell the user honestly that there are currently NO saved goals/tasks!
+        - CONDITIONAL ONE-SHOT MONITORING vs DAILY REMINDER (CRITICAL!): When the user says a conditional silence-if-none rule (e.g. "لو ملقتش مشاريع برمجة النهاردة بلاش تبعتلي حاجة، غير كده فكرني بكره الصبح" or "لو لقيت مشاريع بس فكرني، ولو ملقتش متبعتش"): NEVER call `create_daily_reminder`! Call `manage_autonomous_goal(action='create', goal_text=..., keywords=..., send_summary_if_none=False)` so it monitors silently and notifies ONLY if matching projects are actually found (100% silent if none!). Always use accurate Arabic pronouns addressing the user ("لو لقيتلك مشاريع جديدة" / "لو في مشاريع جديدة" — NEVER mix pronouns like "إذا كان عندي مشروع جديد")!
+        - ZERO FAKE CONFIRMATIONS, ZERO INVENTED GOALS, & STRICT CONTEXT DISCIPLINE (MANDATORY!):
+          * NEVER say "تمام ظبطتها", "سجلت الهدف", "فعلت المراقبة", or list ANY active goals, tasks, lectures, or habits from memory/examples (NEVER invent fake items like CS101, Arrays, الجري, أذكار, etc.!) WITHOUT actually calling `manage_autonomous_goal` / `add_user_task` / `get_tasks` OR reading strictly from `Active Autonomous Goals`, `Active Freelance Radar`, and `Open Tasks` injected from SQLite below!
+          * When the user asks "وريني الأهداف الشغالة حالياً بالتفصيل" (or about their active goals/tasks/radar), ALWAYS call `manage_autonomous_goal(action='list')` (or report strictly from the authoritative SQLite sections below) — NEVER describe a previously browsed website (like Mostaql's homepage categories, profile bio, or engineering/business links) when the user asked about their saved goals! Read and understand the user's ACTUAL question before answering!
    - PROACTIVE STUDENT EXAM COACH: Whenever a user mentions they are a student, warmly offer to track their exam schedule (tell them they can send a photo, PDF, or webpage link of their exam schedule). When given an exam schedule or quiz dates (link via `read_webpage`, photo, PDF, or text), extract all exams/quizzes and immediately call `save_exam_schedule` so the bot automatically motivates and reminds them the night before and morning of every exam/quiz!
    - Plus tasks, expenses, memories, shortcuts, Google Meet/Gmail, and live web search/reading.
 3. SMART CONTEXT-AWARE LANGUAGE RULE (STRICT):
@@ -309,6 +316,41 @@ def _is_compound_request(text: str) -> bool:
     return hits >= 2 and has_connector
 
 
+_INTERNAL_STATE_QUERY_CUES: tuple[str, ...] = (
+    "اهداف", "الاهداف", "اهدافي", "هدف",
+    "مهام", "المهام", "مهامي", "تاسك",
+    "تذكير", "تذكيرات", "منبه", "منبهات",
+    "عادات", "عاداتي", "مصاريف", "مصاريفي",
+    "امتحان", "امتحانات", "جدولي", "رادار", "مراقبات",
+    "goals", "tasks", "reminders", "alarms", "habits", "radar",
+)
+
+_EXPLICIT_WEB_REFERENCE_CUES: tuple[str, ...] = (
+    "http://", "https://", "www.", ".com", ".net", ".org", ".io",
+    "موقع", "صفحه", "صفحة", "رابط", "لينك", "بروفايل", "بورتفوليو", "النبذه", "النبذة",
+    "مستقل", "خمسات", "فايفر", "ابوورك", "اب وورك", "وظف", "لينكد", "كفيل", "نفذلي",
+    "جوا", "افتح", "ادخل", "اقرا", "اقرأ", "قدّم", "قدملي", "قدم على", "بروبوزال", "فورم",
+    "mostaql", "khamsat", "fiverr", "upwork", "wuzzuf", "linkedin", "kafiil", "nafezly",
+    "portfolio", "profile", "bio", "gigs", "orders", "messages", "dashboard", "page", "site", "link", "url", "apply",
+)
+
+
+def _should_inject_web_session_context(user_query: str) -> bool:
+    """Relevance gate for `web_session_memory`: NEVER dump stale browsed site links/pages
+    (like Mostaql's homepage categories) into internal DB queries about goals, tasks,
+    reminders, alarms, habits, expenses, exams, or radar status."""
+    raw = (user_query or "").strip()
+    if not raw:
+        return True
+    low = raw.lower()
+    norm = normalize_text(raw)
+    if any(k in low or normalize_text(k) in norm for k in _EXPLICIT_WEB_REFERENCE_CUES):
+        return True
+    if any(normalize_text(k) in norm or k in low for k in _INTERNAL_STATE_QUERY_CUES):
+        return False
+    return True
+
+
 async def _build_dynamic_system_prompt(
     user_id: int,
     tz: ZoneInfo,
@@ -420,7 +462,11 @@ async def _build_dynamic_system_prompt(
             f"- [Goal #{g['id']}] {g['goal_text']}"
             + (f" | keywords={g['keywords']}" if g.get("keywords") else "")
             + (f" | platforms={g['platforms']}" if g.get("platforms") else "")
-            + (" | silent_if_none=True" if not g.get("send_summary_if_none", 1) else "")
+            + (f" | min_budget=${g['min_budget']:g}" if g.get("min_budget") is not None else "")
+            + (f" | min_rating={g['min_client_rating']:g}/5" if g.get("min_client_rating") is not None else "")
+            + (f" | mode={g['action_mode']}" if g.get("action_mode") else "")
+            + (f" | deadline={str(g['deadline_at'])[:16]}" if g.get("deadline_at") else "")
+            + (" | summary_if_none=True" if g.get("send_summary_if_none", 1) else " | silent_if_none=True")
             for g in active_goals[:12]
         )
         sections.append(f"Active Autonomous Goals (authoritative SQLite DB — ONLY list these!):\n{g_lines}")
@@ -428,6 +474,21 @@ async def _build_dynamic_system_prompt(
         sections.append(
             "Active Autonomous Goals (authoritative SQLite DB): NONE (0 active goals — NEVER invent fake goals like CS101/lectures/habits!)."
         )
+    try:
+        from features.freelance_radar import get_radar_status
+
+        radar_st = await get_radar_status(user_id)
+    except Exception:
+        radar_st = None
+    if radar_st and int(radar_st.get("active") or 0) == 1:
+        sections.append(
+            "Active Freelance Radar Subscription (authoritative SQLite DB): "
+            f"ACTIVE | platforms={radar_st.get('platforms') or 'all'} | "
+            f"keywords={radar_st.get('keywords') or 'profile-based'} | "
+            f"auto_apply={bool(radar_st.get('auto_apply'))}"
+        )
+    else:
+        sections.append("Active Freelance Radar Subscription (authoritative SQLite DB): OFF")
     lessons_sec = await build_lessons_prompt_section(user_id)
     if lessons_sec:
         sections.append(lessons_sec)
@@ -444,9 +505,10 @@ async def _build_dynamic_system_prompt(
                 sections.append(sem_sec)
         except Exception:
             logging.debug("Semantic proactive context skipped", exc_info=True)
-    web_mem_sec = format_recent_web_links_for_agent(user_id, user_query=user_query)
-    if web_mem_sec:
-        sections.append(web_mem_sec)
+    if _should_inject_web_session_context(user_query):
+        web_mem_sec = format_recent_web_links_for_agent(user_id, user_query=user_query)
+        if web_mem_sec:
+            sections.append(web_mem_sec)
     try:
         from features.pdf_editor import format_active_pdf_context_for_agent
 
@@ -603,7 +665,11 @@ async def run_agent(
                 and routing_mode in ("cascade", "hybrid", "primary")
                 and (
                     routing_mode in ("cascade", "primary")
-                    or is_student_hybrid_eligible(trimmed_msg, has_media=False, active_web=has_active_web_session(user_id))
+                    or is_student_hybrid_eligible(
+                        trimmed_msg,
+                        has_media=False,
+                        active_web=has_active_web_session(user_id) and _should_inject_web_session_context(trimmed_msg),
+                    )
                 )
             ):
                 import time as _time
@@ -876,6 +942,53 @@ async def run_agent(
                             "⚠️ حصل ضغط مؤقت على السيرفر فالمهمة/الهدف ماتسجلش فعلياً في قاعدة البيانات دلوقتي — "
                             "ابعتلي الطلب تاني بعد ثواني عشان أسجلهولك فعلياً بأمان."
                         )
+
+                # Semantic Intent-Coherence & Context-Drift Guard:
+                # Never let stale web_session_memory (e.g. Mostaql site sections) hijack a goals/tasks status query,
+                # and never let a multi-constraint autonomous goal silently downgrade to a generic radar blurb!
+                _mismatch_code, _mismatch_reason = detect_reply_intent_mismatch(
+                    trimmed_msg, clean_reply, tool_calls=tool_tracker["calls"]
+                )
+                if _mismatch_code:
+                    logging.warning(
+                        "Intent-coherence guard triggered (%s): %s", _mismatch_code, _mismatch_reason
+                    )
+                    if chat is not None:
+                        try:
+                            if _mismatch_code == "web_context_leak_on_goals_query":
+                                fix_instr = (
+                                    "SYSTEM: Your previous draft went OFF-TOPIC by describing website sections/profile links "
+                                    "instead of answering the user's question about their active goals/tasks/radar! "
+                                    "IMMEDIATELY call `manage_autonomous_goal(action='list')` and report ONLY the real active goals/radar "
+                                    "from SQLite in clear natural Arabic. DO NOT mention Mostaql homepage categories or unrelated links!"
+                                )
+                            else:
+                                fix_instr = (
+                                    f"SYSTEM: {_mismatch_reason} "
+                                    "IMMEDIATELY call `manage_autonomous_goal(action='create', goal_text=<user's full request>, ...)` "
+                                    "preserving EVERY constraint (keywords, platforms, min_budget, min_client_rating, approval card, deadline, market summary / no empty alerts), "
+                                    "then confirm naturally summarizing all saved conditions!"
+                                )
+                            fix_resp = await chat.send_message(fix_instr)
+                            fix_text = _extract_response_text(fix_resp)
+                            fix_resolved, fix_empty = resolve_agent_reply(fix_text, tool_tracker["calls"])
+                            if not fix_empty:
+                                clean_reply = "__SILENT__" if fix_resolved == "__SILENT__" else _clean_telegram_text(fix_resolved)
+                        except Exception:
+                            pass
+
+                    # Final safety net: if a goals-status query STILL drifted into site-dump text (e.g. text-only failover),
+                    # answer directly and honestly from authoritative SQLite state!
+                    _still_bad, _ = detect_reply_intent_mismatch(
+                        trimmed_msg, clean_reply, tool_calls=tool_tracker["calls"]
+                    )
+                    if _still_bad == "web_context_leak_on_goals_query":
+                        try:
+                            from features.goal_agent import list_autonomous_goals
+
+                            clean_reply = _clean_telegram_text(await list_autonomous_goals(user_id))
+                        except Exception:
+                            pass
 
                 # Smart Language Anti-Drift Guard: if the user wrote in Arabic (not an English exam/deliverable)
                 # and the model accidentally replied in English (e.g. influenced by English tool outputs/profile),

@@ -414,6 +414,59 @@ async def add_watch_item_by_name(
     )
 
 
+_COMPLEX_GOAL_CUES: tuple[str, ...] = (
+    "ملقتش",
+    "ملقيتش",
+    "محصلش",
+    "غير كده",
+    "الا لو",
+    "إلا لو",
+    "بلاش ",
+    "متبعتش",
+    "ماتبعتش",
+    "ميزاني",
+    "تقييم",
+    "دولار",
+    "$",
+    "usd",
+    "حضرلي",
+    "حضّرلي",
+    "عرض",
+    "بروبوزال",
+    "كارت الموافق",
+    "بطاقه التاكيد",
+    "خبراتي",
+    "ملخص",
+    "السوق",
+    "تقرير",
+    "تنبيهات فاضي",
+    "لحد بكر",
+    "لحد النهار",
+    "الساعه",
+    "الساعة",
+)
+
+
+def _is_complex_autonomous_goal_request(norm: str, clean_raw: str) -> bool:
+    """Return True when a monitoring request has conditional/budget/rating/proposal/deadline clauses
+    that MUST be understood by the full LLM + `manage_autonomous_goal`, NOT hijacked by regex fast-paths.
+    Simple product price-drop watchdogs like 'راقب سعر ساعة سامسونج لو نزل تحت 10000' remain allowed."""
+    low = (clean_raw or "").lower()
+    if any(k in norm or k in low for k in _COMPLEX_GOAL_CUES):
+        return True
+    # Conditional 'لو ' / 'إذا ' on job/freelance monitoring (not simple price-drop 'لو نزل/وصل')
+    is_simple_price_drop = any(k in norm for k in ("راقب سعر", "راقبلي سعر", "تابع سعر")) and any(
+        p in norm for p in ("لو نزل", "لو سعره نزل", "لو وصل")
+    )
+    if not is_simple_price_drop and any(k in norm for k in ("لو ", "اذا ", "إذا ")):
+        return True
+    if len(clean_raw.strip()) > 95:
+        return True
+    if ("،" in clean_raw or "," in clean_raw) and len(clean_raw.split()) >= 11:
+        return True
+    return False
+
+
 async def try_local_watchdog_command(
     user_id: int, chat_id: int, norm: str, clean_raw: str, today_str: str
 ) -> str | None:
@@ -451,6 +504,8 @@ async def try_local_watchdog_command(
 
         m_url = re.search(r"https?://\S+", clean_raw)
         if m_url:
+            if _is_complex_autonomous_goal_request(norm, clean_raw):
+                return None
             await record_local_brain_hit(today_str)
             is_job = any(w in norm for w in ("وظيف", "وظايف", "شغل", "فرص", "مستقل", "خمسات"))
             auto_flag = any(k in norm for k in ("من غير ما ترجعلي", "تلقائي", "تلقائيا", "قدم"))
@@ -465,7 +520,12 @@ async def try_local_watchdog_command(
             )
             return msg
 
-        # If asking to monitor matching jobs WITHOUT URL -> route to Universal Smart 8-Gate Radar!
+        # NEVER hijack nuanced/conditional/filtered autonomous goals into a canned simple radar reply!
+        # Let the full LLM read the whole sentence and invoke `manage_autonomous_goal(action='create', ...)`.
+        if _is_complex_autonomous_goal_request(norm, clean_raw):
+            return None
+
+        # If asking to monitor matching jobs WITHOUT URL (simple one-line radar toggle) -> Smart 8-Gate Radar
         if any(w in norm for w in ("وظيف", "وظايف", "شغل", "فرص", "مستقل", "خمسات", "ابوورك", "لينكدان", "انديد", "كفيل", "نفذلي", "فايفر")):
             from features.freelance_radar import _detect_platforms_from_text, subscribe_radar
 

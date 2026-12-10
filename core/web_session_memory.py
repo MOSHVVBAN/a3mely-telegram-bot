@@ -742,15 +742,14 @@ def format_recent_web_links_for_agent(user_id: int, user_query: str = "", limit:
 
     ranked = score_links_against_query(links, user_query, limit=limit)
     lines = [
-        "Recently Browsed Web Context (REAL URLs discovered earlier — use them directly with "
-        "`browse_website_via_phone` to read forms and apply! NEVER ask the user to manually open "
-        "a page or copy/paste a link!):"
+        "Recently Browsed Web Context — BACKGROUND WEB REFERENCE ONLY (IGNORE COMPLETELY if the user is asking about internal goals, tasks, reminders, radar, or schedule! "
+        "Otherwise use these REAL discovered URLs directly with `browse_website_via_phone` to read forms and apply; NEVER ask the user to manually open a page or copy/paste a link!):"
     ]
     if last_url:
         short_last = build_canonical_short_url(last_url) if len(last_url) > 110 else last_url
         lines.append(
             f"- ACTIVE LOGGED-IN / LAST VISITED WEBSITE: {short_last} "
-            "(IMPORTANT: Follow-ups like 'Portfolio', 'البورتفوليو', 'Profile', 'Gigs', 'Dashboard', 'Orders', 'Messages', 'النبذة', or 'جوا' refer to THIS active website — NEVER jump to VORA's vora-portfolio.vercel.app unless the user explicitly asks about VORA!)"
+            "(IMPORTANT: Website follow-ups like 'Portfolio', 'البورتفوليو', 'Profile', 'Gigs', 'Dashboard', 'Orders', 'Messages', 'النبذة', or 'جوا' refer to THIS active website — NEVER jump to VORA's vora-portfolio.vercel.app unless explicitly asked about VORA, and NEVER describe this website's sections when the user asks about internal goals/tasks!)"
         )
     for title, url in ranked:
         # Prefer short canonical URL for long percent-encoded slugs so LLMs never truncate or garble `%D8%..`!

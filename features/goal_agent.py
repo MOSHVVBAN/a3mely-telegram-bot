@@ -182,7 +182,7 @@ def parse_goal_constraints(
         except ValueError:
             min_budget = None
 
-    # 2. Min client rating
+    # 2. Min client rating (numeric OR qualitative Arabic like "تقييم صاحبه كويس / ممتاز / عالي")
     min_rating: float | None = None
     m_rat = re.search(
         r"(?:تقييم\s*(?:صاحب[هها]?|العميل)?|rating)\s*(?:فوق|اكتر من|أكثر من|اعلى من|أعلى من|>=|>|above|over|min)?\s*(\d(?:\.\d{1,2})?)",
@@ -196,6 +196,11 @@ def parse_goal_constraints(
                 min_rating = rv
         except ValueError:
             min_rating = None
+    if min_rating is None and ("تقييم" in norm or "rating" in raw.lower()):
+        if any(w in norm for w in ("ممتاز", "عالي", "عالى", "قوي", "high", "excellent")):
+            min_rating = 4.5
+        elif any(w in norm for w in ("كويس", "جيد", "محترم", "مقبول", "good")):
+            min_rating = 4.0
 
     # 3. Keywords (tech/domain terms mentioned in the goal)
     kw_hits: list[str] = []
@@ -222,9 +227,30 @@ def parse_goal_constraints(
         if "WordPress" not in kw_hits:
             kw_hits.append("WordPress")
 
-    # 4. Deadline inference
+    # 4. Deadline inference (respect explicit clock hour like "لحد بكره الساعة 9 الصبح" FIRST!)
     deadline_dt: datetime | None = None
-    if any(k in norm for k in ("بكره بالليل", "بكرة بالليل", "بكره بليل", "بكرة بليل", "غدا مساء", "tomorrow night", "tomorrow evening")):
+    m_clock = re.search(
+        r"(?:الساع[هة]|ساع[هة]|at)\s*(\d{1,2})(?::(\d{2}))?\s*(الصبح|صباحا|صباحاً|مساء|مساءً|بالليل|بليل|الضهر|الظهر|العصر|am|pm)?",
+        raw,
+        flags=re.IGNORECASE,
+    )
+    has_tomorrow = any(k in norm for k in ("بكره", "بكرة", "غدا", "tomorrow"))
+    has_today_only = any(k in norm for k in ("النهارده", "النهاردة", "اليوم", "today")) and not has_tomorrow
+    if m_clock and (has_tomorrow or has_today_only or "لحد" in norm or "حتى" in norm):
+        hr = int(m_clock.group(1))
+        mn = int(m_clock.group(2) or 0)
+        period = normalize_text(m_clock.group(3) or "").lower()
+        if period in ("مساء", "بالليل", "بليل", "العصر", "pm") and 1 <= hr <= 11:
+            hr += 12
+        elif period in ("الصبح", "صباحا", "am") and hr == 12:
+            hr = 0
+        hr = max(0, min(23, hr))
+        mn = max(0, min(59, mn))
+        base_day = (now_dt + timedelta(days=1)) if has_tomorrow else now_dt
+        deadline_dt = base_day.replace(hour=hr, minute=mn, second=0, microsecond=0)
+        if not has_tomorrow and deadline_dt <= now_dt:
+            deadline_dt += timedelta(days=1)
+    elif any(k in norm for k in ("بكره بالليل", "بكرة بالليل", "بكره بليل", "بكرة بليل", "غدا مساء", "tomorrow night", "tomorrow evening")):
         tmr = now_dt + timedelta(days=1)
         deadline_dt = tmr.replace(hour=21, minute=0, second=0, microsecond=0)
     elif any(k in norm for k in ("بكره الصبح", "بكرة الصبح", "tomorrow morning")):
@@ -255,12 +281,21 @@ def parse_goal_constraints(
     else:
         action_mode = "prepare_approval_card"
 
-    silent_if_none = any(
-        k in norm for k in ("بلاش تبعتلي", "متبعتش", "ماتبعتش", "بلاش ملخص", "اسكت", "لا ترسل", "don't send", "no summary")
+    # Distinguish "ابعتلي ملخص السوق وبلاش تبعتلي تنبيهات فاضية" (summary=True, no empty spam!)
+    # from "لو ملقتش حاجة بلاش تبعتلي حاجة" (summary=False, 100% silent if none!)
+    explicit_summary_req = any(
+        k in norm for k in ("ملخص السوق", "ملخص", "تقرير السوق", "تقرير", "قولي كان عامل ازاي", "summary", "report")
     )
-    send_summary = (not silent_if_none) and (
-        any(k in norm for k in ("ملخص", "السوق", "تقرير", "قولي كان عامل ازاي", "summary", "report")) or True
+    explicit_no_summary = any(k in norm for k in ("بلاش ملخص", "بدون ملخص", "متبعتش ملخص", "no summary"))
+    silence_if_none = any(
+        k in norm for k in ("بلاش تبعتلي حاج", "متبعتش حاج", "ماتبعتش حاج", "بلاش تبعتلي", "متبعتش", "ماتبعتش", "اسكت", "لا ترسل", "don't send")
     )
+    if explicit_no_summary:
+        send_summary = False
+    elif explicit_summary_req:
+        send_summary = True
+    else:
+        send_summary = not silence_if_none
 
     return {
         "keywords": ", ".join(kw_hits),
@@ -389,29 +424,63 @@ async def list_autonomous_goals(user_id: int) -> str:
     db = await get_db()
     rows = await (
         await db.execute(
-            "SELECT id, goal_text, keywords, platforms, min_budget, min_client_rating, status, deadline_at, stats_json "
+            "SELECT id, goal_text, keywords, platforms, min_budget, min_client_rating, action_mode, status, deadline_at, send_summary_if_none, stats_json "
             "FROM autonomous_goals WHERE user_id = ? AND status = 'active' ORDER BY id DESC LIMIT 15",
             (user_id,),
         )
     ).fetchall()
-    if not rows:
-        return (
-            "🤖 مفيش أهداف خلفية نشطة حالياً.\n"
-            "تقدر تقولي مثلاً: «راقبلي مشاريع Next.js على مستقل فوق 200 دولار وتقييم فوق 4.5 وحضّرلي العرض في كارت الموافقة، ولو مجاش لحد بكره بالليل ابعتلي ملخص السوق»."
-        )
-    lines = [f"🤖 أهدافك النشطة في الخلفية ({len(rows)}):\n"]
-    for r in rows:
-        try:
-            st = json.loads(r["stats_json"] or "{}")
-        except Exception:
-            st = {}
-        bud = f" | ≥${r['min_budget']:g}" if r["min_budget"] is not None else ""
-        rat = f" | ★≥{r['min_client_rating']:g}" if r["min_client_rating"] is not None else ""
+
+    # Also check if a general Freelance Radar subscription is active so the user sees the complete picture!
+    radar_status: dict[str, Any] | None = None
+    try:
+        from features.freelance_radar import get_radar_status
+
+        st_r = await get_radar_status(user_id)
+        if st_r and int(st_r.get("active") or 0) == 1:
+            radar_status = st_r
+    except Exception:
+        radar_status = None
+
+    if not rows and not radar_status:
+        return "🤖 مفيش أهداف خلفية أو رادارات مراقبة نشطة حالياً في قاعدة البيانات."
+
+    lines: list[str] = []
+    if rows:
+        lines.append(f"🤖 أهدافك الخلفية النشطة ({len(rows)}):\n")
+        mode_map = {
+            "prepare_approval_card": "تجهيز عرض في كارت الموافقة",
+            "auto_apply": "تقديم تلقائي",
+            "notify_only": "تنبيه فقط",
+        }
+        for r in rows:
+            try:
+                st = json.loads(r["stats_json"] or "{}")
+            except Exception:
+                st = {}
+            bud = f"≥${r['min_budget']:g}" if r["min_budget"] is not None else "غير محدد"
+            rat = f"≥{r['min_client_rating']:g}/5" if r["min_client_rating"] is not None else "غير محدد"
+            mode_ar = mode_map.get(str(r["action_mode"] or ""), "كارت الموافقة")
+            sum_ar = "ملخص السوق عند الانتهاء" if int(r["send_summary_if_none"] or 0) else "صامت تماماً لو مفيش مطابق"
+            dl = str(r["deadline_at"] or "")[:16].replace("T", " ") or "غير محدد"
+            lines.append(
+                f"• [هدف #{r['id']}] {r['goal_text'][:120]}\n"
+                f"  - الكلمات: {r['keywords'] or 'عام'} | المنصات: {r['platforms']}\n"
+                f"  - الميزانية: {bud} | تقييم العميل: {rat}\n"
+                f"  - التصرف: {mode_ar} | عند عدم وجود مطابق: {sum_ar}\n"
+                f"  - الموعد النهائي: {dl} | جولات الفحص: {st.get('runs', 0)} (فُحص {st.get('scanned', 0)} / مطابق {st.get('matched', 0)})"
+            )
+        lines.append("\nلإيقاف أي هدف اكتب: «وقف الهدف رقم 1»")
+    else:
+        lines.append("🤖 مفيش أهداف مشروطة (Autonomous Goals) مسجلة حالياً.")
+
+    if radar_status:
+        r_plats = radar_status.get("platforms") or "all"
+        r_kws = radar_status.get("keywords") or "حسب بروفايلك"
+        r_auto = "تقديم تلقائي" if int(radar_status.get("auto_apply") or 0) else "كارت موافقة قبل التقديم"
         lines.append(
-            f"• [#{r['id']}] {r['keywords'] or r['goal_text'][:50]} ({r['platforms']}{bud}{rat})\n"
-            f"  فُحص: {st.get('scanned', 0)} | مطابق: {st.get('matched', 0)} | ينتهي: {str(r['deadline_at'] or '')[:16].replace('T', ' ')}"
+            f"\n🎯 رادار الفرص العام نشط حالياً:\n"
+            f"  - المنصات: {r_plats} | الكلمات: {r_kws} | الوضع: {r_auto}"
         )
-    lines.append("\nلإيقاف هدف اكتب: «وقف الهدف رقم 1»")
     return "\n".join(lines)
 
 

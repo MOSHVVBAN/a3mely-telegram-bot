@@ -1,6 +1,6 @@
 # A3MELY | اعملي — Complete Project Handoff & AI Context (Single Source of Truth)
 
-> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (APK v48.0, 64/64 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `core/skills/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`. **TOKEN-SAVER RULE:** Use this file as your direct path map and `grep -n` for exact line numbers — NEVER waste tokens reading unrelated files! **MODULARITY RULE:** Split new features into small focused modules (~150–350 lines each) — NEVER create 1000-line monoliths!
+> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (APK v48.0, 65/65 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `core/skills/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`. **TOKEN-SAVER RULE:** Use this file as your direct path map and `grep -n` for exact line numbers — NEVER waste tokens reading unrelated files! **MODULARITY RULE:** Split new features into small focused modules (~150–350 lines each) — NEVER create 1000-line monoliths!
 
 ---
 

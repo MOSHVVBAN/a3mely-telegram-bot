@@ -6230,7 +6230,7 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         empty_prompt = await _build_dynamic_system_prompt(uid, tz, user_first_name="Mohamed", user_query=list_q)
         self.assertIn("Open Tasks (authoritative SQLite DB): NONE", empty_prompt)
         self.assertIn("Active Autonomous Goals (authoritative SQLite DB): NONE", empty_prompt)
-        self.assertIn("ZERO FAKE CONFIRMATIONS & ZERO INVENTED GOALS/TASKS", empty_prompt)
+        self.assertIn("ZERO FAKE CONFIRMATIONS", empty_prompt)
 
         # 4) Creating a silence-if-none goal persists send_summary_if_none=0 and shows up in prompt!
         gid, _ = await create_autonomous_goal(
@@ -6271,6 +6271,143 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
             )["pass_rate"],
             0.0,
         )
+
+    async def test_goal_vs_radar_no_hijack_web_context_gate_and_intent_coherence_guard(self):
+        """Regression #65: Complex conditional goals must NEVER be hijacked into canned radar replies,
+        stale Mostaql web_session_memory must NEVER poison goals-list queries, and intent-drift must be caught!"""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from core.agent import _build_dynamic_system_prompt, _should_inject_web_session_context
+        from core.critic_loop import detect_reply_intent_mismatch
+        from core.db import init_db
+        from core.web_session_memory import (
+            clear_web_session_memory,
+            init_web_session_memory_tables,
+            record_browsed_output,
+            record_read_page_snapshot,
+        )
+        from features.exam_coach import init_exams_table
+        from features.freelance_radar import subscribe_radar
+        from features.goal_agent import (
+            create_autonomous_goal,
+            init_goal_agent_tables,
+            list_autonomous_goals,
+            parse_goal_constraints,
+        )
+        from features.memory_migration import init_migrated_memory_table
+        from features.price_watchdog import try_local_watchdog_command
+        from features.smart_profile import init_smart_profile_table
+        from knowledge.feedback_trainer import init_feedback_trainer_table
+        from knowledge.fts_store import init_knowledge_tables
+        from knowledge.semantic_memory_graph import init_semantic_memory_tables
+        from knowledge.text_utils import normalize_text
+        from phone.android_bridge import init_device_tables
+
+        await init_db()
+        await init_knowledge_tables()
+        await init_device_tables()
+        await init_smart_profile_table()
+        await init_migrated_memory_table()
+        await init_feedback_trainer_table()
+        await init_web_session_memory_tables()
+        await init_exams_table()
+        await init_semantic_memory_tables()
+        await init_goal_agent_tables()
+        uid = 96501
+        tz = ZoneInfo("Africa/Cairo")
+        clear_web_session_memory(uid)
+
+        complex_goal_msg = (
+            "راقبلي مشاريع الـ Next.js والـ React على مستقل النهاردة، "
+            "لو لقيت مشروع ميزانيته فوق 150 دولار وتقييم صاحبه كويس حضّرلي عرض مناسب لخبراتي في كارت الموافقة، "
+            "ولو ملقتش حاجة لحد بكره الساعة 9 الصبح ابعتلي ملخص السوق وبلاش تبعتلي تنبيهات فاضية."
+        )
+
+        # 1) Local watchdog regex fast-path MUST return None (never hijack into canned 'فعلتلك رادار الفرص'!)
+        hijack_res = await try_local_watchdog_command(
+            uid, uid, normalize_text(complex_goal_msg), complex_goal_msg, "2026-12-10"
+        )
+        self.assertIsNone(hijack_res, f"Complex goal was wrongly hijacked by local watchdog: {hijack_res}")
+
+        # 2) parse_goal_constraints accurately extracts EVERY clause of the complex sentence!
+        ref_dt = datetime(2026, 12, 10, 12, 42, tzinfo=tz)
+        parsed = parse_goal_constraints(complex_goal_msg, tz=tz, ref_dt=ref_dt)
+        self.assertIn("Next.js", parsed["keywords"])
+        self.assertIn("React", parsed["keywords"])
+        self.assertEqual(parsed["platforms"], "mostaql")
+        self.assertEqual(parsed["min_budget"], 150.0)
+        self.assertEqual(parsed["min_client_rating"], 4.0)
+        self.assertEqual(parsed["action_mode"], "prepare_approval_card")
+        self.assertTrue(parsed["deadline_at"].startswith("2026-12-11T09:00"), f"Wrong deadline: {parsed['deadline_at']}")
+        self.assertTrue(parsed["send_summary_if_none"], "Market summary MUST remain True even with 'بلاش تنبيهات فاضية'!")
+
+        # 3) Relevance gate blocks stale Mostaql web session on internal goals-status queries, allows explicit web queries
+        list_goals_q = "وريني الأهداف الشغالة حالياً بالتفصيل"
+        self.assertFalse(_should_inject_web_session_context(list_goals_q))
+        self.assertTrue(_should_inject_web_session_context("وريني النبذة اللي في البروفايل على مستقل"))
+        self.assertTrue(_should_inject_web_session_context("افتح البورتفوليو"))
+
+        # Seed a realistic Mostaql web session + real goal + active radar
+        record_browsed_output(
+            uid,
+            "https://mostaql.com/u/testuser",
+            "URL: https://mostaql.com/u/testuser\n"
+            "LINKS:\n"
+            "- الأعمال -> https://mostaql.com/projects/business\n"
+            "- البرمجة -> https://mostaql.com/projects/development\n"
+            "- هندسة وعمارة -> https://mostaql.com/projects/engineering-architecture\n",
+        )
+        record_read_page_snapshot(
+            uid,
+            "https://mostaql.com/u/testuser",
+            "الموقع الشخصي لمستخدم مستقل البروفايل الشخصي هندسة وعمارة",
+        )
+        gid, _ = await create_autonomous_goal(user_id=uid, chat_id=uid, goal_text=complex_goal_msg, tz=tz)
+        self.assertGreater(gid, 0)
+        await subscribe_radar(uid, uid, keywords="Next.js, React", platforms="mostaql", auto_apply=False)
+
+        # Dynamic prompt for goals query MUST show real Goal + Radar from SQLite and NEVER leak Mostaql site dump!
+        prompt_goals = await _build_dynamic_system_prompt(uid, tz, user_first_name="Mohamed", user_query=list_goals_q)
+        self.assertIn("Active Autonomous Goals (authoritative SQLite DB — ONLY list these!):", prompt_goals)
+        self.assertIn("min_budget=$150", prompt_goals)
+        self.assertIn("min_rating=4/5", prompt_goals)
+        self.assertIn("Active Freelance Radar Subscription (authoritative SQLite DB): ACTIVE", prompt_goals)
+        self.assertNotIn("<<<PAGE_TEXT_START>>>", prompt_goals)
+        self.assertNotIn("ACTIVE LOGGED-IN / LAST VISITED WEBSITE", prompt_goals)
+        self.assertNotIn("engineering-architecture", prompt_goals)
+
+        # Unified list_autonomous_goals shows BOTH the detailed autonomous goal AND active radar cleanly
+        listed = await list_autonomous_goals(uid)
+        self.assertIn(f"[هدف #{gid}]", listed)
+        self.assertIn("$150", listed)
+        self.assertIn("رادار الفرص العام نشط حالياً", listed)
+
+        # 4) Semantic Intent-Coherence Guard catches BOTH production failures cleanly!
+        bad_site_dump = (
+            "الموقع الشخصي لمستخدم مستقل (Mostaql) متصل حالياً، ويشمل:\n"
+            "• البروفايل الشخصي: فيه معلوماتك الأساسية...\n"
+            "• الأعمال: https://mostaql.com/projects/business\n"
+            "• هندسة وعمارة: https://mostaql.com/projects/engineering-architecture"
+        )
+        code1, _ = detect_reply_intent_mismatch(list_goals_q, bad_site_dump, tool_calls=[])
+        self.assertEqual(code1, "web_context_leak_on_goals_query")
+
+        code_ok1, _ = detect_reply_intent_mismatch(list_goals_q, listed, tool_calls=[{"name": "manage_autonomous_goal"}])
+        self.assertIsNone(code_ok1)
+
+        canned_radar = "🎯 فعلتلك رادار الفرص والوظائف الذكي على (mostaql) وسأبلغك فور وجود فرصة قوية مطابقة للـ 8 بوابات!"
+        code2, _ = detect_reply_intent_mismatch(
+            complex_goal_msg, canned_radar, tool_calls=[{"name": "manage_freelance_radar"}]
+        )
+        self.assertEqual(code2, "radar_instead_of_conditional_goal")
+
+        code_ok2, _ = detect_reply_intent_mismatch(
+            complex_goal_msg,
+            "تم تشغيل الهدف الخلفي لمراقبة مشاريع Next.js و React على مستقل فوق 150 دولار وتقييم 4+ مع تجهيز العرض وملخص السوق بكره 9 الصبح.",
+            tool_calls=[{"name": "manage_autonomous_goal"}],
+        )
+        self.assertIsNone(code_ok2)
 
 
 if __name__ == "__main__":

@@ -784,3 +784,119 @@ async def get_critic_stats() -> dict[str, Any]:
         }
     except Exception:
         return {"total": 0, "refined": 0, "passed": 0, "avg_initial": 0.0, "avg_final": 0.0}
+
+
+_GOALS_STATUS_QUERY_CUES: tuple[str, ...] = (
+    "الاهداف الشغال",
+    "الأهداف الشغالة",
+    "الاهداف النشط",
+    "الأهداف النشطة",
+    "اهدافي",
+    "أهدافي",
+    "وريني الاهداف",
+    "وريني الأهداف",
+    "اعرض الاهداف",
+    "اعرض الأهداف",
+    "ايه الاهداف",
+    "إيه الأهداف",
+    "المهام الشغال",
+    "مهامي الشغال",
+    "الرادار الشغال",
+    "المراقبات الشغال",
+)
+
+_WEB_SITE_DUMP_LEAK_CUES: tuple[str, ...] = (
+    "الموقع الشخصي لمستخدم",
+    "mostaql.com/projects/business",
+    "mostaql.com/projects/development",
+    "mostaql.com/projects/ai-machine-learning",
+    "mostaql.com/projects/engineering-architecture",
+    "هندسة وعمارة",
+    "الرابط العام للمشاريع",
+    "الرابط الخاص بالأعمال",
+    "الرابط الخاص بالاعمال",
+    "الرابط للمشاريع البرمجية",
+    "البروفايل الشخصي:",
+)
+
+_GOAL_ANSWER_EVIDENCE_CUES: tuple[str, ...] = (
+    "هدف #",
+    "أهدافك الخلفية",
+    "اهدافك الخلفيه",
+    "مفيش أهداف",
+    "مفيش اهداف",
+    "لا توجد أهداف",
+    "لا توجد اهداف",
+    "رادار الفرص",
+    "autonomous",
+)
+
+_CONDITIONAL_GOAL_INTENT_CUES: tuple[str, ...] = (
+    "ميزاني",
+    "تقييم",
+    "كارت الموافق",
+    "بطاقه التاكيد",
+    "ملخص السوق",
+    "لحد بكر",
+    "لحد النهار",
+    "بلاش تبعتلي",
+    "تنبيهات فاضي",
+)
+
+
+def detect_reply_intent_mismatch(
+    user_query: str,
+    reply_text: str,
+    tool_calls: list[dict[str, Any]] | None = None,
+) -> tuple[str | None, str]:
+    """Fast deterministic Semantic Intent-Coherence & Context-Drift Detector.
+
+    Returns `(mismatch_code, corrective_reason)` when the draft reply clearly drifted
+    off-topic (e.g., dumping Mostaql site sections on a goals-list query, or returning a
+    canned radar blurb when the user asked for a multi-constraint autonomous goal).
+    """
+    q_raw = (user_query or "").strip()
+    r_raw = (reply_text or "").strip()
+    if not q_raw or not r_raw:
+        return None, ""
+
+    q_norm = normalize_text(q_raw)
+    r_norm = normalize_text(r_raw)
+    r_low = r_raw.lower()
+    called_names = {str(c.get("name") or "") for c in (tool_calls or []) if isinstance(c, dict)}
+
+    # 1) Web-session context leak on a goals/tasks/radar status query
+    asks_goals_status = any(normalize_text(c) in q_norm for c in _GOALS_STATUS_QUERY_CUES)
+    mentions_site_explicitly = any(
+        w in q_norm for w in ("مستقل", "موقع", "صفحه", "صفحة", "بروفايل", "النبذه", "النبذة", "اقسام", "أقسام", "mostaql")
+    )
+    if asks_goals_status and not mentions_site_explicitly:
+        leak_hits = sum(1 for c in _WEB_SITE_DUMP_LEAK_CUES if c.lower() in r_low or normalize_text(c) in r_norm)
+        has_goal_evidence = any(normalize_text(c) in r_norm or c.lower() in r_low for c in _GOAL_ANSWER_EVIDENCE_CUES)
+        if leak_hits >= 1 and not has_goal_evidence:
+            return (
+                "web_context_leak_on_goals_query",
+                "You described unrelated website sections/profile links from Mostaql instead of listing the user's active goals/radar from SQLite!",
+            )
+
+    # 2) Rich conditional/filtered/deadline/summary monitoring request downgraded to generic radar
+    is_monitor_req = any(w in q_norm for w in ("راقب", "تابع", "مشاريع", "فرص"))
+    cond_hits = sum(1 for c in _CONDITIONAL_GOAL_INTENT_CUES if normalize_text(c) in q_norm)
+    if is_monitor_req and cond_hits >= 2:
+        if "manage_autonomous_goal" not in called_names and "manage_freelance_radar" in called_names:
+            return (
+                "radar_instead_of_conditional_goal",
+                "User specified concrete goal constraints (budget/rating/approval-card/deadline/market summary) which require `manage_autonomous_goal(action='create', ...)`, NOT simple `manage_freelance_radar`!",
+            )
+        if (
+            "manage_autonomous_goal" not in called_names
+            and "فعلتلك رادار الفرص" in r_raw
+            and "ملخص" not in r_norm
+        ):
+            return (
+                "canned_generic_radar_reply",
+                "Draft returned a generic radar template ignoring the user's budget/rating/deadline/market-summary constraints.",
+            )
+
+    return None, ""
+
