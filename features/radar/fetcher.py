@@ -55,6 +55,8 @@ _CATEGORY_URL_HINTS: dict[str, dict[str, str]] = {
     },
 }
 
+_GENERIC_CAT_WORDS = {"برمجة", "تطوير", "تصميم", "تسويق", "كتابة", "ترجمة"}
+
 
 def _extract_budget_label(text: str) -> str:
     m = _BUDGET_EXTRACT_RE.search(text or "")
@@ -110,8 +112,13 @@ def _fetch_mostaql_projects_sync(limit: int = 10, keywords: str = "") -> list[di
             raw_pid = m.group(1)
             seen.add(raw_pid)
             url = href if href.startswith("http") else f"https://mostaql.com{href}"
-row = a.find_parent("tr") or a.find_parent("article") or a.find_parent("div", class_=re.compile(r"project|card|item|row", re.I)) or a.find_parent("div")
-snippet = row.get_text(" ", strip=True)[:380] if row else title
+            row = (
+                a.find_parent("tr")
+                or a.find_parent("article")
+                or a.find_parent("div", class_=re.compile(r"project|card|item|row", re.I))
+                or a.find_parent("div")
+            )
+            snippet = row.get_text(" ", strip=True)[:380] if row else title
             budget = _extract_budget_label(snippet)
             item = {
                 "id": f"m_{raw_pid}",
@@ -160,7 +167,12 @@ def _fetch_khamsat_requests_sync(limit: int = 10, keywords: str = "") -> list[di
             raw_rid = m.group(1)
             seen.add(raw_rid)
             url = href if href.startswith("http") else f"https://khamsat.com{href}"
-            row = a.find_parent("tr") or a.find_parent("div")
+            row = (
+                a.find_parent("tr")
+                or a.find_parent("article")
+                or a.find_parent("div", class_=re.compile(r"project|card|item|row|request", re.I))
+                or a.find_parent("div")
+            )
             snippet = row.get_text(" ", strip=True)[:380] if row else title
             budget = _extract_budget_label(snippet)
             item = {
@@ -461,16 +473,15 @@ def _fetch_all_platform_feeds_sync(
     if extra_search_plats:
         _extend_unique(_fetch_web_search_jobs_sync(extra_search_plats, keywords=keywords, limit=limit_per_site))
 
-    _GENERIC_CAT_WORDS = {"برمجة", "تطوير", "تصميم", "تسويق", "كتابة", "ترجمة"}
-kw_tokens = [
-    k.strip().lower()
-    for k in re.split(r"[,،\s]+", keywords or "")
-    if len(k.strip()) >= 2 and k.strip().lower() not in _GENERIC_CAT_WORDS
-]
-if kw_tokens and combined:
-    matched = [it for it in combined if _matches_keywords(it, kw_tokens)]
-    if matched:
-        return matched
+    kw_tokens = [
+        k.strip().lower()
+        for k in re.split(r"[,،\s]+", keywords or "")
+        if len(k.strip()) >= 2 and k.strip().lower() not in _GENERIC_CAT_WORDS
+    ]
+    if kw_tokens and combined:
+        matched = [it for it in combined if _matches_keywords(it, kw_tokens)]
+        if matched:
+            return matched
 
     return combined
 
