@@ -67,6 +67,9 @@ def is_skill_worthy_trace(
     """Return True if a completed Agent turn represents a clean, reusable multi-step workflow."""
     if not user_query or len(user_query.strip()) < 14:
         return False
+    # Never distill ad-hoc single-URL navigation prompts (e.g. "ادخل هنا https://...") into blind raw-text replay skills
+    if "http://" in user_query.lower() or "https://" in user_query.lower():
+        return False
     if not final_reply or len(final_reply.strip()) < 25:
         return False
     if not tool_calls or len(tool_calls) < 2:
@@ -77,6 +80,7 @@ def is_skill_worthy_trace(
         return False
 
     safe_steps = 0
+    distinct_tools: set[str] = set()
     for tc in tool_calls:
         if not isinstance(tc, dict):
             continue
@@ -86,7 +90,12 @@ def is_skill_worthy_trace(
         args = tc.get("arguments") or tc.get("args") or {}
         if tname == "browse_website_via_phone" and str(args.get("mode") or "").lower() in ("edit", "interact"):
             return False
+        distinct_tools.add(tname)
         safe_steps += 1
+
+    # Do not save duplicate consecutive calls to the exact same browser-read tool as a standalone skill
+    if distinct_tools == {"browse_website_via_phone"}:
+        return False
 
     return safe_steps >= 2
 
