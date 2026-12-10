@@ -26,7 +26,10 @@ from knowledge.distillation.owner_train_commands import (
     handle_train_on,
     handle_train_status,
 )
-from core.student_model import init_student_model_tables
+from core.student_model import (
+    enforce_student_training_only_if_paused,
+    init_student_model_tables,
+)
 from core.web_session_memory import init_web_session_memory_tables
 from core.db import clear_messages, close_db, get_memories, init_db, save_message, upsert_user
 from core.google_workspace import exchange_google_code, init_google_tables, verify_oauth_state
@@ -545,6 +548,7 @@ async def main() -> None:
     await init_training_traces_table()
     await init_regression_flywheel_tables()
     await init_student_model_tables()
+    await enforce_student_training_only_if_paused()
     await purge_low_quality_traces()
     await init_google_tables()
     await init_device_tables()

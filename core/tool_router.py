@@ -270,6 +270,71 @@ def detect_tool_domains(user_message: str, has_media: bool = False) -> set[str]:
     return selected
 
 
+_CHAT_DRAFT_CUES: tuple[str, ...] = (
+    "اكتبلي عرض",
+    "اكتب عرض",
+    "صيغلي عرض",
+    "صيغ عرض",
+    "جهزلي عرض",
+    "جهز عرض",
+    "اكتبلي بروبوزال",
+    "اكتب بروبوزال",
+    "صيغلي بروبوزال",
+    "اكتبلي رساله تقديم",
+    "اكتب رساله تقديم",
+    "اكتبلي خطاب تقديم",
+    "اكتبلي كفر ليتر",
+    "write a proposal",
+    "draft a proposal",
+    "write a cover letter",
+    "draft a cover letter",
+)
+
+_LIVE_SITE_ACTION_CUES: tuple[str, ...] = (
+    "http://",
+    "https://",
+    "www.",
+    "افتح الموقع",
+    "افتح مستقل",
+    "ادخل مستقل",
+    "ادخل علي مستقل",
+    "افتح خمسات",
+    "ادخل خمسات",
+    "افتح ابوورك",
+    "افتح فايفر",
+    "من الموبايل",
+    "على الموبايل",
+    "علي الموبايل",
+    "ابعته علي",
+    "ارفعه علي",
+    "قدملي علي مستقل",
+    "قدملي علي خمسات",
+    "قدملي علي ابوورك",
+    "قدملي علي فايفر",
+    "قدملي علي الموقع",
+    "كارت الموافق",
+    "بطاقه التاكيد",
+    "اضغط تقديم",
+    "open website",
+    "submit on",
+)
+
+
+def is_chat_proposal_draft_request(user_message: str) -> bool:
+    """Return True when the user asks to WRITE/DRAFT a proposal in chat without giving a URL
+    or asking to open/submit on a live website via the phone browser."""
+    raw = (user_message or "").strip()
+    if not raw:
+        return False
+    norm = _normalize_for_routing(raw)
+    low = raw.lower()
+    if not any(c in norm or c in low for c in _CHAT_DRAFT_CUES):
+        return False
+    if any(c in norm or c in low for c in _LIVE_SITE_ACTION_CUES):
+        return False
+    return True
+
+
 def filter_tools_for_message(
     all_tools: Iterable[Callable],
     user_message: str = "",
@@ -290,6 +355,15 @@ def filter_tools_for_message(
         known_names.update(names)
         if d_name in domains:
             allowed_names.update(names)
+
+    # Pure chat proposal drafting (e.g. "اكتبلي عرض احترافي أقدمه على مشروع...") MUST write directly in chat
+    # and NEVER open the user's phone browser or phone apps!
+    if is_chat_proposal_draft_request(user_message):
+        allowed_names.difference_update({
+            "browse_website_via_phone",
+            "launch_phone_app_or_action",
+            "manage_phone_notes",
+        })
 
     # Always keep any newly registered unknown tools so nothing is ever silently dropped
     filtered = [

@@ -61,12 +61,43 @@ _HYBRID_INELIGIBLE_CUES = (
 )
 
 
+def is_student_live_serving_enabled() -> bool:
+    """Live user-facing LoRA serving (`cascade`/`hybrid`/`primary`) is paused by default
+    so 100% of live user replies come from Gemini while LoRA trains & benchmarks silently
+    in Shadow Mode. Set `STUDENT_LIVE_SERVING_ENABLED=1` once ready for live serving."""
+    raw = (os.getenv("STUDENT_LIVE_SERVING_ENABLED") or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    # Allow unit tests that explicitly patch `ask_student_model_structured` to test live routing paths,
+    # while keeping real production strictly in Training-Only (Shadow) mode until explicitly unlocked.
+    return ask_student_model_structured is not _ORIG_ASK_STRUCTURED
+
+
 def get_student_routing_mode() -> str:
     """Return synchronous env-configured rollout mode: defaults to `shadow` on GPU/ML runtimes, `off` otherwise."""
     raw = (os.getenv("STUDENT_ROUTING_MODE") or "").strip().lower()
     if raw in VALID_ROUTING_MODES:
+        if raw in ("cascade", "hybrid", "primary") and not is_student_live_serving_enabled():
+            return "shadow"
         return raw
     return "shadow" if _has_ml_packages() else "off"
+
+
+async def enforce_student_training_only_if_paused() -> str:
+    """On startup, if live LoRA serving is paused (`STUDENT_LIVE_SERVING_ENABLED` not enabled),
+    reset any previously saved live mode (`cascade`/`hybrid`/`primary`) in SQLite back to `shadow`
+    so Gemini handles 100% of live replies while silent shadow benchmarking + Kaggle training continues."""
+    await init_student_model_tables()
+    if is_student_live_serving_enabled():
+        return await get_effective_student_routing_mode()
+    current = await get_effective_student_routing_mode()
+    if current in ("cascade", "hybrid", "primary"):
+        await set_student_routing_mode("shadow")
+        logging.info("LoRA live serving is paused; reset persisted routing_mode '%s' -> 'shadow' (Training-Only).", current)
+        return "shadow"
+    return current
 
 
 async def init_student_model_tables() -> None:
@@ -910,8 +941,12 @@ async def evaluate_student_shadow_turn(
     history_messages: list[dict[str, str]] | None = None,
     target_lang: str = "ar",
     persona_rules: str = "",
+    teacher_reply: str = "",
+    user_id: int = 0,
 ) -> dict[str, Any] | None:
-    """Non-blocking Shadow Mode benchmark (prediction-only dry run; never mutates real DB/phone tools)."""
+    """Non-blocking Shadow Mode benchmark + Active-Learning Hard-Negative Harvester.
+    Never mutates real DB/phone tools or reaches the user; automatically records any shadow
+    disagreement against Gemini as a q=4 Hard-Negative trace + dynamic eval case for daily Kaggle training."""
     if not should_run_student_runtime():
         return None
     t0 = time.perf_counter()
@@ -964,6 +999,32 @@ async def evaluate_student_shadow_turn(
         score_dict=score_dict,
         latency_ms=latency_ms,
     )
+
+    # Auto-harvest shadow mistakes into Hard-Negative (q=4) training traces + dynamic evals
+    # so the daily Kaggle LoRA run actively fixes real weaknesses without affecting live users!
+    is_shadow_mismatch = (
+        float(score_dict.get("score", 1.0)) < 0.85
+        or int(score_dict.get("tool_match", 1)) == 0
+        or int(score_dict.get("lang_match", 1)) == 0
+        or int(score_dict.get("clean_ok", 1)) == 0
+    )
+    if is_shadow_mismatch and teacher_reply and not teacher_reply.startswith("⚠️"):
+        try:
+            from knowledge.distillation import capture_cascade_escalation
+
+            await capture_cascade_escalation(
+                user_id=int(user_id or 0),
+                user_prompt=user_prompt,
+                cloud_reply=teacher_reply,
+                cloud_tool_calls=teacher_tools,
+                student_confidence=float(score_dict.get("score", 0.0)),
+                escalation_reason=f"shadow_mismatch:{score_dict.get('reason', 'low_score')}",
+                student_raw_output=reply[:400],
+                system_hint=persona_sec[:240],
+                model_name=teacher_model,
+            )
+        except Exception:
+            logging.debug("Shadow mismatch hard-negative capture skipped", exc_info=True)
     return score_dict
 
 

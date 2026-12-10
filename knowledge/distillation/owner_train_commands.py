@@ -14,6 +14,7 @@ from core.student_model import (
     VALID_ROUTING_MODES,
     ask_student_model,
     get_student_eval_summary,
+    is_student_live_serving_enabled,
     set_student_routing_mode,
 )
 from features.owner_bridge import is_verified_owner_async
@@ -110,8 +111,16 @@ async def _render_train_status_view() -> tuple[str, InlineKeyboardMarkup]:
         else ("🟢 جاهز للتشغيل الهجين (Hybrid)" if eval_stats.get("ready_for_hybrid") else "🟡 جاري جمع تقييمات الظل")
     )
 
+    live_enabled = is_student_live_serving_enabled()
+    live_gate_line = (
+        "🟢 الردود الحية بالـ LoRA: مفعّلة"
+        if live_enabled
+        else "🛡️ وضع الأمان (مؤجّل للتدريب فقط): كل الردود الحية من Gemini 100٪ والـ LoRA يتدرب ويتقيّم بصمت في الخلفية"
+    )
+
     summary = (
         "📊 <b>حالة تدريب وتشغيل موديل A3MELY</b>\n\n"
+        f"• {live_gate_line}\n"
         f"• وضع التشغيل الحالي: <b>{_html.escape(mode_labels.get(active_mode, active_mode))}</b>\n"
         f"  أمر التحكم: <code>/student_mode</code>\n"
         f"• تقييمات الظل والتشغيل: <b>{eval_stats.get('total', 0)} عينة</b> "

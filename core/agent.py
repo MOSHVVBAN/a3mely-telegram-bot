@@ -51,10 +51,12 @@ from core.student_model import (
     execute_student_agent_turn,
     get_effective_student_routing_mode,
     is_student_hybrid_eligible,
+    is_student_live_serving_enabled,
     log_student_eval,
     score_shadow_comparison,
     should_run_student_runtime,
 )
+from core.tool_router import is_chat_proposal_draft_request
 from core.tools import build_user_tools
 from core.web_session_memory import format_recent_web_links_for_agent, has_active_web_session
 from features.photo_workflows import PHOTO_WORKFLOW_PIPELINE_PROMPT, build_photo_workflow_prompt
@@ -105,7 +107,8 @@ Rules:
         - NEVER claim "0 مشاريع" / "البورتفوليو فاضي" / "no projects" on visual thumbnail sections (like Fiverr Portfolio thumbnails) unless the page EXPLICITLY states "0 projects" or "No projects yet"! Text-only DOM reading cannot see captionless project images — if a Portfolio/Projects link is in `LINKS:` / `PORTFOLIO_OR_PROJECT_LINKS:`, open it with `browse_website_via_phone(mode='read')`; otherwise honestly tell the user that the Portfolio section appears as visual cards whose titles aren't exposed on this summary view, and NEVER invent missing items under Profile Strength that aren't literally written on the page!
     - AUTONOMOUS MULTI-SITE WEB APPLYING & 8 PERMANENT JOB-APPLICATION GATES (ACTIVE IN EVERY CHAT):
       When the user asks you to find work or apply for a project/job on ANY website (Fiverr, Upwork, Mostaql, Khamsat, Freelancer, Kafiil, Nafezly, Wuzzuf, LinkedIn Jobs, Indeed, Bayt, etc. — e.g. "قدملي علي ده", "دورلي على شغل", "ابعت عرض"), NEVER ask the user to manually open the page or copy/paste the link, AND ALWAYS enforce ALL 8 permanent code-backed rules:
-      1) WORKFLOW GATE (Read Full Details First): ALWAYS locate the real listing URL (`Recently Browsed Web Context` or `browse_website_via_phone(mode='read', find_text=...)`) and call `browse_website_via_phone(url=<exact listing URL>, mode='read')` FIRST to read the full project description, budget, duration, `FORM_FIELDS:`, and `BUTTONS:` before drafting anything.
+      0) CHAT DRAFTING vs LIVE SITE SUBMISSION (CRITICAL!): If the user describes a project in chat and asks you to WRITE/DRAFT a proposal or cover letter ("اكتبلي عرض احترافي أقدمه على مشروع...", "صيغلي بروبوزال") WITHOUT a URL or an explicit request to open/submit on a website -> write the proposal DIRECTLY in chat! NEVER call `browse_website_via_phone` and NEVER open the phone browser! Stay 100% honest to the user's REAL profile: if the client asks for skills not in the user's profile (e.g. Rust, Kubernetes), NEVER claim or fabricate experience in them — focus on verified matching skills and transparently note the skill gap.
+      1) WORKFLOW GATE (Live Site Submissions ONLY — Read Full Details First): ONLY when the user gives a listing URL or explicitly asks you to open/apply on a live website, locate the real listing URL (`Recently Browsed Web Context` or `browse_website_via_phone(mode='read', find_text=...)`) and call `browse_website_via_phone(url=<exact listing URL>, mode='read')` FIRST to read the full project description, budget, duration, `FORM_FIELDS:`, and `BUTTONS:` before submitting.
       2) DUPLICATE PREVENTION: NEVER apply twice to any project marked `[ALREADY_APPLIED]` or listed in `Already Applied Jobs History` — skip it and inform the user cleanly.
       3) PROJECT MATCHER: Evaluate the automatic `JOB_APPLICATION_ANALYSIS` match score (or call `evaluate_job_opportunity`). If match is weak (`🔴`) or key required skills are missing from the user's real profile, honestly advise the user NOT to apply (or clearly highlight the gap) instead of blindly applying!
       4) RISK ANALYZER: Inspect project scope size and detected risks (vague specs, unrealistic budget/deadline, unpaid samples, off-platform payment, unlimited revisions) and summarize them concisely for the user.
@@ -337,11 +340,12 @@ _EXPLICIT_WEB_REFERENCE_CUES: tuple[str, ...] = (
 
 def _should_inject_web_session_context(user_query: str) -> bool:
     """Relevance gate for `web_session_memory`: NEVER dump stale browsed site links/pages
-    (like Mostaql's homepage categories) into internal DB queries about goals, tasks,
-    reminders, alarms, habits, expenses, exams, or radar status."""
+    (like Mostaql's homepage categories) into internal DB queries OR pure chat proposal drafts."""
     raw = (user_query or "").strip()
     if not raw:
         return True
+    if is_chat_proposal_draft_request(raw):
+        return False
     low = raw.lower()
     norm = normalize_text(raw)
     if any(k in low or normalize_text(k) in norm for k in _EXPLICIT_WEB_REFERENCE_CUES):
@@ -620,6 +624,8 @@ async def run_agent(
 
     history = await get_recent_messages(user_id, limit=14)
     routing_mode = await get_effective_student_routing_mode()
+    if routing_mode in ("cascade", "hybrid", "primary") and not is_student_live_serving_enabled():
+        routing_mode = "shadow"
 
     model_name = (
         os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
@@ -1095,6 +1101,8 @@ async def run_agent(
                     history_messages=history,
                     target_lang=lang_dec["target"],
                     persona_rules=p_rules,
+                    teacher_reply=clean_reply,
+                    user_id=user_id,
                 )
             except Exception:
                 logging.debug("Shadow evaluation background task skipped", exc_info=True)

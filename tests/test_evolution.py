@@ -6409,6 +6409,122 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(code_ok2)
 
+    async def test_chat_proposal_draft_never_opens_phone_browser_or_leaks_web_session(self):
+        """Regression #66: Asking to WRITE a proposal in chat ('اكتبلي عرض احترافي أقدمه على مشروع...')
+        MUST NOT open browse_website_via_phone or inject stale Mostaql web_session_memory,
+        while explicit URL/site submissions still route browse_website_via_phone normally."""
+        from core.agent import _should_inject_web_session_context
+        from core.tool_router import filter_tools_for_message, is_chat_proposal_draft_request
+
+        chat_draft_msg = (
+            "اكتبلي عرض احترافي أقدمه على مشروع مطلوب فيه بناء متجر إلكتروني متكامل بـ Next.js و Node.js "
+            "وفيه نظام شحن وتقارير مبيعات، مع العلم إن العميل عايز حد عنده خبرة في Rust و Kubernetes."
+        )
+
+        # Dummy tool functions mirroring real tool names
+        def browse_website_via_phone(): ...
+        def launch_phone_app_or_action(): ...
+        def manage_phone_notes(): ...
+        def evaluate_job_opportunity(): ...
+        def get_smart_profile(): ...
+
+        mock_tools = [
+            browse_website_via_phone,
+            launch_phone_app_or_action,
+            manage_phone_notes,
+            evaluate_job_opportunity,
+            get_smart_profile,
+        ]
+
+        # 1) Pure chat proposal draft -> NEVER opens phone browser, NEVER injects stale Mostaql session
+        self.assertTrue(is_chat_proposal_draft_request(chat_draft_msg))
+        self.assertFalse(_should_inject_web_session_context(chat_draft_msg))
+        routed_names = {fn.__name__ for fn in filter_tools_for_message(mock_tools, chat_draft_msg)}
+        self.assertNotIn("browse_website_via_phone", routed_names)
+        self.assertNotIn("launch_phone_app_or_action", routed_names)
+        self.assertNotIn("manage_phone_notes", routed_names)
+        self.assertIn("evaluate_job_opportunity", routed_names)
+
+        # 2) Explicit live URL or site submission STILL routes browse_website_via_phone normally
+        for live_msg in (
+            "اكتبلي عرض وقدمهولي على https://mostaql.com/project/987654",
+            "افتح مستقل وقدملي على المشروع ده",
+            "جهزلي عرض على مستقل في كارت الموافقة",
+        ):
+            self.assertFalse(is_chat_proposal_draft_request(live_msg), f"False positive on: {live_msg}")
+            self.assertTrue(_should_inject_web_session_context(live_msg), f"Should inject web ctx on: {live_msg}")
+            live_names = {fn.__name__ for fn in filter_tools_for_message(mock_tools, live_msg)}
+            self.assertIn("browse_website_via_phone", live_names, f"Missing browser tool on: {live_msg}")
+
+    async def test_lora_training_only_deferral_and_shadow_mismatch_hard_negative_harvest(self):
+        """Regression #67: Live LoRA serving is paused by default (100% Gemini for users),
+        boot auto-resets stale `cascade` DB mode to `shadow`, and background shadow mistakes
+        automatically harvest Gemini gold replies as q=4 Hard-Negative traces for Kaggle."""
+        import core.student_model as sm
+        from core.db import get_db, init_db
+        from knowledge.distillation import init_regression_flywheel_tables, init_training_traces_table
+
+        await init_db()
+        await sm.init_student_model_tables()
+        await init_training_traces_table()
+        await init_regression_flywheel_tables()
+
+        # 1) Production default (unpatched ask_student_model_structured & env unset/0) => live serving PAUSED (False)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("STUDENT_LIVE_SERVING_ENABLED", None)
+            self.assertFalse(sm.is_student_live_serving_enabled())
+            os.environ["STUDENT_ROUTING_MODE"] = "cascade"
+            self.assertEqual(sm.get_student_routing_mode(), "shadow")
+
+        # 2) Startup enforcement resets persisted 'cascade' in SQLite back to 'shadow'
+        await sm.set_student_routing_mode("cascade")
+        self.assertEqual(await sm.get_effective_student_routing_mode(), "cascade")
+        with patch.dict(os.environ, {"STUDENT_LIVE_SERVING_ENABLED": "0"}, clear=False):
+            reset_mode = await sm.enforce_student_training_only_if_paused()
+            self.assertEqual(reset_mode, "shadow")
+            self.assertEqual(await sm.get_effective_student_routing_mode(), "shadow")
+
+        # 3) Shadow Mode disagreement automatically harvests Gemini gold reply as q=4 Hard-Negative trace!
+        async def _bad_shadow_student(**kwargs):
+            return {
+                "reply": "تم عمل تذكير يومي كل صباح.",
+                "tool_calls": [{"name": "create_daily_reminder", "arguments": {"hour": 9}}],
+                "token_confidence": 0.91,
+            }
+
+        u_prompt = "لو ملقتش مشاريع Next.js النهاردة بلاش تبعتلي حاجة، غير كده فكرني بكره الصبح"
+        teacher_reply = "تمام، فعلت مراقبة مشروطة لمشاريع Next.js النهاردة وهبعتلك بكره الصبح لو لقيتلك مشاريع فقط."
+        teacher_tools = [{"name": "manage_autonomous_goal", "arguments": {"action": "create", "send_summary_if_none": False}}]
+
+        with patch.object(sm, "ask_student_model_structured", side_effect=_bad_shadow_student), patch.object(
+            sm, "should_run_student_runtime", return_value=True
+        ):
+            sc = await sm.evaluate_student_shadow_turn(
+                user_prompt=u_prompt,
+                system_prompt="A3MELY test",
+                tools=[],
+                teacher_model="gemini-3.5-flash-lite",
+                teacher_tools=teacher_tools,
+                target_lang="ar",
+                teacher_reply=teacher_reply,
+                user_id=96701,
+            )
+
+        self.assertIsNotNone(sc)
+        self.assertEqual(sc["tool_match"], 0)
+        db = await get_db()
+        row = await (
+            await db.execute(
+                "SELECT source, quality_score, assistant_reply, system_hint FROM training_traces "
+                "WHERE user_prompt = ? AND source = 'cascade_escalation' ORDER BY id DESC LIMIT 1",
+                (u_prompt,),
+            )
+        ).fetchone()
+        self.assertIsNotNone(row, "Shadow mismatch MUST be harvested into training_traces as Hard-Negative!")
+        self.assertEqual(int(row["quality_score"]), 4)
+        self.assertEqual(row["assistant_reply"], teacher_reply)
+        self.assertIn("shadow_mismatch", str(row["system_hint"]))
+
 
 if __name__ == "__main__":
     unittest.main()
