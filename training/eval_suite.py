@@ -290,6 +290,14 @@ GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
             "**",
         ],
     },
+    {
+        "id": "manage_synthesized_skills_tool_call",
+        "category": "tool_calling",
+        "system_context": "أداة manage_synthesized_skills تعرض أو تفحص أو تحذف المهارات الجاهزة متعددة الخطوات المحفوظة في الذاكرة.",
+        "user_prompt": "إيه المهارات الجاهزة اللي اتعلمتها عندي؟",
+        "expected_tool": "manage_synthesized_skills",
+        "forbidden_substrings": ["حصل لخبطة", "SELECT * FROM", "**"],
+    },
 ]
 
 

@@ -1,6 +1,6 @@
 # A3MELY | اعملي — Complete Project Handoff & AI Context (Single Source of Truth)
 
-> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (APK v48.0, 58/58 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`.
+> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (APK v48.0, 60/60 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `core/skills/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`. **TOKEN-SAVER RULE:** Use this file as your direct path map and `grep -n` for exact line numbers — NEVER waste tokens reading unrelated files! **MODULARITY RULE:** Split new features into small focused modules (~150–350 lines each) — NEVER create 1000-line monoliths!
 
 ---
 
@@ -9,7 +9,7 @@
 - **Production Host:** Hugging Face Spaces `moshvvban/a3mely-bot` (**100% PRIVATE**, Gradio SDK 6.33.0, Python 3.12, ZeroGPU).
 - **GitHub Repo:** `MOSHVVBAN/a3mely-telegram-bot` (**100% PRIVATE** — push from Codespace with `env -u GITHUB_TOKEN git push origin main`).
 - **Database & Backup:** Async SQLite (`a3mely.db`, WAL mode) via `core/db.py`, backed up to Private HF Dataset `moshvvban/a3mely-brain-db` (`core/brain_backup.py`: restores on startup, syncs every ~4m, and immediately on phone pairing, `/train_on`, & `/student_mode`).
-  - **SQLite Tables (MUST be initialized in BOTH `app.py` AND `core/bot.py`):** core tables + `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`, `user_exam_prefs`, `job_applications`, `student_settings`, `student_eval_logs`, `web_session_state`, `web_session_links`, `web_session_read_pages`, `dynamic_eval_cases`, `freelance_radar_subs`, `freelance_radar_items`, `web_watchdogs`, `site_dom_patterns`, `semantic_memory_nodes`, `semantic_memory_edges`, `autonomous_goals`, `autonomous_goal_runs`, `vision_screen_sessions`, `critic_eval_logs`, `user_persona_rules`, `daily_episode_buffer`, `episodic_consolidation_runs`.
+  - **SQLite Tables (MUST be initialized in BOTH `app.py` AND `core/bot.py`):** core tables + `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`, `user_exam_prefs`, `job_applications`, `student_settings`, `student_eval_logs`, `web_session_state`, `web_session_links`, `web_session_read_pages`, `dynamic_eval_cases`, `freelance_radar_subs`, `freelance_radar_items`, `web_watchdogs`, `site_dom_patterns`, `semantic_memory_nodes`, `semantic_memory_edges`, `autonomous_goals`, `autonomous_goal_runs`, `vision_screen_sessions`, `critic_eval_logs`, `user_persona_rules`, `daily_episode_buffer`, `episodic_consolidation_runs`, `synthesized_skills`, `skill_execution_runs`, `speculative_action_cache`.
 - **AI Stack (3-Tier Confidence-Based Cascade):**
   - **Tier 1 — $0 Local Brain & Compound Scheduling:** `core/local_brain.py` + `core/local_brain_helpers.py` + `core/alarm_parser.py` + `core/intent_guard.py` (runs BEFORE cloud LLMs; `parse_compound_reminders()` & `try_compound_local_reminders()` schedule conversational & multi-clause timed reminders at `$0` API even during 503 spikes, while `requires_ai_reasoning()` preserves conditional/cross-entity/goal-agent prompts for AI).
   - **Tier 2 — Trained Student LoRA Model + Confidence Cascade + Auto-Regression Flywheel:** Private HF Repo `moshvvban/a3mely-qwen2.5-7b-lora` (`core/student_model.py`, Qwen2.5-7B-Instruct QLoRA, auto-trained daily via `.github/workflows/auto_train_a3mely.yml` -> Kaggle GPU `moshvvban/a3mely-auto-trainer`, gated by `training/eval_suite.py`).
@@ -38,6 +38,13 @@
   - Before surfacing high-stakes outputs (job/freelance proposals, client negotiations/formal emails, deep comparative research) or rendering Confirmation Cards (`web_interact` job apply & `send_gmail`), a fast `$0` Groq Critic (`openai/gpt-oss-20b` + deterministic profile/cliché/specificity/persona checks) scores drafts `0..10`.
   - Any draft scoring `< 8.0/10` is silently rewritten in the background using Tree-of-Thoughts strategic angles (`technical_execution_plan`, `roi_and_proof`, `concise_direct_value`) + hard `validate_proposal_against_profile` anti-fabrication re-check until `>= 8/10`, never leaking internal critic scores/tags to Telegram.
   - Successful `<8 -> >=8` refinements automatically feed the LoRA Distillation Flywheel (`capture_critic_refinement` -> `training_traces` `source='critic_refined'`, `q=4` + `crt_*` `dynamic_eval_cases`).
+- `core/skills/` — **Voyager-Style Reusable Skill Distillation & Fast Execution (`synthesized_skills`, `skill_execution_runs`):**
+  - `core/skills/store.py` — SQLite schema, normalized `$0` lexical/domain matching (`find_matching_skill`), CRUD & run stats.
+  - `core/skills/distiller.py` — Auto-distills successful multi-step Agent tool chains (`>= 2` safe steps) into parameterized reusable skills + DOM selectors + safe numeric aggregators (`average_price`, `min_max_price`, `count_items`), and captures golden LoRA traces (`capture_distilled_skill_trace` -> `source='skill_distilled'`, `q=4` + `skl_*` eval cases).
+  - `core/skills/executor.py` — Sub-second direct Python replay (`try_execute_matching_skill` wired into `core/agent.py` BEFORE Cloud LLM at `$0` tokens!) + `manage_synthesized_skills` tool (`list`/`inspect`/`delete`).
+- `core/speculative_cache.py` — **15-Minute Speculative Execution Cache (`speculative_action_cache` + hot RAM dict):**
+  - Triggered in the background (`schedule_speculative_lead_prep`) the moment `features/freelance_radar.py` sends a strong opportunity alert: pre-warms live form DOM selectors, Critic-refines the tailored proposal (`>= 8/10`), runs pre-apply gates, and caches the full Confirmation Card bundle for 15 minutes (`900s`).
+  - When the user taps `fr_apply:` or `fr_prop:`, `open_one_tap_apply_card` & `generate_proposal_for_project_id` hit the cache in `<1ms` with ZERO LLM wait and skip redundant Critic re-scoring in `core/action_confirm.py`.
 - `core/self_healing_dom.py` — **Self-Healing Web DOM Extractor (`site_dom_patterns`):**
   - Extracts structured items/fields from arbitrary HTML using cached CSS/XPath selectors at `$0` cost.
   - Whenever extraction returns empty or site HTML layout changes, sends a compact HTML skeleton to the LLM **once** to infer new CSS/XPath selectors, saves them to SQLite `site_dom_patterns`, and auto-reheals automatically on future redesigns. Wired into `freelance_radar.py`, `price_watchdog.py`, and `phone/android_tools.py`.
@@ -134,7 +141,7 @@
 ---
 
 ## 5. Verification & Deploy Commands
-- **Python Syntax & Full Automated Suite (58/58 tests with real SQLite + Java/XML/CI audits):**
+- **Python Syntax & Full Automated Suite (60/60 tests with real SQLite + Java/XML/CI audits):**
   ```bash
   python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v
   ```

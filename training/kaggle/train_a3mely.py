@@ -331,7 +331,7 @@ def main() -> None:
                 {"role": "assistant", "content": _format_target(reply, calls)},
             ]
         }
-        if source in ("regression_correction", "critic_refined", "persona_consolidation", "cascade_escalation") or int(q_score or 1) >= 4:
+        if source in ("regression_correction", "critic_refined", "persona_consolidation", "skill_distilled", "cascade_escalation") or int(q_score or 1) >= 4:
             regression_keys.add((rec["messages"][1]["content"], rec["messages"][2]["content"][:120]))
         (tool_ex if calls else chat_ex).append(rec)
 

@@ -32,6 +32,8 @@ from features.owner_bridge import init_owner_bridge_tables
 from knowledge.feedback_trainer import init_feedback_trainer_table
 from core.critic_loop import init_critic_loop_tables
 from core.self_healing_dom import init_self_healing_dom_table
+from core.skills import init_synthesized_skills_tables
+from core.speculative_cache import init_speculative_cache_tables
 from core.student_model import init_student_model_tables
 from core.web_session_memory import init_web_session_memory_tables
 from knowledge.episodic_consolidation import init_episodic_memory_tables, register_episodic_consolidation_job
@@ -115,6 +117,8 @@ async def _run_bot() -> None:
     await init_web_session_memory_tables()
     await init_self_healing_dom_table()
     await init_critic_loop_tables()
+    await init_synthesized_skills_tables()
+    await init_speculative_cache_tables()
     await init_semantic_memory_tables()
     await init_episodic_memory_tables()
     await init_goal_agent_tables()

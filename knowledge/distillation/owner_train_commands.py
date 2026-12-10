@@ -39,6 +39,7 @@ _SOURCE_AR_LABELS: dict[str, str] = {
     "cascade_escalation": "تصعيد ذكي للتدريب",
     "critic_refined": "تحسين الناقد الذاتي",
     "persona_consolidation": "تلخيص الشخصية الليلي",
+    "skill_distilled": "تقطير المهارات الجاهزة",
     "owner_topic": "توجيه مباشر",
 }
 
@@ -124,7 +125,7 @@ async def _render_train_status_view() -> tuple[str, InlineKeyboardMarkup]:
         f"  — من التوليد السريع: {stats.get('groq', 0)}\n"
         f"  — من التعلّم الذاتي والويب: {stats.get('synthetic_teacher', 0)}\n"
         f"  — من التصحيحات والتصعيد الذكي: {stats.get('regression_correction', 0) + stats.get('cascade_escalation', 0)} (اختبارات ديناميكية: {dyn_stats.get('dynamic_eval_cases', 0)})\n"
-        f"  — من الناقد الذاتي وتلخيص الشخصية: {stats.get('critic_refined', 0) + stats.get('persona_consolidation', 0)}\n"
+        f"  — من الناقد الذاتي وتلخيص الشخصية والمهارات: {stats.get('critic_refined', 0) + stats.get('persona_consolidation', 0) + stats.get('skill_distilled', 0)}\n"
         f"  — من توجيهاتك المباشرة (<code>/train_on</code>): {stats.get('owner_topic', 0)}\n\n"
         "📚 <b>آخر الحاجات اللي اتعلمها:</b>\n"
         + ("\n".join(recent_lines) if recent_lines else "• لسه مفيش أمثلة مسجلة.")

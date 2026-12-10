@@ -5424,9 +5424,248 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
             self.assertIn(marker, app_src)
             self.assertIn(marker, bot_src)
 
+    # 59. Voyager-Style Skill Distillation / Tool Synthesis -> Sub-Second $0 Cloud Replay + LoRA Training
+    async def test_voyager_skill_distillation_fast_replay_and_lora_training(self):
+        from pathlib import Path
+        import types as py_types
+        from zoneinfo import ZoneInfo
+
+        import core.agent as agent_mod
+        import core.skills as sk_mod
+        import core.skills.distiller as sk_dist
+        import core.student_model as sm
+        from core.db import get_db
+        from core.tool_router import filter_tools_for_message
+        from knowledge.distillation import (
+            init_regression_flywheel_tables,
+            init_training_traces_table,
+            load_dynamic_eval_cases,
+        )
+        from knowledge.episodic_consolidation import init_episodic_memory_tables
+        from knowledge.fts_store import init_knowledge_tables
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        await init_knowledge_tables()
+        await init_training_traces_table()
+        await init_regression_flywheel_tables()
+        await init_episodic_memory_tables()
+        await sk_mod.init_synthesized_skills_tables()
+        await sm.init_student_model_tables()
+        await sm.set_student_routing_mode("off")
+
+        uid = 959
+        tz = ZoneInfo("Africa/Cairo")
+
+        # 1) Distill a successful multi-step workflow (browse -> filter -> compute average price)
+        multi_step_calls = [
+            {
+                "name": "browse_website_via_phone",
+                "arguments": {"url": "https://shop.example.com/laptops", "mode": "read", "find_text": "RTX"},
+            },
+            {
+                "name": "compare_product_prices_egypt",
+                "arguments": {"query": "RTX laptop"},
+            },
+        ]
+        sample_query = "ادخل على https://shop.example.com/laptops وفلتر لابتوبات RTX واحسب متوسط السعر وابعتلي ملخص"
+        with patch.object(sk_dist, "_refine_skill_metadata_groq_sync", return_value=None):
+            distilled = await sk_mod.distill_skill_from_turn(
+                user_id=uid,
+                user_query=sample_query,
+                tool_calls=multi_step_calls,
+                final_reply="فحصت الأسعار على shop.example.com وحسبت متوسط السعر للابتوبات RTX بنجاح.",
+            )
+
+        self.assertIsNotNone(distilled)
+        self.assertEqual(distilled["aggregator"], "average_price")
+        skill_id = distilled["skill_id"]
+
+        # Verify LoRA training flywheel captured `skill_distilled` (q=4) + `skl_*` dynamic eval case!
+        db = await get_db()
+        tr_row = await (
+            await db.execute(
+                "SELECT source, quality_score FROM training_traces WHERE source = 'skill_distilled' ORDER BY id DESC LIMIT 1"
+            )
+        ).fetchone()
+        self.assertIsNotNone(tr_row)
+        self.assertEqual(int(tr_row["quality_score"]), 4)
+        self.assertTrue(any(c["id"].startswith("skl_") for c in load_dynamic_eval_cases(self._db_path)))
+
+        # 2) Next time the user asks a similar task, `run_agent` replays the distilled skill DIRECTLY in Python ($0 Cloud LLM!)
+        tool_invocations: list[str] = []
+
+        async def browse_website_via_phone(url: str = "", mode: str = "read", find_text: str = "") -> str:
+            tool_invocations.append(f"browse:{url}:{find_text}")
+            return "نتائج RTX: موديل A بسعر 200 دولار | موديل B بسعر 300 دولار"
+
+        async def compare_product_prices_egypt(query: str = "") -> str:
+            tool_invocations.append(f"compare:{query}")
+            return "عرض إضافي: موديل C بسعر 400 دولار"
+
+        def _forbid_cloud_llm():
+            raise AssertionError("Cloud LLM must NOT be called when a distilled Voyager skill replays successfully!")
+
+        bot = _FakeBot()
+        with patch.object(agent_mod, "get_genai_client", side_effect=_forbid_cloud_llm), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYS")
+        ), patch.object(
+            agent_mod, "build_user_tools", return_value=[browse_website_via_phone, compare_product_prices_egypt]
+        ):
+            replay_reply, _ = await agent_mod.run_agent(
+                bot,
+                user_id=uid,
+                chat_id=uid,
+                user_message="ادخل على https://shop.example.com/laptops وهاتلي متوسط السعر للابتوبات RTX تاني",
+                user_first_name="محمد",
+            )
+
+        self.assertEqual(len(tool_invocations), 2)
+        self.assertIn("300.00", replay_reply)  # average of 200, 300, 400!
+        self.assertIn("متوسط السعر", replay_reply)
+
+        stats = await sk_mod.get_skill_stats(uid)
+        self.assertGreaterEqual(stats["replayed_runs"], 1)
+        self.assertGreater(stats["tokens_saved_est"], 0)
+
+        # 3) `manage_synthesized_skills` tool CRUD + dynamic routing + Golden Eval case
+        s_tools = sk_mod.build_synthesized_skills_agent_tools(uid, tz, lambda *_a, **_kw: None)
+        manage_sk = next(f for f in s_tools if f.__name__ == "manage_synthesized_skills")
+        self.assertIn(f"[#{skill_id}]", await manage_sk(action="list"))
+        self.assertIn("browse_website_via_phone", await manage_sk(action="inspect", skill_id=skill_id))
+        self.assertIn("تم حذف المهارة", await manage_sk(action="delete", skill_id=skill_id))
+
+        routed = [f.__name__ for f in filter_tools_for_message([manage_sk], "اعرضلي المهارات الجاهزة اللي اتعلمتها")]
+        self.assertIn("manage_synthesized_skills", routed)
+
+        sk_case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "manage_synthesized_skills_tool_call"]
+        self.assertEqual(len(sk_case), 1)
+        ev_res = evaluate_predictions(
+            {"manage_synthesized_skills_tool_call": '<tool_call>{"name": "manage_synthesized_skills", "arguments": {"action": "list"}}</tool_call>\nدي المهارات الجاهزة عندك.'},
+            cases=sk_case,
+            include_dynamic=False,
+        )
+        self.assertEqual(ev_res["pass_rate"], 1.0)
+
+        # 4) DB Sync Audit in BOTH `app.py` and `core/bot.py`
+        self.assertIn("init_synthesized_skills_tables", Path("app.py").read_text(encoding="utf-8"))
+        self.assertIn("init_synthesized_skills_tables", Path("core/bot.py").read_text(encoding="utf-8"))
+
+    # 60. Speculative Execution Cache (15-Min TTL): Pre-Warms Proposal + DOM Selectors -> 0ms Instant Apply Card
+    async def test_speculative_execution_cache_zero_latency_radar_apply_and_ttl(self):
+        from pathlib import Path
+        import sqlite3
+        import time as py_time
+
+        import core.action_confirm as ac_mod
+        import core.critic_loop as cl_mod
+        import core.speculative_cache as sc_mod
+        import features.freelance_radar as fr
+        from features.job_apply_engine import init_job_applications_table
+        from features.smart_profile import init_smart_profile_table, upsert_smart_profile
+        from knowledge.distillation import init_regression_flywheel_tables, init_training_traces_table
+        from knowledge.episodic_consolidation import init_episodic_memory_tables
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_knowledge_tables()
+        await init_training_traces_table()
+        await init_regression_flywheel_tables()
+        await init_smart_profile_table()
+        await init_job_applications_table()
+        await init_episodic_memory_tables()
+        await ac_mod.init_action_confirmations_table()
+        await cl_mod.init_critic_loop_tables()
+        await fr.init_freelance_radar_table()
+        await sc_mod.init_speculative_cache_tables()
+        sc_mod._RAM_SPEC_CACHE.clear()
+
+        uid = 960
+        await upsert_smart_profile(
+            uid,
+            full_name="Mohamed",
+            role_title="Python & FastAPI Backend Developer",
+            skills="Python, FastAPI, SQL, Telegram Bot, Stripe",
+            bio_summary="مطور بايثون وأنظمة خلفية",
+            portfolio_url="https://vora-portfolio.vercel.app",
+        )
+
+        # 1) Speculative background prep on an ideal freelance lead pre-warms DOM selectors + Critic proposal into 15-min cache!
+        sample_html = (
+            '<form><input name="delivery_days" /><input name="bid_cost" />'
+            '<textarea name="proposal_body"></textarea><button type="submit">أضف عرضك</button></form>'
+        )
+        proj = {
+            "id": "m_9601",
+            "raw_id": "9601",
+            "platform": "Mostaql",
+            "platform_ar": "مستقل",
+            "title": "بناء بوت تليجرام مع FastAPI و Stripe",
+            "url": "https://mostaql.com/project/9601-fastapi-stripe-bot",
+            "snippet": "مطلوب مطور Python لبناء بوت تليجرام وربطه بـ FastAPI و Stripe لمدة 5 أيام بميزانية 150 دولار.",
+            "full_text": "مطلوب مطور Python لبناء بوت تليجرام وربطه بـ FastAPI و Stripe مع قاعدة SQL لمدة 5 أيام بميزانية 150 دولار.",
+        }
+        good_proposal = (
+            "أهلاً بحضرتك، راجعت متطلبات بوت التليجرام وربطه بـ FastAPI و Stripe وقاعدة SQL؛ "
+            "خطة التنفيذ خلال 5 أيام تشمل بناء البوت والـ API ثم ربط Stripe واختبار المدفوعات بالكامل. "
+            "أعمالي: https://vora-portfolio.vercel.app"
+        )
+        with patch.object(fr, "_generate_proposal_sync", return_value=good_proposal), patch.object(
+            fr, "_fetch_project_full_details_sync", return_value=proj["full_text"]
+        ):
+            pkg = await fr.prepare_validated_radar_package(uid, proj, min_score=50, for_auto_apply=False)
+        self.assertIsNotNone(pkg)
+
+        with patch.object(sc_mod, "_fetch_page_html_quick_sync", return_value=sample_html), patch.object(
+            cl_mod, "_call_groq_critic_sync", return_value=None
+        ):
+            bundle = await sc_mod.speculatively_prepare_freelance_lead(uid, pkg, ttl_sec=900, fetch_dom_html=True)
+
+        self.assertIsNotNone(bundle)
+        self.assertEqual(bundle["dom_selectors"]["details"], "textarea[name=proposal_body]")
+        self.assertEqual(bundle["dom_selectors"]["cost"], "input[name=bid_cost]")
+        self.assertEqual(bundle["dom_selectors"]["period"], "input[name=delivery_days]")
+        self.assertTrue(bundle["payload"].get("_speculative_critic_passed"))
+
+        # 2) User taps "Apply" (`fr_apply:`) & "Proposal" (`fr_prop:`) -> INSTANT cache hit with ZERO LLM/Critic/DOM wait!
+        bot = _FakeBot()
+        forbid_work = AsyncMock(side_effect=AssertionError("Must serve instantly from Speculative Cache without recomputing!"))
+        with patch.object(fr, "prepare_validated_radar_package", side_effect=forbid_work), patch.object(
+            fr, "_generate_proposal_sync", side_effect=AssertionError("Must NOT regenerate proposal on cache hit!")
+        ), patch.object(
+            cl_mod, "critique_and_refine_confirmation_payload", side_effect=forbid_work
+        ):
+            card_status = await fr.open_one_tap_apply_card(bot, uid, uid, "m_9601")
+            prop_txt = await fr.generate_proposal_for_project_id("m_9601", user_id=uid)
+
+        self.assertIn("PENDING_USER_CONFIRMATION", card_status)
+        self.assertEqual(len(bot.sent_messages), 1)
+        self.assertIn("Stripe", bot.sent_messages[0]["text"])
+        self.assertIn("Stripe", prop_txt)
+
+        # 3) Cold reload from SQLite after wiping RAM still hits within 15 min, and expires cleanly past 15 min!
+        sc_mod._RAM_SPEC_CACHE.clear()
+        reloaded = await sc_mod.get_speculative_bundle(uid, "m_9601")
+        self.assertIsNotNone(reloaded)
+        self.assertEqual(reloaded["dom_selectors"]["details"], "textarea[name=proposal_body]")
+
+        # Force TTL expiry (>15 min)
+        sc_mod._RAM_SPEC_CACHE.clear()
+        conn = sqlite3.connect(self._db_path)
+        conn.execute(
+            "UPDATE speculative_action_cache SET expires_epoch = ? WHERE user_id = ? AND item_key = ?",
+            (py_time.time() - 10.0, uid, "m_9601"),
+        )
+        conn.commit()
+        conn.close()
+        self.assertIsNone(await sc_mod.get_speculative_bundle(uid, "m_9601"))
+
+        # 4) DB Sync Audit in BOTH `app.py` and `core/bot.py`
+        self.assertIn("init_speculative_cache_tables", Path("app.py").read_text(encoding="utf-8"))
+        self.assertIn("init_speculative_cache_tables", Path("core/bot.py").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
 

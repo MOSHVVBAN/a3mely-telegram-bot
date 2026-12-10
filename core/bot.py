@@ -77,6 +77,8 @@ from knowledge.feedback_trainer import init_feedback_trainer_table
 from knowledge.semantic_memory_graph import init_semantic_memory_tables
 from core.critic_loop import init_critic_loop_tables
 from core.self_healing_dom import init_self_healing_dom_table
+from core.skills import init_synthesized_skills_tables
+from core.speculative_cache import init_speculative_cache_tables
 from knowledge.distillation import (
     init_regression_flywheel_tables,
     init_training_traces_table,
@@ -571,6 +573,8 @@ async def main() -> None:
     await init_web_session_memory_tables()
     await init_self_healing_dom_table()
     await init_critic_loop_tables()
+    await init_synthesized_skills_tables()
+    await init_speculative_cache_tables()
     await init_semantic_memory_tables()
     await init_episodic_memory_tables()
     await init_goal_agent_tables()

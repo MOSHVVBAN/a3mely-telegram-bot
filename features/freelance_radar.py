@@ -886,6 +886,15 @@ def _format_radar_opportunity_text(pkg: dict[str, Any], autopilot_note: str = ""
 
 
 async def generate_proposal_for_project_id(pid: str, user_id: int = 0) -> str:
+    if user_id:
+        try:
+            from core.speculative_cache import get_speculative_bundle
+
+            cached = await get_speculative_bundle(user_id, pid)
+            if cached and cached.get("proposal_display"):
+                return str(cached["proposal_display"])
+        except Exception:
+            pass
     proj = await _load_radar_item(pid)
     if not proj:
         return "⚠️ بيانات الفرصة دي انتهت صلاحيتها، ابعت «دورلي على شغل» لتحديث القائمة."
@@ -909,9 +918,34 @@ async def generate_proposal_for_project_id(pid: str, user_id: int = 0) -> str:
 
 
 async def open_one_tap_apply_card(bot: Bot | None, user_id: int, chat_id: int, pid: str) -> str:
-    """Create the interactive 1-Tap Confirm/Edit/Cancel card for ANY Radar/Watchdog opportunity."""
+    """Create the interactive 1-Tap Confirm/Edit/Cancel card for ANY Radar/Watchdog opportunity (instant via Speculative Cache)."""
     from core.action_confirm import create_pending_confirmation, render_confirmation_preview
-    from features.job_apply_engine import run_pre_apply_gates
+    from features.job_apply_engine import check_duplicate_application, run_pre_apply_gates
+
+    # Zero-Latency Fast Path: serve pre-warmed proposal + DOM selectors + gates from 15-min Speculative Cache!
+    try:
+        from core.speculative_cache import get_speculative_bundle
+
+        cached = await get_speculative_bundle(user_id, pid)
+        if cached and isinstance(cached.get("payload"), dict):
+            cached_url = str(cached.get("url") or cached["payload"].get("url") or "")
+            dup = await check_duplicate_application(user_id, cached_url) if cached_url else None
+            if dup:
+                return f"🛑 أنت قدّمت بالفعل على «{cached.get('title') or cached_url}» بتاريخ {str(dup.get('applied_at') or '')[:10]} — تم منع التكرار."
+            preview = str(cached.get("preview_html") or "") or render_confirmation_preview("web_interact", cached["payload"])
+            if bot is not None:
+                _, status = await create_pending_confirmation(
+                    bot,
+                    user_id,
+                    chat_id,
+                    action_type="web_interact",
+                    payload=dict(cached["payload"]),
+                    preview_text=preview,
+                )
+                return status
+            return preview
+    except Exception:
+        pass
 
     proj = await _load_radar_item(pid)
     if not proj:
@@ -919,8 +953,6 @@ async def open_one_tap_apply_card(bot: Bot | None, user_id: int, chat_id: int, p
 
     pkg = await prepare_validated_radar_package(user_id, proj, min_score=45, for_auto_apply=False)
     if not pkg:
-        from features.job_apply_engine import check_duplicate_application
-
         dup = await check_duplicate_application(user_id, proj["url"])
         if dup:
             return f"🛑 أنت قدّمت بالفعل على «{proj['title']}» بتاريخ {str(dup.get('applied_at') or '')[:10]} — تم منع التكرار."
@@ -1190,6 +1222,13 @@ async def run_freelance_radar_scan(
                     text=_format_radar_opportunity_text(pkg, autopilot_note=extra_note),
                     reply_markup=kb,
                 )
+                # Speculative Execution: pre-warm proposal + Critic check + DOM selectors in background (15-min cache)!
+                try:
+                    from core.speculative_cache import schedule_speculative_lead_prep
+
+                    schedule_speculative_lead_prep(uid, pkg)
+                except Exception:
+                    pass
                 sent_count += 1
                 total_notified += 1
                 if sent_count >= 2:

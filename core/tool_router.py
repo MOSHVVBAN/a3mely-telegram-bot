@@ -21,6 +21,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "manage_phone_notes",
         "recall_semantic_memory",
         "manage_persona_rules",
+        "manage_synthesized_skills",
     },
     "finance": {
         "log_expense",
@@ -113,6 +114,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "save_my_smart_profile",
         "get_smart_profile_summary",
         "manage_persona_rules",
+        "manage_synthesized_skills",
         "escalate_request_to_team",
     },
 }

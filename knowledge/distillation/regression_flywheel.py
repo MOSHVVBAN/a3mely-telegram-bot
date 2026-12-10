@@ -568,6 +568,66 @@ async def capture_persona_rule_trace(
     return {"trace_saved": trace_saved, "category": cat}
 
 
+async def capture_distilled_skill_trace(
+    user_id: int,
+    skill_id: int,
+    skill_name: str,
+    sample_query: str,
+    steps: list[dict[str, Any]],
+    final_reply: str,
+) -> dict[str, Any] | None:
+    """Record a golden multi-step distilled skill trace (`source='skill_distilled'`, q=4) + dynamic eval case (`skl_*`)."""
+    clean_q = _sanitize_text(sample_query, 380)
+    clean_rep = _sanitize_text(final_reply, 1200)
+    if len(clean_q) < 10 or len(clean_rep) < 20 or not steps:
+        return None
+
+    tool_calls = [
+        {"name": str(s.get("tool") or ""), "arguments": dict(s.get("args") or {})}
+        for s in steps[:5]
+        if isinstance(s, dict) and s.get("tool")
+    ]
+    if not tool_calls:
+        return None
+
+    trace_saved = await record_training_trace(
+        source="skill_distilled",
+        user_prompt=clean_q,
+        assistant_reply=clean_rep,
+        tool_calls=tool_calls,
+        model_name="voyager-skill-distiller",
+        system_hint=f"ctx:مهارة محفوظة قابلة لإعادة الاستخدام: {_sanitize_text(skill_name, 100)}",
+        quality_score=4,
+    )
+
+    case_id = f"skl_{hashlib.sha1(f'{skill_id}|{clean_q[:80]}'.encode('utf-8')).hexdigest()[:12]}"
+    await init_regression_flywheel_tables()
+    db = await get_db()
+    await db.execute(
+        """
+        INSERT INTO dynamic_eval_cases
+            (id, category, system_context, user_prompt, expected_tool,
+             required_all_json, required_any_json, forbidden_substrings_json, wrong_reply_sample, source_user_id)
+        VALUES (?, 'skill_distilled', ?, ?, ?, '[]', '[]', ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            system_context = excluded.system_context,
+            expected_tool = excluded.expected_tool,
+            forbidden_substrings_json = excluded.forbidden_substrings_json
+        """,
+        (
+            case_id,
+            f"مهارة محفوظة: {_sanitize_text(skill_name, 120)}",
+            clean_q,
+            tool_calls[0]["name"],
+            json.dumps(["**", "```"], ensure_ascii=False),
+            f"skill:{skill_id}",
+            int(user_id or 0),
+        ),
+    )
+    await db.commit()
+    return {"trace_saved": trace_saved, "case_id": case_id}
+
+
 def load_dynamic_eval_cases(
     db_path: str | Path | None = None,
     limit: int = 100,

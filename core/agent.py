@@ -494,6 +494,20 @@ async def run_agent(
         progress_tracker=progress,
     )
 
+    # Voyager-Style Skill Fast Path: replay a proven multi-step distilled skill directly in Python (~1s, $0 Cloud LLM)!
+    if not media_bytes and trimmed_msg and tools:
+        try:
+            from core.skills import try_execute_matching_skill
+
+            skill_res = await try_execute_matching_skill(user_id, trimmed_msg, tools)
+            if skill_res and skill_res.get("ok") and skill_res.get("reply"):
+                clean_sk = str(skill_res["reply"]).strip()
+                await record_daily_episode(user_id, "chat_user", trimmed_msg, tz=tz)
+                await record_daily_episode(user_id, "chat_assistant", clean_sk[:400], tz=tz)
+                return clean_sk, None
+        except Exception:
+            logging.debug("Synthesized skill fast-path skipped", exc_info=True)
+
     history = await get_recent_messages(user_id, limit=14)
     routing_mode = await get_effective_student_routing_mode()
 
@@ -1015,6 +1029,19 @@ async def run_agent(
                 if len(tool_tracker["calls"]) == 1:
                     # Distill user slang/intent phrasing from Gemini's tool execution!
                     await learn_from_gemini_tool_calls(trimmed_msg, tool_tracker["calls"])
+                elif len(tool_tracker["calls"]) >= 2:
+                    # Voyager-Style Skill Distillation: save reusable multi-step pipelines for sub-second $0 replay!
+                    try:
+                        from core.skills import distill_skill_from_turn
+
+                        await distill_skill_from_turn(
+                            user_id=user_id,
+                            user_query=trimmed_msg,
+                            tool_calls=tool_tracker["calls"],
+                            final_reply=clean_reply,
+                        )
+                    except Exception:
+                        logging.debug("Skill distillation skipped", exc_info=True)
 
     if (trimmed_msg or media_bytes) and clean_reply not in ("__SILENT__", _EMPTY_EXECUTION_FALLBACK_MSG) and not clean_reply.startswith("⚠️"):
         try:

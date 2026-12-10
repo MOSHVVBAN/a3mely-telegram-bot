@@ -355,7 +355,8 @@ async def create_pending_confirmation(
     now = int(time.time())
     expires_at = now + CONFIRM_TTL_SEC
     # Silent Tree-of-Thoughts + Critic Loop refinement (<8/10 -> background rewrite) BEFORE rendering the card!
-    if action_type in ("web_interact", "send_gmail"):
+    # Skip redundant wait when Speculative Execution already pre-refined & verified the payload!
+    if action_type in ("web_interact", "send_gmail") and not payload.get("_speculative_critic_passed"):
         try:
             from core.critic_loop import critique_and_refine_confirmation_payload
 
