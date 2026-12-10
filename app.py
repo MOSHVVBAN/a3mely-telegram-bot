@@ -30,9 +30,11 @@ from features.med_tracker import init_med_tracker_table, register_med_tracker_jo
 from features.summary_cache import init_summary_cache_table
 from features.owner_bridge import init_owner_bridge_tables
 from knowledge.feedback_trainer import init_feedback_trainer_table
+from core.critic_loop import init_critic_loop_tables
 from core.self_healing_dom import init_self_healing_dom_table
 from core.student_model import init_student_model_tables
 from core.web_session_memory import init_web_session_memory_tables
+from knowledge.episodic_consolidation import init_episodic_memory_tables, register_episodic_consolidation_job
 from knowledge.semantic_memory_graph import init_semantic_memory_tables
 from knowledge.distillation import (
     init_regression_flywheel_tables,
@@ -112,7 +114,9 @@ async def _run_bot() -> None:
     await init_user_sessions_table()
     await init_web_session_memory_tables()
     await init_self_healing_dom_table()
+    await init_critic_loop_tables()
     await init_semantic_memory_tables()
+    await init_episodic_memory_tables()
     await init_goal_agent_tables()
     await init_vision_screen_tables()
     asyncio.create_task(ensure_azkar_cached())
@@ -132,6 +136,7 @@ async def _run_bot() -> None:
     register_med_tracker_job(scheduler, tg_bot)
     register_daily_negotiator_job(scheduler, tg_bot)
     register_web_workflows_job(scheduler, tg_bot)
+    register_episodic_consolidation_job(scheduler, tg_bot)
     register_auto_teacher_job(scheduler)
     await bot_module._register_commands(tg_bot)
     asyncio.create_task(notify_users_of_new_apk_update(tg_bot))

@@ -5005,9 +5005,429 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         routed = [f.__name__ for f in filter_tools_for_message([analyze_fn], "شوف السكرين شوت ده وقولي أضغط على أنهي زرار")]
         self.assertIn("analyze_mobile_screen_ui", routed)
 
+    # 57. Tree-of-Thoughts + Lightweight Critic Loop (Groq gpt-oss-20b / Fallback) Refines Proposals, Replies & Trains LoRA
+    async def test_tree_of_thoughts_critic_loop_refines_proposals_replies_and_trains_lora(self):
+        import json as _json
+        import types as py_types
+
+        import core.action_confirm as ac_mod
+        import core.agent as agent_mod
+        import core.critic_loop as cl_mod
+        import core.student_model as sm
+        from core.db import get_db
+        from core.web_session_memory import init_web_session_memory_tables, record_read_page_snapshot
+        from features.job_apply_engine import init_job_applications_table
+        from features.smart_profile import init_smart_profile_table, upsert_smart_profile
+        from knowledge.distillation import (
+            init_regression_flywheel_tables,
+            init_training_traces_table,
+            load_dynamic_eval_cases,
+        )
+        from knowledge.episodic_consolidation import init_episodic_memory_tables, upsert_persona_rule
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_knowledge_tables()
+        await init_training_traces_table()
+        await init_regression_flywheel_tables()
+        await init_smart_profile_table()
+        await init_job_applications_table()
+        await init_web_session_memory_tables()
+        await ac_mod.init_action_confirmations_table()
+        await cl_mod.init_critic_loop_tables()
+        await init_episodic_memory_tables()
+        await sm.init_student_model_tables()
+        await sm.set_student_routing_mode("off")
+
+        uid = 957
+        await upsert_smart_profile(
+            uid,
+            full_name="Mohamed",
+            role_title="Full-Stack Next.js & FastAPI Developer",
+            skills="Next.js, React, TypeScript, FastAPI, Python, PostgreSQL, Stripe",
+            bio_summary="مطور Full-Stack يبني متاجر إلكترونية ولوحات تحكم بـ Next.js و FastAPI",
+            portfolio_url="https://vora-portfolio.vercel.app",
+        )
+        await upsert_persona_rule(
+            uid,
+            "أسلوبه في الإيميلات الرسمية مختصر ومباشر بدون إطالة",
+            category="communication_style",
+            confidence=0.92,
+            source="manual",
+        )
+
+        # 1) Task classification: complex high-stakes tasks trigger Critic, routine chats skip cleanly
+        self.assertEqual(cl_mod.detect_critic_task_type("اكتبلي عرض احترافي لمشروع متجر Next.js على مستقل"), "job_proposal")
+        self.assertEqual(cl_mod.detect_critic_task_type("رد على العميل وتفاوض معاه على السعر في ايميل رسمي"), "negotiation")
+        self.assertEqual(cl_mod.detect_critic_task_type("اعمل بحث معمق وقارن بين FastAPI و Django لمشروع SaaS"), "deep_research")
+        self.assertIsNone(cl_mod.detect_critic_task_type("صباح الخير عامل ايه"))
+
+        # 2) Generic + fabricated draft (< 8/10) triggers background ToT rewrite -> upgraded >= 8/10 & fed to LoRA flywheel!
+        project_url = "https://mostaql.com/project/957001-nextjs-stripe-store"
+        project_desc = (
+            "مطلوب مطور لبناء متجر إلكتروني سريع بـ Next.js و TypeScript وربطه ببوابة دفع Stripe "
+            "مع لوحة تحكم FastAPI وتقارير مخزون خلال 10 أيام."
+        )
+        record_read_page_snapshot(uid, project_url, f"TITLE: متجر Next.js\n\nTEXT:\n{project_desc}")
+
+        weak_generic_draft = (
+            "أنا مطور محترف جاهز للعمل على مشروعك بأعلى جودة وفي أسرع وقت ممكن. "
+            "لدي خبرة واسعة في هذا المجال ويمكنني تنفيذه باحترافية."
+        )
+        strong_tot_draft = (
+            "أهلاً بحضرتك، راجعت تفاصيل المتجر الإلكتروني المطلوب بـ Next.js و TypeScript وربط بوابة دفع Stripe "
+            "مع لوحة تحكم FastAPI وتقارير المخزون. خطة التنفيذ خلال 10 أيام:\n"
+            "• الأيام 1-3: تأسيس واجهة المتجر بـ Next.js و TypeScript وصفحات المنتجات والسلة.\n"
+            "• الأيام 4-7: بناء Backend بـ FastAPI وقاعدة PostgreSQL وربط Stripe مع Webhooks وتقارير المخزون.\n"
+            "• الأيام 8-10: اختبار شامل لعمليات الدفع وتسليم الكود الموثق.\n"
+            "تقدر تراجع نماذج أعمالي من هنا: https://vora-portfolio.vercel.app"
+        )
+
+        critic_scores_seen: list[float] = []
+
+        def _fake_groq_critic(_task_type, draft_text, _ctx, _prof, _rules):
+            if "أسرع وقت ممكن" in draft_text or "بأعلى جودة" in draft_text:
+                critic_scores_seen.append(4.5)
+                return {
+                    "score": 4.5,
+                    "is_generic": True,
+                    "has_fabrication": False,
+                    "addresses_client_point": False,
+                    "follows_persona_rules": True,
+                    "issues": ["العرض عام جداً (Generic) ولم يذكر Next.js أو Stripe أو خطة التنفيذ."],
+                    "tot_recommended_angle": "technical_execution_plan",
+                    "fix_instructions": "اذكر خطة تنفيذ واضحة لـ Next.js و FastAPI و Stripe خلال 10 أيام.",
+                }
+            critic_scores_seen.append(9.2)
+            return {
+                "score": 9.2,
+                "is_generic": False,
+                "has_fabrication": False,
+                "addresses_client_point": True,
+                "follows_persona_rules": True,
+                "issues": [],
+                "tot_recommended_angle": "technical_execution_plan",
+                "fix_instructions": "",
+            }
+
+        # 3) Confirmation Card (`create_pending_confirmation` for `web_interact` job_apply) silently upgrades weak draft BEFORE rendering!
+        bot = _FakeBot()
+        fields_payload = _json.dumps(
+            [
+                {"target": "input[name=period]", "label": "مدة التنفيذ", "value": "10"},
+                {"target": "input[name=cost]", "label": "الميزانية", "value": "350"},
+                {"target": "textarea[name=details]", "label": "تفاصيل العرض", "value": weak_generic_draft},
+            ],
+            ensure_ascii=False,
+        )
+        with patch.object(cl_mod, "_call_groq_critic_sync", side_effect=_fake_groq_critic), patch.object(
+            cl_mod, "_call_groq_tot_rewrite_sync", return_value=strong_tot_draft
+        ):
+            token, status_msg = await ac_mod.create_pending_confirmation(
+                bot,
+                user_id=uid,
+                chat_id=uid,
+                action_type="web_interact",
+                payload={
+                    "url": project_url,
+                    "fields_json": fields_payload,
+                    "click_text": "أضف عرضك",
+                    "job_apply": True,
+                },
+                preview_text="تقديم عرض على مشروع مستقل",
+            )
+
+        self.assertTrue(token)
+        self.assertIn("PENDING_USER_CONFIRMATION", status_msg)
+        self.assertGreaterEqual(len(bot.sent_messages), 1)
+        preview_html = bot.sent_messages[-1]["text"]
+        # Card shows the upgraded ToT proposal (NOT the weak generic cliché!) and NEVER leaks internal Critic scores/tags!
+        self.assertIn("Stripe", preview_html)
+        self.assertIn("FastAPI", preview_html)
+        self.assertNotIn("في أسرع وقت ممكن", preview_html)
+        self.assertNotIn("critic_refined", preview_html.lower())
+        self.assertNotIn("4.5/10", preview_html)
+        self.assertEqual(critic_scores_seen, [4.5, 9.2])
+
+        # Verify persisted telemetry in `critic_eval_logs` + LoRA Flywheel capture (`critic_refined`, q=4) + `crt_*` eval case!
+        stats = await cl_mod.get_critic_stats()
+        self.assertGreaterEqual(stats["total"], 1)
+        self.assertGreaterEqual(stats["refined"], 1)
+        self.assertGreaterEqual(stats["avg_final"], 8.0)
+
+        db = await get_db()
+        tr_row = await (
+            await db.execute(
+                "SELECT source, quality_score, assistant_reply FROM training_traces WHERE source='critic_refined' ORDER BY id DESC LIMIT 1"
+            )
+        ).fetchone()
+        self.assertIsNotNone(tr_row)
+        self.assertEqual(int(tr_row["quality_score"]), 4)
+        self.assertIn("Stripe", tr_row["assistant_reply"])
+
+        dyn_cases = load_dynamic_eval_cases(self._db_path)
+        self.assertTrue(any(c["id"].startswith("crt_") for c in dyn_cases))
+
+        # 4) `run_agent` silently invokes the Critic Loop on a weak negotiation/email reply and returns the upgraded version!
+        agent_calls = {"n": 0}
+
+        class _CriticAgentChat:
+            async def send_message(self, _parts):
+                agent_calls["n"] += 1
+                if agent_calls["n"] == 1:
+                    return py_types.SimpleNamespace(
+                        text="قرأت تفاصيل مشروعك بعناية وأنا مستعد للبدء فوراً وبأعلى جودة ممكنة."
+                    )
+                return py_types.SimpleNamespace(
+                    text=(
+                        "تحية طيبة، بناءً على نطاق المتجر وربط Stripe ولوحة FastAPI، الميزانية العادلة للتسليم خلال 10 أيام هي 350 دولار "
+                        "تشمل الاختبار والتوثيق؛ أخبرني لو تحب نبدأ اليوم."
+                    )
+                )
+
+        class _CriticAgentClient:
+            def __init__(self):
+                self.aio = py_types.SimpleNamespace(
+                    chats=py_types.SimpleNamespace(create=lambda **_kw: _CriticAgentChat())
+                )
+
+        fake_types = py_types.SimpleNamespace(
+            Part=py_types.SimpleNamespace(from_text=lambda text="": text, from_bytes=lambda **kw: kw),
+            Content=lambda **kw: kw,
+            GenerateContentConfig=lambda **kw: kw,
+        )
+
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "get_genai_client", return_value=_CriticAgentClient()
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYSTEM PROMPT")
+        ), patch.object(
+            agent_mod, "build_user_tools", return_value=[]
+        ), patch.object(
+            cl_mod, "_call_groq_critic_sync", return_value=None
+        ):
+            final_reply, _ = await agent_mod.run_agent(
+                bot,
+                user_id=uid,
+                chat_id=uid,
+                user_message="رد على العميل في ايميل رسمي وتفاوض معاه على ميزانية 350 دولار لمتجر Stripe و FastAPI",
+                user_first_name="محمد",
+            )
+
+        self.assertGreaterEqual(agent_calls["n"], 2, "Critic Loop must trigger silent background rewrite on weak reply")
+        self.assertIn("350 دولار", final_reply)
+        self.assertIn("Stripe", final_reply)
+        self.assertNotIn("مستعد للبدء فوراً", final_reply)
+
+        # 5) DB Sync Audit: `init_critic_loop_tables` must be initialized in BOTH `app.py` and `core/bot.py`
+        from pathlib import Path
+
+        app_src = Path("app.py").read_text(encoding="utf-8")
+        bot_src = Path("core/bot.py").read_text(encoding="utf-8")
+        self.assertIn("init_critic_loop_tables", app_src)
+        self.assertIn("init_critic_loop_tables", bot_src)
+
+    # 58. Nightly Episodic Memory Consolidation ("Bot Dreams") -> `user_persona_rules` -> Agent & Student LoRA + Eval Suite
+    async def test_episodic_memory_consolidation_dreams_persona_rules_prompt_and_lora_training(self):
+        import json as _json
+        import types as py_types
+        from zoneinfo import ZoneInfo
+
+        import core.agent as agent_mod
+        import core.student_model as sm
+        import knowledge.episodic_consolidation as ec_mod
+        from core.db import get_db
+        from core.tool_router import filter_tools_for_message
+        from core.web_session_memory import init_web_session_memory_tables
+        from features.exam_coach import init_exams_table
+        from features.memory_migration import init_migrated_memory_table
+        from features.smart_profile import init_smart_profile_table
+        from features.vision_screen_agent import init_vision_screen_tables
+        from knowledge.distillation import (
+            init_regression_flywheel_tables,
+            init_training_traces_table,
+        )
+        from knowledge.distillation.owner_train_commands import handle_train_status
+        from knowledge.feedback_trainer import init_feedback_trainer_table
+        from knowledge.fts_store import init_knowledge_tables
+        from knowledge.semantic_memory_graph import init_semantic_memory_tables
+        from phone.android_bridge import init_device_tables
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        await init_knowledge_tables()
+        await init_device_tables()
+        await init_training_traces_table()
+        await init_regression_flywheel_tables()
+        await init_smart_profile_table()
+        await init_migrated_memory_table()
+        await init_feedback_trainer_table()
+        await init_web_session_memory_tables()
+        await init_exams_table()
+        await init_semantic_memory_tables()
+        await init_vision_screen_tables()
+        await ec_mod.init_episodic_memory_tables()
+        await sm.init_student_model_tables()
+
+        uid = 958
+        tz = ZoneInfo("Africa/Cairo")
+
+        # 1) Log rich daily behavioral episodes (late-night study >= 23:00, cancelled <3d proposals, shortened formal emails)
+        await ec_mod.record_daily_episode(uid, "chat_user", "عايز أبدأ جلسة مذاكرة الخوارزميات دلوقتي", hour_local=23)
+        await ec_mod.record_daily_episode(uid, "chat_user", "فكرني أكمل مراجعة محاضرة الشبكات النهاردة", hour_local=1)
+        await ec_mod.record_daily_episode(uid, "confirm_cancel", "إلغاء عرض مشروع مدة التنفيذ 2 أيام", hour_local=15)
+        await ec_mod.record_daily_episode(uid, "confirm_cancel", "إلغاء عرض مشروع سريع مدة 1 يوم", hour_local=16)
+        await ec_mod.record_daily_episode(
+            uid,
+            "confirm_edit",
+            "تعديل نص الإيميل الرسمي ليصبح مختصراً ومباشراً",
+            metadata={"action_type": "send_gmail", "field_key": "body", "old_len": 260, "new_len": 95},
+            hour_local=18,
+        )
+        await ec_mod.record_daily_episode(
+            uid,
+            "confirm_edit",
+            "اختصار رسالة العميل الرسمية",
+            metadata={"action_type": "send_gmail", "field_key": "body", "old_len": 210, "new_len": 80},
+            hour_local=19,
+        )
+
+        # Mock Groq dream extraction returning an extra behavioral rule alongside deterministic heuristics
+        mock_dream_json = _json.dumps(
+            [
+                {
+                    "rule_text": "يفضّل مقارنة الخيارات في نقاط مرقمة واضحة قبل اتخاذ القرار",
+                    "category": "general",
+                    "confidence": 0.85,
+                    "evidence": "consistent preference across daily sessions",
+                }
+            ],
+            ensure_ascii=False,
+        )
+
+        with patch.object(ec_mod, "groq_chat_sync", return_value=mock_dream_json):
+            res = await ec_mod.consolidate_user_episodic_memory(uid, tz=tz, use_llm=True)
+
+        self.assertGreaterEqual(res["episodes_processed"], 6)
+        self.assertGreaterEqual(res["rules_added"], 4)
+
+        rules = await ec_mod.get_user_persona_rules(uid)
+        joined_rules = "\n".join(r["rule_text"] for r in rules)
+        self.assertIn("أقل من 3 أيام", joined_rules.replace("تقل مدتها عن 3 أيام", "أقل من 3 أيام"))
+        self.assertIn("مختصر ومباشر", joined_rules)
+        self.assertIn("11 بالليل", joined_rules)
+        self.assertIn("نقاط مرقمة", joined_rules)
+
+        # Verify buffered episodes are compacted/marked consolidated=1 AND linked in Semantic Memory Graph!
+        db = await get_db()
+        uncons = await (
+            await db.execute("SELECT COUNT(*) FROM daily_episode_buffer WHERE user_id = ? AND consolidated = 0", (uid,))
+        ).fetchone()
+        self.assertEqual(int(uncons[0]), 0)
+
+        graph_nodes = await (
+            await db.execute(
+                "SELECT COUNT(*) FROM semantic_memory_nodes WHERE user_id = ? AND source_type = 'persona_rule'", (uid,)
+            )
+        ).fetchone()
+        self.assertGreaterEqual(int(graph_nodes[0]), 3)
+
+        # 2) Auto-injection into BOTH Cloud Agent System Prompt AND Student LoRA (even with huge >10k-char base prompt!)
+        dyn_prompt = await agent_mod._build_dynamic_system_prompt(
+            uid, tz, user_first_name="محمد", user_query="اكتبلي ايميل رسمي للعميل"
+        )
+        self.assertIn("USER BEHAVIORAL PERSONA RULES", dyn_prompt)
+        self.assertIn("مختصر ومباشر", dyn_prompt)
+        self.assertIn("11 بالليل", dyn_prompt)
+
+        captured_student_sys: list[str] = []
+
+        async def _capture_student_call(user_prompt="", system_prompt="", max_new_tokens=600, messages=None):
+            captured_student_sys.append(system_prompt)
+            return {
+                "raw": "تم إعداد إيميل مختصر ومباشر للعميل.",
+                "tool_calls": [],
+                "reply": "تم إعداد إيميل مختصر ومباشر للعميل.",
+                "token_confidence": 0.93,
+            }
+
+        huge_base_prompt = ("BASE_RULE " * 1400) + "\n" + (await ec_mod.build_persona_rules_prompt_section(uid))
+        student_persona_compact = await ec_mod.format_persona_rules_for_student(uid)
+        with patch.object(sm, "should_run_student_runtime", return_value=True), patch.object(
+            sm, "ask_student_model_structured", new=_capture_student_call
+        ):
+            st_res = await sm.execute_student_agent_turn(
+                user_prompt="اكتب ايميل رسمي للعميل",
+                system_prompt=huge_base_prompt,
+                tools=[],
+                persona_rules=student_persona_compact,
+            )
+
+        self.assertTrue(st_res["ok"])
+        self.assertEqual(len(captured_student_sys), 1)
+        self.assertIn("مختصر ومباشر", captured_student_sys[0], "Student LoRA prompt must preserve user_persona_rules even under truncation!")
+        self.assertIn("11 بالليل", captured_student_sys[0])
+
+        # 3) `manage_persona_rules` agent tool CRUD + dynamic tool routing
+        p_tools = ec_mod.build_persona_rules_agent_tools(uid, tz, lambda *_a, **_kw: None)
+        manage_fn = next(f for f in p_tools if f.__name__ == "manage_persona_rules")
+
+        add_out = await manage_fn(
+            action="add",
+            rule_text="لا تقبل مشاريع بدون ميزانية واضحة ومحددة مسبقاً",
+            category="work_preferences",
+        )
+        self.assertIn("حفظت", add_out)
+
+        list_out = await manage_fn(action="list")
+        self.assertIn("بدون ميزانية واضحة", list_out)
+
+        routed = [f.__name__ for f in filter_tools_for_message([manage_fn], "ايه القواعد السلوكية اللي تعرفها عني")]
+        self.assertIn("manage_persona_rules", routed)
+
+        # 4) LoRA Training Integration: `persona_consolidation` traces saved (q=4), `/train_status` hides raw tags, & Golden Eval passes!
+        p_trace = await (
+            await db.execute(
+                "SELECT source, quality_score FROM training_traces WHERE source = 'persona_consolidation' ORDER BY id DESC LIMIT 1"
+            )
+        ).fetchone()
+        self.assertIsNotNone(p_trace)
+        self.assertEqual(int(p_trace["quality_score"]), 4)
+
+        status_answers: list[str] = []
+        fake_msg = py_types.SimpleNamespace(
+            from_user=py_types.SimpleNamespace(id=uid, username="owner"),
+            text="/train_status",
+            answer=AsyncMock(side_effect=lambda txt, **_kw: status_answers.append(txt)),
+        )
+        with patch("knowledge.distillation.owner_train_commands.is_verified_owner_async", new=AsyncMock(return_value=True)):
+            await handle_train_status(fake_msg)
+        self.assertEqual(len(status_answers), 1)
+        self.assertNotIn("[persona_consolidation]", status_answers[0])
+        self.assertNotIn("[critic_refined]", status_answers[0])
+
+        # Verify all 3 new Golden Eval Suite benchmark cases exist & validate cleanly
+        new_case_ids = {
+            "manage_persona_rules_tool_call": '<tool_call>{"name": "manage_persona_rules", "arguments": {"action": "list"}}</tool_call>\nدي القواعد السلوكية اللي أعرفها عنك.',
+            "persona_rule_obedience_short_project_and_email": "المشروع مدته يومين فقط وده أقل من الحد الأدنى اللي بتفضله (3 أيام)، عشان كده بنصح نرفضه بأدب: تحية طيبة، أعتذر عن عدم التمكن من تنفيذ المشروع حالياً لأن المدة المطلوبة (يومان) لا تتناسب مع جدولي، وأتمنى لك التوفيق.",
+            "critic_tailored_proposal_no_generic_or_fabrication": "أهلاً بحضرتك، راجعت متطلبات المتجر بـ Next.js وربط بوابة الدفع Stripe؛ خطة التنفيذ خلال 7 أيام تبدأ بتأسيس الواجهة والسلة ثم ربط Stripe واختبار الدفع والتسليم. نماذج أعمالي: https://vora-portfolio.vercel.app",
+        }
+        selected_cases = [c for c in GOLDEN_EVAL_CASES if c["id"] in new_case_ids]
+        self.assertEqual(len(selected_cases), 3)
+        eval_res = evaluate_predictions(new_case_ids, cases=selected_cases, include_dynamic=False)
+        self.assertEqual(eval_res["pass_rate"], 1.0)
+
+        # 5) DB & Scheduler Sync Audit: BOTH `app.py` and `core/bot.py` init tables & register the Dawn consolidation job!
+        from pathlib import Path
+
+        app_src = Path("app.py").read_text(encoding="utf-8")
+        bot_src = Path("core/bot.py").read_text(encoding="utf-8")
+        for marker in ("init_episodic_memory_tables", "register_episodic_consolidation_job"):
+            self.assertIn(marker, app_src)
+            self.assertIn(marker, bot_src)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
 

@@ -30,10 +30,16 @@ from knowledge.distillation import (
     detect_correction_intent,
     record_training_trace,
 )
+from core.critic_loop import critique_and_refine_output, detect_critic_task_type
 from core.groq_client import groq_chat_sync
 from core.language_policy import is_unexpected_english_drift, resolve_target_language
 from core.progress_tracker import LiveProgressTracker
 from core.security import redact_sensitive_output
+from knowledge.episodic_consolidation import (
+    build_persona_rules_prompt_section,
+    format_persona_rules_for_student,
+    record_daily_episode,
+)
 from core.student_model import (
     DEFAULT_CONFIDENCE_THRESHOLD,
     LORA_REPO as STUDENT_LORA_REPO,
@@ -385,6 +391,12 @@ async def _build_dynamic_system_prompt(
     lessons_sec = await build_lessons_prompt_section(user_id)
     if lessons_sec:
         sections.append(lessons_sec)
+    try:
+        persona_rules_sec = await build_persona_rules_prompt_section(user_id)
+        if persona_rules_sec:
+            sections.append(persona_rules_sec)
+    except Exception:
+        logging.debug("Persona rules injection skipped", exc_info=True)
     if user_query.strip():
         try:
             sem_sec = await build_semantic_proactive_context(user_id, user_query, tz=tz)
@@ -529,6 +541,11 @@ async def run_agent(
                 import time as _time
 
                 _st_t0 = _time.perf_counter()
+                student_persona_sec = ""
+                try:
+                    student_persona_sec = await format_persona_rules_for_student(user_id)
+                except Exception:
+                    student_persona_sec = ""
                 st_res = await execute_student_agent_turn(
                     user_prompt=trimmed_msg,
                     system_prompt=system_instruction,
@@ -536,6 +553,7 @@ async def run_agent(
                     history_messages=history,
                     min_confidence=DEFAULT_CONFIDENCE_THRESHOLD,
                     require_confidence=True,
+                    persona_rules=student_persona_sec,
                 )
                 _st_latency_ms = int((_time.perf_counter() - _st_t0) * 1000)
                 if st_res.get("ok"):
@@ -820,6 +838,51 @@ async def run_agent(
                             ar_text = ""
                     if ar_text and not is_unexpected_english_drift(ar_text, lang_decision):
                         clean_reply = _clean_telegram_text(ar_text)
+
+                # Tree-of-Thoughts + Critic Loop (Silent Background Self-Critique for High-Stakes Tasks)
+                critic_task = detect_critic_task_type(trimmed_msg, tool_calls=tool_tracker["calls"])
+                if (
+                    critic_task
+                    and clean_reply not in ("__SILENT__", _EMPTY_EXECUTION_FALLBACK_MSG)
+                    and not clean_reply.startswith("⚠️")
+                    and len(clean_reply) >= 60
+                    and "تأكيد وتنفيذ الآن" not in clean_reply
+                ):
+                    try:
+                        async def _agent_critic_rewrite(weak_draft: str, crit_info: dict) -> str | None:
+                            if chat is None:
+                                return None
+                            issues_str = "\n".join(f"- {x}" for x in (crit_info.get("issues") or [])) or "- Needs higher specificity."
+                            fix_note = str(crit_info.get("fix_instructions") or "")
+                            tot_angle = str(crit_info.get("tot_recommended_angle") or "technical_execution_plan")
+                            try:
+                                r_resp = await chat.send_message(
+                                    f"SYSTEM INTERNAL CRITIC (score {crit_info.get('score', 0)}/10 < 8/10 — NEVER mention this review to the user):\n"
+                                    f"Rewrite your previous output using Tree-of-Thoughts angle `{tot_angle}` to fix ALL defects:\n"
+                                    f"{issues_str}\n{fix_note}\n"
+                                    "STRICT RULES: Use ONLY verified facts from the user's profile, obey ALL User Behavioral Persona Rules, "
+                                    "address concrete specifics from the request/client, avoid generic clichés and raw Markdown (** / ### / ```). "
+                                    "Output ONLY the upgraded final reply."
+                                )
+                                txt = _extract_response_text(r_resp)
+                                return _clean_telegram_text(txt) if txt else None
+                            except Exception:
+                                return None
+
+                        crit_res = await critique_and_refine_output(
+                            user_id=user_id,
+                            task_type=critic_task,
+                            draft_text=clean_reply,
+                            request_context=trimmed_msg,
+                            target_lang=lang_decision["target"],
+                            rewrite_fn=_agent_critic_rewrite if chat is not None else None,
+                            max_revisions=2,
+                            record_training=True,
+                        )
+                        if crit_res.get("revised") and crit_res.get("final_text"):
+                            clean_reply = _clean_telegram_text(crit_res["final_text"])
+                    except Exception:
+                        logging.debug("Critic loop refinement skipped", exc_info=True)
     finally:
         await progress.finish_all(delete_message=True)
 
@@ -837,6 +900,7 @@ async def run_agent(
                 lang_dec = resolve_target_language(
                     trimmed_msg, has_image=False, stored_dialect=u_style.get("dialect", "ar_eg")
                 )
+                p_rules = await format_persona_rules_for_student(user_id)
                 await evaluate_student_shadow_turn(
                     user_prompt=trimmed_msg,
                     system_prompt=system_instruction,
@@ -845,6 +909,7 @@ async def run_agent(
                     teacher_tools=list(tool_tracker["calls"]),
                     history_messages=history,
                     target_lang=lang_dec["target"],
+                    persona_rules=p_rules,
                 )
             except Exception:
                 logging.debug("Shadow evaluation background task skipped", exc_info=True)
@@ -968,8 +1033,11 @@ async def run_agent(
                 assistant_reply=clean_reply,
                 tz=tz,
             )
+            if trimmed_msg:
+                await record_daily_episode(user_id, "chat_user", trimmed_msg, tz=tz)
+                await record_daily_episode(user_id, "chat_assistant", clean_reply[:400], tz=tz)
         except Exception:
-            logging.debug("Semantic memory ingestion skipped", exc_info=True)
+            logging.debug("Semantic/episodic memory ingestion skipped", exc_info=True)
 
     return clean_reply, learned_cache_id
 

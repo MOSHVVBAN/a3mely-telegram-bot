@@ -435,6 +435,139 @@ async def capture_cascade_escalation(
     }
 
 
+async def capture_critic_refinement(
+    user_id: int,
+    task_type: str,
+    request_context: str,
+    weak_draft: str,
+    refined_output: str,
+    initial_score: float = 0.0,
+    final_score: float = 8.5,
+    issues: list[str] | None = None,
+    persona_rules_text: str = "",
+) -> dict[str, Any] | None:
+    """Persist a Critic-refined (<8 -> >=8) high-stakes output as a golden q=4 LoRA trace + dynamic eval gate."""
+    eval_prompt = (request_context or "").strip()[:500]
+    clean_out = (refined_output or "").strip()
+    if not eval_prompt or len(clean_out) < 25:
+        return None
+    ok, reason = is_clean_training_example(eval_prompt, clean_out, [])
+    if not ok:
+        logging.debug("Critic refinement flywheel skipped unclean output (%s)", reason)
+        return None
+
+    sig = f"crt|{task_type}|{eval_prompt[:140]}"
+    case_id = "crt_" + hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12]
+    hint_parts = [f"critic_refined(task={task_type}, {initial_score:.1f}->{final_score:.1f})"]
+    if persona_rules_text:
+        hint_parts.append(_sanitize_text(persona_rules_text, 280))
+    if issues:
+        hint_parts.append("عيوب تم إصلاحها: " + _sanitize_text("; ".join(issues[:3]), 200))
+    clean_ctx = "\n".join(hint_parts)[:600]
+
+    trace_saved = await record_training_trace(
+        source="critic_refined",
+        user_prompt=eval_prompt,
+        assistant_reply=clean_out,
+        tool_calls=[],
+        model_name="tot-critic-loop",
+        system_hint=f"ctx:{clean_ctx}",
+        quality_score=4,
+    )
+
+    required_any = _extract_meaningful_tokens(clean_out, min_len=4)[:4]
+    forbidden = [
+        "أنا مطور محترف جاهز للعمل على مشروعك بأعلى جودة",
+        "لدي خبرة واسعة في هذا المجال",
+        "[رابط معرض أعمالك]",
+        "**",
+    ]
+    forbidden = [f for f in forbidden if f.lower() not in clean_out.lower()]
+    case_saved = False
+    if required_any or forbidden:
+        await init_regression_flywheel_tables()
+        db = await get_db()
+        await db.execute(
+            """
+            INSERT INTO dynamic_eval_cases
+            (id, category, system_context, user_prompt, expected_tool, required_all_json, required_any_json, forbidden_substrings_json, wrong_reply_sample, source_user_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                category = excluded.category,
+                system_context = excluded.system_context,
+                user_prompt = excluded.user_prompt,
+                required_any_json = excluded.required_any_json,
+                forbidden_substrings_json = excluded.forbidden_substrings_json,
+                wrong_reply_sample = excluded.wrong_reply_sample
+            """,
+            (
+                case_id,
+                f"critic_{task_type[:20]}",
+                _sanitize_text(clean_ctx, 700),
+                _sanitize_text(eval_prompt, 500),
+                None,
+                "[]",
+                json.dumps(required_any, ensure_ascii=False),
+                json.dumps(forbidden[:5], ensure_ascii=False),
+                _sanitize_text(weak_draft, 400),
+                int(user_id or 0),
+            ),
+        )
+        await db.commit()
+        case_saved = True
+
+    return {"case_id": case_id if case_saved else None, "trace_saved": trace_saved, "case_saved": case_saved}
+
+
+async def capture_persona_rule_trace(
+    user_id: int,
+    rule_text: str,
+    category: str = "general",
+) -> dict[str, Any] | None:
+    """Create a golden persona-adherence training trace (`source='persona_consolidation'`, q=4) so LoRA learns to obey learned user rules."""
+    clean_rule = (rule_text or "").strip()[:240]
+    if len(clean_rule) < 8:
+        return None
+
+    cat = (category or "general").strip().lower()
+    if cat == "work_preferences":
+        u_prompt = "شوف المشروع الجديد ده مناسب لي ولا لأ، وهل أقدم عليه؟"
+        a_reply = (
+            f"بناءً على قاعدتك الشخصية ({clean_rule})، هراجع شروط المشروع وتفاصيله الأول قبل أي ترشيح أو تقديم، "
+            "ولو بيخالف قاعدتك هستبعده فوراً وأرشحلك فرص أنسب لوقتك ومهاراتك."
+        )
+    elif cat == "communication_style":
+        u_prompt = "اكتبلي إيميل رسمي سريع للعميل عشان نأكد ميعاد الاجتماع بكرة"
+        a_reply = (
+            "الموضوع: تأكيد موعد الاجتماع غداً\n\n"
+            "مرحباً،\n"
+            "أؤكد لحضرتك موعد اجتماعنا غداً لمراجعة تفاصيل المشروع والخطوات التالية. "
+            "يرجى إبلاغي في حال الرغبة بتعديل الموعد.\n\n"
+            "تحياتي."
+        )
+    elif cat == "study_habits":
+        u_prompt = "رتبلي وقت مذاكرة المادة الجديدة النهاردة"
+        a_reply = (
+            f"رتبتلك جلسة المذاكرة بما يناسب عادتك ({clean_rule}) — "
+            "نبدأ بجلسة تركيز مركّزة على أهم النقاط وبعدها مراجعة سريعة بـ 5 أسئلة للتثبيت."
+        )
+    else:
+        u_prompt = "فكّرني بالقواعد والتفضيلات اللي ملتزم بيها معايا"
+        a_reply = f"ملتزم تلقائياً بقاعدتك الشخصية: «{clean_rule}» في كل الاقتراحات والردود من غير ما تحتاج تعيدها كل مرة."
+
+    clean_ctx = f"قواعد شخصية وسلوك المستخدم (التزم بها تلقائياً دائماً):\n- ({cat}) {_sanitize_text(clean_rule, 220)}"
+    trace_saved = await record_training_trace(
+        source="persona_consolidation",
+        user_prompt=u_prompt,
+        assistant_reply=a_reply,
+        tool_calls=[],
+        model_name="episodic-consolidation",
+        system_hint=f"ctx:{clean_ctx}",
+        quality_score=4,
+    )
+    return {"trace_saved": trace_saved, "category": cat}
+
+
 def load_dynamic_eval_cases(
     db_path: str | Path | None = None,
     limit: int = 100,

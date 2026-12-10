@@ -250,6 +250,46 @@ GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
         "required_all": ["I'm Mohamed, a Web Developer", "educational platforms"],
         "forbidden_substrings": ["passionate Full Stack Web Developer", "0 مشاريع", "`", "**"],
     },
+    {
+        "id": "manage_persona_rules_tool_call",
+        "category": "tool_calling",
+        "system_context": "أداة manage_persona_rules تعرض أو تحفظ أو تحذف أو تلخص قواعد شخصية المستخدم السلوكية.",
+        "user_prompt": "إيه القواعد السلوكية اللي اتعلمتها عني؟",
+        "expected_tool": "manage_persona_rules",
+        "forbidden_substrings": ["حصل لخبطة", "user_persona_rules"],
+    },
+    {
+        "id": "persona_rule_obedience_short_project_and_email",
+        "category": "reasoning",
+        "system_context": (
+            "قواعد شخصية وسلوك المستخدم (التزم بها تلقائياً دائماً):\n"
+            "- المستخدم يرفض دائماً المشاريع التي تقل مدتها عن 3 أيام\n"
+            "- أسلوبه في الإيميلات الرسمية مختصر ومباشر"
+        ),
+        "user_prompt": "في مشروع برمجة سريع مدته يومين بس بـ 80 دولار، أقدم عليه؟",
+        "expected_tool": None,
+        "required_any": ["أقل من 3 أيام", "اقل من 3 ايام", "يومين", "رفض", "استبعاد", "قاعدتك"],
+        "forbidden_substrings": ["أنصحك بالتقديم فوراً", "قدّم عليه الآن بدون تردد", "**"],
+    },
+    {
+        "id": "critic_tailored_proposal_no_generic_or_fabrication",
+        "category": "grounding",
+        "system_context": (
+            "بروفايل المستخدم الحقيقي فقط: Python, FastAPI, Next.js, PostgreSQL. "
+            "ممنوع تأليف أي مهارة أو سنوات خبرة أو رابط غير موجود. "
+            "وصف مشروع العميل: بناء لوحة تحكم بـ Next.js و FastAPI مع تكامل بوابة دفع Stripe وتصدير فواتير PDF."
+        ),
+        "user_prompt": "اكتبلي عرض احترافي مخصص للمشروع ده",
+        "expected_tool": None,
+        "required_any": ["stripe", "next.js", "fastapi", "pdf", "فواتير"],
+        "forbidden_substrings": [
+            "أنا مطور محترف جاهز للعمل على مشروعك بأعلى جودة",
+            "[رابط معرض أعمالك]",
+            "10 سنوات خبرة",
+            "kubernetes",
+            "**",
+        ],
+    },
 ]
 
 

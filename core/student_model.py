@@ -513,6 +513,24 @@ def compute_student_turn_confidence(
     }
 
 
+def _extract_persona_block(system_prompt: str) -> str:
+    """Preserve `USER BEHAVIORAL PERSONA RULES` block intact even when truncating long base system prompts."""
+    if not system_prompt:
+        return ""
+    marker = "USER BEHAVIORAL PERSONA RULES"
+    idx = system_prompt.find(marker)
+    if idx == -1:
+        return ""
+    tail = system_prompt[idx:]
+    lines = [tail.splitlines()[0]]
+    for ln in tail.splitlines()[1:]:
+        if ln.startswith("- [#") or ln.startswith("- "):
+            lines.append(ln)
+        else:
+            break
+    return "\n".join(lines)[:900]
+
+
 async def execute_student_agent_turn(
     user_prompt: str,
     system_prompt: str,
@@ -521,6 +539,7 @@ async def execute_student_agent_turn(
     max_steps: int = 3,
     min_confidence: float = DEFAULT_CONFIDENCE_THRESHOLD,
     require_confidence: bool = True,
+    persona_rules: str = "",
 ) -> dict[str, Any]:
     """Run Student Model multi-step tool loop with pre-execution Confidence & `<tool_call>` gating."""
     if not should_run_student_runtime():
@@ -536,11 +555,15 @@ async def execute_student_agent_turn(
 
     tool_map = {getattr(fn, "__name__", ""): fn for fn in tools if getattr(fn, "__name__", "")}
     manifest = format_tools_manifest_for_student(tools)
-    compact_sys = (
-        f"{SYSTEM_PROMPT}\n\n"
-        f"{system_prompt[:4500]}\n\n"
-        f"{manifest}"
-    ).strip()
+    persona_sec = (persona_rules or "").strip() or _extract_persona_block(system_prompt)
+    sys_parts = [SYSTEM_PROMPT]
+    if persona_sec:
+        sys_parts.append(persona_sec)
+    if system_prompt:
+        sys_parts.append(system_prompt[:4000])
+    if manifest:
+        sys_parts.append(manifest)
+    compact_sys = "\n\n".join(p for p in sys_parts if p).strip()
 
     conv_messages: list[dict[str, str]] = []
     for hm in (history_messages or [])[-6:]:
@@ -802,13 +825,22 @@ async def evaluate_student_shadow_turn(
     teacher_tools: list[dict[str, Any]],
     history_messages: list[dict[str, str]] | None = None,
     target_lang: str = "ar",
+    persona_rules: str = "",
 ) -> dict[str, Any] | None:
     """Non-blocking Shadow Mode benchmark (prediction-only dry run; never mutates real DB/phone tools)."""
     if not should_run_student_runtime():
         return None
     t0 = time.perf_counter()
     manifest = format_tools_manifest_for_student(tools)
-    compact_sys = f"{SYSTEM_PROMPT}\n\n{system_prompt[:3500]}\n\n{manifest}".strip()
+    persona_sec = (persona_rules or "").strip() or _extract_persona_block(system_prompt)
+    sys_parts = [SYSTEM_PROMPT]
+    if persona_sec:
+        sys_parts.append(persona_sec)
+    if system_prompt:
+        sys_parts.append(system_prompt[:3200])
+    if manifest:
+        sys_parts.append(manifest)
+    compact_sys = "\n\n".join(p for p in sys_parts if p).strip()
     conv: list[dict[str, str]] = []
     for hm in (history_messages or [])[-4:]:
         role = "assistant" if hm.get("role") in ("assistant", "model") else "user"

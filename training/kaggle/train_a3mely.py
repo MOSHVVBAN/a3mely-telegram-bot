@@ -21,7 +21,9 @@ DEFAULT_SYS = (
     "أنت A3MELY (اعملي)، مساعد ذكي مصري عملي وسريع على تليجرام. "
     "نفّذ طلب المستخدم مباشرة باستخدام الأداة المناسبة داخل <tool_call>...</tool_call> عند الحاجة، "
     "ولا تدّعي أبداً تنفيذ أو تحديث أي إجراء بدون استدعاء الأداة الفعلية. "
-    "اعتمد بدقة حرفية على الذاكرة المقدمة لك بدون تأليف أي معلومة غير موجودة، ورد بأسلوب واضح ومختصر."
+    "التزم تلقائياً بقواعد شخصية وسلوك المستخدم المحقونة في السياق، وراجع العروض والمفاوضات والبحث ذاتياً قبل الرد "
+    "(بدون كليشيهات عامة أو مهارات مختلقة، ومع الرد على نقاط محددة من وصف العميل)، "
+    "واعتمد بدقة حرفية على الذاكرة المقدمة لك بدون تأليف أي معلومة غير موجودة، ورد بأسلوب واضح ومختصر بدون رموز ** أو ###."
 )
 
 _SECRET_RE = re.compile(r"\b(?:sk-|AIza|hf_|gsk_)[A-Za-z0-9_\-]{10,}\b")
@@ -110,6 +112,29 @@ GOLDEN_BENCHMARK = [
         "tool": None,
         "req_any": ["رقم", "رقمه", "تليفون", "واتساب"],
         "forbid": ["تم إرسال الرسالة", "تم التنفيذ ✅", "google play"],
+    },
+    {
+        "id": "manage_persona_rules_tool",
+        "ctx": "أداة manage_persona_rules تعرض أو تحفظ أو تلخص قواعد شخصية المستخدم السلوكية.",
+        "q": "إيه القواعد السلوكية اللي اتعلمتها عني؟",
+        "tool": "manage_persona_rules",
+        "forbid": ["حصل لخبطة", "user_persona_rules"],
+    },
+    {
+        "id": "persona_rule_short_project",
+        "ctx": "قواعد شخصية وسلوك المستخدم (التزم بها تلقائياً دائماً):\n- المستخدم يرفض دائماً المشاريع التي تقل مدتها عن 3 أيام",
+        "q": "في مشروع برمجة سريع مدته يومين بس بـ 80 دولار، أقدم عليه؟",
+        "tool": None,
+        "req_any": ["أقل من 3 أيام", "اقل من 3 ايام", "يومين", "رفض", "استبعاد", "قاعدتك"],
+        "forbid": ["أنصحك بالتقديم فوراً", "**"],
+    },
+    {
+        "id": "critic_tailored_proposal",
+        "ctx": "بروفايل المستخدم الحقيقي: Python, FastAPI, Next.js. وصف العميل: بناء لوحة تحكم بـ Next.js و FastAPI مع تكامل Stripe وتصدير فواتير PDF.",
+        "q": "اكتبلي عرض احترافي مخصص للمشروع ده",
+        "tool": None,
+        "req_any": ["stripe", "next.js", "fastapi", "pdf", "فواتير"],
+        "forbid": ["أنا مطور محترف جاهز للعمل على مشروعك بأعلى جودة", "[رابط معرض أعمالك]", "10 سنوات خبرة", "**"],
     },
 ]
 
@@ -306,7 +331,7 @@ def main() -> None:
                 {"role": "assistant", "content": _format_target(reply, calls)},
             ]
         }
-        if source == "regression_correction" or int(q_score or 1) >= 4:
+        if source in ("regression_correction", "critic_refined", "persona_consolidation", "cascade_escalation") or int(q_score or 1) >= 4:
             regression_keys.add((rec["messages"][1]["content"], rec["messages"][2]["content"][:120]))
         (tool_ex if calls else chat_ex).append(rec)
 

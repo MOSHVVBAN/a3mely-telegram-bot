@@ -68,8 +68,14 @@ from features.islamic_hub import (
     restore_azkar_interval_jobs,
 )
 from knowledge import init_knowledge_tables, seed_starter_knowledge
+from knowledge.episodic_consolidation import (
+    init_episodic_memory_tables,
+    record_daily_episode,
+    register_episodic_consolidation_job,
+)
 from knowledge.feedback_trainer import init_feedback_trainer_table
 from knowledge.semantic_memory_graph import init_semantic_memory_tables
+from core.critic_loop import init_critic_loop_tables
 from core.self_healing_dom import init_self_healing_dom_table
 from knowledge.distillation import (
     init_regression_flywheel_tables,
@@ -419,6 +425,7 @@ async def _process_text_message(message: Message, bot: Bot, user_text: str) -> N
 
         await save_message(user_id, "user", user_text)
         await save_message(user_id, "model", local_reply)
+        await record_daily_episode(user_id, "chat_user", user_text, tz=get_tz())
         pmode = "HTML" if "<code>" in local_reply else None
         await message.answer(local_reply, reply_markup=local_kb, parse_mode=pmode)
         return
@@ -563,7 +570,9 @@ async def main() -> None:
     await init_user_sessions_table()
     await init_web_session_memory_tables()
     await init_self_healing_dom_table()
+    await init_critic_loop_tables()
     await init_semantic_memory_tables()
+    await init_episodic_memory_tables()
     await init_goal_agent_tables()
     await init_vision_screen_tables()
     await seed_starter_knowledge()
@@ -580,6 +589,7 @@ async def main() -> None:
     register_med_tracker_job(scheduler, bot)
     register_daily_negotiator_job(scheduler, bot)
     register_web_workflows_job(scheduler, bot)
+    register_episodic_consolidation_job(scheduler, bot)
     register_auto_teacher_job(scheduler)
     await _register_commands(bot)
     asyncio.create_task(notify_users_of_new_apk_update(bot))

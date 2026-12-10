@@ -200,12 +200,14 @@ async def update_confirmation_field(
     if not clean_val:
         return False, None, "⚠️ القيمة الجديدة فاضية — ابعت النص اللي عايز تحطه."
 
+    old_val_len = 0
     if action_type == "web_interact":
         try:
             parsed_f = json.loads(str(payload.get("fields_json") or "[]"))
             idx = int(field_key)
             if not isinstance(parsed_f, list) or idx < 0 or idx >= len(parsed_f) or not isinstance(parsed_f[idx], dict):
                 return False, None, "⚠️ الخانة المطلوبة غير موجودة."
+            old_val_len = len(str(parsed_f[idx].get("value") or ""))
             parsed_f[idx]["value"] = clean_val
             payload["fields_json"] = json.dumps(parsed_f, ensure_ascii=False)
             if isinstance(payload.get("job_assessment"), dict):
@@ -219,6 +221,7 @@ async def update_confirmation_field(
     elif action_type == "send_gmail":
         if field_key not in ("subject", "body", "to_email"):
             return False, None, "⚠️ الخانة المطلوبة غير موجودة."
+        old_val_len = len(str(payload.get(field_key) or ""))
         payload[field_key] = clean_val
     else:
         return False, None, "⚠️ هذا الطلب لا يدعم التعديل."
@@ -235,6 +238,22 @@ async def update_confirmation_field(
         (json.dumps(payload, ensure_ascii=False), new_preview, new_expires, token, user_id),
     )
     await db.commit()
+    try:
+        from knowledge.episodic_consolidation import record_daily_episode
+
+        await record_daily_episode(
+            user_id=user_id,
+            event_type="confirm_edit",
+            content=f"تعديل خانة {field_key} في {action_type}: {clean_val[:300]}",
+            metadata={
+                "action_type": action_type,
+                "field_key": field_key,
+                "old_len": old_val_len,
+                "new_len": len(clean_val),
+            },
+        )
+    except Exception:
+        pass
     item["payload"] = payload
     item["preview_text"] = new_preview
     item["expires_at"] = new_expires
@@ -335,6 +354,18 @@ async def create_pending_confirmation(
     token = secrets.token_hex(6)
     now = int(time.time())
     expires_at = now + CONFIRM_TTL_SEC
+    # Silent Tree-of-Thoughts + Critic Loop refinement (<8/10 -> background rewrite) BEFORE rendering the card!
+    if action_type in ("web_interact", "send_gmail"):
+        try:
+            from core.critic_loop import critique_and_refine_confirmation_payload
+
+            payload, _ = await critique_and_refine_confirmation_payload(
+                user_id=user_id,
+                action_type=action_type,
+                payload=payload,
+            )
+        except Exception:
+            pass
     rendered_preview = render_confirmation_preview(action_type, payload, fallback_preview=preview_text)
     db = await get_db()
     await db.execute("DELETE FROM pending_action_confirmations WHERE expires_at < ?", (now - 3600,))
@@ -470,6 +501,17 @@ async def cancel_confirmed_action(user_id: int, token: str) -> str:
         return "ℹ️ تم التعامل مع هذا الطلب بالفعل."
     clear_confirmation_edit_session(user_id)
     await update_confirmation_status(token, user_id, "cancelled")
+    try:
+        from knowledge.episodic_consolidation import record_daily_episode
+
+        await record_daily_episode(
+            user_id=user_id,
+            event_type="confirm_cancel",
+            content=f"إلغاء {item['action_type']}: {str(item.get('preview_text') or '')[:450]}",
+            metadata={"action_type": item["action_type"]},
+        )
+    except Exception:
+        pass
     return "❌ تم إلغاء العملية بنجاح ولم يتم تنفيذ أي شيء."
 
 

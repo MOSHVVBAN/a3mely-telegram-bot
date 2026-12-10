@@ -13,6 +13,8 @@ from knowledge.distillation.quality_filter import (
 )
 from knowledge.distillation.regression_flywheel import (
     capture_cascade_escalation,
+    capture_critic_refinement,
+    capture_persona_rule_trace,
     capture_regression_from_correction,
     detect_correction_intent,
     get_dynamic_eval_stats,
@@ -44,6 +46,8 @@ __all__ = [
     "detect_correction_intent",
     "capture_regression_from_correction",
     "capture_cascade_escalation",
+    "capture_critic_refinement",
+    "capture_persona_rule_trace",
     "load_dynamic_eval_cases",
     "get_dynamic_eval_stats",
 ]

@@ -20,6 +20,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "delete_user_task",
         "manage_phone_notes",
         "recall_semantic_memory",
+        "manage_persona_rules",
     },
     "finance": {
         "log_expense",
@@ -111,6 +112,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
     "profile_meta": {
         "save_my_smart_profile",
         "get_smart_profile_summary",
+        "manage_persona_rules",
         "escalate_request_to_team",
     },
 }
@@ -192,7 +194,9 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "فيديو", "لوجو", "تصميم", "صمم", "فوتوشوب", "خلفيه", "ارسم", "صوره",
         "ملفي", "بروفايل", "شخصي", "عن نفسي", "عني", "بياناتي", "معلوماتي", "جامعتي", "كليتي",
         "انا مين", "تعرف", "بحب", "شغال", "بشتغل",
+        "قواعدي", "قواعد شخصيتي", "اسلوبي", "تفضيلاتي", "عادات", "ذاكرتي", "لخص يومي", "احلام البوت",
         "design", "logo", "photoshop", "background", "profile", "video", "about me", "who am i", "university",
+        "persona", "rules", "preferences", "consolidate",
     ),
 }
 
