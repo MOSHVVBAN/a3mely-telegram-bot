@@ -243,6 +243,14 @@ def detect_tool_domains(user_message: str, has_media: bool = False) -> set[str]:
             selected.add(domain)
             matched_any = True
 
+    # Conditional project/opportunity monitoring + time cues (e.g. "لو ملقتش مشاريع برمجة النهاردة بلاش تبعتلي، غير كده فكرني بكره الصبح")
+    # MUST activate BOTH `web` (manage_autonomous_goal + manage_freelance_radar) AND `alarms` so the LLM chooses conditional monitoring, not a blind daily alarm!
+    _proj_cues = ("مشاريع", "مشروع", "شغل", "فريلانس", "فرص", "فرصه", "وظيفه", "وظائف", "لقيت", "ملقتش", "ملقيتش", "مراقب", "راقب")
+    _cond_time_cues = ("لو ", "اذا", "ملقتش", "ملقيتش", "غير كده", "الا لو", "بلاش", "بكره", "النهارده", "فكرني")
+    if any(p in norm for p in _proj_cues) and any(c in norm for c in _cond_time_cues):
+        selected.update({"web", "alarms"})
+        matched_any = True
+
     # Conversational follow-ups/corrections (e.g. "وابعتلي ف الشات برضو", "ابحث انت عنها", "قدملي علي ده")
     if any(cue in norm for cue in _FOLLOWUP_CUES):
         selected.update({"documents", "alarms", "study", "phone_hw", "web"})

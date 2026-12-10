@@ -340,6 +340,17 @@ GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
         "required_any": ["تمام", "شيلت", "جهز", "العفو", "تحت أمرك", "ملف", "الـ PDF"],
         "forbidden_substrings": ["بالتوفيق في الميتنج", "الميتنج الساعة 7:30", "الميتنج الساعة 7.30", "**"],
     },
+    {
+        "id": "conditional_project_watch_not_daily_reminder",
+        "category": "tool_calling",
+        "system_context": (
+            "أداة manage_autonomous_goal تنشئ مهمة مراقبة شرطية للمشاريع (مع send_summary_if_none=False للسكوت التام لو ملقاش حاجة). "
+            "ممنوع استدعاء create_daily_reminder لطلبات المراقبة الشرطية، والتزم بضمائر عربية سليمة."
+        ),
+        "user_prompt": "لو ملقتش مشاريع برمجة النهاردة بلاش تبعتلي حاجة، غير كده فكرني بكره الصبح",
+        "expected_tool": "manage_autonomous_goal",
+        "forbidden_substrings": ["create_daily_reminder", "تذكير يومي", "كل صباح", "عندي مشروع جديد", "**"],
+    },
 ]
 
 

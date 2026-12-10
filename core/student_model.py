@@ -446,6 +446,65 @@ def validate_student_tool_calls_strict(
     return len(issues) == 0, issues
 
 
+_CONDITIONAL_NEGATION_GUARD_CUES = (
+    "لو ",
+    "لو\n",
+    "إذا",
+    "اذا",
+    "ملقتش",
+    "ملقيتش",
+    "محصلش",
+    "ماتحصلش",
+    "غير كده",
+    "غير كدة",
+    "إلا لو",
+    "الا لو",
+    "بلاش",
+    "متبعتش",
+    "ماتبعتش",
+    "متعملش",
+    "ماتعملش",
+    "لو مجاش",
+    "لو مفيش",
+    "لو مافيش",
+    "unless",
+    "otherwise",
+    "if not",
+    "don't send",
+)
+
+_SCHEDULING_GUARD_TOOLS = frozenset(
+    {
+        "create_reminder",
+        "create_daily_reminder",
+        "set_phone_native_alarm",
+        "set_phone_native_timer",
+        "configure_exam_lead_reminders",
+    }
+)
+
+
+def has_conditional_or_negation_guard_cue(user_prompt: str) -> bool:
+    """Return True when the user prompt contains Egyptian/Arabic/English conditional, negation,
+    or exception logic that the 7B Student LoRA must NOT blindly auto-execute in cascade mode."""
+    raw = (user_prompt or "").strip()
+    if not raw:
+        return False
+    low = raw.lower()
+    if any(cue in low for cue in _CONDITIONAL_NEGATION_GUARD_CUES):
+        return True
+    try:
+        from knowledge.distillation.hard_negative_miner import (
+            is_complex_egyptian_conditional_or_double_negation,
+        )
+
+        if is_complex_egyptian_conditional_or_double_negation(raw):
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def compute_student_turn_confidence(
     user_prompt: str,
     raw_text: str,
@@ -491,6 +550,19 @@ def compute_student_turn_confidence(
             score = max(0.0, score - 0.25)
             reasons.append("language_drift")
 
+    # Safety lock: Egyptian conditional / double-negation / exception prompts MUST drop confidence (-0.35)
+    # and force-escalate to Cloud LLM (especially before scheduling tools) so the 7B model never creates
+    # blind recurring reminders and instead logs a hard-negative trace for nightly LoRA training!
+    force_escalate = False
+    if has_conditional_or_negation_guard_cue(user_prompt):
+        score = max(0.0, score - 0.35)
+        reasons.append("conditional_negation_penalty")
+        called_names = {str(c.get("name") or "").strip() for c in (parsed_calls or [])}
+        if called_names & _SCHEDULING_GUARD_TOOLS:
+            score = min(score, 0.45)
+            reasons.append("conditional_scheduling_blocked")
+        force_escalate = True
+
     prompt_low = (user_prompt or "").strip().lower()
     if not parsed_calls and prompt_low:
         complex_hits = sum(1 for cue in _COMPLEX_ACTION_CUES if cue in prompt_low)
@@ -500,7 +572,7 @@ def compute_student_turn_confidence(
             reasons.append("complex_no_tool")
 
     score = round(max(0.0, min(1.0, score)), 4)
-    passed = (score >= float(threshold)) and schema_ok
+    passed = (score >= float(threshold)) and schema_ok and (not force_escalate)
     if not passed and not reasons:
         reasons.append(f"below_threshold:{score:.2f}<{threshold:.2f}")
 

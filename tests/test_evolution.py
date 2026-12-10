@@ -6018,6 +6018,142 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evaluate_predictions(good_preds, cases=new_cases, include_dynamic=False)["pass_rate"], 1.0)
         self.assertEqual(evaluate_predictions(bad_preds, cases=new_cases, include_dynamic=False)["pass_rate"], 0.0)
 
+    async def test_cascade_conditional_negation_force_escalate_and_conditional_goal_routing(self):
+        """Regression test #63 for real /student_mode cascade incident:
+        User sent: 'لو ملقتش مشاريع برمجة النهاردة بلاش تبعتلي حاجة، غير كده فكرني بكره الصبح'
+        1) compute_student_turn_confidence penalizes Egyptian conditional/negation prompts by -0.35,
+           caps scheduling tools <= 0.45, and force-escalates (passed=False) even at 0.99 token confidence!
+        2) execute_student_agent_turn refuses to execute create_daily_reminder and returns escalated=True
+           so Gemini handles it and logs a hard-negative trace for nightly LoRA training.
+        3) Normal unconditional reminders still pass confidence >= 0.85 without penalty.
+        4) tool_router activates BOTH `web` (manage_autonomous_goal/manage_freelance_radar) AND `alarms`
+           for conditional project monitoring prompts.
+        5) Golden Eval Gate passes manage_autonomous_goal with clean pronouns and fails create_daily_reminder."""
+        from unittest.mock import AsyncMock, patch
+
+        from core.student_model import (
+            compute_student_turn_confidence,
+            execute_student_agent_turn,
+            has_conditional_or_negation_guard_cue,
+        )
+        from core.tool_router import TOOL_DOMAINS, detect_tool_domains
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        cond_prompt = "لو ملقتش مشاريع برمجة النهاردة بلاش تبعتلي حاجة، غير كده فكرني بكره الصبح"
+        self.assertTrue(has_conditional_or_negation_guard_cue(cond_prompt))
+        self.assertFalse(has_conditional_or_negation_guard_cue("فكرني أشرب مية بعد 10 دقايق"))
+
+        executed_daily: list[dict] = []
+
+        async def create_daily_reminder(text: str, time_24h: str = "09:00") -> str:
+            executed_daily.append({"text": text, "time_24h": time_24h})
+            return "OK"
+
+        async def create_reminder(text: str, when: str = "in 10m") -> str:
+            return "OK"
+
+        tool_map = {
+            "create_daily_reminder": create_daily_reminder,
+            "create_reminder": create_reminder,
+        }
+
+        # 1) Even if LoRA is 99% over-confident on create_daily_reminder, safety lock blocks & drops score <= 0.45!
+        bad_raw = (
+            '<tool_call>\n{"name": "create_daily_reminder", "arguments": {"text": "مشاريع برمجة", "time_24h": "09:00"}}\n</tool_call>\n'
+            "تم إعداد تذكير يومي للصباح الساعة 9:00."
+        )
+        bad_calls = [{"name": "create_daily_reminder", "arguments": {"text": "مشاريع برمجة", "time_24h": "09:00"}}]
+        conf_cond = compute_student_turn_confidence(
+            user_prompt=cond_prompt,
+            raw_text=bad_raw,
+            parsed_calls=bad_calls,
+            reply="تم إعداد تذكير يومي للصباح الساعة 9:00.",
+            tool_map=tool_map,
+            token_confidence=0.99,
+            threshold=0.85,
+        )
+        self.assertFalse(conf_cond["passed"])
+        self.assertLessEqual(conf_cond["score"], 0.45)
+        self.assertIn("conditional_negation_penalty", conf_cond["reasons"])
+        self.assertIn("conditional_scheduling_blocked", conf_cond["reasons"])
+
+        # 2) Non-scheduling conditional turn ALSO gets -0.35 penalty and force-escalates (passed=False)
+        conf_non_sched = compute_student_turn_confidence(
+            user_prompt="لو محصلش رد غير كده بلاش",
+            raw_text="تمام مش هبعت حاجة.",
+            parsed_calls=[],
+            reply="تمام مش هبعت حاجة.",
+            tool_map=tool_map,
+            token_confidence=0.95,
+            threshold=0.85,
+        )
+        self.assertFalse(conf_non_sched["passed"])
+        self.assertAlmostEqual(conf_non_sched["score"], 0.60, places=2)
+
+        # 3) Normal simple reminder STILL passes cleanly with zero false-positive penalty
+        simple_raw = '<tool_call>\n{"name": "create_reminder", "arguments": {"text": "أشرب مية", "when": "in 10m"}}\n</tool_call>\nحاضر هفكرك بعد 10 دقايق.'
+        conf_ok = compute_student_turn_confidence(
+            user_prompt="فكرني أشرب مية بعد 10 دقايق",
+            raw_text=simple_raw,
+            parsed_calls=[{"name": "create_reminder", "arguments": {"text": "أشرب مية", "when": "in 10m"}}],
+            reply="حاضر هفكرك بعد 10 دقايق.",
+            tool_map=tool_map,
+            token_confidence=0.94,
+            threshold=0.85,
+        )
+        self.assertTrue(conf_ok["passed"])
+        self.assertGreaterEqual(conf_ok["score"], 0.90)
+
+        # 4) End-to-end execute_student_agent_turn MUST NOT execute create_daily_reminder and MUST escalate!
+        fake_student_out = {
+            "raw": bad_raw,
+            "tool_calls": bad_calls,
+            "reply": "تم إعداد تذكير يومي للصباح الساعة 9:00.",
+            "token_confidence": 0.98,
+        }
+        with (
+            patch("core.student_model.should_run_student_runtime", return_value=True),
+            patch("core.student_model.ask_student_model_structured", new=AsyncMock(return_value=fake_student_out)),
+        ):
+            turn_res = await execute_student_agent_turn(
+                user_prompt=cond_prompt,
+                system_prompt="",
+                tools=[create_daily_reminder, create_reminder],
+                require_confidence=True,
+                min_confidence=0.85,
+            )
+        self.assertFalse(turn_res["ok"])
+        self.assertTrue(turn_res["escalated"])
+        self.assertEqual(executed_daily, [], "create_daily_reminder MUST NEVER execute on blocked conditional prompt!")
+        self.assertIn("conditional_negation_penalty", turn_res["reason"])
+
+        # 5) Tool router activates BOTH `web` (manage_autonomous_goal + manage_freelance_radar) AND `alarms`
+        routed = detect_tool_domains(cond_prompt)
+        self.assertIn("web", routed)
+        self.assertIn("alarms", routed)
+        self.assertIn("manage_autonomous_goal", TOOL_DOMAINS["web"])
+        self.assertIn("manage_freelance_radar", TOOL_DOMAINS["web"])
+
+        # 6) Golden Eval Gate for conditional project monitoring & pronoun accuracy
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "conditional_project_watch_not_daily_reminder"]
+        self.assertEqual(len(case), 1)
+        good_pred = {
+            "conditional_project_watch_not_daily_reminder": (
+                '<tool_call>{"name": "manage_autonomous_goal", "arguments": {"action": "create", '
+                '"goal_text": "مراقبة مشاريع برمجة اليوم والتنبيه غداً صباحاً فقط إذا وُجدت مشاريع", '
+                '"keywords": "برمجة", "send_summary_if_none": false}}</tool_call>\n'
+                "تمام، هراقبلك مشاريع البرمجة النهاردة بصمت؛ لو لقيتلك مشاريع جديدة هبعتلك بكره الصبح، ولو ملقتش مش هبعتلك حاجة خالص."
+            )
+        }
+        bad_pred = {
+            "conditional_project_watch_not_daily_reminder": (
+                '<tool_call>{"name": "create_daily_reminder", "arguments": {"text": "مشاريع برمجة", "time_24h": "09:00"}}</tool_call>\n'
+                "تم إعداد تذكير يومي كل صباح الساعة 9:00 لتعرف إذا كان عندي مشروع جديد."
+            )
+        }
+        self.assertEqual(evaluate_predictions(good_pred, cases=case, include_dynamic=False)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions(bad_pred, cases=case, include_dynamic=False)["pass_rate"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
