@@ -60,6 +60,7 @@ _CONDITIONAL_OR_BATCH_RULE_RE = re.compile(
 _CONVERSATIONAL_ACTION_RE = re.compile(
     r"(?:^|\s)(?:"
     r"عايزك|محتاجك|ياريت|ممكن\s+ت|تقدر\s+ت|ساعدني|اقترح|انصحني|خطط|رتبلي|اشرح|قارن|"
+    r"احسب\w*|متوسط|اجمالي|مجموع|فلتر\w*|صفي|استخرج|حلل\w*|احصائ\w*|"
     r"تفكرني|تذكرني|تنبهني|"
     r"حدث|تحديث|عدل|تعديل|غير|اجل|اتاجل|تاجيل|الغي|خليه|انقل|بدل"
     r")(?:\s|$)",
@@ -71,8 +72,9 @@ _MULTI_CLAUSE_RE = re.compile(r"(?:^|\s)(?:عشان|علشان|ان|اني|بح�
 
 # Chained second-step actions (e.g., "افتح ... واكتب ...", "شغل ... واعمل ...")
 _COMPOUND_IMPERATIVE_RE = re.compile(
-    r"(?:^|\s)(?:واكتب|وسجل|واحفظ|ودون|واعمل|وابعت|واضيف|وضيف|وفكرني|وانشر|وعدل|وامسح"
-    r"|and\s+(?:write|save|send|add|create|update|delete))(?:\s|$)",
+    r"(?:^|\s)(?:واكتب|وسجل|واحفظ|ودون|واعمل|وابعت|واضيف|وضيف|وفكرني|وانشر|وعدل|وامسح|"
+    r"واحسب\w*|وهات\w*|وشوف\w*|ولخص\w*|وقارن\w*|وفلتر\w*|وطلع\w*|واستخرج\w*"
+    r"|and\s+(?:write|save|send|add|create|update|delete|calculate|compute|filter|summarize|compare))(?:\s|$)",
     re.IGNORECASE,
 )
 
