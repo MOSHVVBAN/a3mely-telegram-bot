@@ -24,13 +24,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Industrial-Grade Silent Background WebView Reader & Autonomous Form Engine (v48.0).
+ * Industrial-Grade Silent Background WebView Reader & Autonomous Form Engine (v49.0).
  * Key root-cause engineering guarantees:
  * 1. Real 1080x1920 offscreen viewport layout + clean Mobile Chrome UA (strips `; wv` WAF flag).
  * 2. Smart DOM readiness polling (handles 301/302 redirects, Cloudflare interstitials & SPA hydration).
- * 3. 100% crash-proof JSON passing via `JSON.parse(JSONObject.quote(...))` (immune to Arabic/newlines/quotes).
- * 4. Multi-framework field filler (Native HTML, React, Vue, jQuery, TinyMCE, Quill, CKEditor, contenteditable).
- * 5. Navigation-safe post-submit verification + WebChromeClient auto-confirm + CAPTCHA detection.
+ * 3. Lazy-load hydrator + image alt / aria-label / title extraction for dynamic portfolio/gig cards (Fiverr/Upwork).
+ * 4. 100% crash-proof JSON passing via `JSON.parse(JSONObject.quote(...))` (immune to Arabic/newlines/quotes).
+ * 5. Multi-framework field filler (Native HTML, React, Vue, jQuery, TinyMCE, Quill, CKEditor, contenteditable).
+ * 6. Navigation-safe post-submit verification + WebChromeClient auto-confirm + CAPTCHA detection.
  */
 public class BackgroundWebReader {
     private final Context ctx;
@@ -46,6 +47,7 @@ public class BackgroundWebReader {
     private final AtomicBoolean pollStarted = new AtomicBoolean(false);
     private final AtomicBoolean primaryActionFired = new AtomicBoolean(false);
     private final AtomicBoolean finalExtractFired = new AtomicBoolean(false);
+    private final AtomicBoolean lazyHydrated = new AtomicBoolean(false);
     private final AtomicBoolean destroyed = new AtomicBoolean(false);
 
     private WebView webView;
@@ -359,11 +361,47 @@ public class BackgroundWebReader {
                     if (interactMode) {
                         applyInteraction();
                     } else {
-                        extractContent();
+                        triggerLazyElementsAndExtract();
                     }
                 }
             } else {
                 mainHandler.postDelayed(new PollReadyRunnable(this), 650L);
+            }
+        });
+    }
+
+    void triggerLazyElementsAndExtract() {
+        if (destroyed.get() || webView == null) {
+            latch.countDown();
+            return;
+        }
+        if (!lazyHydrated.compareAndSet(false, true)) {
+            extractContent();
+            return;
+        }
+        String hydrateJs =
+                "(function(){"
+                + "try {"
+                + "  var imgs = document.querySelectorAll('img[data-src], img[data-lazy-src], img[data-original], img[loading=\"lazy\"]');"
+                + "  for (var i = 0; i < imgs.length; i++) {"
+                + "    var im = imgs[i];"
+                + "    var ds = im.getAttribute('data-src') || im.getAttribute('data-lazy-src') || im.getAttribute('data-original');"
+                + "    if (ds && !im.getAttribute('src')) im.setAttribute('src', ds);"
+                + "    im.removeAttribute('loading');"
+                + "  }"
+                + "  var h = Math.max(document.body ? document.body.scrollHeight : 0, 2400);"
+                + "  window.scrollTo(0, Math.min(900, h));"
+                + "  window.dispatchEvent(new Event('scroll'));"
+                + "  window.scrollTo(0, Math.min(1800, h));"
+                + "  window.dispatchEvent(new Event('scroll'));"
+                + "  window.dispatchEvent(new Event('resize'));"
+                + "  window.scrollTo(0, 0);"
+                + "} catch(e) {}"
+                + "return 'HYDRATED';"
+                + "})();";
+        webView.evaluateJavascript(hydrateJs, val -> {
+            if (!destroyed.get()) {
+                mainHandler.postDelayed(new ExtractRunnable(this), 900L);
             }
         });
     }
@@ -432,7 +470,7 @@ public class BackgroundWebReader {
                 + "  var bt = (bs[b].innerText || bs[b].value || bs[b].getAttribute('aria-label') || bs[b].textContent || '').trim().replace(/\\s+/g,' ');"
                 + "  if (bt.length >= 2 && !seenBtn[bt]) { seenBtn[bt] = 1; btns.push(bt.substring(0,45)); }"
                 + "}"
-                + "var prio = []; var rest = []; var seen = {};"
+                + "var prio = []; var rest = []; var seen = {}; var seenTitles = {};"
                 + "var as = document.querySelectorAll('a[href]');"
                 + "for (var i = 0; i < as.length; i++) {"
                 + "  var aEl = as[i];"
@@ -440,20 +478,45 @@ public class BackgroundWebReader {
                 + "  if (h.indexOf('http') !== 0 || seen[h]) continue;"
                 + "  var hl = h.toLowerCase();"
                 + "  if (hl.indexOf('/login') >= 0 || hl.indexOf('/register') >= 0 || hl.indexOf('/privacy') >= 0 || hl.indexOf('/terms') >= 0 || hl.indexOf('#') === hl.length - 1) continue;"
-                + "  var t = (aEl.innerText || aEl.textContent || aEl.getAttribute('aria-label') || aEl.getAttribute('title') || '').trim().replace(/\\s+/g,' ');"
+                + "  var t = (aEl.innerText || aEl.textContent || aEl.getAttribute('aria-label') || aEl.getAttribute('title') || aEl.getAttribute('data-title') || '').trim().replace(/\\s+/g,' ');"
+                + "  if (t.length < 3) {"
+                + "    var imgEl = aEl.querySelector('img[alt], img[aria-label], img[title]');"
+                + "    if (imgEl) t = (imgEl.getAttribute('alt') || imgEl.getAttribute('aria-label') || imgEl.getAttribute('title') || '').trim().replace(/\\s+/g,' ');"
+                + "  }"
+                + "  if (t.length < 3 && aEl.closest) {"
+                + "    var cardEl = aEl.closest('article, li, .card, .gig-card-layout, .project-row, [class*=\"card\"], [class*=\"item\"], [class*=\"gig\"], [class*=\"portfolio\"]');"
+                + "    if (cardEl) {"
+                + "      var hd = cardEl.querySelector('h1, h2, h3, h4, figcaption, [aria-label], img[alt]');"
+                + "      if (hd) t = (hd.innerText || hd.getAttribute('aria-label') || hd.getAttribute('alt') || '').trim().replace(/\\s+/g,' ');"
+                + "    }"
+                + "  }"
                 + "  if (t.length < 2) t = h.replace(/^https?:\\/\\/[^\\/]+/, '');"
                 + "  seen[h] = 1;"
+                + "  seenTitles[t.toLowerCase()] = 1;"
                 + "  var entry = t.substring(0,85) + ' -> ' + h;"
-                + "  var inContent = !!(aEl.closest && aEl.closest('main, article, h1, h2, h3, h4, .project-row, .card, table'));"
+                + "  var inContent = !!(aEl.closest && aEl.closest('main, article, h1, h2, h3, h4, .project-row, .card, table, [class*=\"gig\"], [class*=\"portfolio\"]'));"
                 + "  var isListing = (hl.indexOf('/project') >= 0 || hl.indexOf('/job') >= 0 || hl.indexOf('/apply') >= 0 || hl.indexOf('/bid') >= 0 || hl.indexOf('/offer') >= 0 || hl.indexOf('/service') >= 0 || hl.indexOf('/gig') >= 0 || hl.indexOf('/vacancy') >= 0 || hl.indexOf('/career') >= 0 || hl.indexOf('/opportunity') >= 0 || hl.indexOf('/listing') >= 0 || hl.indexOf('/product') >= 0 || hl.indexOf('/item') >= 0 || hl.indexOf('/view/') >= 0 || hl.indexOf('/detail') >= 0 || hl.indexOf('/user') >= 0 || hl.indexOf('/profile') >= 0 || hl.indexOf('/account') >= 0 || hl.indexOf('/settings') >= 0 || hl.indexOf('/message') >= 0 || hl.indexOf('/order') >= 0 || hl.indexOf('/dashboard') >= 0);"
-                + "  if (isListing || (inContent && t.length >= 12)) {"
+                + "  if (isListing || (inContent && t.length >= 8)) {"
                 + "    if (prio.length < 45) prio.push(entry);"
                 + "  } else if (rest.length < 20) { rest.push(entry); }"
+                + "}"
+                + "var mediaAlts = []; var seenAlt = {};"
+                + "var mEls = document.querySelectorAll('img[alt], [role=\"img\"][aria-label], figure[aria-label]');"
+                + "for (var m = 0; m < mEls.length && mediaAlts.length < 25; m++) {"
+                + "  var mEl = mEls[m];"
+                + "  if (mEl.closest && mEl.closest('nav, header, footer')) continue;"
+                + "  var altTxt = (mEl.getAttribute('alt') || mEl.getAttribute('aria-label') || '').trim().replace(/\\s+/g,' ');"
+                + "  var altLow = altTxt.toLowerCase();"
+                + "  if (altTxt.length >= 4 && altTxt.length <= 120 && !seenAlt[altLow] && !seenTitles[altLow] && altLow !== 'logo' && altLow !== 'avatar' && altLow !== 'icon') {"
+                + "    seenAlt[altLow] = 1;"
+                + "    mediaAlts.push(altTxt);"
+                + "  }"
                 + "}"
                 + "var allLinks = prio.concat(rest);"
                 + "var out = 'URL: ' + location.href + '\\n\\nTEXT:\\n' + txt;"
                 + "if (fields.length > 0) out += '\\n\\nFORM_FIELDS:\\n' + fields.join('\\n');"
                 + "if (btns.length > 0) out += '\\n\\nBUTTONS:\\n' + btns.join(' | ');"
+                + "if (mediaAlts.length > 0) out += '\\n\\nMEDIA_ALT:\\n' + mediaAlts.join(' | ');"
                 + "out += '\\n\\nLINKS:\\n' + allLinks.join('\\n');"
                 + "return out;"
                 + "})();";
