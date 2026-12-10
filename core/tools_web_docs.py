@@ -29,6 +29,17 @@ from core.web_session_memory import record_browsed_output
 
 _WEB_SEMAPHORE = asyncio.Semaphore(20)
 
+_SESSION_SENSITIVE_DOMAINS = (
+    "fiverr.com",
+    "upwork.com",
+    "mostaql.com",
+    "khamsat.com",
+    "kafiil.com",
+    "nafezly.com",
+    "linkedin.com",
+    "wuzzuf.net",
+)
+
 
 def _is_safe_public_url(url: str) -> tuple[bool, str]:
     parsed = urlparse(url.strip())
@@ -59,6 +70,12 @@ def _sync_read_webpage(url: str) -> str:
     safe, reason = _is_safe_public_url(url)
     if not safe:
         return f"Blocked URL: {reason}"
+    low_host = (urlparse(url.strip()).hostname or "").lower()
+    if any(dom in low_host for dom in _SESSION_SENSITIVE_DOMAINS):
+        return (
+            f"USE_PHONE_BROWSER_SESSION: {url.strip()} requires the user's paired Android phone session/cookies/IP. "
+            "Call `browse_website_via_phone(url=..., mode='read')` instead of cloud `read_webpage`."
+        )
     resp = requests.get(
         url.strip(),
         headers={
@@ -245,9 +262,9 @@ def build_web_and_doc_tools(
     ) -> str:
         """Monitor a product price, webpage event/condition, or job page every 15 minutes in the background!
         Provide EITHER `url` OR `product_name` (if monitoring a product price without URL, searches Egyptian stores automatically).
-        - `target_max_price`: alert ONLY when price drops to or below this amount (e.g. 40000).
-        - `target_keyword`: alert ONLY when this specific word/event/condition appears on the page (e.g. 'متوفر الآن', 'Python').
-        - `watch_mode`: 'general', 'price', 'event', or 'job' (runs 8-gate evaluation on job pages; set `auto_apply=True` to submit automatically when strong & safe without asking)."""
+- `target_max_price`: alert ONLY when price drops to or below this amount (e.g. 40000).
+- `target_keyword`: alert ONLY when this specific word/event/condition appears on the page (e.g. 'متوفر الآن', 'Python').
+- `watch_mode`: 'general', 'price', 'event', or 'job' (runs 8-gate evaluation on job pages; set `auto_apply=True` to submit automatically when strong & safe without asking)."""
         _mark(
             "monitor_webpage_or_price",
             url=url[:100],
@@ -326,11 +343,11 @@ def build_web_and_doc_tools(
         use_recent_user_text: bool = False,
     ) -> str:
         """Create and send a REAL `.xlsx` Excel spreadsheet (with =SUM formulas) or multi-page RTL+LTR `.pdf` document right into Telegram!
-        - Set `export_user_expenses=True` to export the user's logged expenses report (`file_format='xlsx'` or `'pdf'`).
-        - Set `use_recent_user_text=True` when the user wants their recently pasted lecture/text turned into a PDF so 100% of their original content is preserved verbatim across all pages!
-        - Otherwise:
-          - For `file_format='pdf'`: pass full report/summary text in `content_or_table_json`.
-          - For `file_format='xlsx'`: pass JSON string `{"headers": ["Col1", "Col2"], "rows": [["A", 100]], "sum_col": 2}` in `content_or_table_json`."""
+- Set `export_user_expenses=True` to export the user's logged expenses report (`file_format='xlsx'` or `'pdf'`).
+- Set `use_recent_user_text=True` when the user wants their recently pasted lecture/text turned into a PDF so 100% of their original content is preserved verbatim across all pages!
+- Otherwise:
+  - For `file_format='pdf'`: pass full report/summary text in `content_or_table_json`.
+  - For `file_format='xlsx'`: pass JSON string `{"headers": ["Col1", "Col2"], "rows": [["A", 100]], "sum_col": 2}` in `content_or_table_json`."""
         _mark(
             "generate_excel_or_pdf_file",
             file_format=file_format,
@@ -442,13 +459,13 @@ def build_web_and_doc_tools(
     ) -> str:
         """Edit, surgically remove a section from, or rewrite the ENTIRE recently generated PDF document
         stored in server memory WITHOUT forgetting or truncating the rest of the PDF!
-        - `action`:
-          * `'remove_section'` — remove ONLY the section/part specified in `target_snippet` while keeping 100% of all other sections intact (handles Arabic PDF copy-paste ligature typos like 'العالقة'/'األوامر').
-          * `'rewrite_style'` — rewrite 100% of the PDF content in the requested style (e.g. Egyptian Arabic / 'بطريقتي' / 'بالمصري') while keeping all headings & technical English terms.
-          * `'add_section'` — append a new structured section to the existing full PDF.
-          * `'edit'` — apply a targeted modification while preserving the rest of the PDF.
-        - `instruction`: User's editing or style instruction (e.g. 'اكتب الكلام بالعامية المصرية بطريقتي').
-        - `target_snippet`: The exact or approximate heading/text of the part to remove or edit."""
+- `action`:
+  - `'remove_section'` — remove ONLY the section/part specified in `target_snippet` while keeping 100% of all other sections intact (handles Arabic PDF copy-paste ligature typos like 'العالقة'/'األوامر').
+  - `'rewrite_style'` — rewrite 100% of the PDF content in the requested style (e.g. Egyptian Arabic / 'بطريقتي' / 'بالمصري') while keeping all headings & technical English terms.
+  - `'add_section'` — append a new structured section to the existing full PDF.
+  - `'edit'` — apply a targeted modification while preserving the rest of the PDF.
+- `instruction`: User's editing or style instruction (e.g. 'اكتب الكلام بالعامية المصرية بطريقتي').
+- `target_snippet`: The exact or approximate heading/text of the part to remove or edit."""
         _mark(
             "edit_or_rewrite_recent_pdf",
             action=action,
