@@ -33,6 +33,7 @@ from core.google_workspace import exchange_google_code, init_google_tables, veri
 from features.exam_coach import init_exams_table, register_exam_coach_job
 from features.bills_splitter import init_bills_table, register_bills_reminder_job
 from features.freelance_radar import init_freelance_radar_table, register_freelance_radar_job
+from features.goal_agent import init_goal_agent_tables, register_goal_agent_job
 from features.job_apply_engine import init_job_applications_table
 from features.med_tracker import init_med_tracker_table, register_med_tracker_job
 from features.owner_bridge import (
@@ -562,6 +563,7 @@ async def main() -> None:
     await init_web_session_memory_tables()
     await init_self_healing_dom_table()
     await init_semantic_memory_tables()
+    await init_goal_agent_tables()
     await seed_starter_knowledge()
     scheduler.start()
     register_watchdog_job(scheduler, bot)
@@ -572,6 +574,7 @@ async def main() -> None:
     register_exam_coach_job(scheduler, bot)
     register_bills_reminder_job(scheduler, bot)
     register_freelance_radar_job(scheduler, bot)
+    register_goal_agent_job(scheduler, bot)
     register_med_tracker_job(scheduler, bot)
     register_daily_negotiator_job(scheduler, bot)
     register_web_workflows_job(scheduler, bot)

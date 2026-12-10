@@ -12,6 +12,7 @@ from knowledge.distillation.quality_filter import (
     normalize_tool_calls,
 )
 from knowledge.distillation.regression_flywheel import (
+    capture_cascade_escalation,
     capture_regression_from_correction,
     detect_correction_intent,
     get_dynamic_eval_stats,
@@ -42,6 +43,7 @@ __all__ = [
     "init_regression_flywheel_tables",
     "detect_correction_intent",
     "capture_regression_from_correction",
+    "capture_cascade_escalation",
     "load_dynamic_eval_cases",
     "get_dynamic_eval_stats",
 ]

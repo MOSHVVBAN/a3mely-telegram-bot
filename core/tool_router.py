@@ -73,6 +73,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "browse_website_securely",
         "login_to_website_securely",
         "manage_freelance_radar",
+        "manage_autonomous_goal",
     },
     "study": {
         "create_interactive_telegram_quiz",
@@ -157,7 +158,7 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "سجل دخول", "تسجيل دخول", "تسجيل الدخول", "سجلني", "دخول", "خروج", "بوابه", "صفحه", "مقال", "اخبار", "خبر", "جوجل", "شوفلي", "تابع", "راقب",
         "بورتفوليو", "بروتفوليو", "معرض الاعمال", "معرض", "داشبورد", "حسابي", "بروفايل", "بروفايلي", "الرسايل", "الطلبات", "ارباحي", "جوا", "اللي جوا",
         "نبذه", "النبذه", "وصف", "الوصف", "مكتوب", "مكتوبه", "المكتوب", "المكتوبه", "مهارات", "مهاراتي", "اقرا",
-        "جدول يومي", "كل يوم ادخل", "رادار", "تلقائي", "من غير ما ترجعلي", "بدون ما ترجعلي", "ميرجعليش", "اول ما يتوفر", "اول ما ينزل", "فرص قويه", "search", "web", "site", "url", "login", "sign in", "logout",
+        "جدول يومي", "كل يوم ادخل", "رادار", "تلقائي", "من غير ما ترجعلي", "بدون ما ترجعلي", "ميرجعليش", "اول ما يتوفر", "اول ما ينزل", "فرص قويه", "هدف", "ملخص السوق", "تقييم صاحبه", "كارت الموافق", "search", "web", "site", "url", "login", "sign in", "logout",
         "portfolio", "dashboard", "orders", "inbox", "messages", "earnings", "seller", "about", "bio", "description", "skills", "projects",
         "mostaql", "khamsat", "fiverr", "upwork", "wuzzuf", "freelancer", "kafiil", "nafezly", "bahr", "indeed", "bayt", "linkedin", "apply", "applied", "proposal", "job", "gig", "gigs", "autopilot",
     ),

@@ -25,6 +25,7 @@ from knowledge.semantic_memory_graph import (
     ingest_semantic_memory_event,
 )
 from knowledge.distillation import (
+    capture_cascade_escalation,
     capture_regression_from_correction,
     detect_correction_intent,
     record_training_trace,
@@ -34,6 +35,7 @@ from core.language_policy import is_unexpected_english_drift, resolve_target_lan
 from core.progress_tracker import LiveProgressTracker
 from core.security import redact_sensitive_output
 from core.student_model import (
+    DEFAULT_CONFIDENCE_THRESHOLD,
     LORA_REPO as STUDENT_LORA_REPO,
     evaluate_student_shadow_turn,
     execute_student_agent_turn,
@@ -100,6 +102,7 @@ Rules:
         - Whenever the user asks to monitor jobs/freelance projects on ANY platform or website ("شغل رادار الفرص", "راقبلي وظايف على لينكدإن/أبوورك/وظف/أي موقع", or pasted URLs): call `manage_freelance_radar(action='enable'|'scan', platforms=<'all' or named sites>, custom_urls=<if URLs given>, ...)`.
         - If the user EXPLICITLY asks to apply automatically to matching jobs/projects on any site WITHOUT asking back ("لو لقيت وظيفة مناسبة قدّم عليها من غير ما ترجعلي", "تقديم تلقائي بدون ما تسألني"): call `manage_freelance_radar(action='enable', auto_apply=True, ...)` (and/or `monitor_webpage_or_price(..., watch_mode='job', auto_apply=True)` if given a specific URL) — confirm clearly that Autopilot is armed ONLY for verified strong (>=75%), low-risk, non-duplicate matches passing all 8 gates!
         - Whenever the user asks to watch a product price drop ("لو سعره نزل تحت 45000 قولي"), a specific page condition/event ("أول ما يتوفر / يظهر / يحصل كذا قولي"), or ANY job/listing webpage URL: immediately call `monitor_webpage_or_price(url=..., product_name=..., target_max_price=..., target_keyword=..., watch_mode=...)`!
+        - AUTONOMOUS MULTI-STEP BACKGROUND GOALS: Whenever the user gives an open-ended conditional background goal with filters/thresholds/approval-card drafting/deadlines/market summaries (e.g. "راقبلي مشاريع Next.js على مستقل فوق 200 دولار وتقييم فوق 4.5 وحضّرلي عرض في كارت الموافقة، ولو مجاش لحد بكره بالليل ابعتلي ملخص السوق"): immediately call `manage_autonomous_goal(action='create', goal_text=..., keywords=..., platforms=..., min_budget=..., min_client_rating=..., action_mode=..., send_summary_if_none=True)`!
    - PROACTIVE STUDENT EXAM COACH: Whenever a user mentions they are a student, warmly offer to track their exam schedule (tell them they can send a photo, PDF, or webpage link of their exam schedule). When given an exam schedule or quiz dates (link via `read_webpage`, photo, PDF, or text), extract all exams/quizzes and immediately call `save_exam_schedule` so the bot automatically motivates and reminds them the night before and morning of every exam/quiz!
    - Plus tasks, expenses, memories, shortcuts, Google Meet/Gmail, and live web search/reading.
 3. SMART CONTEXT-AWARE LANGUAGE RULE (STRICT):
@@ -498,14 +501,15 @@ async def run_agent(
             for t in ("بعد", "كمان", "دقايق", "دقيقة", "دقيقه", "ساعة", "ساعه", "ساعتين", "الساعة", "الساعه", "بكرة", "بكره", "minutes", "min", "hour", "at ")
         )
     )
+    cascade_escalation_info: dict | None = None
     try:
         async with sem:
             if (
                 not media_bytes
                 and trimmed_msg
-                and routing_mode in ("hybrid", "primary")
+                and routing_mode in ("cascade", "hybrid", "primary")
                 and (
-                    routing_mode == "primary"
+                    routing_mode in ("cascade", "primary")
                     or is_student_hybrid_eligible(trimmed_msg, has_media=False, active_web=has_active_web_session(user_id))
                 )
             ):
@@ -517,7 +521,10 @@ async def run_agent(
                     system_prompt=system_instruction,
                     tools=tools,
                     history_messages=history,
+                    min_confidence=DEFAULT_CONFIDENCE_THRESHOLD,
+                    require_confidence=True,
                 )
+                _st_latency_ms = int((_time.perf_counter() - _st_t0) * 1000)
                 if st_res.get("ok"):
                     st_reply = st_res["reply"]
                     st_clean = "__SILENT__" if st_reply == "__SILENT__" else _clean_telegram_text(st_reply)
@@ -561,8 +568,24 @@ async def run_agent(
                             student_tools=st_res.get("tool_calls") or [],
                             student_reply="" if clean_reply == "__SILENT__" else clean_reply,
                             score_dict=_st_score,
-                            latency_ms=int((_time.perf_counter() - _st_t0) * 1000),
+                            latency_ms=_st_latency_ms,
+                            confidence=float(st_res.get("confidence", 1.0)),
+                            escalated=False,
                         )
+                    else:
+                        cascade_escalation_info = {
+                            "confidence": min(float(st_res.get("confidence", 0.5)), 0.45),
+                            "reason": "claimed_without_tool",
+                            "student_raw": str(st_res.get("raw") or st_clean)[:400],
+                            "latency_ms": _st_latency_ms,
+                        }
+                elif st_res.get("escalated") and st_res.get("reason") != "runtime_unavailable":
+                    cascade_escalation_info = {
+                        "confidence": float(st_res.get("confidence", 0.0)),
+                        "reason": str(st_res.get("reason") or "low_confidence"),
+                        "student_raw": str(st_res.get("raw") or "")[:400],
+                        "latency_ms": _st_latency_ms,
+                    }
 
             chat = None
             raw_text = ""
@@ -851,6 +874,42 @@ async def run_agent(
                 captured_regression = bool(cap_res and cap_res.get("trace_saved"))
             except Exception:
                 logging.debug("Auto-regression capture skipped", exc_info=True)
+
+        if not served_by_student and cascade_escalation_info is not None and not clean_reply.startswith("⚠️"):
+            try:
+                await log_student_eval(
+                    mode="cascade_escalated",
+                    user_prompt=trimmed_msg,
+                    teacher_model=model_name,
+                    teacher_tools=list(tool_tracker["calls"]),
+                    student_tools=[],
+                    student_reply=cascade_escalation_info.get("student_raw", ""),
+                    score_dict={
+                        "score": float(cascade_escalation_info.get("confidence", 0.0)),
+                        "tool_match": 0,
+                        "lang_match": 1,
+                        "clean_ok": 0,
+                        "reason": cascade_escalation_info.get("reason", "low_confidence"),
+                    },
+                    latency_ms=int(cascade_escalation_info.get("latency_ms", 0)),
+                    confidence=float(cascade_escalation_info.get("confidence", 0.0)),
+                    escalated=True,
+                )
+                esc_res = await capture_cascade_escalation(
+                    user_id=user_id,
+                    user_prompt=trimmed_msg,
+                    cloud_reply=clean_reply,
+                    cloud_tool_calls=tool_tracker["calls"],
+                    student_confidence=float(cascade_escalation_info.get("confidence", 0.0)),
+                    escalation_reason=str(cascade_escalation_info.get("reason") or "low_confidence"),
+                    student_raw_output=str(cascade_escalation_info.get("student_raw") or ""),
+                    system_hint=active_web_ctx[:320],
+                    model_name=model_name,
+                )
+                if esc_res and esc_res.get("trace_saved"):
+                    captured_regression = True
+            except Exception:
+                logging.debug("Cascade escalation flywheel capture skipped", exc_info=True)
 
         if not served_by_student and not captured_regression:
             if not tool_tracker["calls"]:

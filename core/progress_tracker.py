@@ -46,6 +46,7 @@ _TOOL_PROGRESS_LABELS: dict[str, str] = {
     "evaluate_job_opportunity": "تقييم توافق المشروع والمخاطر والسعر",
     "list_applied_jobs": "مراجعة سجل تقديماتك السابقة",
     "manage_freelance_radar": "إدارة رادار الفريلانس والـ 8 بوابات",
+    "manage_autonomous_goal": "تفعيل وإدارة وكيل المهام الخلفية",
     "save_personal_memory": "حفظ المعلومة في ذاكرتك",
     "recall_semantic_memory": "البحث في ذاكرتك الدلالية والملفات السابقة",
 }

@@ -4273,7 +4273,7 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         kb = sent[0]["kw"].get("reply_markup")
         self.assertIsNotNone(kb)
         cb_datas = [btn.callback_data for row in kb.inline_keyboard for btn in row]
-        self.assertEqual(cb_datas, ["sm:shadow", "sm:hybrid", "sm:primary", "sm:off"])
+        self.assertEqual(cb_datas, ["sm:shadow", "sm:cascade", "sm:hybrid", "sm:primary", "sm:off"])
 
         # 4) Clicking sm:hybrid updates mode in SQLite & refreshes inline card
         edited: list[dict] = []
@@ -4295,7 +4295,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await sm.get_effective_student_routing_mode(), "hybrid")
         fake_cb.answer.assert_awaited_once()
         self.assertEqual(len(edited), 1)
-        self.assertIn("✓ ⚡ تشغيل هجين Hybrid", edited[0]["kw"]["reply_markup"].inline_keyboard[0][1].text)
+        all_btn_texts = [btn.text for row in edited[0]["kw"]["reply_markup"].inline_keyboard for btn in row]
+        self.assertIn("✓ ⚡ تشغيل هجين Hybrid", all_btn_texts)
 
     # 52. Self-Healing Web DOM Extractor (site_dom_patterns SQLite cache + 1-shot LLM repair + auto-reheal)
     async def test_self_healing_dom_extractor_caches_heals_and_reheals(self):
@@ -4530,6 +4531,337 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("PROACTIVE_ASSOCIATIVE_ALERT", dyn_prompt)
         self.assertIn("2026-12-10 09:00", dyn_prompt)
         self.assertIn("Algorithms", dyn_prompt)
+
+    # 54. Autonomous Multi-Step Background Goal Agent (filters budget/rating/8-gates, prepares Approval Card, sends Market Summary on expiry)
+    async def test_autonomous_goal_agent_filters_prepares_card_and_market_summary(self):
+        from datetime import timedelta
+        from core.action_confirm import init_action_confirmations_table
+        from core.db import get_db
+        from features.freelance_radar import init_freelance_radar_table
+        from features.goal_agent import (
+            create_autonomous_goal,
+            init_goal_agent_tables,
+            parse_goal_constraints,
+            run_autonomous_goal_tick,
+        )
+        from features.job_apply_engine import init_job_applications_table
+        from features.smart_profile import init_smart_profile_table, upsert_smart_profile
+
+        await init_action_confirmations_table()
+        await init_freelance_radar_table()
+        await init_job_applications_table()
+        await init_smart_profile_table()
+        await init_goal_agent_tables()
+
+        uid = 954
+        tz = ZoneInfo("Africa/Cairo")
+        await upsert_smart_profile(
+            uid,
+            full_name="Mohamed",
+            role_title="Full-Stack Next.js & React Engineer",
+            skills="Next.js, React, TypeScript, Tailwind CSS, Node.js, PostgreSQL",
+            bio_summary="Built production SaaS dashboards in Next.js 15 & TypeScript",
+            portfolio_url="https://vora-portfolio.vercel.app",
+        )
+
+        # 1) Constraint parser extracts platform, budget > $200, client rating > 4.5, approval card mode, and tomorrow-night summary!
+        goal_prompt = (
+            "راقبلي مشاريع الـ Next.js على مستقل، أول ما ينزل مشروع ميزانيته فوق 200 دولار "
+            "وتقييم صاحبه فوق 4.5، اكتبلي عرض مناسب لخبراتي، وحضّرهولي في كارت الموافقة، "
+            "ولو مجاش مشاريع لحد بكره بالليل ابعتلي ملخص السوق كان عامل إزاي"
+        )
+        ref_now = datetime(2026, 12, 9, 18, 0, tzinfo=tz)
+        parsed = parse_goal_constraints(goal_prompt, now_dt=ref_now)
+        self.assertIn("mostaql", parsed["platforms"])
+        self.assertEqual(parsed["min_budget"], 200.0)
+        self.assertEqual(parsed["min_client_rating"], 4.5)
+        self.assertEqual(parsed["action_mode"], "prepare_approval_card")
+        self.assertTrue(parsed["send_summary_if_none"])
+        self.assertIn("2026-12-10T21:00", parsed["deadline_at"])
+
+        # 2) Create goal #1 -> scan 3 projects: $80 low budget (reject), $300 low rating 3.8 (reject), $350 rating 4.8 (MATCH -> Approval Card!)
+        gid_1, create_msg = await create_autonomous_goal(
+            user_id=uid,
+            chat_id=uid,
+            goal_text=goal_prompt,
+            keywords="Next.js",
+            platforms="mostaql",
+            min_budget=200.0,
+            min_client_rating=4.5,
+            min_match_score=65,
+            action_mode="prepare_approval_card",
+            send_summary_if_none=True,
+            tz=tz,
+        )
+        self.assertGreater(gid_1, 0)
+        self.assertIn("كارت الموافقة", create_msg)
+
+        feed_projects = [
+            {
+                "platform": "Mostaql",
+                "platform_ar": "مستقل",
+                "title": "تعديل بسيط على موقع Next.js",
+                "url": "https://mostaql.com/project/954001",
+                "snippet": "الميزانية $50 - $80 وتقييم صاحب المشروع 4.9/5",
+            },
+            {
+                "platform": "Mostaql",
+                "platform_ar": "مستقل",
+                "title": "منصة Next.js كاملة مع React",
+                "url": "https://mostaql.com/project/954002",
+                "snippet": "الميزانية $250 - $300 وتقييم صاحب المشروع 3.8/5",
+            },
+            {
+                "platform": "Mostaql",
+                "platform_ar": "مستقل",
+                "title": "تطوير لوحة تحكم Next.js و TypeScript احترافية",
+                "url": "https://mostaql.com/project/954003",
+                "snippet": "الميزانية $300 - $400 وتقييم صاحب المشروع 4.8/5",
+            },
+        ]
+
+        def _fake_details(url: str, _snippet: str = "") -> str:
+            if "954001" in url:
+                return "مشروع Next.js بسيط. الميزانية $50 - $80. تقييم صاحب المشروع 4.9 / 5. المدة 3 أيام."
+            if "954002" in url:
+                return "منصة Next.js و React. الميزانية $250 - $300. تقييم صاحب المشروع 3.8 / 5. المدة 10 أيام."
+            return (
+                "مطلوب مطور Next.js و React و TypeScript و Tailwind CSS لتطوير 4 صفحات واجهة أمامية "
+                "سريعة ومتجاوبة مع ربط API جاهز. الميزانية $300 - $400. المدة 10 أيام. تقييم صاحب المشروع 4.8 / 5."
+            )
+
+        bot = _FakeBot()
+        with patch("features.freelance_radar._fetch_all_platform_feeds_sync", return_value=feed_projects), patch(
+            "features.freelance_radar._fetch_project_full_details_sync", side_effect=_fake_details
+        ), patch(
+            "features.freelance_radar.groq_chat_sync",
+            return_value="أهلاً بك، لدي خبرة عملية في بناء لوحات تحكم Next.js و TypeScript و Tailwind CSS مع PostgreSQL ويمكنني تنفيذ المشروع بدقة عالية.",
+        ):
+            res_1 = await run_autonomous_goal_tick(bot, target_goal_id=gid_1, now_dt=ref_now)
+
+        self.assertEqual(res_1["goals_checked"], 1)
+        self.assertEqual(res_1["cards_prepared"], 1)
+        self.assertEqual(res_1["summaries_sent"], 0)
+        self.assertEqual(len(bot.sent_messages), 1)
+        card = bot.sent_messages[0]
+        self.assertIn("954003", card["text"])
+        self.assertIn("تأكيد قبل التنفيذ", card["text"])
+        kb = card["kwargs"].get("reply_markup")
+        self.assertIsNotNone(kb)
+        cb_all = [btn.callback_data for row in kb.inline_keyboard for btn in row]
+        self.assertTrue(any(c.startswith("act_ok:") for c in cb_all))
+        self.assertTrue(any(c.startswith("act_ed:") for c in cb_all))
+        self.assertTrue(any(c.startswith("act_no:") for c in cb_all))
+
+        # 3) Goal #2 expires with 0 qualifying matches -> Agent sends rich Arabic Market Summary Report & marks `expired_summarized`!
+        gid_2, _ = await create_autonomous_goal(
+            user_id=uid,
+            chat_id=uid,
+            goal_text="راقبلي مشاريع Next.js فوق 500 دولار ولو مجاش ابعتلي ملخص السوق",
+            keywords="Next.js",
+            platforms="mostaql",
+            min_budget=500.0,
+            min_client_rating=4.5,
+            deadline_hours=1.0,
+            send_summary_if_none=True,
+            tz=tz,
+        )
+        bot_2 = _FakeBot()
+        future_after_deadline = datetime.now(tz) + timedelta(hours=3)
+        with patch("features.freelance_radar._fetch_all_platform_feeds_sync", return_value=feed_projects[:2]), patch(
+            "features.freelance_radar._fetch_project_full_details_sync", side_effect=_fake_details
+        ):
+            res_2 = await run_autonomous_goal_tick(bot_2, target_goal_id=gid_2, now_dt=future_after_deadline)
+
+        self.assertEqual(res_2["cards_prepared"], 0)
+        self.assertEqual(res_2["summaries_sent"], 1)
+        self.assertEqual(len(bot_2.sent_messages), 1)
+        self.assertIn("ملخص السوق", bot_2.sent_messages[0]["text"])
+        self.assertIn("بميزانية أقل من الحد المطلوب", bot_2.sent_messages[0]["text"])
+
+        db = await get_db()
+        g2_row = await (await db.execute("SELECT status FROM autonomous_goals WHERE id = ?", (gid_2,))).fetchone()
+        self.assertEqual(g2_row["status"], "expired_summarized")
+
+    # 55. Confidence-Based Cascade Routing (Local Brain -> Student LoRA >=85% -> Cloud LLM + Auto-Regression Flywheel)
+    async def test_confidence_based_cascade_routing_and_flywheel_escalation(self):
+        import types as py_types
+        import core.agent as agent_mod
+        import core.student_model as sm
+        from core.db import get_db
+        from knowledge.distillation import init_regression_flywheel_tables, init_training_traces_table
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_knowledge_tables()
+        await init_training_traces_table()
+        await init_regression_flywheel_tables()
+        await sm.init_student_model_tables()
+
+        uid = 955
+        bot = _FakeBot()
+
+        # 1) Strict `<tool_call>` validator & confidence scorer catch malformed tags, missing required args, & low logprobs
+        async def _demo_task_tool(title: str, priority: str = "normal") -> str:
+            return f"ADDED:{title}:{priority}"
+
+        tool_map = {"add_user_task": _demo_task_tool}
+
+        ok_conf = sm.compute_student_turn_confidence(
+            user_prompt="ضيف مهمة مراجعة الشبكات",
+            raw_text='<tool_call>{"name": "add_user_task", "arguments": {"title": "مراجعة الشبكات"}}</tool_call>',
+            parsed_calls=[{"name": "add_user_task", "arguments": {"title": "مراجعة الشبكات"}}],
+            reply="",
+            tool_map=tool_map,
+            token_confidence=0.93,
+            threshold=0.85,
+        )
+        self.assertTrue(ok_conf["passed"])
+        self.assertTrue(ok_conf["tool_schema_ok"])
+        self.assertGreaterEqual(ok_conf["score"], 0.85)
+
+        bad_arg_conf = sm.compute_student_turn_confidence(
+            user_prompt="ضيف مهمة",
+            raw_text='<tool_call>{"name": "add_user_task", "arguments": {}}</tool_call>',
+            parsed_calls=[{"name": "add_user_task", "arguments": {}}],
+            reply="",
+            tool_map=tool_map,
+            token_confidence=0.95,
+            threshold=0.85,
+        )
+        self.assertFalse(bad_arg_conf["passed"])
+        self.assertFalse(bad_arg_conf["tool_schema_ok"])
+        self.assertIn("missing_required_arg:add_user_task.title", bad_arg_conf["reasons"])
+
+        low_prob_conf = sm.compute_student_turn_confidence(
+            user_prompt="رتبلي خطة سفر معقدة بميزانيات متعددة",
+            raw_text="ممكن نعمل كذا بس مش متأكد",
+            parsed_calls=[],
+            reply="ممكن نعمل كذا بس مش متأكد",
+            tool_map=tool_map,
+            token_confidence=0.61,
+            threshold=0.85,
+        )
+        self.assertFalse(low_prob_conf["passed"])
+        self.assertLess(low_prob_conf["score"], 0.85)
+
+        # 2) In `cascade` mode: HIGH-confidence (>=85%) Egyptian Arabic tool turn executes directly via Student LoRA at $0 Cloud API!
+        await sm.set_student_routing_mode("cascade")
+        cloud_calls: list[str] = []
+        executed_tasks: list[str] = []
+
+        async def _real_add_task(title: str) -> str:
+            executed_tasks.append(title)
+            return f"تم إضافة المهمة: {title}"
+
+        _real_add_task.__name__ = "add_user_task"
+
+        st_step_idx = {"i": 0}
+
+        async def _mock_high_conf_student(user_prompt="", system_prompt="", max_new_tokens=600, messages=None):
+            st_step_idx["i"] += 1
+            if st_step_idx["i"] == 1:
+                raw = '<tool_call>{"name": "add_user_task", "arguments": {"title": "تسليم شيت الخوارزميات"}}</tool_call>'
+                return {
+                    "raw": raw,
+                    "tool_calls": [{"name": "add_user_task", "arguments": {"title": "تسليم شيت الخوارزميات"}}],
+                    "reply": "",
+                    "token_confidence": 0.92,
+                }
+            return {
+                "raw": "ضفتلك مهمة تسليم شيت الخوارزميات لقائمتك بنجاح.",
+                "tool_calls": [],
+                "reply": "ضفتلك مهمة تسليم شيت الخوارزميات لقائمتك بنجاح.",
+                "token_confidence": 0.94,
+            }
+
+        def _forbid_cloud():
+            cloud_calls.append("SHOULD_NOT_CALL")
+            raise AssertionError("Cloud LLM must NOT be called when Student LoRA confidence >= 85%!")
+
+        with patch.object(sm, "ask_student_model_structured", new=_mock_high_conf_student), patch.object(
+            agent_mod, "get_genai_client", side_effect=_forbid_cloud
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYSTEM PROMPT")
+        ), patch.object(agent_mod, "build_user_tools", return_value=[_real_add_task]):
+            reply_local, _ = await agent_mod.run_agent(
+                bot, user_id=uid, chat_id=uid, user_message="ضيفلي مهمة تسليم شيت الخوارزميات", user_first_name="محمد"
+            )
+
+        self.assertEqual(cloud_calls, [])
+        self.assertEqual(executed_tasks, ["تسليم شيت الخوارزميات"])
+        self.assertIn("شيت الخوارزميات", reply_local)
+
+        # 3) In `cascade` mode: LOW-confidence (0.52) / ambiguous turn does NOT mutate tools -> cascades cleanly to Cloud LLM
+        #    AND automatically logs the Cloud gold solution into `training_traces` (source='cascade_escalation', q=4) + `dynamic_eval_cases`!
+        executed_tasks.clear()
+
+        async def _mock_low_conf_student(user_prompt="", system_prompt="", max_new_tokens=600, messages=None):
+            return {
+                "raw": '<tool_call>{"name": "add_user_task", "arguments": {"title": "تخمين غير مؤكد"}}</tool_call>',
+                "tool_calls": [{"name": "add_user_task", "arguments": {"title": "تخمين غير مؤكد"}}],
+                "reply": "",
+                "token_confidence": 0.52,
+            }
+
+        class _CloudChat:
+            async def send_message(self, _parts):
+                cloud_calls.append("cloud_resolved")
+                return py_types.SimpleNamespace(
+                    text="فهمت قصدك بدقة: رتّبتلك خطة مقارنة الميزانيات الثلاثية ووضحتلك أنسب خيار لمشروعك."
+                )
+
+        class _CloudClient:
+            def __init__(self):
+                self.aio = py_types.SimpleNamespace(
+                    chats=py_types.SimpleNamespace(create=lambda **_kw: _CloudChat())
+                )
+
+        fake_types = py_types.SimpleNamespace(
+            Part=py_types.SimpleNamespace(from_text=lambda text="": text, from_bytes=lambda **kw: kw),
+            Content=lambda **kw: kw,
+            GenerateContentConfig=lambda **kw: kw,
+        )
+
+        ambiguous_prompt = "لو الميزانية اتقسمت على مرحلتين وربطناها بشروط تسليم مستقل، أحسبها إزاي صح؟"
+        with patch.object(sm, "ask_student_model_structured", new=_mock_low_conf_student), patch.object(
+            agent_mod, "types", fake_types
+        ), patch.object(
+            agent_mod, "get_genai_client", return_value=_CloudClient()
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYSTEM PROMPT")
+        ), patch.object(agent_mod, "build_user_tools", return_value=[_real_add_task]):
+            reply_cloud, _ = await agent_mod.run_agent(
+                bot, user_id=uid, chat_id=uid, user_message=ambiguous_prompt, user_first_name="محمد"
+            )
+
+        # Unverified low-confidence student tool was NEVER executed!
+        self.assertEqual(executed_tasks, [])
+        self.assertEqual(cloud_calls, ["cloud_resolved"])
+        self.assertIn("خطة مقارنة الميزانيات", reply_cloud)
+
+        # Verify flywheel recorded BOTH golden trace (`cascade_escalation`, q=4) AND dynamic eval case + eval summary telemetry!
+        db = await get_db()
+        tr_row = await (
+            await db.execute(
+                "SELECT source, quality_score, assistant_reply FROM training_traces WHERE source = 'cascade_escalation' ORDER BY id DESC LIMIT 1"
+            )
+        ).fetchone()
+        self.assertIsNotNone(tr_row)
+        self.assertEqual(tr_row["quality_score"], 4)
+        self.assertIn("خطة مقارنة الميزانيات", tr_row["assistant_reply"])
+
+        ev_row = await (
+            await db.execute(
+                "SELECT id, category FROM dynamic_eval_cases WHERE id LIKE 'esc_%' ORDER BY rowid DESC LIMIT 1"
+            )
+        ).fetchone()
+        self.assertIsNotNone(ev_row)
+        self.assertIn(ev_row["category"], ("cascade_tool", "cascade_reasoning"))
+
+        eval_sum = await sm.get_student_eval_summary()
+        self.assertGreaterEqual(eval_sum["cascade_handled"], 1)
+        self.assertGreaterEqual(eval_sum["cascade_escalated"], 1)
+        self.assertGreater(eval_sum["local_autonomy_rate"], 0.0)
 
 
 if __name__ == "__main__":

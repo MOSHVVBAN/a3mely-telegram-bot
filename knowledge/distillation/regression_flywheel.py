@@ -347,6 +347,94 @@ async def capture_regression_from_correction(
     }
 
 
+async def capture_cascade_escalation(
+    user_id: int,
+    user_prompt: str,
+    cloud_reply: str,
+    cloud_tool_calls: list | None = None,
+    student_confidence: float = 0.0,
+    escalation_reason: str = "",
+    student_raw_output: str = "",
+    system_hint: str = "",
+    model_name: str = "",
+) -> dict[str, Any] | None:
+    """Log a low-confidence Student LoRA escalation resolved by Cloud LLM into `training_traces` (q=4) and `dynamic_eval_cases`."""
+    eval_prompt = (user_prompt or "").strip()
+    if not eval_prompt or not (cloud_reply or "").strip():
+        return None
+
+    norm_calls = normalize_tool_calls(cloud_tool_calls)
+    ok, reason = is_clean_training_example(eval_prompt, cloud_reply, norm_calls)
+    if not ok:
+        logging.debug("Cascade escalation flywheel skipped unclean cloud reply (%s)", reason)
+        return None
+
+    expected_tool = norm_calls[0]["name"] if norm_calls else None
+    category = "cascade_tool" if expected_tool else "cascade_reasoning"
+    sig = f"esc|{eval_prompt[:140]}|{expected_tool or ''}"
+    case_id = "esc_" + hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12]
+
+    hint_parts = [f"cascade_escalation(conf={float(student_confidence):.2f}, reason={escalation_reason[:60]})"]
+    if system_hint:
+        hint_parts.append(_sanitize_text(system_hint, 320))
+    clean_ctx = "\n".join(hint_parts)[:600]
+
+    trace_saved = await record_training_trace(
+        source="cascade_escalation",
+        user_prompt=eval_prompt,
+        assistant_reply=cloud_reply,
+        tool_calls=norm_calls,
+        model_name=model_name or "cloud-cascade-teacher",
+        system_hint=f"ctx:{clean_ctx}",
+        quality_score=4,
+    )
+
+    required_any = _build_required_any("", norm_calls, cloud_reply)
+    if not required_any and cloud_reply:
+        required_any = _extract_meaningful_tokens(cloud_reply, min_len=4)[:4]
+    case_saved = False
+    if expected_tool or required_any:
+        await init_regression_flywheel_tables()
+        db = await get_db()
+        await db.execute(
+            """
+            INSERT INTO dynamic_eval_cases
+            (id, category, system_context, user_prompt, expected_tool, required_all_json, required_any_json, forbidden_substrings_json, wrong_reply_sample, source_user_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                category = excluded.category,
+                system_context = excluded.system_context,
+                user_prompt = excluded.user_prompt,
+                expected_tool = excluded.expected_tool,
+                required_all_json = excluded.required_all_json,
+                required_any_json = excluded.required_any_json,
+                forbidden_substrings_json = excluded.forbidden_substrings_json,
+                wrong_reply_sample = excluded.wrong_reply_sample
+            """,
+            (
+                case_id,
+                category,
+                _sanitize_text(clean_ctx, 700),
+                _sanitize_text(eval_prompt, 500),
+                expected_tool,
+                "[]",
+                json.dumps(required_any, ensure_ascii=False),
+                "[]",
+                _sanitize_text(student_raw_output or escalation_reason, 400),
+                int(user_id or 0),
+            ),
+        )
+        await db.commit()
+        case_saved = True
+
+    return {
+        "case_id": case_id if case_saved else None,
+        "trace_saved": trace_saved,
+        "case_saved": case_saved,
+        "expected_tool": expected_tool,
+    }
+
+
 def load_dynamic_eval_cases(
     db_path: str | Path | None = None,
     limit: int = 100,

@@ -4,8 +4,10 @@ import importlib.util
 import inspect
 import json
 import logging
+import math
 import os
 import re
+import threading
 import time
 from typing import Any
 
@@ -26,14 +28,29 @@ except Exception:
         return fn
 
 _MODEL_CACHE: dict[str, Any] = {"model": None, "tokenizer": None}
+_LAST_TOKEN_CONFIDENCE = threading.local()
 
-VALID_ROUTING_MODES = ("off", "shadow", "hybrid", "primary")
+VALID_ROUTING_MODES = ("off", "shadow", "cascade", "hybrid", "primary")
+DEFAULT_CONFIDENCE_THRESHOLD = float(os.getenv("STUDENT_CONFIDENCE_THRESHOLD", "0.85") or "0.85")
 LORA_REPO = os.getenv("A3MELY_LORA_REPO", "moshvvban/a3mely-qwen2.5-7b-lora")
 BASE_MODEL = os.getenv("A3MELY_BASE_MODEL", "Qwen/Qwen2.5-7B-Instruct")
 SYSTEM_PROMPT = DEFAULT_STUDENT_SYSTEM_PROMPT
 
 _TOOL_CALL_RE = re.compile(r"<tool_call>\s*([\s\S]*?)\s*</tool_call>", re.IGNORECASE)
 _LEGACY_CALLS_RE = re.compile(r"<tool_calls>\s*([\s\S]*?)\s*</tool_calls>", re.IGNORECASE)
+_HEDGING_CUES = (
+    "غير متأكد",
+    "مش متأكد",
+    "لست متأكداً",
+    "لا أستطيع التأكد",
+    "i am not sure",
+    "i'm not sure",
+    "unclear request",
+)
+_COMPLEX_ACTION_CUES = (
+    "اول ما", "أول ما", "لو مجاش", "ولو مجاش", "ملخص السوق", "تقييم صاحبه",
+    "ميزانيته", "كارت الموافقة", "بشرط", "لو نزل", "سجل دخول", "قدملي", "بورتفوليو",
+)
 
 _HYBRID_INELIGIBLE_CUES = (
     "قدملي", "قدم لي", "ابعت عرض", "بروبوزال", "مستقل", "فايفر", "خمسات", "اب وورك", "ابورك",
@@ -78,12 +95,22 @@ async def init_student_model_tables() -> None:
             tool_match INTEGER NOT NULL DEFAULT 0,
             lang_match INTEGER NOT NULL DEFAULT 1,
             clean_ok INTEGER NOT NULL DEFAULT 0,
+            confidence REAL NOT NULL DEFAULT 1.0,
+            escalated INTEGER NOT NULL DEFAULT 0,
             latency_ms INTEGER NOT NULL DEFAULT 0,
             reason TEXT DEFAULT '',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """
     )
+    for col_sql in (
+        "ALTER TABLE student_eval_logs ADD COLUMN confidence REAL NOT NULL DEFAULT 1.0",
+        "ALTER TABLE student_eval_logs ADD COLUMN escalated INTEGER NOT NULL DEFAULT 0",
+    ):
+        try:
+            await db.execute(col_sql)
+        except Exception:
+            pass
     await db.commit()
 
 
@@ -223,8 +250,25 @@ def _generate_sync(
             do_sample=True,
             top_p=0.9,
             repetition_penalty=1.12,
+            return_dict_in_generate=True,
+            output_scores=True,
         )
-    gen_ids = out[0][inputs["input_ids"].shape[1]:]
+    sequences = out.sequences if hasattr(out, "sequences") else out
+    gen_ids = sequences[0][inputs["input_ids"].shape[1]:]
+    token_conf: float | None = None
+    try:
+        scores = getattr(out, "scores", None)
+        if scores and len(gen_ids) > 0:
+            logprobs: list[float] = []
+            for step_logits, tok_id in zip(scores, gen_ids):
+                lp = torch.log_softmax(step_logits[0].float(), dim=-1)[int(tok_id)].item()
+                if math.isfinite(lp):
+                    logprobs.append(max(-20.0, min(0.0, float(lp))))
+            if logprobs:
+                token_conf = round(max(0.0, min(1.0, math.exp(sum(logprobs) / len(logprobs)))), 4)
+    except Exception:
+        token_conf = None
+    _LAST_TOKEN_CONFIDENCE.value = token_conf
     return tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
 
 
@@ -237,13 +281,18 @@ async def ask_student_model_structured(
     max_new_tokens: int = 600,
     messages: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Run A3MELY's fine-tuned LoRA model and return structured `tool_calls` + clean reply."""
-    if messages is not None:
-        raw = await asyncio.to_thread(_generate_sync, user_prompt.strip(), max_new_tokens, system_prompt, messages)
-    else:
-        raw = await asyncio.to_thread(_generate_sync, user_prompt.strip(), max_new_tokens, system_prompt)
+    """Run A3MELY's fine-tuned LoRA model and return structured `tool_calls`, clean reply, and token confidence."""
+    def _run_with_conf() -> tuple[str, float | None]:
+        _LAST_TOKEN_CONFIDENCE.value = None
+        if messages is not None:
+            raw_out = _generate_sync(user_prompt.strip(), max_new_tokens, system_prompt, messages)
+        else:
+            raw_out = _generate_sync(user_prompt.strip(), max_new_tokens, system_prompt)
+        return raw_out, getattr(_LAST_TOKEN_CONFIDENCE, "value", None)
+
+    raw, token_conf = await asyncio.to_thread(_run_with_conf)
     calls, reply = parse_student_tool_calls(raw)
-    return {"raw": raw, "tool_calls": calls, "reply": reply}
+    return {"raw": raw, "tool_calls": calls, "reply": reply, "token_confidence": token_conf}
 
 
 _ORIG_ASK_STRUCTURED = ask_student_model_structured
@@ -347,16 +396,143 @@ def is_student_hybrid_eligible(user_message: str, has_media: bool = False, activ
     return not any(cue in msg for cue in _HYBRID_INELIGIBLE_CUES)
 
 
+def validate_student_tool_calls_strict(
+    raw_text: str,
+    parsed_calls: list[dict[str, Any]],
+    tool_map: dict[str, Any],
+) -> tuple[bool, list[str]]:
+    """Strict pre-execution verification of `<tool_call>` syntax, tool existence, and required parameters."""
+    issues: list[str] = []
+    raw = raw_text or ""
+    low = raw.lower()
+
+    open_tc = low.count("<tool_call>")
+    close_tc = low.count("</tool_call>")
+    open_tcs = low.count("<tool_calls>")
+    close_tcs = low.count("</tool_calls>")
+    if open_tc != close_tc or open_tcs != close_tcs:
+        issues.append("unbalanced_tool_call_tags")
+
+    raw_blocks = list(_TOOL_CALL_RE.finditer(raw)) + list(_LEGACY_CALLS_RE.finditer(raw))
+    if raw_blocks and not parsed_calls:
+        issues.append("malformed_tool_call_json")
+    elif open_tc > len(parsed_calls) and open_tcs == 0:
+        issues.append("partial_malformed_tool_json")
+
+    for call in parsed_calls:
+        cname = str(call.get("name") or "").strip()
+        cargs = call.get("arguments")
+        if not cname or cname not in tool_map:
+            issues.append(f"unknown_tool:{cname or 'empty'}")
+            continue
+        if not isinstance(cargs, dict):
+            issues.append(f"invalid_args_type:{cname}")
+            continue
+        fn = tool_map[cname]
+        try:
+            sig = inspect.signature(fn)
+            for p_name, param in sig.parameters.items():
+                if param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
+                    continue
+                if param.default is inspect.Parameter.empty:
+                    if p_name not in cargs or (isinstance(cargs[p_name], str) and not cargs[p_name].strip()):
+                        issues.append(f"missing_required_arg:{cname}.{p_name}")
+        except Exception:
+            pass
+        for k, v in cargs.items():
+            if isinstance(v, str) and re.search(r"^\s*(?:\[[^\]]+\]|<[^>]+>)\s*$", v):
+                issues.append(f"placeholder_arg:{cname}.{k}")
+
+    return len(issues) == 0, issues
+
+
+def compute_student_turn_confidence(
+    user_prompt: str,
+    raw_text: str,
+    parsed_calls: list[dict[str, Any]],
+    reply: str,
+    tool_map: dict[str, Any],
+    *,
+    token_confidence: float | None = None,
+    threshold: float = DEFAULT_CONFIDENCE_THRESHOLD,
+) -> dict[str, Any]:
+    """Compute calibrated Cascade Routing confidence combining GPU logprobs + `<tool_call>` schema + dialect/ambiguity checks."""
+    reasons: list[str] = []
+    if not (raw_text or "").strip() and not parsed_calls and not (reply or "").strip():
+        return {
+            "score": 0.0,
+            "passed": False,
+            "threshold": threshold,
+            "tool_schema_ok": False,
+            "reasons": ["empty_output"],
+        }
+
+    score = float(token_confidence) if token_confidence is not None else 0.94
+    score = max(0.0, min(1.0, score))
+
+    schema_ok, schema_issues = validate_student_tool_calls_strict(raw_text, parsed_calls, tool_map)
+    if not schema_ok:
+        score = min(score, 0.35)
+        reasons.extend(schema_issues)
+
+    clean_reply = (reply or "").strip()
+    low_reply = clean_reply.lower()
+    if "<tool_call" in low_reply or "</tool_call" in low_reply or '"arguments":' in low_reply:
+        score = min(score, 0.40)
+        reasons.append("leaked_tool_markup")
+
+    if clean_reply and any(cue in low_reply for cue in _HEDGING_CUES):
+        score = max(0.0, score - 0.25)
+        reasons.append("hedging")
+
+    if clean_reply and clean_reply != "__SILENT__":
+        lang_dec = resolve_target_language(user_prompt, has_image=False)
+        if is_unexpected_english_drift(clean_reply, lang_dec):
+            score = max(0.0, score - 0.25)
+            reasons.append("language_drift")
+
+    prompt_low = (user_prompt or "").strip().lower()
+    if not parsed_calls and prompt_low:
+        complex_hits = sum(1 for cue in _COMPLEX_ACTION_CUES if cue in prompt_low)
+        has_url = "http://" in prompt_low or "https://" in prompt_low
+        if complex_hits >= 2 or (has_url and complex_hits >= 1):
+            score = max(0.0, score - 0.22)
+            reasons.append("complex_no_tool")
+
+    score = round(max(0.0, min(1.0, score)), 4)
+    passed = (score >= float(threshold)) and schema_ok
+    if not passed and not reasons:
+        reasons.append(f"below_threshold:{score:.2f}<{threshold:.2f}")
+
+    return {
+        "score": score,
+        "passed": passed,
+        "threshold": float(threshold),
+        "tool_schema_ok": schema_ok,
+        "reasons": reasons,
+    }
+
+
 async def execute_student_agent_turn(
     user_prompt: str,
     system_prompt: str,
     tools: list,
     history_messages: list[dict[str, str]] | None = None,
     max_steps: int = 3,
+    min_confidence: float = DEFAULT_CONFIDENCE_THRESHOLD,
+    require_confidence: bool = True,
 ) -> dict[str, Any]:
-    """Run Student Model multi-step tool loop against real Python tools; return `{ok, reply, tool_calls, reason}`."""
+    """Run Student Model multi-step tool loop with pre-execution Confidence & `<tool_call>` gating."""
     if not should_run_student_runtime():
-        return {"ok": False, "reply": "", "tool_calls": [], "reason": "runtime_unavailable"}
+        return {
+            "ok": False,
+            "reply": "",
+            "tool_calls": [],
+            "raw": "",
+            "confidence": 0.0,
+            "escalated": False,
+            "reason": "runtime_unavailable",
+        }
 
     tool_map = {getattr(fn, "__name__", ""): fn for fn in tools if getattr(fn, "__name__", "")}
     manifest = format_tools_manifest_for_student(tools)
@@ -378,6 +554,7 @@ async def execute_student_agent_turn(
     final_reply = ""
     last_raw = ""
     last_non_empty_step_reply = ""
+    min_step_confidence = 1.0
 
     try:
         for step in range(max_steps):
@@ -390,6 +567,32 @@ async def execute_student_agent_turn(
             calls = res.get("tool_calls") or []
             reply = (res.get("reply") or "").strip()
             last_raw = (res.get("raw") or "").strip()
+            tok_conf = res.get("token_confidence")
+            if tok_conf is None and "confidence" in res:
+                tok_conf = res.get("confidence")
+
+            conf = compute_student_turn_confidence(
+                user_prompt=user_prompt,
+                raw_text=last_raw,
+                parsed_calls=calls,
+                reply=reply,
+                tool_map=tool_map,
+                token_confidence=tok_conf,
+                threshold=min_confidence,
+            )
+            min_step_confidence = min(min_step_confidence, conf["score"])
+
+            if require_confidence and not conf["passed"] and step == 0 and not executed_calls:
+                return {
+                    "ok": False,
+                    "reply": "",
+                    "tool_calls": [],
+                    "raw": last_raw,
+                    "confidence": conf["score"],
+                    "escalated": True,
+                    "reason": f"low_confidence:{conf['score']:.2f}:{'|'.join(conf['reasons'][:3])}",
+                }
+
             if reply:
                 last_non_empty_step_reply = reply
 
@@ -408,6 +611,9 @@ async def execute_student_agent_turn(
                             "ok": False,
                             "reply": "",
                             "tool_calls": [],
+                            "raw": last_raw,
+                            "confidence": min(min_step_confidence, 0.35),
+                            "escalated": True,
                             "reason": f"unknown_tool:{cname}",
                         }
                     tool_outputs.append(f"{cname} -> Error: tool not available")
@@ -425,6 +631,9 @@ async def execute_student_agent_turn(
                             "ok": False,
                             "reply": "",
                             "tool_calls": [],
+                            "raw": last_raw,
+                            "confidence": min(min_step_confidence, 0.4),
+                            "escalated": True,
                             "reason": f"tool_exec_error:{type(tool_exc).__name__}",
                         }
                     out = f"Error: {tool_exc}"
@@ -448,7 +657,15 @@ async def execute_student_agent_turn(
     except Exception as exc:
         logging.warning("Student agent turn failed safely (%s): %s", type(exc).__name__, str(exc)[:180])
         if not executed_calls:
-            return {"ok": False, "reply": "", "tool_calls": [], "reason": f"exception:{type(exc).__name__}"}
+            return {
+                "ok": False,
+                "reply": "",
+                "tool_calls": [],
+                "raw": last_raw,
+                "confidence": 0.0,
+                "escalated": True,
+                "reason": f"exception:{type(exc).__name__}",
+            }
         final_reply = last_non_empty_step_reply
 
     if not final_reply and executed_calls:
@@ -459,18 +676,36 @@ async def execute_student_agent_turn(
             final_reply = "✅ نفّذتلك المطلوب بنجاح — قولي لو تحب نكمّل أو نعدّل أي تفصيلة!"
 
     if not final_reply:
-        return {"ok": False, "reply": "", "tool_calls": executed_calls, "reason": "empty_reply"}
+        return {
+            "ok": False,
+            "reply": "",
+            "tool_calls": executed_calls,
+            "raw": last_raw,
+            "confidence": min(min_step_confidence, 0.3),
+            "escalated": True,
+            "reason": "empty_reply",
+        }
 
     if final_reply != "__SILENT__":
         clean_ok, reason = is_clean_training_example(user_prompt, final_reply, executed_calls)
         if not clean_ok and not executed_calls:
-            return {"ok": False, "reply": "", "tool_calls": [], "reason": f"quality_gate:{reason}"}
+            return {
+                "ok": False,
+                "reply": "",
+                "tool_calls": [],
+                "raw": last_raw,
+                "confidence": min(min_step_confidence, 0.45),
+                "escalated": True,
+                "reason": f"quality_gate:{reason}",
+            }
 
     return {
         "ok": True,
         "reply": final_reply,
         "tool_calls": executed_calls,
         "raw": last_raw,
+        "confidence": round(min_step_confidence, 4),
+        "escalated": False,
         "reason": "ok",
     }
 
@@ -523,8 +758,10 @@ async def log_student_eval(
     student_reply: str,
     score_dict: dict[str, Any],
     latency_ms: int,
+    confidence: float = 1.0,
+    escalated: bool = False,
 ) -> None:
-    """Persist student shadow or live rollout metrics into `student_eval_logs`."""
+    """Persist student shadow, cascade, or live rollout metrics into `student_eval_logs`."""
     try:
         await init_student_model_tables()
         db = await get_db()
@@ -532,8 +769,8 @@ async def log_student_eval(
             """
             INSERT INTO student_eval_logs (
                 mode, user_prompt, teacher_model, teacher_tools, student_tools,
-                student_reply, score, tool_match, lang_match, clean_ok, latency_ms, reason
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                student_reply, score, tool_match, lang_match, clean_ok, confidence, escalated, latency_ms, reason
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 mode,
@@ -546,6 +783,8 @@ async def log_student_eval(
                 int(score_dict.get("tool_match", 0)),
                 int(score_dict.get("lang_match", 1)),
                 int(score_dict.get("clean_ok", 0)),
+                round(max(0.0, min(1.0, float(confidence))), 4),
+                1 if escalated else 0,
                 int(max(0, latency_ms)),
                 str(score_dict.get("reason") or "")[:120],
             ),
@@ -613,7 +852,7 @@ async def evaluate_student_shadow_turn(
 
 
 async def get_student_eval_summary(limit: int = 100) -> dict[str, Any]:
-    """Return aggregate rollout telemetry and automatic promotion readiness flags."""
+    """Return aggregate rollout telemetry, cascade autonomy rate, and promotion readiness flags."""
     mode = await get_effective_student_routing_mode()
     try:
         await init_student_model_tables()
@@ -621,7 +860,7 @@ async def get_student_eval_summary(limit: int = 100) -> dict[str, Any]:
         rows = await (
             await db.execute(
                 """
-                SELECT mode, score, tool_match, lang_match, clean_ok, latency_ms
+                SELECT mode, score, tool_match, lang_match, clean_ok, confidence, escalated, latency_ms
                 FROM student_eval_logs
                 ORDER BY id DESC LIMIT ?
                 """,
@@ -637,6 +876,10 @@ async def get_student_eval_summary(limit: int = 100) -> dict[str, Any]:
             "mode": mode,
             "total": 0,
             "shadow_count": 0,
+            "cascade_handled": 0,
+            "cascade_escalated": 0,
+            "local_autonomy_rate": 0.0,
+            "avg_confidence": 0.0,
             "avg_score": 0.0,
             "pass_rate": 0.0,
             "tool_match_rate": 0.0,
@@ -648,6 +891,14 @@ async def get_student_eval_summary(limit: int = 100) -> dict[str, Any]:
         }
 
     shadow_count = sum(1 for r in rows if r["mode"] == "shadow")
+    cascade_escalated = sum(1 for r in rows if int(r["escalated"] or 0) == 1 or r["mode"] == "cascade_escalated")
+    cascade_handled = sum(
+        1 for r in rows if r["mode"] in ("cascade", "hybrid", "primary") and int(r["escalated"] or 0) == 0
+    )
+    live_total = cascade_handled + cascade_escalated
+    local_autonomy_rate = round(cascade_handled / live_total, 4) if live_total > 0 else 0.0
+    avg_confidence = round(sum(float(r["confidence"] if r["confidence"] is not None else 1.0) for r in rows) / total, 4)
+
     passed = sum(1 for r in rows if float(r["score"]) >= 0.75)
     avg_score = round(sum(float(r["score"]) for r in rows) / total, 4)
     pass_rate = round(passed / total, 4)
@@ -660,6 +911,10 @@ async def get_student_eval_summary(limit: int = 100) -> dict[str, Any]:
         "mode": mode,
         "total": total,
         "shadow_count": shadow_count,
+        "cascade_handled": cascade_handled,
+        "cascade_escalated": cascade_escalated,
+        "local_autonomy_rate": local_autonomy_rate,
+        "avg_confidence": avg_confidence,
         "avg_score": avg_score,
         "pass_rate": pass_rate,
         "tool_match_rate": tool_rate,

@@ -36,6 +36,7 @@ _SOURCE_AR_LABELS: dict[str, str] = {
     "gemini_chat": "محادثات عامة",
     "groq": "توليد سريع",
     "regression_correction": "تصحيح واقعي",
+    "cascade_escalation": "تصعيد ذكي للتدريب",
     "owner_topic": "توجيه مباشر",
 }
 
@@ -58,10 +59,13 @@ def _build_student_mode_keyboard(active_mode: str) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(text=_lbl("shadow", "🕵️ مرحلة الظل Shadow"), callback_data="sm:shadow"),
-                InlineKeyboardButton(text=_lbl("hybrid", "⚡ تشغيل هجين Hybrid"), callback_data="sm:hybrid"),
+                InlineKeyboardButton(text=_lbl("cascade", "🎯 توجيه ذكي Cascade"), callback_data="sm:cascade"),
             ],
             [
+                InlineKeyboardButton(text=_lbl("hybrid", "⚡ تشغيل هجين Hybrid"), callback_data="sm:hybrid"),
                 InlineKeyboardButton(text=_lbl("primary", "🚀 اعتماد كامل Primary"), callback_data="sm:primary"),
+            ],
+            [
                 InlineKeyboardButton(text=_lbl("off", "⏸️ إيقاف التقييم"), callback_data="sm:off"),
             ],
         ]
@@ -92,6 +96,7 @@ async def _render_train_status_view() -> tuple[str, InlineKeyboardMarkup]:
     mode_labels = {
         "off": "متوقف (API فقط)",
         "shadow": "مرحلة الظل (مراقبة وتقييم بالخلفية)",
+        "cascade": "توجيه ذكي بالثقة (LoRA ≥85% وإلا Cloud + تدريب)",
         "hybrid": "هجين (الموديل الخاص للمهام اليومية)",
         "primary": "اعتماد كامل (الموديل الخاص أولاً)",
     }
@@ -108,13 +113,15 @@ async def _render_train_status_view() -> tuple[str, InlineKeyboardMarkup]:
         f"  أمر التحكم: <code>/student_mode</code>\n"
         f"• تقييمات الظل والتشغيل: <b>{eval_stats.get('total', 0)} عينة</b> "
         f"(نجاح {round(eval_stats.get('pass_rate', 0) * 100)}٪ | دقة الأدوات {round(eval_stats.get('tool_match_rate', 0) * 100)}٪ | اللغة {round(eval_stats.get('lang_match_rate', 0) * 100)}٪)\n"
+        f"• متوسط الثقة واستقلالية الموديل: <b>{round(eval_stats.get('avg_confidence', 0) * 100)}٪ ثقة</b> "
+        f"(محلي {eval_stats.get('cascade_handled', 0)} | تصعيد للـ Cloud {eval_stats.get('cascade_escalated', 0)})\n"
         f"• الجاهزية: {readiness}\n\n"
         f"• إجمالي أمثلة التدريب المسجلة: <b>{stats.get('total', 0)}</b>\n"
         f"  — من تنفيذ الأدوات: {stats.get('gemini_tool', 0)}\n"
         f"  — من المحادثات: {stats.get('gemini_chat', 0)}\n"
         f"  — من التوليد السريع: {stats.get('groq', 0)}\n"
         f"  — من التعلّم الذاتي والويب: {stats.get('synthetic_teacher', 0)}\n"
-        f"  — من تصحيحات الواقع التلقائية: {stats.get('regression_correction', 0)} (اختبارات ديناميكية: {dyn_stats.get('dynamic_eval_cases', 0)})\n"
+        f"  — من التصحيحات والتصعيد الذكي: {stats.get('regression_correction', 0) + stats.get('cascade_escalation', 0)} (اختبارات ديناميكية: {dyn_stats.get('dynamic_eval_cases', 0)})\n"
         f"  — من توجيهاتك المباشرة (<code>/train_on</code>): {stats.get('owner_topic', 0)}\n\n"
         "📚 <b>آخر الحاجات اللي اتعلمها:</b>\n"
         + ("\n".join(recent_lines) if recent_lines else "• لسه مفيش أمثلة مسجلة.")
@@ -219,6 +226,7 @@ async def handle_student_mode(message: Message) -> None:
             f"• دقة الأدوات: {round(ev.get('tool_match_rate', 0) * 100)}٪\n\n"
             "اختار الوضع بضغطة واحدة من الأزرار تحت، أو ابعت:\n"
             "• <code>/student_mode shadow</code> — تشغيل وتقييم بالخلفية من غير تأثير عليك\n"
+            "• <code>/student_mode cascade</code> — ينفذ فوراً لو ثقته ≥85٪ وإلا يحوّل للـ Cloud ويتعلم منها تلقائياً\n"
             "• <code>/student_mode hybrid</code> — يشيل المهام والتذكيرات والمحادثات اليومية\n"
             "• <code>/student_mode primary</code> — الاعتماد الأساسي عليه مع احتياطي أمان\n"
             "• <code>/student_mode off</code> — إيقاف مؤقت",
