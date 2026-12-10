@@ -93,6 +93,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
     },
     "documents": {
         "generate_excel_or_pdf_file",
+        "edit_or_rewrite_recent_pdf",
         "generate_ats_cv_pdf",
         "generate_formal_letter_pdf",
         "create_qr_code",
@@ -181,7 +182,8 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "pdf", "excel", "xlsx", "cv", "resume", "سيره ذاتيه", "سي في", "اكسيل",
         "شيت", "ملف", "تقرير", "خطاب", "ورقه", "مستند", "qr", "كيو ار", "باركود",
         "تصدير", "صمم", "ارسم", "ارسمها", "رسم", "مخطط", "اشرح", "شرح", "ملخص", "لخص",
-        "letter", "report", "spreadsheet", "document", "schema", "diagram", "erd", "draw", "guide",
+        "شيل الجزء", "احذف الجزء", "امسح الجزء", "الجزء ده", "الفقره دي", "بطريقتي", "باسلوبي", "بالمصري", "بالعاميه", "عيد صياغ",
+        "letter", "report", "spreadsheet", "document", "schema", "diagram", "erd", "draw", "guide", "rewrite", "remove section",
     ),
     "health_vault": (
         "دوا", "دواء", "ادويه", "روشت", "جرع", "حبوب", "مضاد", "علاج", "طبيب",

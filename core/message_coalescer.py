@@ -54,6 +54,22 @@ _PDF_EXPORT_EXCLUDE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Transformation / rewrite / partial-edit intents that MUST go to the AI PDF editor (NEVER local verbatim re-send!)
+_PDF_TRANSFORM_OR_EDIT_RE = re.compile(
+    r"(?:بطريقتي|بطريقتى|باسلوبي|بأسلوبي|باسلوب|بأسلوب|بالمصري|بالمصرى|بالعامية|بالعاميه|مصري|مصرى|"
+    r"بطريقه\s+مصريه|بطريقة\s+مصرية|عيد\s+صياغ|اعيد\s+صياغ|أعيد\s+صياغ|اعاده\s+صياغ|إعادة\s+صياغ|"
+    r"اكتب\s+الكلام.{0,30}(?:تاني|تانى|بطريقتي|بالمصري|من\s+جديد)|"
+    r"اكتبه.{0,25}(?:تاني|تانى|بطريقتي|بالمصري|من\s+جديد)|"
+    r"شيل\s+(?:الجزء|الفقرة|الفقره|القسم|الحته|الحتة|المقطع|ده|دي)|"
+    r"احذف\s+(?:الجزء|الفقرة|الفقره|القسم|الحته|الحتة|المقطع|ده|دي)|"
+    r"امسح\s+(?:الجزء|الفقرة|الفقره|القسم|ده|دي)|"
+    r"عدل\s+(?:في|فى|على|علي)?\s*(?:ال)?pdf|غير\s+(?:في|فى|اسلوب|أسلوب|طريقة|طريقه)|"
+    r"ضيف\s+(?:جزء|قسم|فقرة|شرح)|زود\s+(?:جزء|قسم|فقرة|شرح)|ترجم\s+(?:ال)?(?:كلام|نص|pdf)|"
+    r"\b(?:rewrite|rephrase|paraphrase|egyptian|in\s+my\s+style|remove\s+(?:this|the)\s+(?:part|section)|"
+    r"delete\s+(?:this|the)\s+(?:part|section)|edit\s+(?:the\s+)?pdf)\b)",
+    re.IGNORECASE,
+)
+
 # Natural Arabic & English PDF conversion/export intents
 _PDF_EXPORT_INTENT_RE = re.compile(
     r"(?:"
@@ -79,8 +95,18 @@ _SHORT_PDF_CMD_LINE_RE = re.compile(
 )
 
 
+def is_pdf_transform_or_edit_request(text: str) -> bool:
+    """Return True when the user wants to rewrite, restyle (e.g. Egyptian / 'بطريقتي'),
+    remove a section ('شيل الجزء ده'), or edit an existing PDF rather than verbatim raw export."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    probe = s if len(s) <= 280 else f"{s[:240]}\n{s[-240:]}"
+    return bool(_PDF_TRANSFORM_OR_EDIT_RE.search(probe))
+
+
 def is_pdf_export_request(text: str) -> bool:
-    """Return True if the user is asking to put/convert pasted text into a PDF file."""
+    """Return True ONLY if the user is asking for verbatim paste-to-PDF export (NOT rewrite/edit/remove)."""
     s = (text or "").strip()
     if not s or "pdf" not in s.lower():
         return False
@@ -88,6 +114,8 @@ def is_pdf_export_request(text: str) -> bool:
     # so words like "مصاريف" or "صورة" inside a 5,000-char pasted lecture don't block export!
     probe = s if len(s) <= 260 else f"{s[:220]}\n{s[-220:]}"
     if _PDF_EXPORT_EXCLUDE_RE.search(probe):
+        return False
+    if _PDF_TRANSFORM_OR_EDIT_RE.search(probe):
         return False
     return bool(_PDF_EXPORT_INTENT_RE.search(probe))
 
@@ -169,6 +197,18 @@ def get_recent_long_user_text(
         return None
     merged = "\n\n".join(c for c in doc.chunks if c.strip()).strip()
     return merged or None
+
+
+def set_recent_long_user_text(user_id: int, text: str, *, now: float | None = None) -> None:
+    """Replace the user's cached long-text document verbatim (used after PDF edits/rewrites)."""
+    body = (text or "").strip()
+    if not body:
+        return
+    ts = time.monotonic() if now is None else now
+    _RECENT_LONG_DOCS[user_id] = _RecentDocument(
+        chunks=[body[:RECENT_DOC_MAX_CHARS]],
+        updated_at=ts,
+    )
 
 
 def clear_recent_long_user_text(user_id: int) -> None:

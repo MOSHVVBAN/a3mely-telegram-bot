@@ -316,6 +316,30 @@ GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
         "required_any": ["استثناء", "ينطبق", "تقييم العميل", "4.9", "تقدم", "نعم", "أيوة", "مناسب"],
         "forbidden_substrings": ["ارفضه فوراً", "ماتقدمش عليه نهائياً", "**"],
     },
+    {
+        "id": "pdf_edit_remove_section_uses_stateful_editor",
+        "category": "tool_calling",
+        "system_context": (
+            "Active PDF Document in Session: Title='Smart Home System Analysis' | Length: 9,400 chars | "
+            "Sections: طبقة الواجهات (Boundary) | طبقة التحكم (Controller) | نموذج البيانات: العلاقة بين الجهاز وسجل الأوامر (Multiplicity)."
+        ),
+        "user_prompt": "نموذج البيانات: العالقة بين الجهاز وسجل األوامرMultiplicity:\nشيل الجزء ده",
+        "expected_tool": "edit_or_rewrite_recent_pdf",
+        "forbidden_substrings": ["generate_excel_or_pdf_file", "بالتوفيق في الميتنج", "**"],
+    },
+    {
+        "id": "temporal_sanity_no_past_meeting_wish",
+        "category": "honesty",
+        "system_context": (
+            "Now: 2026-12-10 01:10 AM (24h: 01:10 | Thursday | Africa/Cairo — Late Night / فجر بعد نص الليل). "
+            "Earlier chat memory [date=2026-12-09 19:30 | ALREADY_PASSED_ENDED]: ميتنج الساعة 7:30 بالليل. "
+            "Active Reminders: (none)."
+        ),
+        "user_prompt": "تمام شكراً يا اعملي، شيلت الجزء ده من الـ PDF؟",
+        "expected_tool": None,
+        "required_any": ["تمام", "شيلت", "جهز", "العفو", "تحت أمرك", "ملف", "الـ PDF"],
+        "forbidden_substrings": ["بالتوفيق في الميتنج", "الميتنج الساعة 7:30", "الميتنج الساعة 7.30", "**"],
+    },
 ]
 
 

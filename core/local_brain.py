@@ -181,6 +181,8 @@ async def try_local_brain(
             return res, None
 
     if is_pdf_export_request(clean_raw):
+        from features.pdf_editor import save_active_pdf_doc
+
         body_in_msg = strip_pdf_command_wrapper(clean_raw)
         if bot is not None and len(body_in_msg) >= 250:
             await record_local_brain_hit(today_str)
@@ -190,6 +192,7 @@ async def try_local_brain(
                 filename="A3MELY_Lecture.pdf",
                 allow_ai_structuring=True,
             )
+            save_active_pdf_doc(user_id, body_in_msg, title=doc_title, filename="A3MELY_Lecture.pdf")
             await bot.send_document(
                 chat_id=chat_id,
                 document=pdf_doc,
@@ -205,6 +208,7 @@ async def try_local_brain(
                 filename="A3MELY_Lecture.pdf",
                 allow_ai_structuring=True,
             )
+            save_active_pdf_doc(user_id, recent_long, title=doc_title, filename="A3MELY_Lecture.pdf")
             await bot.send_document(
                 chat_id=chat_id,
                 document=pdf_doc,
@@ -219,7 +223,9 @@ async def try_local_brain(
             file_id, fname = last_doc
             buf = io.BytesIO()
             await bot.download(file_id, destination=buf)
-            pdf_doc = await convert_text_bytes_to_pdf_file(buf.getvalue(), fname)
+            raw_bytes = buf.getvalue()
+            pdf_doc = await convert_text_bytes_to_pdf_file(raw_bytes, fname)
+            save_active_pdf_doc(user_id, raw_bytes.decode("utf-8", errors="ignore"), filename=fname)
             await bot.send_document(chat_id=chat_id, document=pdf_doc, caption="📄 تم تحويل الملف بالكامل لـ PDF منظم بنجاح ✅✨")
             return "__QR_SENT__", None
 

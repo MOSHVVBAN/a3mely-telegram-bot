@@ -617,11 +617,18 @@ async def build_and_pop_text_pdf(user_id: int) -> BufferedInputFile | None:
     chunks = _SESSIONS.pop(user_id, [])
     if not chunks:
         return None
-    doc, _ = await build_full_lecture_pdf_file(
-        "\n\n".join(chunks),
+    merged = "\n\n".join(chunks)
+    doc, doc_title = await build_full_lecture_pdf_file(
+        merged,
         filename="A3MELY_Study_Notes.pdf",
         allow_ai_structuring=True,
     )
+    try:
+        from features.pdf_editor import save_active_pdf_doc
+
+        save_active_pdf_doc(user_id, merged, title=doc_title, filename="A3MELY_Study_Notes.pdf")
+    except Exception:
+        pass
     return doc
 
 

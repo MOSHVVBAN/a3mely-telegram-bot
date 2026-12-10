@@ -36,6 +36,7 @@ _TOOL_PROGRESS_LABELS: dict[str, str] = {
     "check_unread_gmail": "فحص رسائل Gmail الجديدة",
     "create_interactive_telegram_quiz": "تجهيز الاختبار التفاعلي",
     "generate_excel_or_pdf_file": "تجهيز الملف وتصديره",
+    "edit_or_rewrite_recent_pdf": "تعديل وإعادة تجهيز ملف الـ PDF",
     "generate_ats_cv_pdf": "تصميم السيرة الذاتية PDF",
     "generate_formal_letter_pdf": "تجهيز الخطاب الرسمي",
     "save_exam_schedule": "حفظ جدول الامتحانات وتجهيز التنبيهات",

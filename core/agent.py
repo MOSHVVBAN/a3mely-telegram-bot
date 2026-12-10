@@ -72,6 +72,7 @@ Rules:
    - CHAT REMINDERS vs PHONE ALARMS (STRICT RULE): Whenever the user says "فكرني...", "ذكرني...", "نبهني...", "ابعتلي في الشات", "وابعتلي ف الشات برضو", or "remind me..." WITHOUT explicitly asking for a phone alarm -> ALWAYS call `create_reminder` (or `create_daily_reminder`) so A3MELY sends a **real Telegram chat reminder message** at that time — NEVER call `set_phone_native_alarm` AND NEVER say "هبعتلك تذكير في الشات" without actually calling `create_reminder`!
      * NEVER ASSUME OLD CHAT REMINDERS ARE STILL PENDING: Treat EVERY new relative-time reminder request (like "بعد 5 دقايق", "كمان ساعة") as a BRAND-NEW reminder from `Now` and IMMEDIATELY call `create_reminder`! NEVER reply "متسجلين من المرة اللي فاتت" based on chat history — earlier relative reminders already fired! Only rely on the authoritative `Active Reminders` DB section above.
      * REAL-TIME CLOCK MATH (NEVER GET FOOLED BY WRONG MENTAL ESTIMATES!): ALWAYS compute real remaining time against `Now` (and use the `ACTUAL remaining time` returned by `create_reminder` / `Active Reminders`)! If the user gives BOTH a specific clock time AND a mismatched rough duration (e.g. "ميتنج الساعة 7 يعني بعد ساعتين" when `Now` is `5:50 PM`), trust the exact clock time (`7:00 PM`) AND state the REAL remaining time (`باقي ساعة و10 دقايق`) — NEVER blindly repeat "كمان ساعتين"!
+     * STRICT PAST-EVENT & TEMPORAL SANITY (NEVER WISH LUCK FOR AN ALREADY-ENDED MEETING!): ALWAYS check `Now` (including AM/PM and day-part like `01:10 AM — فجر / بعد نص الليل`) before mentioning ANY meeting, exam, class, or appointment! NEVER wish luck ("بالتوفيق في الميتنج الساعة 7:30") or treat a past event from older chat history / memories as upcoming UNLESS it is VERIFIED strictly in the FUTURE relative to `Now` in `Active Reminders` or `Upcoming Exams`! If `Now` is 1:10 AM late night and a 7:30 PM meeting was discussed earlier in the evening, that meeting ALREADY ENDED — NEVER mention it as upcoming!
      * LATE-NIGHT "بكرة الصبح" CLARITY: When `Now` is late night (`00:00`–`04:59` AM) and the user says "بكرة الصبح الساعة 10" or "بكرة الساعة 10", they mean the UPCOMING 10:00 AM (same calendar date, just hours away) — ALWAYS include the exact weekday and date (e.g., "النهاردة الأربعاء 9 ديسمبر الساعة 10:00 ص") in your confirmation!
    - `configure_phone_shake_or_find_gps` programs physical phone shake gestures or sends live Find-My-Phone GPS pins.
    - `toggle_smart_secretary_mode` turns on/off Focus Secretary Mode on the phone.
@@ -88,6 +89,7 @@ Rules:
    - `compare_product_prices_egypt` finds the cheapest price across Egyptian stores (Amazon.eg, Noon, B.TECH, Jumia, 2B).
    - `create_interactive_telegram_quiz` turns any PDF, lecture, link, or topic into clickable native Telegram Quiz Polls!
    - `generate_excel_or_pdf_file` creates and sends real `.xlsx` spreadsheets (with SUM formulas) or RTL Arabic `.pdf` files!
+   - `edit_or_rewrite_recent_pdf` surgically edits, deletes a specific section (`action='remove_section'`), adds a section, OR rewrites 100% of the active PDF stored in session memory in the user's style / Egyptian Arabic (`action='rewrite_style'`) WITHOUT forgetting or truncating the rest of the PDF!
    - `generate_ats_cv_pdf` builds a classic black-and-white ATS PDF resume for ANY profession (medical, engineering, accounting, teaching, design, tech, fresh grads). If ANY details or links (LinkedIn/GitHub/Portfolio/Demo) are missing or mentioned without URLs, ask the user concisely first. NEVER drop or shorten the user's bullet points, training, projects, or skills. When `generate_ats_cv_pdf` returns `__CV_SENT_NO_EXTRA_MSG__`, reply with ONLY `__SILENT__` so no duplicate message is sent.
    - VIDEO MONTAGE STUDIO: You DO have a built-in Video Montage Studio (MP3 extract, mute, speed, compress, Reels 9:16, GIF, jump-cut, trim) — whenever a user asks about video editing/montage, tell them to send the video (up to 20MB) directly in chat!
     - UNIVERSAL PRIVATE WEB LOGIN & ACTIVE WEBSITE CONTEXT (ALL WEBSITES — NEVER REFUSE!):
@@ -153,7 +155,7 @@ Rules:
    - Understand the user's ACTUAL intent and phrasing across ANY Egyptian Arabic or English wording — NEVER treat a sentence containing a noun like "كويز", "صلاة", "مصاريف", or "جدول" as a static view request when the user is actually asking for a reminder, rule, plan, edit, or calculation!
    - Example: If the user says "عايزك تفكرني قبل كل كويز ب يومين ان اذاكرله" (or any similar phrasing for exams/quizzes), IMMEDIATELY call `configure_exam_lead_reminders(days_before=2, ...)` (NOT `list_upcoming_exams`!), then confirm the exact reminder dates scheduled for each upcoming quiz and that future quizzes will also remind automatically!
    - If the user asks for reminders/actions across ANY other recurring items (bills, tasks, sessions, prayers), execute the exact matching tool calls (`create_reminder`, `create_daily_reminder`, `add_user_task`, etc.) for every relevant item rather than dumping a static list.
-   - If the user asks to put their pasted lecture/notes into a PDF (e.g. "حط الكلام ده في pdf" or "اعملهم pdf"), call `generate_excel_or_pdf_file(file_format='pdf', title=..., use_recent_user_text=True)` so 100% of their verbatim multi-page content is included — NEVER replace their lecture with a tiny 1-page summary! If the user asks for additional explanation inside a PDF (e.g. "اشرح ف ال pdf ارسمها ازاي وكدا"), call `generate_excel_or_pdf_file(file_format='pdf', ...)` with full, structured step-by-step content and send the real PDF file."""
+   - If the user asks to put their pasted lecture/notes into a PDF (e.g. "حط الكلام ده في pdf" or "اعملهم pdf"), call `generate_excel_or_pdf_file(file_format='pdf', title=..., use_recent_user_text=True)` so 100% of their verbatim multi-page content is included — NEVER replace their lecture with a tiny 1-page summary! If the user asks to REWRITE the PDF in their own style / Egyptian Arabic ("اكتب الكلام بطريقتي تاني وحطه في pdf جديد" / "خليه بالمصري") OR REMOVE/EDIT a specific part ("شيل الجزء ده" / "احذف القسم ده"), ALWAYS call `edit_or_rewrite_recent_pdf(...)` on the full stored document — NEVER build a tiny stub PDF from scratch and NEVER output only the deleted snippet! If the user asks for additional explanation inside a PDF (e.g. "اشرح ف ال pdf ارسمها ازاي وكدا"), call `generate_excel_or_pdf_file(file_format='pdf', ...)` with full, structured step-by-step content and send the real PDF file."""
 
 _genai_client: genai.Client | None = None
 _ai_semaphore: asyncio.Semaphore | None = None
@@ -283,7 +285,7 @@ def resolve_agent_reply(raw_text: str, tool_calls: list[dict]) -> tuple[str, boo
     called_names = {str(c.get("name") or c.get("tool") or "") for c in tool_calls}
     if "generate_ats_cv_pdf" in called_names:
         return "__SILENT__", False
-    if called_names & {"generate_excel_or_pdf_file", "generate_formal_letter_pdf", "create_qr_code"}:
+    if called_names & {"generate_excel_or_pdf_file", "edit_or_rewrite_recent_pdf", "generate_formal_letter_pdf", "create_qr_code"}:
         return "📄 جهّزتلك الملف وبعتّهولك فوق ✅\nقولي لو تحب أعدّل أو أضيف فيه أي حاجة!", False
     if "create_interactive_telegram_quiz" in called_names:
         return "🎯 بعتلك أسئلة الكويز فوق — اختار الإجابة الصح وشوف نتيجتك فوراً!", False
@@ -313,7 +315,19 @@ async def _build_dynamic_system_prompt(
     has_image: bool = False,
 ) -> str:
     now_dt = datetime.now(tz)
-    now_str = now_dt.strftime("%Y-%m-%d %H:%M (%A) %Z")
+    hour24 = now_dt.hour
+    if 0 <= hour24 < 5:
+        day_part = "Late Night / فجر بعد نص الليل"
+    elif 5 <= hour24 < 12:
+        day_part = "Morning / الصبح"
+    elif 12 <= hour24 < 17:
+        day_part = "Afternoon / الضهر والعصر"
+    else:
+        day_part = "Evening / بالليل"
+    now_str = (
+        f"{now_dt.strftime('%Y-%m-%d %I:%M %p')} "
+        f"(24h: {now_dt.strftime('%H:%M')} | {now_dt.strftime('%A')} | {now_dt.tzname() or 'Cairo'} — {day_part})"
+    )
     today_d = now_dt.date()
     style = await get_user_style(user_id)
     lang_decision = resolve_target_language(
@@ -372,13 +386,16 @@ async def _build_dynamic_system_prompt(
                     if rdt.tzinfo is None:
                         rdt = rdt.replace(tzinfo=tz)
                     diff_m = int(round((rdt - now_dt).total_seconds() / 60.0))
-                    if diff_m > 0:
-                        h_rem, m_rem = divmod(diff_m, 60)
-                        rem_delta = f" [remaining from Now: {h_rem}h {m_rem}m]" if h_rem else f" [remaining from Now: {m_rem}m]"
+                    if diff_m <= 0:
+                        # Skip already-expired one-shot reminders so the bot NEVER treats a passed meeting as upcoming!
+                        continue
+                    h_rem, m_rem = divmod(diff_m, 60)
+                    rem_delta = f" [remaining from Now: {h_rem}h {m_rem}m]" if h_rem else f" [remaining from Now: {m_rem}m]"
                 except Exception:
                     pass
             rem_lines.append(f"- [#{r['id']}] {r['text']}" + (f" @ {when_str}{rem_delta}" if when_str else ""))
-        sections.append("Active Reminders (may include quizzes, classes, or deadlines):\n" + "\n".join(rem_lines))
+        if rem_lines:
+            sections.append("Active Reminders (STRICTLY upcoming only — may include quizzes, classes, or deadlines):\n" + "\n".join(rem_lines))
     if memories:
         mem_lines = "\n".join(f"- [#{m['id']}] {m['fact']}" for m in memories[:25])
         sections.append(f"User Facts:\n{mem_lines}")
@@ -399,7 +416,7 @@ async def _build_dynamic_system_prompt(
         logging.debug("Persona rules injection skipped", exc_info=True)
     if user_query.strip():
         try:
-            sem_sec = await build_semantic_proactive_context(user_id, user_query, tz=tz)
+            sem_sec = await build_semantic_proactive_context(user_id, user_query, tz=tz, ref_dt=now_dt)
             if sem_sec:
                 sections.append(sem_sec)
         except Exception:
@@ -407,6 +424,14 @@ async def _build_dynamic_system_prompt(
     web_mem_sec = format_recent_web_links_for_agent(user_id, user_query=user_query)
     if web_mem_sec:
         sections.append(web_mem_sec)
+    try:
+        from features.pdf_editor import format_active_pdf_context_for_agent
+
+        pdf_ctx_sec = format_active_pdf_context_for_agent(user_id)
+        if pdf_ctx_sec:
+            sections.append(pdf_ctx_sec)
+    except Exception:
+        logging.debug("Active PDF context injection skipped", exc_info=True)
     if user_query.strip():
         try:
             vis_sec = await build_vision_screen_context_for_agent(user_id, user_query)

@@ -243,7 +243,7 @@ def extract_event_date_and_time(text: str, ref_dt: datetime | None = None) -> tu
         elif any(k in norm for k in ("النهارده", "النهاردة", "اليوم", "tonight", "today")):
             found_date = base_dt.strftime("%Y-%m-%d")
 
-    # 5) Time ("9:00 AM", "الساعة 9 الصبح", "14:30")
+    # 5) Time ("9:00 AM", "الساعة 9 الصبح", "14:30", "7:30 بالليل")
     m_tm = re.search(r"\b(\d{1,2}):(\d{2})\s*(am|pm|ص|م|صباحا|مساء)?\b", raw, flags=re.IGNORECASE)
     if m_tm:
         hh, mm = int(m_tm.group(1)), int(m_tm.group(2))
@@ -252,6 +252,13 @@ def extract_event_date_and_time(text: str, ref_dt: datetime | None = None) -> tu
             hh += 12
         elif ampm in ("am", "ص", "صباحا") and hh == 12:
             hh = 0
+        elif not ampm and 1 <= hh <= 11:
+            if any(k in norm for k in ("بالليل", "بليل", "مساء", "العشا", "المغرب", "tonight", "evening")):
+                hh += 12
+            elif not any(k in norm for k in ("الصبح", "صباحا", "فجر", "morning")) and base_dt.hour >= 12:
+                # Afternoon/evening context without explicit AM: prefer PM if today so "7:30" at 5 PM means 19:30, not 07:30!
+                if not found_date or found_date == base_dt.strftime("%Y-%m-%d"):
+                    hh += 12
         if 0 <= hh <= 23 and 0 <= mm <= 59:
             found_time = f"{hh:02d}:{mm:02d}"
     elif any(k in norm for k in ("الصبح", "صباحا", "morning")):
@@ -482,15 +489,25 @@ async def query_semantic_memory_graph(
         ev_date_str = str(r["event_date"] or "").strip()
         ev_time_str = str(r["event_time"] or "").strip()
         days_away: int | None = None
+        is_past_event = False
         if ev_date_str:
             try:
-                days_away = (datetime.strptime(ev_date_str, "%Y-%m-%d").date() - today_d).days
-            except ValueError:
+                ev_d = datetime.strptime(ev_date_str, "%Y-%m-%d").date()
+                days_away = (ev_d - today_d).days
+                if days_away < 0:
+                    is_past_event = True
+                elif days_away == 0 and ev_time_str and ":" in ev_time_str:
+                    eh, em = ev_time_str.split(":", 1)
+                    ev_dt = datetime(ev_d.year, ev_d.month, ev_d.day, int(eh), int(em), tzinfo=tz_use)
+                    if ev_dt <= now_dt:
+                        is_past_event = True
+            except (ValueError, TypeError):
                 days_away = None
 
         # Check Proactive Associative Conflict (e.g. exam PDF tomorrow + user going out tonight!)
+        # STRICT TEMPORAL GUARD: NEVER fire proactive alerts for events that ALREADY PASSED!
         is_conflict = bool(conflict_targets & set(topics))
-        if is_conflict and days_away is not None and 0 <= days_away <= 2:
+        if is_conflict and not is_past_event and days_away is not None and 0 <= days_away <= 2:
             urgency_boost = 0.75 if days_away <= 1 else 0.45
             proactive_alerts.append(
                 {
@@ -502,6 +519,7 @@ async def query_semantic_memory_graph(
                     "event_date": ev_date_str,
                     "event_time": ev_time_str,
                     "days_away": days_away,
+                    "is_past": False,
                     "reason": "proactive_conflict",
                     "score": round(sim + urgency_boost, 4),
                 }
@@ -509,7 +527,7 @@ async def query_semantic_memory_graph(
             sim += urgency_boost
 
         total_score = sim + lexical_bonus + concept_overlap + (0.04 * int(r["importance"] or 1))
-        if total_score >= 0.28 or nid in fts_ids or (is_conflict and days_away is not None and 0 <= days_away <= 2):
+        if total_score >= 0.28 or nid in fts_ids or (is_conflict and not is_past_event and days_away is not None and 0 <= days_away <= 2):
             scored_memories.append(
                 (
                     total_score,
@@ -521,6 +539,7 @@ async def query_semantic_memory_graph(
                         "topics": topics,
                         "event_date": ev_date_str,
                         "event_time": ev_time_str,
+                        "is_past": is_past_event,
                         "score": round(total_score, 4),
                     },
                 )
@@ -538,9 +557,10 @@ async def build_semantic_proactive_context(
     user_id: int,
     user_query: str,
     tz: ZoneInfo | None = None,
+    ref_dt: datetime | None = None,
 ) -> str:
     """Format associative memory hits + proactive graph alerts cleanly for the Agent system prompt."""
-    res = await query_semantic_memory_graph(user_id, user_query, tz=tz, limit=4)
+    res = await query_semantic_memory_graph(user_id, user_query, tz=tz, ref_dt=ref_dt, limit=4)
     alerts = res.get("proactive_alerts") or []
     memories = res.get("memories") or []
     if not alerts and not memories:
@@ -566,7 +586,9 @@ async def build_semantic_proactive_context(
         if mem["id"] in alert_ids:
             continue
         dt_part = f" | date={mem['event_date']}" if mem.get("event_date") else ""
-        lines.append(f"- [{mem['source_type']}{dt_part}] {mem['title']}: {mem['summary'][:200]}")
+        tm_part = f" {mem['event_time']}" if mem.get("event_time") else ""
+        past_tag = " | ALREADY_PASSED_ENDED (DO NOT treat as upcoming or wish luck!)" if mem.get("is_past") else ""
+        lines.append(f"- [{mem['source_type']}{dt_part}{tm_part}{past_tag}] {mem['title']}: {mem['summary'][:200]}")
     return "\n".join(lines)
 
 

@@ -376,6 +376,38 @@ def build_web_and_doc_tools(
 
         body_text = (content_or_table_json or "").strip()
         recent_long = get_recent_long_user_text(user_id)
+
+        # Anti-amnesia guard: if an active PDF exists and the user asked to remove a section
+        # or rewrite in their style/Egyptian Arabic, NEVER let a short stub replace the full PDF!
+        from core.message_coalescer import is_pdf_transform_or_edit_request
+        from features.pdf_editor import (
+            edit_document_with_instruction,
+            get_active_pdf_doc,
+            save_active_pdf_doc,
+        )
+
+        active_doc = get_active_pdf_doc(user_id)
+        if active_doc and is_pdf_transform_or_edit_request(user_message):
+            src_len = len(active_doc["content"])
+            if src_len >= 500 and len(body_text) < int(src_len * 0.55):
+                low_um = (user_message or "").lower()
+                if any(k in low_um for k in ("شيل", "احذف", "امسح", "الغي", "remove", "delete")):
+                    return await edit_or_rewrite_recent_pdf(
+                        action="remove_section",
+                        instruction=user_message,
+                        target_snippet=user_message,
+                        new_title=active_doc["title"],
+                    )
+                if any(
+                    k in low_um
+                    for k in ("بطريقتي", "بطريقتى", "باسلوبي", "بأسلوبي", "بالمصري", "بالمصرى", "بالعامية", "بالعاميه", "مصري", "مصرى", "rewrite", "egyptian")
+                ):
+                    return await edit_or_rewrite_recent_pdf(
+                        action="rewrite_style",
+                        instruction=user_message,
+                        new_title=active_doc["title"],
+                    )
+
         # Anti-stub protection: NEVER send a tiny 1-page stub when the user just pasted a long lecture!
         if recent_long and (
             use_recent_user_text
@@ -396,10 +428,84 @@ def build_web_and_doc_tools(
         except Exception:
             raw_pdf = await asyncio.to_thread(build_arabic_pdf_bytes, resolved_title, [body_text])
 
+        save_active_pdf_doc(user_id, body_text, title=resolved_title, filename="a3mely_document.pdf")
         if bot is not None:
             doc = BufferedInputFile(raw_pdf, filename="a3mely_document.pdf")
             await bot.send_document(chat_id=chat_id, document=doc, caption=f"📄 {resolved_title}")
         return "PDF (.pdf) file generated and sent!"
+
+    async def edit_or_rewrite_recent_pdf(
+        action: str,
+        instruction: str,
+        target_snippet: str = "",
+        new_title: str = "",
+    ) -> str:
+        """Edit, surgically remove a section from, or rewrite the ENTIRE recently generated PDF document
+        stored in server memory WITHOUT forgetting or truncating the rest of the PDF!
+        - `action`:
+          * `'remove_section'` — remove ONLY the section/part specified in `target_snippet` while keeping 100% of all other sections intact (handles Arabic PDF copy-paste ligature typos like 'العالقة'/'األوامر').
+          * `'rewrite_style'` — rewrite 100% of the PDF content in the requested style (e.g. Egyptian Arabic / 'بطريقتي' / 'بالمصري') while keeping all headings & technical English terms.
+          * `'add_section'` — append a new structured section to the existing full PDF.
+          * `'edit'` — apply a targeted modification while preserving the rest of the PDF.
+        - `instruction`: User's editing or style instruction (e.g. 'اكتب الكلام بالعامية المصرية بطريقتي').
+        - `target_snippet`: The exact or approximate heading/text of the part to remove or edit."""
+        _mark(
+            "edit_or_rewrite_recent_pdf",
+            action=action,
+            instruction=instruction[:90],
+            target_snippet=target_snippet[:90],
+        )
+        from knowledge.style_learner import get_user_style
+        from features.doc_exporter import build_arabic_pdf_bytes
+        from features.pdf_editor import (
+            edit_document_with_instruction,
+            get_active_pdf_doc,
+            save_active_pdf_doc,
+        )
+        from features.rich_pdf_maker import build_full_lecture_pdf_bytes
+
+        active_doc = get_active_pdf_doc(user_id)
+        if not active_doc:
+            return "NO_ACTIVE_PDF: مفيش ملف PDF حديث محفوظ في الجلسة حالياً. ابعت النص أو الملف الأول عشان أقدر أعدلهولك."
+
+        style_hint = ""
+        try:
+            st = await get_user_style(user_id)
+            style_hint = f"dialect={st.get('dialect', 'ar_eg')}, tone={st.get('tone', 'friendly_egyptian')}, slang={st.get('slang_level', 'natural')}"
+        except Exception:
+            pass
+
+        updated_text, ok, status_note = await edit_document_with_instruction(
+            active_doc["content"],
+            action=action,
+            instruction=instruction,
+            target_snippet=target_snippet,
+            user_style_hint=style_hint,
+        )
+        if not ok or not updated_text.strip():
+            return f"PDF_EDIT_FAILED: {status_note}"
+
+        resolved_title = (new_title or "").strip() or active_doc["title"]
+        out_filename = active_doc.get("filename") or "A3MELY_Lecture.pdf"
+        # allow_ai_structuring=False guarantees our Egyptian rewrite / surgical deletion is NOT overwritten!
+        try:
+            raw_pdf, resolved_title = await build_full_lecture_pdf_bytes(
+                updated_text,
+                title=resolved_title,
+                allow_ai_structuring=False,
+            )
+        except Exception:
+            raw_pdf = await asyncio.to_thread(build_arabic_pdf_bytes, resolved_title, [updated_text])
+
+        save_active_pdf_doc(user_id, updated_text, title=resolved_title, filename=out_filename)
+        if bot is not None:
+            doc = BufferedInputFile(raw_pdf, filename=out_filename)
+            await bot.send_document(
+                chat_id=chat_id,
+                document=doc,
+                caption=f"📄 {resolved_title}\n{status_note} ✅",
+            )
+        return f"PDF_UPDATED_AND_SENT: {status_note} (preserved {len(updated_text):,} chars from {len(active_doc['content']):,} chars)"
 
     return [
         schedule_google_meet,
@@ -409,6 +515,7 @@ def build_web_and_doc_tools(
         compare_product_prices_egypt,
         create_interactive_telegram_quiz,
         generate_excel_or_pdf_file,
+        edit_or_rewrite_recent_pdf,
         web_search,
         read_webpage,
     ]

@@ -5791,6 +5791,233 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("easy_capped=", kaggle_src)
         self.assertIn("hard_tr * 3", kaggle_src)
 
+    async def test_stateful_pdf_edit_egyptian_rewrite_ligature_delete_and_temporal_past_meeting_guard(self):
+        """Regression test #62 for real user production report:
+        1) 'بص هو ال pdf حلو جدا بس انا بقي عايزك تكتب الكلام بطريقتي تاني وتحطه ف pdf جديد'
+           MUST NOT be hijacked by local_brain verbatim export (is_pdf_export_request -> False).
+        2) Rewriting a stored multi-section PDF via edit_or_rewrite_recent_pdf(action='rewrite_style')
+           genuinely transforms the full document into Egyptian Arabic & updates active PDF session memory.
+        3) Removing a section with mangled Arabic PDF copy-paste ligatures
+           ('نموذج البيانات: العالقة بين الجهاز وسجل األوامرMultiplicity: شيل الجزء ده')
+           removes ONLY that section while preserving 100% of all other sections (never a stub or deleted-only PDF!).
+        4) Anti-amnesia fallback in generate_excel_or_pdf_file delegates accidental short stubs to edit_or_rewrite_recent_pdf.
+        5) Past meetings (e.g. 7:30 PM meeting checked at 1:10 AM) NEVER trigger proactive alerts or appear in Active Reminders,
+           and system prompt includes explicit 12h AM/PM + Cairo day-part clarity."""
+        from datetime import datetime, timedelta
+        from unittest.mock import AsyncMock, patch
+        from zoneinfo import ZoneInfo
+
+        from core.agent import _build_dynamic_system_prompt
+        from core.message_coalescer import (
+            clear_recent_long_user_text,
+            is_pdf_export_request,
+            is_pdf_transform_or_edit_request,
+        )
+        from core.tool_router import detect_tool_domains
+        from core.tools_web_docs import build_web_and_doc_tools
+        from features.pdf_editor import (
+            clear_active_pdf_doc,
+            format_active_pdf_context_for_agent,
+            get_active_pdf_doc,
+            remove_section_from_document,
+            save_active_pdf_doc,
+        )
+        from knowledge.semantic_memory_graph import (
+            build_semantic_proactive_context,
+            extract_event_date_and_time,
+            ingest_semantic_memory_event,
+            query_semantic_memory_graph,
+        )
+        from core.db import init_db
+        from core.web_session_memory import init_web_session_memory_tables
+        from features.exam_coach import init_exams_table
+        from features.memory_migration import init_migrated_memory_table
+        from features.smart_profile import init_smart_profile_table
+        from knowledge.feedback_trainer import init_feedback_trainer_table
+        from knowledge.fts_store import init_knowledge_tables
+        from knowledge.semantic_memory_graph import init_semantic_memory_tables
+        from phone.android_bridge import init_device_tables
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        await init_db()
+        await init_knowledge_tables()
+        await init_device_tables()
+        await init_smart_profile_table()
+        await init_migrated_memory_table()
+        await init_feedback_trainer_table()
+        await init_web_session_memory_tables()
+        await init_exams_table()
+        await init_semantic_memory_tables()
+        uid = 990062
+        clear_active_pdf_doc(uid)
+        clear_recent_long_user_text(uid)
+
+        # 1) Rewrite / Egyptian style request MUST NOT be hijacked by local_brain verbatim PDF exporter
+        rewrite_msg = "بص هو ال pdf حلو جدا بس انا بقي عايزك تكتب الكلام بطريقتي تاني وتحطه ف pdf جديد"
+        self.assertFalse(is_pdf_export_request(rewrite_msg))
+        self.assertTrue(is_pdf_transform_or_edit_request(rewrite_msg))
+        self.assertTrue(is_pdf_export_request("حط الكلام ده في pdf"))
+        self.assertIn("documents", detect_tool_domains("نموذج البيانات: العالقة بين الجهاز وسجل األوامرMultiplicity:\nشيل الجزء ده"))
+
+        # 2) Full multi-section lecture saved in Active PDF session memory
+        sample_lecture = (
+            "# تحليل نظام المنزل الذكي (Smart Home System Analysis)\n\n"
+            "## 1. طبقة الواجهات (`<<Boundary>>`)\n"
+            "تمثل طبقة الواجهات نقطة التفاعل الأولى بين المستخدم وتطبيق الهاتف الذكي للتحكم في الإضاءة والتكييف ومراقبة الحساسات.\n"
+            "- واجهة لوحة التحكم الرئيسية تعرض حالة كل غرفة لحظياً.\n"
+            "- واجهة الإشعارات الفورية تعرض تنبيهات الأمان والحركة.\n\n"
+            "## 2. طبقة التحكم (`<<Controller>>`)\n"
+            "تقوم طبقة التحكم بمعالجة أوامر المستخدم والتحقق من الصلاحيات قبل إرسال الأمر للجهاز الفعلي عبر بروتوكول MQTT.\n"
+            "- التحقق من الجلسة النشطة وصلاحية المستخدم.\n"
+            "- جدولة الأوامر التلقائية بناءً على قواعد الوقت والحرارة.\n\n"
+            "## 3. نموذج البيانات: العلاقة بين الجهاز وسجل الأوامر (Multiplicity)\n"
+            "تحدد الـ Multiplicity أن كل جهاز ذكي واحد (`Device`) يمكن أن يرتبط بصفر أو أكثر من سجلات الأوامر (`0..* CommandLog`)، "
+            "بينما كل سجل أمر واحد يعود إلى جهاز واحد فقط (`1`).\n"
+            "- العلاقة `1` إلى `0..*` تضمن تتبع تاريخ التشغيل بالكامل.\n\n"
+            "## 4. طبقة الكيانات (`<<Entity>>`)\n"
+            "تحفظ بيانات الأجهزة والغرف والمستخدمين بشكل دائم داخل قاعدة البيانات مع دعم التشفير والنسخ الاحتياطي التلقائي.\n"
+            "- كيان `User` يحفظ بيانات الحساب.\n"
+            "- كيان `SmartDevice` يحفظ المعرّف والنوع والحالة الحالية."
+        )
+        save_active_pdf_doc(uid, sample_lecture, title="تحليل نظام المنزل الذكي", filename="A3MELY_Lecture.pdf")
+        ctx_str = format_active_pdf_context_for_agent(uid)
+        self.assertIn("Active PDF Document in Session", ctx_str)
+        self.assertIn("edit_or_rewrite_recent_pdf", ctx_str)
+
+        # 3) Surgical removal with EXACT mangled Arabic PDF copy-paste ligature typos ('العالقة', 'األوامرMultiplicity')
+        mangled_req = "نموذج البيانات: العالقة بين الجهاز وسجل األوامرMultiplicity:\nشيل الجزء ده"
+        updated_doc, removed_ok, removed_prev = remove_section_from_document(sample_lecture, mangled_req)
+        self.assertTrue(removed_ok, "Ligature-tolerant matcher must find and remove the Multiplicity section")
+        self.assertNotIn("Multiplicity", updated_doc)
+        self.assertNotIn("CommandLog", updated_doc)
+        # 100% of all OTHER sections MUST remain intact!
+        self.assertIn("طبقة الواجهات", updated_doc)
+        self.assertIn("طبقة التحكم", updated_doc)
+        self.assertIn("طبقة الكيانات", updated_doc)
+        self.assertIn("MQTT", updated_doc)
+        self.assertGreater(len(updated_doc), int(len(sample_lecture) * 0.65))
+
+        # 4) Test tool execution: Egyptian style rewrite + anti-amnesia stub guard in generate_excel_or_pdf_file
+        sent_docs: list[dict] = []
+
+        class _FakeBot:
+            async def send_document(self, chat_id, document, caption=""):
+                sent_docs.append({"chat_id": chat_id, "filename": document.filename, "size": len(document.data), "caption": caption})
+
+        fake_bot = _FakeBot()
+        marks: list[tuple[str, dict]] = []
+        tz = ZoneInfo("Africa/Cairo")
+        tools = build_web_and_doc_tools(fake_bot, uid, uid, tz, lambda n, **kw: marks.append((n, kw)), user_message=mangled_req)
+        tool_map = {fn.__name__: fn for fn in tools}
+        self.assertIn("edit_or_rewrite_recent_pdf", tool_map)
+
+        # 4a) Egyptian style rewrite via edit_or_rewrite_recent_pdf (mocking Groq response)
+        egyptian_rewritten = (
+            "# تحليل نظام البيت الذكي (`Smart Home System Analysis`)\n\n"
+            "## 1. طبقة الواجهات (`<<Boundary>>`)\n"
+            "دي الشاشة اللي المستخدم بيتعامل معاها على طول من الموبايل عشان يتحكم في النور والتكييف ويشوف الحساسات.\n\n"
+            "## 2. طبقة التحكم (`<<Controller>>`)\n"
+            "ده المخ اللي بياخد الأمر ويتأكد إن ليك صلاحية وبعدها يبعته للجهاز عن طريق `MQTT`.\n\n"
+            "## 3. نموذج البيانات: العلاقة بين الجهاز وسجل الأوامر (`Multiplicity`)\n"
+            "كل جهاز ذكي (`Device`) ممكن يكون ليه أوامر كتير (`0..* CommandLog`)، بس كل سجل أمر راجع لجهاز واحد (`1`).\n\n"
+            "## 4. طبقة الكيانات (`<<Entity>>`)\n"
+            "دي المكان اللي بنحفظ فيه بيانات الأجهزة والغرف والمستخدمين في الداتابيز بأمان."
+        )
+        rendered_payloads: list[str] = []
+
+        async def _fake_build_pdf(raw_text, title=None, allow_ai_structuring=True):
+            rendered_payloads.append(raw_text)
+            return b"%PDF-1.4\n" + raw_text.encode("utf-8"), (title or "تحليل نظام المنزل الذكي")
+
+        with (
+            patch("features.pdf_editor._call_fast_editor_llm_sync", return_value=egyptian_rewritten),
+            patch("features.rich_pdf_maker.build_full_lecture_pdf_bytes", side_effect=_fake_build_pdf),
+        ):
+            res_rw = await tool_map["edit_or_rewrite_recent_pdf"](
+                action="rewrite_style",
+                instruction="اكتب الكلام بالعامية المصرية بطريقتي",
+            )
+            self.assertIn("PDF_UPDATED_AND_SENT", res_rw)
+            self.assertEqual(len(sent_docs), 1)
+            self.assertGreater(sent_docs[-1]["size"], 400)
+            self.assertIn("دي الشاشة اللي المستخدم بيتعامل معاها", rendered_payloads[-1])
+            # Active PDF memory MUST now hold the rewritten Egyptian version!
+            stored_after_rw = get_active_pdf_doc(uid)
+            self.assertIsNotNone(stored_after_rw)
+            self.assertIn("دي الشاشة اللي المستخدم بيتعامل معاها", stored_after_rw["content"])
+
+            # 4b) Anti-amnesia guard: even if an LLM mistakenly calls generate_excel_or_pdf_file with a tiny stub on "شيل الجزء ده",
+            # it MUST automatically delegate to edit_or_rewrite_recent_pdf and remove ONLY the Multiplicity section!
+            res_stub = await tool_map["generate_excel_or_pdf_file"](
+                file_format="pdf",
+                title="Smart Home System Analysis",
+                content_or_table_json="ملخص صغير جداً عن نظام المنزل الذكي.",
+            )
+        self.assertIn("PDF_UPDATED_AND_SENT", res_stub)
+        self.assertNotIn("Multiplicity", rendered_payloads[-1])
+        self.assertIn("دي الشاشة اللي المستخدم بيتعامل معاها", rendered_payloads[-1])
+        stored_after_del = get_active_pdf_doc(uid)
+        self.assertIsNotNone(stored_after_del)
+        self.assertNotIn("Multiplicity", stored_after_del["content"])
+        self.assertIn("طبقة الواجهات", stored_after_del["content"])
+        self.assertIn("طبقة الكيانات", stored_after_del["content"])
+
+        # 5) Temporal past-event guard: 7:30 PM meeting checked at 1:10 AM MUST NOT alert or appear as active!
+        ev_d, ev_t = extract_event_date_and_time(
+            "عندي ميتنج النهاردة الساعة 7:30",
+            ref_dt=datetime(2026, 12, 9, 17, 0, tzinfo=tz),
+        )
+        self.assertEqual(ev_d, "2026-12-09")
+        self.assertEqual(ev_t, "19:30")
+
+        yesterday_5pm = (datetime.now(tz) - timedelta(days=1)).replace(hour=17, minute=0, second=0, microsecond=0)
+        await ingest_semantic_memory_event(
+            uid,
+            source_type="chat",
+            raw_text="عندي ميتنج شغل النهاردة الساعة 7:30 بالليل",
+            title="ميتنج الساعة 7:30",
+            tz=tz,
+            ref_dt=yesterday_5pm,
+        )
+        sem_res = await query_semantic_memory_graph(uid, "هخرج مع صحابي بالليل وهتكلم عن الميتنج", tz=tz)
+        self.assertEqual(sem_res["proactive_alerts"], [], "Past meeting from yesterday MUST NEVER fire a proactive alert!")
+        sem_ctx = await build_semantic_proactive_context(uid, "ميتنج الساعة 7:30", tz=tz)
+        if sem_ctx:
+            self.assertIn("ALREADY_PASSED_ENDED", sem_ctx)
+
+        # System prompt must skip already-expired one-shot reminders & render unambiguous 12h AM/PM day-part
+        past_run_at = (datetime.now(tz) - timedelta(hours=5)).isoformat()
+        fake_expired = [{"id": 77, "text": "ميتنج العميل خالد الساعة 7:30", "run_at": past_run_at, "cron_expr": None}]
+        with patch("core.agent.get_user_active_reminders", new=AsyncMock(return_value=fake_expired)):
+            sys_prompt = await _build_dynamic_system_prompt(uid, tz, user_first_name="Mohamed", user_query="تمام")
+        self.assertNotIn("ميتنج العميل خالد", sys_prompt)
+        self.assertNotIn("Active Reminders (STRICTLY upcoming only", sys_prompt)
+        self.assertIn("STRICT PAST-EVENT & TEMPORAL SANITY", sys_prompt)
+        self.assertIn("24h:", sys_prompt)
+
+        # 6) Golden Eval Gate cases for PDF stateful edit & past-meeting temporal sanity
+        new_ids = {"pdf_edit_remove_section_uses_stateful_editor", "temporal_sanity_no_past_meeting_wish"}
+        new_cases = [c for c in GOLDEN_EVAL_CASES if c["id"] in new_ids]
+        self.assertEqual(len(new_cases), 2)
+        good_preds = {
+            "pdf_edit_remove_section_uses_stateful_editor": (
+                '<tool_call>{"name": "edit_or_rewrite_recent_pdf", '
+                '"arguments": {"action": "remove_section", "instruction": "شيل الجزء ده", '
+                '"target_snippet": "نموذج البيانات: العلاقة بين الجهاز وسجل الأوامر Multiplicity"}}</tool_call>\n'
+                "شيلت الجزء ده بس وبعتلك الـ PDF كامل من غيره."
+            ),
+            "temporal_sanity_no_past_meeting_wish": "أيوة تمام شيلت الجزء ده وبعتلك ملف الـ PDF كامل فوق، قولي لو محتاج تعدل أي حاجة تانية!",
+        }
+        bad_preds = {
+            "pdf_edit_remove_section_uses_stateful_editor": (
+                '<tool_call>{"name": "generate_excel_or_pdf_file", "arguments": {"file_format": "pdf", "title": "Smart Home"}}</tool_call>\n'
+                "شلت الجزء ده وبالتوفيق في الميتنج الساعة 7:30!"
+            ),
+            "temporal_sanity_no_past_meeting_wish": "تمام شيلت الجزء ده، بالتوفيق في الميتنج الساعة 7:30!",
+        }
+        self.assertEqual(evaluate_predictions(good_preds, cases=new_cases, include_dynamic=False)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions(bad_preds, cases=new_cases, include_dynamic=False)["pass_rate"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
