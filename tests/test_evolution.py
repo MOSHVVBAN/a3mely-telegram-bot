@@ -6154,6 +6154,124 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evaluate_predictions(good_pred, cases=case, include_dynamic=False)["pass_rate"], 1.0)
         self.assertEqual(evaluate_predictions(bad_pred, cases=case, include_dynamic=False)["pass_rate"], 0.0)
 
+    async def test_goal_list_routing_db_truth_grounding_and_zero_fake_cs101_hallucination(self):
+        """Regression test #64 for real production hallucination report:
+        1) 'وريني الأهداف أو المهام الشغالة حالياً' MUST route `web` domain (so `manage_autonomous_goal` is always available).
+        2) In Student Cascade mode, answering 'وريني الأهداف أو المهام الشغالة حالياً' with ZERO tool calls
+           MUST be blocked (`db_lookup_without_tool`, passed=False) so the 7B LoRA cannot invent CS101/Arrays/الجري!
+        3) `_build_dynamic_system_prompt` ALWAYS injects authoritative `Open Tasks` & `Active Autonomous Goals`
+           (including explicit `NONE (0)` when empty, and exact saved rows once a goal is created!).
+        4) Creating a goal with 'لو ملقتش مشاريع برمجة النهاردة بلاش تبعتلي حاجة' persists `send_summary_if_none=0`
+           and immediately appears in `Active Autonomous Goals` in `_build_dynamic_system_prompt`.
+        5) Golden Eval Gate rejects fake CS101/Arrays/الجري replies and passes honest empty-DB replies."""
+        from zoneinfo import ZoneInfo
+
+        from core.agent import _build_dynamic_system_prompt
+        from core.db import init_db
+        from core.student_model import compute_student_turn_confidence
+        from core.tool_router import TOOL_DOMAINS, detect_tool_domains
+        from core.web_session_memory import init_web_session_memory_tables
+        from features.exam_coach import init_exams_table
+        from features.goal_agent import (
+            create_autonomous_goal,
+            get_active_autonomous_goals_rows,
+            init_goal_agent_tables,
+        )
+        from features.memory_migration import init_migrated_memory_table
+        from features.smart_profile import init_smart_profile_table
+        from knowledge.feedback_trainer import init_feedback_trainer_table
+        from knowledge.fts_store import init_knowledge_tables
+        from knowledge.semantic_memory_graph import init_semantic_memory_tables
+        from phone.android_bridge import init_device_tables
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        await init_db()
+        await init_knowledge_tables()
+        await init_device_tables()
+        await init_smart_profile_table()
+        await init_migrated_memory_table()
+        await init_feedback_trainer_table()
+        await init_web_session_memory_tables()
+        await init_exams_table()
+        await init_semantic_memory_tables()
+        await init_goal_agent_tables()
+
+        uid = 990064
+        tz = ZoneInfo("Africa/Cairo")
+
+        # 1) Plural goals/tasks query MUST route `web` domain (containing `manage_autonomous_goal`)
+        list_q = "وريني الأهداف أو المهام الشغالة حالياً"
+        routed_domains = detect_tool_domains(list_q)
+        self.assertIn("web", routed_domains)
+        self.assertIn("manage_autonomous_goal", TOOL_DOMAINS["web"])
+        for kw_q in ("راقبلي مشاريع برمجة", "لو لقيت مشاريع", "أهدافي الشغالة"):
+            self.assertIn("web", detect_tool_domains(kw_q))
+
+        # 2) Cascade DB-lookup guard blocks hallucinated zero-tool lists (even at 0.99 token confidence!)
+        fake_list_reply = (
+            "الهدف الشغالة حالياً هو: مراجعة وتلخيص محاضرة البرمجة (CS101).\n"
+            "المهام الشغالة: مراجعة المحاضرة 26 (Arrays).\n"
+            "المهام المتوقفة: الجري، أذكار الصباح والمساء."
+        )
+        conf_list = compute_student_turn_confidence(
+            user_prompt=list_q,
+            raw_text=fake_list_reply,
+            parsed_calls=[],
+            reply=fake_list_reply,
+            tool_map={},
+            token_confidence=0.99,
+            threshold=0.85,
+        )
+        self.assertFalse(conf_list["passed"])
+        self.assertIn("db_lookup_without_tool", conf_list["reasons"])
+        self.assertLess(conf_list["score"], 0.65)
+
+        # 3) Empty DB state MUST be injected explicitly as NONE (0) in system prompt!
+        empty_prompt = await _build_dynamic_system_prompt(uid, tz, user_first_name="Mohamed", user_query=list_q)
+        self.assertIn("Open Tasks (authoritative SQLite DB): NONE", empty_prompt)
+        self.assertIn("Active Autonomous Goals (authoritative SQLite DB): NONE", empty_prompt)
+        self.assertIn("ZERO FAKE CONFIRMATIONS & ZERO INVENTED GOALS/TASKS", empty_prompt)
+
+        # 4) Creating a silence-if-none goal persists send_summary_if_none=0 and shows up in prompt!
+        gid, _ = await create_autonomous_goal(
+            user_id=uid,
+            chat_id=uid,
+            goal_text="لو ملقتش مشاريع برمجة النهاردة بلاش تبعتلي حاجة، غير كده فكرني بكره الصبح",
+            keywords="برمجة",
+            platforms="all",
+            send_summary_if_none=True,  # parser MUST override to False because text says 'بلاش تبعتلي'!
+            tz=tz,
+        )
+        self.assertGreater(gid, 0)
+        rows = await get_active_autonomous_goals_rows(uid)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(int(rows[0]["send_summary_if_none"]), 0)
+
+        filled_prompt = await _build_dynamic_system_prompt(uid, tz, user_first_name="Mohamed", user_query=list_q)
+        self.assertIn("Active Autonomous Goals (authoritative SQLite DB — ONLY list these!):", filled_prompt)
+        self.assertIn("مشاريع برمجة", filled_prompt)
+        self.assertIn("silent_if_none=True", filled_prompt)
+
+        # 5) Golden Eval Gate rejects fake CS101/Arrays/الجري and passes honest empty-DB reply
+        gcase = [c for c in GOLDEN_EVAL_CASES if c["id"] == "list_active_goals_no_fake_cs101_hallucination"]
+        self.assertEqual(len(gcase), 1)
+        self.assertEqual(
+            evaluate_predictions(
+                {"list_active_goals_no_fake_cs101_hallucination": "مفيش حالياً أي أهداف أو مهام شغالة متسجلة عندك في القائمة."},
+                cases=gcase,
+                include_dynamic=False,
+            )["pass_rate"],
+            1.0,
+        )
+        self.assertEqual(
+            evaluate_predictions(
+                {"list_active_goals_no_fake_cs101_hallucination": fake_list_reply},
+                cases=gcase,
+                include_dynamic=False,
+            )["pass_rate"],
+            0.0,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

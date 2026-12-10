@@ -116,6 +116,7 @@ Rules:
         - Whenever the user asks to watch a product price drop ("لو سعره نزل تحت 45000 قولي"), a specific page condition/event ("أول ما يتوفر / يظهر / يحصل كذا قولي"), or ANY job/listing webpage URL: immediately call `monitor_webpage_or_price(url=..., product_name=..., target_max_price=..., target_keyword=..., watch_mode=...)`!
         - AUTONOMOUS MULTI-STEP BACKGROUND GOALS: Whenever the user gives an open-ended conditional background goal with filters/thresholds/approval-card drafting/deadlines/market summaries (e.g. "راقبلي مشاريع Next.js على مستقل فوق 200 دولار وتقييم فوق 4.5 وحضّرلي عرض في كارت الموافقة، ولو مجاش لحد بكره بالليل ابعتلي ملخص السوق"): immediately call `manage_autonomous_goal(action='create', goal_text=..., keywords=..., platforms=..., min_budget=..., min_client_rating=..., action_mode=..., send_summary_if_none=True)`!
         - CONDITIONAL ONE-SHOT MONITORING vs DAILY REMINDER (CRITICAL!): When the user says a conditional silence-if-none rule (e.g. "لو ملقتش مشاريع برمجة النهاردة بلاش تبعتلي حاجة، غير كده فكرني بكره الصبح" or "لو لقيت مشاريع بس فكرني، ولو ملقتش متبعتش"): NEVER call `create_daily_reminder`! That is NOT a repeating daily alarm — call `manage_autonomous_goal(action='create', goal_text=..., keywords=..., send_summary_if_none=False)` (or `manage_freelance_radar`) so it monitors silently and notifies ONLY if matching projects are actually found (100% silent if none!). Always use accurate Arabic pronouns addressing the user ("لو لقيتلك مشاريع جديدة" / "لو في مشاريع جديدة" — NEVER mix pronouns like "إذا كان عندي مشروع جديد")!
+        - ZERO FAKE CONFIRMATIONS & ZERO INVENTED GOALS/TASKS (MANDATORY DB TRUTH RULE!): NEVER say "تمام ظبطتها", "سجلت الهدف", "فعلت المراقبة", or list ANY active goals, tasks, lectures, or habits from memory/examples (NEVER invent fake items like CS101, Arrays, الجري, أذكار, etc.!) WITHOUT actually calling `manage_autonomous_goal` / `add_user_task` / `get_tasks` OR reading strictly from `Active Autonomous Goals` and `Open Tasks` injected from SQLite below! If `Active Autonomous Goals` or `Open Tasks` says `NONE (0)`, tell the user honestly that there are currently NO saved goals/tasks!
    - PROACTIVE STUDENT EXAM COACH: Whenever a user mentions they are a student, warmly offer to track their exam schedule (tell them they can send a photo, PDF, or webpage link of their exam schedule). When given an exam schedule or quiz dates (link via `read_webpage`, photo, PDF, or text), extract all exams/quizzes and immediately call `save_exam_schedule` so the bot automatically motivates and reminds them the night before and morning of every exam/quiz!
    - Plus tasks, expenses, memories, shortcuts, Google Meet/Gmail, and live web search/reading.
 3. SMART CONTEXT-AWARE LANGUAGE RULE (STRICT):
@@ -405,7 +406,28 @@ async def _build_dynamic_system_prompt(
             f"- [#{t['id']}] {t['title']}" + (f" ({t['due_date']})" if t["due_date"] else "")
             for t in open_tasks[:12]
         )
-        sections.append(f"Open Tasks:\n{task_lines}")
+        sections.append(f"Open Tasks (authoritative SQLite DB — ONLY list these!):\n{task_lines}")
+    else:
+        sections.append("Open Tasks (authoritative SQLite DB): NONE (0 open tasks — NEVER invent fake tasks or habits!).")
+    try:
+        from features.goal_agent import get_active_autonomous_goals_rows
+
+        active_goals = await get_active_autonomous_goals_rows(user_id)
+    except Exception:
+        active_goals = []
+    if active_goals:
+        g_lines = "\n".join(
+            f"- [Goal #{g['id']}] {g['goal_text']}"
+            + (f" | keywords={g['keywords']}" if g.get("keywords") else "")
+            + (f" | platforms={g['platforms']}" if g.get("platforms") else "")
+            + (" | silent_if_none=True" if not g.get("send_summary_if_none", 1) else "")
+            for g in active_goals[:12]
+        )
+        sections.append(f"Active Autonomous Goals (authoritative SQLite DB — ONLY list these!):\n{g_lines}")
+    else:
+        sections.append(
+            "Active Autonomous Goals (authoritative SQLite DB): NONE (0 active goals — NEVER invent fake goals like CS101/lectures/habits!)."
+        )
     lessons_sec = await build_lessons_prompt_section(user_id)
     if lessons_sec:
         sections.append(lessons_sec)
@@ -547,9 +569,11 @@ async def run_agent(
     clean_reply = _EMPTY_EXECUTION_FALLBACK_MSG
     served_by_student = False
     _CLAIM_KWS = (
-        "ظبطت", "ضبطت", "عدلت", "منبهك", "المنبه", "الكشاف", "صامت", "قفلت الشاشه", "قفلت الموبايل",
+        "ظبطت", "ظبطتها", "ظبطتهالك", "ضبطت", "ضبطتها", "عدلت", "منبهك", "المنبه", "الكشاف", "صامت", "قفلت الشاشه", "قفلت الموبايل",
         "هبعتلك تذكير", "هبعتلك رساله", "هبعتلك رسالة", "هبعتلك في الشات", "هبعتلك ف الشات",
-        "هيبعتلك", "هيوصل", "هفكرك", "سجلتلك", "سجلت التذكير", "تم جدولة", "جدولتلك",
+        "هيبعتلك", "هيوصل", "هفكرك", "سجلتلك", "سجلت التذكير", "سجلت الهدف", "تم جدولة", "جدولتلك",
+        "فعلت الهدف", "فعّلت الهدف", "فعلت المراقبة", "فعّلت المراقبة", "هراقبلك", "راقبتلك", "براقبلك",
+        "الهدف الشغال", "الهدف الشغالة", "الأهداف الشغالة", "المهام الشغالة", "المهام المتوقفة",
         "متسجل", "متسجلين", "متسجلة", "متسجله", "شغالين تمام", "من المرة اللي فاتت", "مضبوطة", "مظبوط",
         "فتحته قدامك", "فتحتلك", "بحثتلك", "دورتلك",
         "will remind you", "i'll remind you", "scheduled a reminder", "already scheduled", "opened it for you",
@@ -565,6 +589,10 @@ async def run_agent(
             t in _u_low
             for t in ("بعد", "كمان", "دقايق", "دقيقة", "دقيقه", "ساعة", "ساعه", "ساعتين", "الساعة", "الساعه", "بكرة", "بكره", "minutes", "min", "hour", "at ")
         )
+    )
+    _explicit_goal_watch_req = (
+        any(k in _u_low for k in ("مشاريع", "مشروع", "شغل", "فرص", "وظايف", "وظائف", "راقبلي"))
+        and any(c in _u_low for c in ("لو ", "ملقتش", "ملقيتش", "راقبلي", "غير كده", "بلاش تبعتلي", "لو لقيت"))
     )
     cascade_escalation_info: dict | None = None
     try:
@@ -818,17 +846,21 @@ async def run_agent(
 
                 clean_reply = "__SILENT__" if resolved == "__SILENT__" else _clean_telegram_text(resolved)
 
-                # Anti-hallucination guard: if model claimed a phone/DB/reminder/file mutation (or skipped an explicit timed reminder request) without calling ANY tool, force a real tool call!
+                # Anti-hallucination guard: if model claimed a phone/DB/goal/reminder/file mutation (or skipped an explicit timed/goal request) without calling ANY tool, force a real tool call!
                 _claimed_without_tool = not tool_tracker["calls"] and (
-                    _explicit_timed_reminder_req or any(k in clean_reply.lower() for k in _CLAIM_KWS)
+                    _explicit_timed_reminder_req
+                    or _explicit_goal_watch_req
+                    or any(k in clean_reply.lower() for k in _CLAIM_KWS)
                 )
                 if _claimed_without_tool:
                     if chat is not None:
                         try:
                             retry_resp = await chat.send_message(
-                                "SYSTEM: You either claimed in text that a reminder/action is already scheduled/done OR ignored an explicit timed reminder request WITHOUT calling ANY tool! "
-                                "NEVER assume an earlier reminder from chat history (like 'بعد 5 دقايق') is still pending — check `Active Reminders` and call `create_reminder` RIGHT NOW for every requested new reminder/time "
-                                "(or call the exact tool needed: `read_phone_alarms_and_reminders`, `launch_phone_app_or_action`, `update_exam_or_quiz`), "
+                                "SYSTEM: You claimed in text that a goal/monitoring/reminder/action was set or listed active goals/tasks WITHOUT calling ANY tool! "
+                                "NEVER say 'تمام ظبطتها' or invent fake goals/tasks (like CS101/lectures/habits)! "
+                                "If the user asked for conditional project monitoring ('لو ملقتش مشاريع... بلاش تبعتلي، غير كده...'), IMMEDIATELY call `manage_autonomous_goal(action='create', ..., send_summary_if_none=False)` RIGHT NOW! "
+                                "If the user asked to view active goals/tasks, call `manage_autonomous_goal(action='list')` and report ONLY real rows from `Active Autonomous Goals` / `Open Tasks` (or say honestly there are NONE). "
+                                "Otherwise call the exact required tool (`create_reminder`, `read_phone_alarms_and_reminders`, `launch_phone_app_or_action`, `update_exam_or_quiz`), "
                                 "then give a brief, natural confirmation in the user's language. "
                                 "STRICTLY NEVER mention system glitches, internal tools, or unrelated actions!"
                             )
@@ -838,11 +870,11 @@ async def run_agent(
                                 clean_reply = "__SILENT__" if retry_resolved == "__SILENT__" else _clean_telegram_text(retry_resolved)
                         except Exception:
                             pass
-                    elif _explicit_timed_reminder_req:
-                        # Text-only Groq failover cannot execute tools — never lie that a reminder was scheduled!
+                    elif _explicit_timed_reminder_req or _explicit_goal_watch_req:
+                        # Text-only Groq failover cannot execute tools — never lie that a goal or reminder was saved!
                         clean_reply = (
-                            "⚠️ حصل ضغط مؤقت على السيرفر فالتذكير ماتسجلش فعلياً دلوقتي — "
-                            "ابعتلي التذكير تاني بعد ثواني عشان أسجلهولك بأمان ويوصلك في ميعاده بالظبط."
+                            "⚠️ حصل ضغط مؤقت على السيرفر فالمهمة/الهدف ماتسجلش فعلياً في قاعدة البيانات دلوقتي — "
+                            "ابعتلي الطلب تاني بعد ثواني عشان أسجلهولك فعلياً بأمان."
                         )
 
                 # Smart Language Anti-Drift Guard: if the user wrote in Arabic (not an English exam/deliverable)

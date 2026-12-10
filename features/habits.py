@@ -273,8 +273,8 @@ async def try_local_habit_command(
 def build_habit_agent_tools(user_id: int, tz: ZoneInfo, _mark) -> list:
     async def manage_daily_habit(action: str, habit_name: str = "") -> str:
         """Manage the user's daily Habit Tracker & Streaks.
-        `action`: 'add' (adds ONLY the clean short habit_name, e.g. 'الجري' without time words), 'done' (marks habit_name done today), or 'list' (lists habits & streaks).
-        IMPORTANT: If the user specifies a time/schedule (e.g. 'الجري الساعة 7 الصبح كل يوم'), pass ONLY the clean habit name ('الجري') here AND ALSO call `create_daily_reminder` (or `create_reminder`) for that exact time!"""
+        `action`: 'add' (adds ONLY the clean short habit_name without time words — [مثال توضيحي فقط لا يُعرض للمستخدم كبيانات حقيقية]), 'done' (marks habit_name done today), or 'list' (lists the user's REAL saved habits & streaks from SQLite).
+        IMPORTANT: If the user specifies a time/schedule with a new habit, pass ONLY the clean habit name here AND ALSO call `create_daily_reminder` (or `create_reminder`) for that exact time!"""
         _mark("manage_daily_habit")
         today_str = datetime.now(tz).strftime("%Y-%m-%d")
         if action == "add" and habit_name.strip():

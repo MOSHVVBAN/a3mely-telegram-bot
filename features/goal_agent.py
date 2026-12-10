@@ -255,9 +255,12 @@ def parse_goal_constraints(
     else:
         action_mode = "prepare_approval_card"
 
-    send_summary = any(
-        k in norm for k in ("ملخص", "السوق", "تقرير", "قولي كان عامل ازاي", "summary", "report")
-    ) or True
+    silent_if_none = any(
+        k in norm for k in ("بلاش تبعتلي", "متبعتش", "ماتبعتش", "بلاش ملخص", "اسكت", "لا ترسل", "don't send", "no summary")
+    )
+    send_summary = (not silent_if_none) and (
+        any(k in norm for k in ("ملخص", "السوق", "تقرير", "قولي كان عامل ازاي", "summary", "report")) or True
+    )
 
     return {
         "keywords": ", ".join(kw_hits),
@@ -308,6 +311,7 @@ async def create_autonomous_goal(
             final_deadline = (datetime.now(used_tz) + timedelta(hours=float(deadline_hours))).isoformat()
         else:
             final_deadline = parsed["deadline_at"]
+    final_send_summary = bool(send_summary_if_none) and bool(parsed.get("send_summary_if_none", True))
 
     init_stats = {
         "runs": 0,
@@ -344,7 +348,7 @@ async def create_autonomous_goal(
             max(40, min(95, int(min_match_score or 70))),
             final_action,
             final_deadline,
-            1 if send_summary_if_none else 0,
+            1 if final_send_summary else 0,
             json.dumps(init_stats, ensure_ascii=False),
         ),
     )
@@ -761,6 +765,20 @@ async def try_local_goal_agent_command(
     return None
 
 
+async def get_active_autonomous_goals_rows(user_id: int) -> list[dict]:
+    """Return authoritative active autonomous_goals rows for system prompt grounding (never fabricated!)."""
+    await init_goal_agent_tables()
+    db = await get_db()
+    rows = await (
+        await db.execute(
+            "SELECT id, goal_text, keywords, platforms, min_budget, min_client_rating, action_mode, deadline_at, send_summary_if_none "
+            "FROM autonomous_goals WHERE user_id = ? AND status = 'active' ORDER BY id DESC LIMIT 12",
+            (user_id,),
+        )
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def build_goal_agent_tools(bot: Bot | None, user_id: int, chat_id: int, tz: ZoneInfo, _mark) -> list:
     async def manage_autonomous_goal(
         action: str = "create",
@@ -776,10 +794,9 @@ def build_goal_agent_tools(bot: Bot | None, user_id: int, chat_id: int, tz: Zone
         send_summary_if_none: bool = True,
         goal_id: int = 0,
     ) -> str:
-        """Create, list, run immediately, or pause an Autonomous Multi-Step Background Goal Agent!
-        Use whenever the user gives a conditional open-ended background goal (e.g. monitor Next.js projects on Mostaql
-        with budget > $200 and client rating > 4.5, draft a tailored proposal into the Approval Card, and send a market
-        summary if nothing arrives by tomorrow night).
+        """Create, list, run immediately, or pause an Autonomous Multi-Step Background Goal Agent in SQLite!
+        Use whenever the user gives a conditional open-ended background goal or asks to list/check active goals.
+        [ILLUSTRATIVE EXAMPLE ONLY — NEVER show as user's real goals: monitoring projects matching keywords/budget/rating].
         - `action`: 'create' | 'list' | 'run_now' | 'cancel'
         - `action_mode`: 'prepare_approval_card' (default), 'notify_only', or 'auto_apply' (ONLY if user explicitly asks to submit without approval)."""
         _mark(

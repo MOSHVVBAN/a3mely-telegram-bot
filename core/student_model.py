@@ -564,6 +564,18 @@ def compute_student_turn_confidence(
         force_escalate = True
 
     prompt_low = (user_prompt or "").strip().lower()
+    _db_lookup_cues = (
+        "وريني", "ورينى", "اعرض", "اعرضلي", "شوفلي", "إيه الأهداف", "ايه الاهداف",
+        "الأهداف الشغالة", "الاهداف الشغاله", "الأهداف النشطة", "الاهداف النشطه", "أهدافي", "اهدافي",
+        "المهام الشغالة", "المهام الشغاله", "المهام الموجودة", "إيه المهام", "ايه المهام", "مهامي",
+        "تذكيراتي", "امتحاناتي", "كويزاتي", "تقديماتي", "مصاريف", "عاداتي",
+        "show my goals", "list goals", "my tasks", "active goals",
+    )
+    if not parsed_calls and prompt_low and any(cue in prompt_low for cue in _db_lookup_cues):
+        score = max(0.0, score - 0.40)
+        reasons.append("db_lookup_without_tool")
+        force_escalate = True
+
     if not parsed_calls and prompt_low:
         complex_hits = sum(1 for cue in _COMPLEX_ACTION_CUES if cue in prompt_low)
         has_url = "http://" in prompt_low or "https://" in prompt_low
