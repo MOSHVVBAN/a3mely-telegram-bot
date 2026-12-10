@@ -5,6 +5,10 @@ import random
 import sqlite3
 from pathlib import Path
 
+from knowledge.distillation.hard_negative_miner import (
+    classify_training_difficulty,
+    curate_hard_negative_dataset,
+)
 from knowledge.distillation.quality_filter import (
     DEFAULT_STUDENT_SYSTEM_PROMPT,
     format_qwen_assistant_target,
@@ -15,9 +19,13 @@ from knowledge.distillation.quality_filter import (
 DEFAULT_SYSTEM_PROMPT = DEFAULT_STUDENT_SYSTEM_PROMPT
 
 
-def _format_record(row: tuple) -> tuple[dict, bool] | None:
-    """Validate and convert a DB trace row into `(chatml_dict, has_tool_call)` or `None` if rejected."""
-    source, system_hint, user_prompt, tool_calls_json, assistant_reply = row
+def _format_record(row: tuple) -> tuple[dict, bool, dict] | None:
+    """Validate and convert a DB trace row into `(chatml_dict, has_tool_call, difficulty_meta)` or `None`."""
+    if len(row) >= 6:
+        source, system_hint, user_prompt, tool_calls_json, assistant_reply, quality_score = row[:6]
+    else:
+        source, system_hint, user_prompt, tool_calls_json, assistant_reply = row[:5]
+        quality_score = 1
     norm_calls = normalize_tool_calls(tool_calls_json)
     ok, _ = is_clean_training_example(user_prompt or "", assistant_reply or "", norm_calls)
     if not ok:
@@ -38,11 +46,19 @@ def _format_record(row: tuple) -> tuple[dict, bool] | None:
             {"role": "assistant", "content": target_reply},
         ]
     }
-    return record, bool(norm_calls)
+    diff_meta = classify_training_difficulty(
+        source=str(source or ""),
+        user_prompt=str(user_prompt or ""),
+        assistant_reply=str(assistant_reply or ""),
+        tool_calls=norm_calls,
+        quality_score=int(quality_score or 1),
+        system_hint=hint_str,
+    )
+    return record, bool(norm_calls), diff_meta
 
 
 def _load_clean_records(db_path: str | Path, min_quality: int = 1) -> tuple[list[dict], list[dict], int]:
-    """Return `(tool_records, chat_records, rejected_count)` with deduplication."""
+    """Return `(tagged_tool_items, tagged_chat_items, rejected_count)` with deduplication."""
     db_file = Path(db_path)
     if not db_file.exists():
         raise FileNotFoundError(f"Database not found: {db_file}")
@@ -55,7 +71,7 @@ def _load_clean_records(db_path: str | Path, min_quality: int = 1) -> tuple[list
     try:
         cur = conn.execute(
             """
-            SELECT source, system_hint, user_prompt, tool_calls_json, assistant_reply
+            SELECT source, system_hint, user_prompt, tool_calls_json, assistant_reply, quality_score
             FROM training_traces
             WHERE quality_score >= ?
             ORDER BY id ASC
@@ -71,11 +87,12 @@ def _load_clean_records(db_path: str | Path, min_quality: int = 1) -> tuple[list
             if formatted is None:
                 rejected += 1
                 continue
-            rec, has_tool = formatted
+            rec, has_tool, diff_meta = formatted
+            tagged = {"record": rec, **diff_meta}
             if has_tool:
-                tool_recs.append(rec)
+                tool_recs.append(tagged)
             else:
-                chat_recs.append(rec)
+                chat_recs.append(tagged)
     finally:
         conn.close()
     return tool_recs, chat_recs, rejected
@@ -85,10 +102,15 @@ def export_traces_to_jsonl(
     db_path: str | Path = "a3mely.db",
     out_path: str | Path = "training/train.jsonl",
     min_quality: int = 1,
+    hard_negative_mining: bool = True,
 ) -> int:
-    """Backward-compatible single-file clean JSONL exporter."""
+    """Backward-compatible single-file clean JSONL exporter (with optional Hard-Negative Mining)."""
     tool_recs, chat_recs, _ = _load_clean_records(db_path, min_quality=min_quality)
-    all_recs = tool_recs + chat_recs
+    all_tagged = tool_recs + chat_recs
+    if hard_negative_mining:
+        all_recs, _ = curate_hard_negative_dataset(all_tagged)
+    else:
+        all_recs = [x["record"] for x in all_tagged]
     out_file = Path(out_path)
     out_file.parent.mkdir(parents=True, exist_ok=True)
     with out_file.open("w", encoding="utf-8") as f:
@@ -103,12 +125,14 @@ def export_train_eval_splits(
     val_ratio: float = 0.1,
     min_quality: int = 1,
     seed: int = 42,
-) -> dict[str, int]:
-    """Stratified train/val JSONL export (preserving tool vs chat balance) + `dataset_stats.json`."""
-    tool_recs, chat_recs, rejected = _load_clean_records(db_path, min_quality=min_quality)
+    hard_negative_mining: bool = True,
+    max_easy_ratio: float = 0.25,
+) -> dict:
+    """Stratified train/val JSONL export with Hard-Negative Mining & Drift Audit (`dataset_stats.json`)."""
+    tool_items, chat_items, rejected = _load_clean_records(db_path, min_quality=min_quality)
     rng = random.Random(seed)
-    rng.shuffle(tool_recs)
-    rng.shuffle(chat_recs)
+    rng.shuffle(tool_items)
+    rng.shuffle(chat_items)
 
     def _split(items: list[dict]) -> tuple[list[dict], list[dict]]:
         if len(items) < 2 or val_ratio <= 0:
@@ -118,12 +142,24 @@ def export_train_eval_splits(
             val_n = len(items) - 1
         return items[val_n:], items[:val_n]
 
-    tool_tr, tool_val = _split(tool_recs)
-    chat_tr, chat_val = _split(chat_recs)
+    tool_tr, tool_val = _split(tool_items)
+    chat_tr, chat_val = _split(chat_items)
 
-    train_recs = tool_tr + chat_tr
-    eval_recs = tool_val + chat_val
-    rng.shuffle(train_recs)
+    raw_train_tagged = tool_tr + chat_tr
+    eval_recs = [x["record"] for x in (tool_val + chat_val)]
+
+    if hard_negative_mining:
+        train_recs, mining_report = curate_hard_negative_dataset(
+            raw_train_tagged,
+            max_easy_ratio=max_easy_ratio,
+            hard_repeat=3,
+            high_value_repeat=2,
+            seed=seed,
+        )
+    else:
+        train_recs = [x["record"] for x in raw_train_tagged]
+        mining_report = {"before": {}, "after": {}, "easy_dropped": 0, "hard_upsampled": 0, "high_value_upsampled": 0}
+
     rng.shuffle(eval_recs)
 
     out_path = Path(out_dir)
@@ -137,12 +173,17 @@ def export_train_eval_splits(
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
     stats = {
-        "total_clean": len(train_recs) + len(eval_recs),
+        "total_clean": len(tool_items) + len(chat_items),
         "train_count": len(train_recs),
         "eval_count": len(eval_recs),
-        "tool_examples": len(tool_recs),
-        "chat_examples": len(chat_recs),
+        "tool_examples": len(tool_items),
+        "chat_examples": len(chat_items),
         "rejected_low_quality": rejected,
+        "hard_negative_mining": hard_negative_mining,
+        "easy_dropped": mining_report["easy_dropped"],
+        "hard_upsampled": mining_report["hard_upsampled"],
+        "drift_before": mining_report["before"],
+        "drift_after": mining_report["after"],
     }
     (out_path / "dataset_stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2), encoding="utf-8")
     return stats

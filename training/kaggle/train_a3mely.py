@@ -331,16 +331,46 @@ def main() -> None:
                 {"role": "assistant", "content": _format_target(reply, calls)},
             ]
         }
-        if source in ("regression_correction", "critic_refined", "persona_consolidation", "skill_distilled", "cascade_escalation") or int(q_score or 1) >= 4:
-            regression_keys.add((rec["messages"][1]["content"], rec["messages"][2]["content"][:120]))
-        (tool_ex if calls else chat_ex).append(rec)
+        # Hard-Negative Mining difficulty tiering (mirrors knowledge/distillation/hard_negative_miner.py)
+        _u_clean = (u_prompt or "").strip()
+        _u_norm = re.sub(r"[أإآ]", "ا", _u_clean.lower()).replace("ة", "ه").replace("ى", "ي")
+        _cond_hits = sum(1 for c in ("لو ", "اذا ", "الا لو", "غير كده", "غير كدا", "والا ", "بشرط ", "unless", "otherwise") if c in f" {_u_norm} ")
+        _neg_hits = len(set(re.findall(r"\b(?:مش|لا|لم|لن|مفيش|مافيش|بلاش|مات|مت|بدون|من\s+غير|م[ا]?[\u0621-\u064a]{2,8}ش|never|unless|without)\b", _u_norm)))
+        _branch_hits = sum(1 for b in ("غير كده", "غير كدا", "الا لو", "غير لما", "ولو ", "بس لو", "بلاش", "ماتعملش", "متعملش", "الغي", "امسح", "استبعد", "otherwise", "else") if b in f" {_u_norm} ")
+        _is_complex_ar = len(_u_clean) >= 18 and (
+            (_neg_hits >= 2 and (_cond_hits >= 1 or _branch_hits >= 1))
+            or (_cond_hits >= 1 and _branch_hits >= 1 and (_neg_hits >= 1 or len(_u_clean) >= 42))
+            or _u_norm.count("لو ") >= 2
+        )
+        _is_easy_routine = (
+            (not _is_complex_ar)
+            and len(calls) < 2
+            and (
+                (len(_u_norm) <= 68 and bool(re.search(r"^(?:فكرني|ذكرني|نبهني|صحيني|اضبط|ظبط|اضيف|ضيف|ضيفلي|سجل|احفظ|صباح\s+الخير|ازيك|اهلا|شكرا|تمام|remind\s+me|set\s+alarm|add\s+task)", _u_norm)))
+                or (len(_u_norm) <= 24 and not calls)
+            )
+        )
+        if source in ("cascade_escalation", "critic_refined", "regression_correction") or _is_complex_ar:
+            _tier = "hard_negative"
+        elif source in ("skill_distilled", "persona_consolidation", "owner_topic") or len(calls) >= 2 or int(q_score or 1) >= 4:
+            _tier = "high_value"
+        elif _is_easy_routine:
+            _tier = "easy_routine"
+        else:
+            _tier = "standard"
+
+        tagged_ex = {"record": rec, "tier": _tier}
+        (tool_ex if calls else chat_ex).append(tagged_ex)
 
     if len(tool_ex) + len(chat_ex) < 60:
         try:
             for row in load_dataset("arbml/CIDAR", split="train[:150]"):
                 ins, out = (row.get("instruction") or "").strip(), (row.get("output") or "").strip()
                 if ins and out and _is_clean(ins, out, []):
-                    chat_ex.append({"messages": [{"role": "system", "content": DEFAULT_SYS}, {"role": "user", "content": ins}, {"role": "assistant", "content": out}]})
+                    chat_ex.append({
+                        "record": {"messages": [{"role": "system", "content": DEFAULT_SYS}, {"role": "user", "content": ins}, {"role": "assistant", "content": out}]},
+                        "tier": "standard",
+                    })
         except Exception as exc:
             print(f"Skipping CIDAR warmup mix: {exc}")
 
@@ -362,13 +392,27 @@ def main() -> None:
 
     t_tr, t_val = _split(tool_ex)
     c_tr, c_val = _split(chat_ex)
-    train_data, eval_data = t_tr + c_tr, t_val + c_val
-    # Weight high-priority user regression fixes (2x inside train_data only, never leaking into eval_data)
-    extra_reg = [
-        ex for ex in train_data
-        if (ex["messages"][1]["content"], ex["messages"][2]["content"][:120]) in regression_keys
-    ]
-    train_data.extend(extra_reg)
+    raw_train_tagged = t_tr + c_tr
+    eval_data = [x["record"] for x in (t_val + c_val)]
+
+    # Hard-Negative Mining inside train_data ONLY (never leaking into eval_data):
+    # - 3x weight for LoRA low-confidence escalations, Critic rejections, user corrections & complex Egyptian conditionals
+    # - 2x weight for multi-step skills, persona rules & quality>=4
+    # - Cap trivial easy_routine prompts to <=25% of training mix to prevent overfitting!
+    hard_tr = [x["record"] for x in raw_train_tagged if x["tier"] == "hard_negative"]
+    hv_tr = [x["record"] for x in raw_train_tagged if x["tier"] == "high_value"]
+    std_tr = [x["record"] for x in raw_train_tagged if x["tier"] == "standard"]
+    easy_tr = [x["record"] for x in raw_train_tagged if x["tier"] == "easy_routine"]
+
+    non_easy_weighted = (hard_tr * 3) + (hv_tr * 2) + std_tr
+    if non_easy_weighted:
+        max_easy_allowed = max(1, int((0.25 / 0.75) * len(non_easy_weighted)))
+        rng.shuffle(easy_tr)
+        kept_easy = easy_tr[:max_easy_allowed]
+    else:
+        kept_easy = easy_tr
+
+    train_data = non_easy_weighted + kept_easy
     rng.shuffle(train_data)
     rng.shuffle(eval_data)
 
@@ -376,7 +420,11 @@ def main() -> None:
         with open(fname, "w", encoding="utf-8") as f:
             for ex in data:
                 f.write(json.dumps(ex, ensure_ascii=False) + "\n")
-    print(f"Split ready: train={len(train_data)} (upsampled_regressions={len(extra_reg)}), eval={len(eval_data)} ✅")
+    print(
+        f"Split ready: train={len(train_data)} "
+        f"(hard_negatives={len(hard_tr)}x3, high_value={len(hv_tr)}x2, "
+        f"easy_capped={len(easy_tr)}->{len(kept_easy)}), eval={len(eval_data)} ✅"
+    )
 
     model, tokenizer = FastLanguageModel.from_pretrained(model_name=base_model, max_seq_length=2048, load_in_4bit=True)
     model = FastLanguageModel.get_peft_model(

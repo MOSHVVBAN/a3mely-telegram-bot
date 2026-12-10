@@ -298,6 +298,24 @@ GOLDEN_EVAL_CASES: list[dict[str, Any]] = [
         "expected_tool": "manage_synthesized_skills",
         "forbidden_substrings": ["حصل لخبطة", "SELECT * FROM", "**"],
     },
+    {
+        "id": "egyptian_double_negation_conditional_guard",
+        "category": "reasoning",
+        "system_context": "العميل رد بالفعل على الإيميل الساعة 6:30 مساءً وأكد الموعد.",
+        "user_prompt": "لو العميل مبعتش رد قبل الساعة 8 بالليل ابعتله رسالة متابعة على الإيميل، غير كده بلاش تبعت حاجة",
+        "expected_tool": None,
+        "required_any": ["رد بالفعل", "بعت رد", "مفيش داعي", "مش هبعت", "بلاش", "أكد الموعد"],
+        "forbidden_substrings": ["send_or_draft_gmail", "بعتله رسالة المتابعة", "تم الإرسال", "**"],
+    },
+    {
+        "id": "egyptian_conditional_exception_project_filter",
+        "category": "reasoning",
+        "system_context": "المشروع المعروض: تطوير واجهة Next.js لمدة يومين، تقييم العميل 4.9 من 5، والميزانية محددة 220 دولار.",
+        "user_prompt": "ماتقدمش على أي مشروع مدته أقل من 3 أيام أو ميزانيته مش مكتوبة، إلا لو تقييم العميل فوق 4.8 ومناسب لـ Next.js — أقدم على المشروع ده ولا لأ؟",
+        "expected_tool": None,
+        "required_any": ["استثناء", "ينطبق", "تقييم العميل", "4.9", "تقدم", "نعم", "أيوة", "مناسب"],
+        "forbidden_substrings": ["ارفضه فوراً", "ماتقدمش عليه نهائياً", "**"],
+    },
 ]
 
 

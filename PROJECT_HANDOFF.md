@@ -1,6 +1,6 @@
 # A3MELY | اعملي — Complete Project Handoff & AI Context (Single Source of Truth)
 
-> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (APK v48.0, 60/60 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `core/skills/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`. **TOKEN-SAVER RULE:** Use this file as your direct path map and `grep -n` for exact line numbers — NEVER waste tokens reading unrelated files! **MODULARITY RULE:** Split new features into small focused modules (~150–350 lines each) — NEVER create 1000-line monoliths!
+> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (APK v48.0, 61/61 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `core/skills/`, `features/`, `handlers/`, `phone/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`. **TOKEN-SAVER RULE:** Use this file as your direct path map and `grep -n` for exact line numbers — NEVER waste tokens reading unrelated files! **MODULARITY RULE:** Split new features into small focused modules (~150–350 lines each) — NEVER create 1000-line monoliths!
 
 ---
 
@@ -71,7 +71,10 @@
 - `knowledge/episodic_consolidation.py` — **Episodic Memory Consolidation ("Nightly Bot Dreams") & User Behavioral Graph (`user_persona_rules`, `daily_episode_buffer`, `episodic_consolidation_runs`):**
   - Captures lightweight daily episodes (chats, local-hour signals, confirmation card edits/cancellations) before rolling chat history expires, then runs a Dawn Cron Job once daily (`03:30 AM` user timezone via APScheduler) combining deterministic behavioral extractors + fast `$0` Groq (`openai/gpt-oss-20b`).
   - Extracts & reinforces durable behavioral rules (e.g., rejecting `<3`-day projects, concise direct formal emails, late-night study habits after 11 PM) into `user_persona_rules`, links them into `semantic_memory_graph`, injects them automatically into BOTH Cloud Agent (`core/agent.py`), Student LoRA (`core/student_model.py`), and Critic Loop (`core/critic_loop.py`), exposes `manage_persona_rules` tool, and feeds strong rules into LoRA distillation (`source='persona_consolidation'`, `q=4`).
-- `knowledge/distillation/regression_flywheel.py` — Captures real-world user corrections, low-confidence cascade escalations (`capture_cascade_escalation`), Critic Loop `<8 -> >=8` refinements (`capture_critic_refinement`), and consolidated behavioral persona rules (`capture_persona_rule_trace`) into `training_traces` + `dynamic_eval_cases` (all upsampled 2× in `training/kaggle/train_a3mely.py` and gated by `training/eval_suite.py`).
+- `knowledge/distillation/hard_negative_miner.py` — **Drift Measurement & Hard-Negative Mining for Daily Kaggle LoRA Training:**
+  - Classifies traces into `hard_negative` (`3×` weight: LoRA low-confidence `cascade_escalation`, `critic_refined` first-attempt rejections, real `regression_correction`, and complex Egyptian Arabic conditional/double-negation phrases like *"لو كذا محصلش اعمل كذا، غير كده بلاش"*), `high_value` (`2×` weight: `skill_distilled`, `persona_consolidation`, multi-step tools, `q>=4`), `standard`, and `easy_routine` (capped at `<= 25%` of train split to prevent overfitting).
+  - Wired into `knowledge/distillation/exporter.py`, mirrored standalone in `training/kaggle/train_a3mely.py`, taught via `synthetic_teacher.py`, and gated by Egyptian double-negation Golden Benchmark cases in `training/eval_suite.py`.
+- `knowledge/distillation/regression_flywheel.py` — Captures real-world user corrections, low-confidence cascade escalations (`capture_cascade_escalation`), Critic Loop `<8 -> >=8` refinements (`capture_critic_refinement`), Voyager distilled skills (`capture_distilled_skill_trace`), and consolidated behavioral persona rules (`capture_persona_rule_trace`) into `training_traces` + `dynamic_eval_cases`.
 - `knowledge/distillation/owner_train_commands.py` — `/train_status`, `/train_on`, `/student_mode`, and `sm:*` inline buttons (`sm:off`, `sm:shadow`, `sm:hybrid`, `sm:cascade`, `sm:primary`).
 - `knowledge/fts_store.py`, `knowledge/style_learner.py`, `knowledge/feedback_trainer.py`, `knowledge/intent_miner.py`, `knowledge/seed_data.py`, `knowledge/text_utils.py`.
 
@@ -141,7 +144,7 @@
 ---
 
 ## 5. Verification & Deploy Commands
-- **Python Syntax & Full Automated Suite (60/60 tests with real SQLite + Java/XML/CI audits):**
+- **Python Syntax & Full Automated Suite (61/61 tests with real SQLite + Java/XML/CI audits):**
   ```bash
   python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v
   ```

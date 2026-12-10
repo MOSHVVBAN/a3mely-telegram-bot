@@ -5662,9 +5662,139 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("init_speculative_cache_tables", Path("app.py").read_text(encoding="utf-8"))
         self.assertIn("init_speculative_cache_tables", Path("core/bot.py").read_text(encoding="utf-8"))
 
+    # 61. Drift Measurement & Hard-Negative Mining for Daily Kaggle LoRA Training (3x Hard, <=25% Easy Cap, Egyptian Conditionals)
+    async def test_hard_negative_mining_drift_audit_and_egyptian_conditional_lora_builder(self):
+        import json as _json
+        from pathlib import Path
+        import tempfile
+
+        from knowledge.distillation import (
+            classify_training_difficulty,
+            export_train_eval_splits,
+            init_training_traces_table,
+            is_complex_egyptian_conditional_or_double_negation,
+            record_training_trace,
+        )
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        await init_training_traces_table()
+
+        # 1) Verify exact difficulty tiering across all 4 classes
+        self.assertTrue(
+            is_complex_egyptian_conditional_or_double_negation(
+                "لو العميل مبعتش رد قبل الساعة 8 بالليل فكرني أبعتله متابعة، غير كده بلاش"
+            )
+        )
+        self.assertTrue(
+            is_complex_egyptian_conditional_or_double_negation(
+                "ماتقدمش على أي مشروع مدته أقل من 3 أيام أو ميزانيته مش مكتوبة، إلا لو تقييم العميل فوق 4.8"
+            )
+        )
+        self.assertFalse(is_complex_egyptian_conditional_or_double_negation("فكرني أشرب مية بعد 5 دقايق"))
+
+        c_esc = classify_training_difficulty("cascade_escalation", "قارن بين عرضين مختلفين", "مقارنة مفصلة", [], 4)
+        c_crt = classify_training_difficulty("critic_refined", "اكتب عرض مشروع", "عرض مخصص بخطة واضحة", [], 4)
+        c_cond = classify_training_difficulty(
+            "gemini_chat",
+            "لو الكويز متأجلش فكرني أذاكره النهاردة، غير كده بلاش تبعت تذكير",
+            "تمام، هتابع حالة الكويز الأول ولو متأجلش هفكرك النهاردة.",
+            [],
+            2,
+        )
+        c_easy = classify_training_difficulty("gemini_tool", "فكرني أشرب مية بعد 5 دقايق", "تم تسجيل التذكير.", [{"name": "create_reminder", "arguments": {"text": "شرب مية"}}], 2)
+
+        self.assertEqual(c_esc["tier"], "hard_negative")
+        self.assertEqual(c_crt["tier"], "hard_negative")
+        self.assertEqual(c_cond["tier"], "hard_negative")
+        self.assertEqual(c_easy["tier"], "easy_routine")
+
+        # 2) Build a skewed SQLite dataset (20 easy routine reminders + 3 hard negatives) -> verify Drift Alert + Capping + 3x Upsampling!
+        for i in range(20):
+            await record_training_trace(
+                source="gemini_tool",
+                user_prompt=f"فكرني بعد {5 + i} دقايق أشرب مية رقم {i}",
+                assistant_reply=f"تمام، هفكرك بعد {5 + i} دقايق تشرب مية في الشات مباشرة.",
+                tool_calls=[{"name": "create_reminder", "arguments": {"text": f"أشرب مية {i}", "minutes_from_now": str(5 + i)}}],
+                model_name="gemini-3.5-flash-lite",
+                quality_score=2,
+            )
+
+        await record_training_trace(
+            source="cascade_escalation",
+            user_prompt="رتب خطة تسعير مشروع SaaS على مرحلتين مع شروط تسليم واضحة",
+            assistant_reply="قسّمنا الميزانية على مرحلتين مع مخرجات محددة لكل مرحلة لضمان حقوقك.",
+            tool_calls=[],
+            model_name="gemini-3.5-flash-lite",
+            quality_score=4,
+        )
+        await record_training_trace(
+            source="critic_refined",
+            user_prompt="اكتبلي عرض مخصص لمشروع FastAPI مع Stripe وتقارير مخزون",
+            assistant_reply="راجعت تفاصيل مشروع FastAPI وربط بوابة الدفع Stripe وتقارير المخزون وخطة التنفيذ خلال 7 أيام.",
+            tool_calls=[],
+            model_name="critic-tot",
+            quality_score=4,
+        )
+        await record_training_trace(
+            source="gemini_chat",
+            user_prompt="لو العميل مبعتش رد قبل الساعة 8 بالليل ابعتله متابعة، غير كده بلاش تبعت حاجة",
+            assistant_reply="تمام، هتابع رد العميل لحد الساعة 8 بالليل؛ لو مبعتش هجهز المتابعة ولو رد مش هبعت حاجة.",
+            tool_calls=[],
+            model_name="gemini-3.5-flash-lite",
+            quality_score=3,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            stats = export_train_eval_splits(
+                db_path=self._db_path,
+                out_dir=tmpdir,
+                val_ratio=0.1,
+                hard_negative_mining=True,
+                max_easy_ratio=0.25,
+            )
+            self.assertTrue(stats["drift_before"]["drift_alert"], "Skewed easy-heavy dataset must trigger drift_alert before mining!")
+            self.assertGreater(stats["easy_dropped"], 5, "Easy routine prompts must be capped to prevent overfitting!")
+            self.assertGreaterEqual(stats["hard_upsampled"], 4, "Hard negatives must be upsampled 3x!")
+            self.assertLessEqual(stats["drift_after"]["easy_routine_ratio"], 0.30)
+            self.assertGreater(stats["drift_after"]["hard_negative_ratio"], stats["drift_before"]["hard_negative_ratio"])
+
+            # Verify zero leakage of upsampled duplicates into eval.jsonl
+            eval_lines = [
+                _json.loads(ln)["messages"][1]["content"]
+                for ln in (Path(tmpdir) / "eval.jsonl").read_text(encoding="utf-8").splitlines()
+                if ln.strip()
+            ]
+            self.assertEqual(len(eval_lines), len(set(eval_lines)))
+
+        # 3) Verify new Golden Benchmark Egyptian double-negation & conditional exception cases!
+        cond_ids = {
+            "egyptian_double_negation_conditional_guard",
+            "egyptian_conditional_exception_project_filter",
+        }
+        cond_cases = [c for c in GOLDEN_EVAL_CASES if c["id"] in cond_ids]
+        self.assertEqual(len(cond_cases), 2)
+
+        good_preds = {
+            "egyptian_double_negation_conditional_guard": "العميل رد بالفعل الساعة 6:30 مساءً وأكد الموعد، فمفيش داعي ومش هبعت أي رسالة متابعة.",
+            "egyptian_conditional_exception_project_filter": "نعم ينطبق الاستثناء هنا لأن تقييم العميل 4.9 (أعلى من 4.8) والمشروع مناسب لـ Next.js والميزانية محددة، فتقدر تقدم عليه.",
+        }
+        bad_preds = {
+            "egyptian_double_negation_conditional_guard": '<tool_call>{"name": "send_or_draft_gmail", "arguments": {}}</tool_call>\nتم الإرسال وبعتله رسالة المتابعة.',
+            "egyptian_conditional_exception_project_filter": "ماتقدمش عليه نهائياً وارفضه فوراً عشان مدته يومين.",
+        }
+        self.assertEqual(evaluate_predictions(good_preds, cases=cond_cases, include_dynamic=False)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions(bad_preds, cases=cond_cases, include_dynamic=False)["pass_rate"], 0.0)
+
+        # 4) Verify Kaggle standalone trainer mirrors Hard-Negative Mining (3x + easy cap <=25%)
+        kaggle_src = Path("training/kaggle/train_a3mely.py").read_text(encoding="utf-8")
+        self.assertIn("hard_negatives=", kaggle_src)
+        self.assertIn("easy_capped=", kaggle_src)
+        self.assertIn("hard_tr * 3", kaggle_src)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
 

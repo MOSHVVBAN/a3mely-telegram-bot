@@ -5,6 +5,12 @@ into `training_traces` and exports clean Qwen2.5-native ChatML/Tool-Calling JSON
 """
 from knowledge.distillation.auto_teacher_job import register_auto_teacher_job
 from knowledge.distillation.exporter import export_traces_to_jsonl, export_train_eval_splits
+from knowledge.distillation.hard_negative_miner import (
+    classify_training_difficulty,
+    compute_dataset_drift_metrics,
+    curate_hard_negative_dataset,
+    is_complex_egyptian_conditional_or_double_negation,
+)
 from knowledge.distillation.quality_filter import (
     DEFAULT_STUDENT_SYSTEM_PROMPT,
     format_qwen_assistant_target,
@@ -52,4 +58,8 @@ __all__ = [
     "capture_persona_rule_trace",
     "load_dynamic_eval_cases",
     "get_dynamic_eval_stats",
+    "classify_training_difficulty",
+    "compute_dataset_drift_metrics",
+    "curate_hard_negative_dataset",
+    "is_complex_egyptian_conditional_or_double_negation",
 ]
