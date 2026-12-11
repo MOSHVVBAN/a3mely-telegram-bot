@@ -7174,6 +7174,114 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(is_unexpected_english_drift(mixed_en_news, lang_ar))
 
+    # 75. Contextual Follow-Up Grounding, Parallel Article-Body Extraction, & Anti-Speculation Guard (ALL Topics)
+    async def test_contextual_followup_full_article_extraction_and_anti_speculation_guard(self):
+        from types import SimpleNamespace
+        import core.agent as agent_mod
+        from core.student_model import init_student_model_tables
+        import features.live_article_reader as lar
+        from knowledge import init_knowledge_tables
+
+        # 1) Contextual follow-up detection & query merging across sports, tech, prices, and personal exclusions
+        match_hist = [
+            {"role": "user", "content": "ماتش الاهلي وغزل المحلة كام كام"},
+            {"role": "assistant", "content": "انتهت مباراة الأهلي وغزل المحلة بفوز الأهلي 2-1."},
+        ]
+        self.assertTrue(lar.is_factual_followup_question("مين جاب الاجوان", match_hist))
+        ctx_q = lar.build_contextual_search_query("مين جاب الاجوان", match_hist)
+        self.assertIn("الاهلي وغزل المحلة", ctx_q)
+        self.assertIn("أهداف", ctx_q)
+
+        tech_hist = [
+            {"role": "user", "content": "ايه الجديد في هاتف سامسونج S26"},
+            {"role": "assistant", "content": "تم الإعلان عن سامسونج S26 رسمياً."},
+        ]
+        self.assertTrue(lar.is_factual_followup_question("سعره كام", tech_hist))
+        self.assertIn("سامسونج S26", lar.build_contextual_search_query("سعره كام", tech_hist))
+
+        personal_hist = [
+            {"role": "user", "content": "وريني مهامي النهاردة"},
+            {"role": "assistant", "content": "عندك 3 مهام مفتوحة."},
+        ]
+        self.assertFalse(lar.is_factual_followup_question("ايه التفاصيل", personal_hist))
+
+        # 2) Clean HTML <p> article-body extraction strips JS/nav and keeps exact factual details
+        sample_html = (
+            "<html><body><nav><p>الرئيسية أخبار مصر رياضة</p></nav>"
+            "<script>var x = 1; document.createElement('script');</script>"
+            "<p>!function(v){window.ad=1;}(window);</p>"
+            "<p>ملخص وأهداف مباراة الأهلي ضد غزل المحلة والتي انتهت بفوز الأحمر بنتيجة 2-1 في الجولة العاشرة.</p>"
+            "<p>سجل أحمد شوشة هدف غزل المحلة الأول في الدقيقة 11، ثم تعادل علي محمود للأهلي في الدقيقة 15، "
+            "وحسم أحمد سيد زيزو الفوز للأهلي في الدقيقة 69 بتمريرة من أحمد نبيل كوكا.</p></body></html>"
+        )
+        extracted = lar.extract_clean_article_paragraphs(sample_html, query="أهداف الأهلي وغزل المحلة")
+        self.assertIn("أحمد شوشة", extracted)
+        self.assertIn("علي محمود", extracted)
+        self.assertIn("زيزو", extracted)
+        self.assertNotIn("!function", extracted)
+
+        # 3) Anti-speculation detector catches lazy "لم تُسرد... وغالباً <لاعب قديم>" replies
+        stale_speculation = (
+            "تفاصيل مسجلي الأهداف في هذه الجولة لم تُسرد بالكامل في التقارير المتاحة، "
+            "وغالباً ما يتم تسجيل أهداف الأهلي عبر بيرسي تاو أو حسين الشحات."
+        )
+        self.assertTrue(lar.detect_speculative_missing_fact_reply(stale_speculation))
+        self.assertFalse(lar.detect_speculative_missing_fact_reply("سجل أهداف الأهلي علي محمود وأحمد سيد زيزو."))
+
+        # 4) Runtime `run_agent` intercepts speculative follow-up reply, runs contextual `web_search`, and rewrites accurately!
+        await init_knowledge_tables()
+        await init_student_model_tables()
+        uid = 97501
+        ws_queries: list[str] = []
+        sent_prompts: list[str] = []
+
+        class _FakeFollowupChat:
+            async def send_message(self, prompt):
+                sent_prompts.append(str(prompt))
+                if len(sent_prompts) == 1:
+                    return SimpleNamespace(text=stale_speculation)
+                return SimpleNamespace(
+                    text="⚽ أهداف مباراة الأهلي وغزل المحلة (2-1):\n• غزل المحلة: أحمد شوشة (د 11)\n• الأهلي: علي محمود (د 15) وأحمد سيد زيزو (د 69)"
+                )
+
+        class _FakeFollowupClient:
+            def __init__(self):
+                self.aio = SimpleNamespace(chats=SimpleNamespace(create=lambda **kw: _FakeFollowupChat()))
+
+        async def _fake_ws(query: str) -> str:
+            ws_queries.append(query)
+            return (
+                "LIVE WEB SEARCH RESULTS (Fetched 2026-12-11):\n"
+                "- ملخص وأهداف الأهلي وغزل المحلة [2026-12-10]\n"
+                "  Full Article Excerpt: سجل أحمد شوشة في الدقيقة 11، وتعادل علي محمود في الدقيقة 15، وسجل زيزو هدف الفوز في الدقيقة 69."
+            )
+
+        _fake_ws.__name__ = "web_search"
+        fake_types = SimpleNamespace(
+            Part=SimpleNamespace(from_text=lambda text="": text, from_bytes=lambda **kw: kw),
+            Content=lambda **kw: kw,
+            GenerateContentConfig=lambda **kw: kw,
+        )
+        bot = _FakeBot()
+        with patch("core.agent_runtime.runner.get_recent_messages", new=AsyncMock(return_value=match_hist)), patch.object(
+            agent_mod, "types", fake_types
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="System prompt")
+        ), patch.object(
+            agent_mod, "get_genai_client", return_value=_FakeFollowupClient()
+        ), patch.object(
+            agent_mod, "build_user_tools", return_value=[_fake_ws]
+        ):
+            reply, _ = await agent_mod.run_agent(
+                bot, uid, uid, user_message="مين جاب الاجوان", user_first_name="محمد"
+            )
+
+        self.assertEqual(len(ws_queries), 1)
+        self.assertIn("الاهلي وغزل المحلة", ws_queries[0])
+        self.assertEqual(len(sent_prompts), 2)
+        self.assertIn("زيزو", reply)
+        self.assertNotIn("بيرسي تاو", reply)
+
 
 if __name__ == "__main__":
     unittest.main()

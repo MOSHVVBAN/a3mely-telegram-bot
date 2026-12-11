@@ -38,12 +38,12 @@ _NEWS_FRESH_CUES: tuple[str, ...] = (
     "اخبار", "خبر", "احدث", "اخر اخبار", "اخر التطورات", "الجديد", "ايه الجديد", "اي الجديد",
     "عاجل", "النهارده", "اليوم", "حاليا", "دلوقتي", "هذا الاسبوع", "هذا الشهر", "السنه دي",
     "ماتش", "مباراه", "مباريات", "نتيجه", "نتايج", "الدوري", "انتقل", "انتقال", "صفقه", "بيلعب فين",
-    "اصابه", "نادي", "فريق", "بطوله", "كاس", "تشكيل", "ترتيب",
+    "اصابه", "نادي", "فريق", "بطوله", "كاس", "تشكيل", "ترتيب", "الاجوان", "الاهداف", "اجوان", "اهداف", "هداف",
     "سعر", "اسعار", "الدولار", "الدهب", "الذهب", "بيتكوين", "بورصه", "عملات", "طقس", "حراره",
     "اصدار", "تحديث", "نزل", "اطلاق", "اعلان", "رييس", "وزير", "حرب", "انتخابات",
     "2025", "2026", "2027",
     "news", "latest", "recent", "breaking", "today", "currently", "right now", "update", "updates",
-    "transfer", "plays for", "current club", "current team", "match", "score", "standings",
+    "transfer", "plays for", "current club", "current team", "match", "score", "standings", "goalscorers",
     "price", "exchange rate", "stock", "bitcoin", "weather", "release", "released", "ceo", "president",
 )
 
@@ -51,12 +51,12 @@ _LIVE_FACT_QUESTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?:احدث|اخر)\s+(?:اخبار|تطورات|تحديث|اصدار|نتايج|اسعار)", re.IGNORECASE),
     re.compile(r"(?:اخبار|خبر)\s+\S+", re.IGNORECASE),
     re.compile(r"(?:بيلعب|يلعب|انتقل|راح|ساب|ترك)\s+(?:فين|اي|ايه|نادي|فريق|لفين|لامتي)?", re.IGNORECASE),
-    re.compile(r"(?:مين|من)\s+(?:رييس|مدرب|وزير|بطل|متصدر|حاكم|مدير)", re.IGNORECASE),
+    re.compile(r"(?:مين|من)\s+(?:رييس|مدرب|وزير|بطل|متصدر|حاكم|مدير|جاب|سجل|احرز|فاز|كسب)", re.IGNORECASE),
     re.compile(r"(?:سعر|اسعار)\s+(?:الدولار|الدهب|الذهب|اليورو|البيتكوين|البنزين|\S+)", re.IGNORECASE),
-    re.compile(r"(?:نتيجه|ميعاد|موعد)\s+(?:ماتش|مباراه|مباريات)", re.IGNORECASE),
+    re.compile(r"(?:نتيجه|ميعاد|موعد|اهداف|اجوان|تشكيل)\s+(?:ماتش|مباراه|مباريات|\S+)", re.IGNORECASE),
     re.compile(r"(?:ايه|اي|ما)\s+(?:الجديد|اللي حصل|حصل|اخبار)\s+(?:عن|في|ف|ل)", re.IGNORECASE),
     re.compile(r"\b(?:latest|breaking|recent)\s+(?:\w+\s+){0,3}(?:news|updates|release|version|model|price|score|transfer|standings)\b", re.IGNORECASE),
-    re.compile(r"\b(?:who\s+is\s+(?:the\s+)?current|where\s+does\s+.+\s+play|what\s+happened\s+to)\b", re.IGNORECASE),
+    re.compile(r"\b(?:who\s+(?:is\s+(?:the\s+)?current|scored)|where\s+does\s+.+\s+play|what\s+happened\s+to)\b", re.IGNORECASE),
 )
 
 # Queries purely about the user's OWN personal data/device MUST NOT trigger live web fact enforcement
@@ -184,20 +184,42 @@ def _parse_rss_items(xml_bytes: bytes, max_results: int = 6, source_fallback: st
     return out
 
 
+_NEWS_QUERY_NOISE_RE = re.compile(
+    r"\b(?:كام|بكام|ايه|اي|ما|مين|من|فين|امتي|متي|ليه|ازاي|كيف|هل|هو|هي|ده|دي|دلوقتي|حاليا|ممكن|قولي|عايز|عاوز|اعرف|ماتش|ومن|سجل)\b",
+    re.IGNORECASE,
+)
+
+
+def _relax_news_query(query: str) -> str:
+    """Distill a long conversational query into 3-4 crisp entity/topic keywords for strict RSS news engines."""
+    cleaned = " ".join(_NEWS_QUERY_NOISE_RE.sub(" ", _norm_ar(query)).split())
+    toks = [t for t in cleaned.split() if len(t) >= 2]
+    return " ".join(toks[:4]).strip()
+
+
 def bing_news_rss_search_sync(query: str, max_results: int = 6) -> list[dict[str, str]]:
     """Fetch real-time dated headlines via Bing News RSS (fast, reliable on datacenter IPs, Arabic & English)."""
     q = clean_search_query(query)
     if not q:
         return []
-    mkt = "ar-EG" if _has_arabic(q) else "en-US"
-    url = f"https://www.bing.com/news/search?q={urllib.parse.quote_plus(q)}&format=rss&mkt={mkt}"
-    try:
-        req = urllib.request.Request(url, headers=_STDLIB_HEADERS)
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = resp.read(300_000)
-        return _parse_rss_items(data, max_results=max_results, source_fallback="Bing News")
-    except Exception:
-        return []
+
+    def _fetch(q_str: str) -> list[dict[str, str]]:
+        mkt = "ar-EG" if _has_arabic(q_str) else "en-US"
+        url = f"https://www.bing.com/news/search?q={urllib.parse.quote_plus(q_str)}&format=rss&mkt={mkt}"
+        try:
+            req = urllib.request.Request(url, headers=_STDLIB_HEADERS)
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = resp.read(300_000)
+            return _parse_rss_items(data, max_results=max_results, source_fallback="Bing News")
+        except Exception:
+            return []
+
+    hits = _fetch(q)
+    if not hits:
+        relaxed = _relax_news_query(q)
+        if relaxed and relaxed != _norm_ar(q):
+            hits = _fetch(relaxed)
+    return hits
 
 
 def google_news_rss_search_sync(query: str, max_results: int = 6) -> list[dict[str, str]]:
@@ -361,8 +383,9 @@ def search_live_web_multi_engine_sync(
     timelimit: str | None = None,
     ddgs_cls: Any = None,
     ddg_html_fn: Any = None,
+    enrich_articles: bool = False,
 ) -> list[dict[str, str]]:
-    """Execute resilient multi-engine live search combining News RSS + DDGS + HTML + Live Wikipedia."""
+    """Execute resilient multi-engine live search combining News RSS + DDGS + HTML + Live Wikipedia + Optional Article Excerpts."""
     raw_q = (query or "").strip()[:220]
     if not raw_q:
         return []
@@ -454,7 +477,15 @@ def search_live_web_multi_engine_sync(
         if len(deduped) >= pool_limit:
             break
 
-    return _rank_and_filter_fresh_hits(deduped, fresh=fresh, cap=cap)
+    ranked = _rank_and_filter_fresh_hits(deduped, fresh=fresh, cap=cap)
+    if enrich_articles and ranked:
+        try:
+            from features.live_article_reader import enrich_hits_with_article_excerpts_sync
+
+            ranked = enrich_hits_with_article_excerpts_sync(ranked, clean_q or raw_q, max_articles=3, timeout=4.5)
+        except Exception:
+            pass
+    return ranked
 
 
 def format_grounded_search_results(
@@ -463,13 +494,13 @@ def format_grounded_search_results(
     *,
     today_str: str = "",
 ) -> str:
-    """Format live search hits with explicit fetch date & strict anti-stale-knowledge & presentation instructions."""
+    """Format live search hits with explicit fetch date, full article excerpts, & strict anti-speculation rules."""
     day_lbl = today_str or datetime.utcnow().strftime("%Y-%m-%d")
     if not hits:
         return (
             f"LIVE_SEARCH_EMPTY (Date: {day_lbl}): No live web results were retrieved right now for '{query}'.\n"
-            "STRICT ANTI-HALLUCINATION RULE: DO NOT fill in or guess current news, teams, transfers, prices, "
-            "leaders, or recent events from your outdated training memory! Retry `web_search` with shorter/English "
+            "STRICT ANTI-HALLUCINATION RULE: DO NOT fill in or guess current news, teams, players, scorers, transfers, prices, "
+            "leaders, or recent events from your outdated training memory! Retry `web_search` with sharper/English "
             "keywords, OR honestly tell the user live search could not fetch fresh results right now."
         )
     now_ts = datetime.utcnow().timestamp()
@@ -477,11 +508,18 @@ def format_grounded_search_results(
         f"LIVE WEB SEARCH RESULTS (Fetched {day_lbl} — sorted NEWEST first; STRICTLY trust these dated live facts over old training memory. "
         "PRESENTATION RULES: Synthesize cleanly in the user's language (translate any English headlines into natural Arabic when the user asked in Arabic), "
         "organize in crisp short bullet points prioritizing ONLY the freshest dates, DO NOT paste URLs/links unless the user explicitly asked for links/sources, "
-        "and NEVER echo this internal header!):",
+        "NEVER echo this internal header, and NEVER guess or say 'غالباً/عادةً' with names from old training memory if a detail isn't in these excerpts!):",
     ]
     for r in hits:
         date_lbl = _format_clean_date_label(r.get("published", ""), now_ts)
         meta = " | ".join(x for x in (date_lbl, r.get("source", "")) if x)
         meta_tag = f" [{meta}]" if meta else ""
-        lines.append(f"- {r.get('title', '')}{meta_tag}: {r.get('body', '')[:280]} ({r.get('href', '')})")
+        excerpt = (r.get("excerpt") or "").strip()
+        if excerpt:
+            lines.append(
+                f"- {r.get('title', '')}{meta_tag} ({r.get('href', '')})\n"
+                f"  Full Article Excerpt: {excerpt[:1050]}"
+            )
+        else:
+            lines.append(f"- {r.get('title', '')}{meta_tag}: {r.get('body', '')[:280]} ({r.get('href', '')})")
     return "\n\n".join(lines)

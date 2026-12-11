@@ -62,7 +62,7 @@ def _sync_web_search(query: str, max_results: int = 6, today_str: str = "") -> s
     try:
         from features.deep_research import live_web_search_structured_sync
 
-        hits = live_web_search_structured_sync(query, max_results=max_results)
+        hits = live_web_search_structured_sync(query, max_results=max_results, enrich_articles=True)
     except Exception:
         hits = []
     return format_grounded_search_results(query, hits, today_str=today_str)

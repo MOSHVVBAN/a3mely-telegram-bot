@@ -130,6 +130,7 @@ def live_web_search_structured_sync(
     max_results: int = 6,
     region: str = "wt-wt",
     timelimit: str | None = None,
+    enrich_articles: bool = False,
 ) -> list[dict[str, str]]:
     """Search the live internet across resilient multi-engine backends (Bing News RSS, DDGS, Google News, DDG HTML, Wikipedia)."""
     from features.live_search_engines import search_live_web_multi_engine_sync
@@ -141,6 +142,7 @@ def live_web_search_structured_sync(
         timelimit=timelimit,
         ddgs_cls=DDGS,
         ddg_html_fn=_ddg_html_fallback_search_sync,
+        enrich_articles=enrich_articles,
     )
 
 

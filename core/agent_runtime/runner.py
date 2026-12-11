@@ -177,9 +177,16 @@ async def run_agent(
         any(k in _u_low for k in ("مشاريع", "مشروع", "شغل", "فرص", "وظايف", "وظائف", "راقبلي"))
         and any(c in _u_low for c in ("لو ", "ملقتش", "ملقيتش", "راقبلي", "غير كده", "بلاش تبعتلي", "لو لقيت"))
     )
+    from features.live_article_reader import (
+        build_contextual_search_query,
+        detect_speculative_missing_fact_reply,
+        is_factual_followup_question,
+    )
     from features.live_search_engines import needs_live_web_grounding
 
-    _needs_live_web_fact = (not media_bytes) and needs_live_web_grounding(trimmed_msg)
+    _needs_live_web_fact = (not media_bytes) and (
+        needs_live_web_grounding(trimmed_msg) or is_factual_followup_question(trimmed_msg, history)
+    )
     _LIVE_WEB_TOOLS = frozenset({
         "web_search",
         "deep_research_web",
@@ -469,31 +476,36 @@ async def run_agent(
                             "ابعتلي الطلب تاني بعد ثواني عشان أسجلهولك فعلياً بأمان."
                         )
 
-                # Universal Live-Fact Grounding Guard: NEVER let the LLM answer news, transfers, prices,
-                # leaders, releases, or ANY current-world question from stale training weights without live search!
+                # Universal Live-Fact & Anti-Speculation Grounding Guard:
+                # 1) Never let the LLM answer live/follow-up real-world questions without live search.
+                # 2) Never let the LLM lazily give up or speculate ("لم تُسرد... وغالباً <اسم قديم>") without a contextual full-article search!
                 _called_live_web = any(c.get("name") in _LIVE_WEB_TOOLS for c in tool_tracker["calls"])
-                if _needs_live_web_fact and not _called_live_web:
-                    logging.warning("Live-fact grounding guard triggered (answered without web search): %s", trimmed_msg[:80])
+                _speculative_or_missing = detect_speculative_missing_fact_reply(clean_reply)
+                if _needs_live_web_fact and (not _called_live_web or _speculative_or_missing):
+                    _guard_reason = "answered without web search" if not _called_live_web else "speculative/missing-detail reply"
+                    logging.warning("Live-fact grounding guard triggered (%s): %s", _guard_reason, trimmed_msg[:80])
                     _ws_fn = next((fn for fn in tools if getattr(fn, "__name__", "") == "web_search"), None)
+                    _ctx_query = build_contextual_search_query(trimmed_msg, history) or trimmed_msg[:180]
                     _live_ctx = ""
                     if _ws_fn is not None:
                         try:
-                            _live_ctx = await _ws_fn(query=trimmed_msg[:180])
+                            _live_ctx = await _ws_fn(query=_ctx_query)
                         except Exception:
                             _live_ctx = ""
                     if chat is not None and _live_ctx:
                         try:
                             g_resp = await chat.send_message(
-                                "SYSTEM ANTI-STALE-KNOWLEDGE OVERRIDE: You answered a live current-events/real-world question "
-                                "WITHOUT checking live internet results (your training memory is OUTDATED!).\n"
-                                "Here are the REAL LIVE results fetched RIGHT NOW:\n\n"
-                                f"{_live_ctx[:3800]}\n\n"
+                                "SYSTEM ANTI-STALE-KNOWLEDGE OVERRIDE: Your previous draft either skipped live search or gave up / speculated "
+                                "('غالباً' / 'عادةً' / outdated players/names from old training memory!).\n"
+                                f"Here are the REAL LIVE full-article excerpts fetched RIGHT NOW for `{_ctx_query}`:\n\n"
+                                f"{_live_ctx[:4800]}\n\n"
                                 "Rewrite your ENTIRE answer grounded STRICTLY in these dated live facts. "
+                                "Extract exact verified details (names, scorers, minutes, numbers, prices, specs) directly from the Full Article Excerpts above. "
                                 "Present ONLY the newest updates in crisp, well-organized bullet points in the user's language "
                                 "(translate any English headlines into natural Arabic when the user wrote in Arabic), "
                                 "DO NOT paste raw URLs/links unless the user explicitly asked for links, "
-                                "NEVER mention outdated teams/facts from old training data that contradict these results, "
-                                "and if LIVE_SEARCH_EMPTY, honestly say fresh results are temporarily unavailable without guessing!"
+                                "NEVER speculate with 'غالباً' or mention outdated players/teams/facts from old training data, "
+                                "and if a specific detail is genuinely absent from ALL live excerpts, simply state that briefly and honestly without guessing!"
                             )
                             g_text = _extract_response_text(g_resp)
                             g_res, g_empty = resolve_agent_reply(g_text, tool_tracker["calls"])
@@ -505,9 +517,10 @@ async def run_agent(
                         try:
                             g_groq = await _aio.to_thread(
                                 _groq_chat,
-                                f"السؤال: {trimmed_msg}\n\nنتائج البحث الحية الآن:\n{_live_ctx[:3400]}\n\n"
-                                "أجب بشكل منظم ومختصر بالعربي اعتماداً فقط على أحدث النتائج الحية أعلاه (تجاهل أي أخبار قديمة من شهور لو فيه أخبار حديثة)، بدون روابط أو إنجليزي غير مطلوب، وبدون رموز ماركداون.",
-                                system_prompt="You are a sharp Arabic news & fact summarizer. Rely ONLY on the newest provided live search results. Output clean, organized Egyptian Arabic without raw URLs or markdown asterisks.",
+                                f"السؤال: {_ctx_query}\n\nنتائج ومقتطفات المقالات الحية الآن:\n{_live_ctx[:4200]}\n\n"
+                                "أجب بشكل منظم ومختصر بالعربي اعتماداً فقط على الحقائق والتفاصيل الدقيقة في المقتطفات أعلاه، "
+                                "بدون أي تخمين أو كلمة 'غالباً' أو أسماء من ذاكرة قديمة، بدون روابط أو إنجليزي غير مطلوب، وبدون رموز ماركداون.",
+                                system_prompt="You are a sharp Arabic fact-checker & news summarizer. Rely ONLY on the provided full-article excerpts. Zero guessing or speculation. Output clean Egyptian Arabic without raw URLs or markdown asterisks.",
                                 temperature=0.15,
                                 max_tokens=max_output_tokens,
                                 record_trace=False,
