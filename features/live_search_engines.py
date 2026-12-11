@@ -266,6 +266,93 @@ def wikipedia_live_status_search_sync(query: str, max_results: int = 2) -> list[
         return []
 
 
+def _parse_published_ts(pub_str: str) -> float:
+    """Parse RFC-2822 (`Thu, 10 Dec 2026 13:53:28 GMT`) or ISO-8601 (`2026-12-10`) timestamps into UTC epoch seconds."""
+    raw = (pub_str or "").strip()
+    if not raw:
+        return 0.0
+    cleaned = re.sub(r"^Updated\s+", "", raw, flags=re.IGNORECASE).strip()
+    try:
+        from email.utils import parsedate_to_datetime
+
+        dt = parsedate_to_datetime(cleaned)
+        if dt is not None:
+            return dt.timestamp()
+    except Exception:
+        pass
+    m_iso = re.search(r"(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?", cleaned)
+    if m_iso:
+        try:
+            iso_s = m_iso.group(1) + (f"T{m_iso.group(2)}" if m_iso.group(2) else "T00:00:00")
+            return datetime.fromisoformat(iso_s).timestamp()
+        except Exception:
+            pass
+    return 0.0
+
+
+def _format_clean_date_label(pub_str: str, now_ts: float) -> str:
+    """Format a publication date concisely (`2026-12-10` + freshness tag) so the LLM sees true recency immediately."""
+    ts = _parse_published_ts(pub_str)
+    if ts <= 0:
+        return (pub_str or "").strip()[:32]
+    try:
+        dt = datetime.utcfromtimestamp(ts)
+        age_days = max(0, int((now_ts - ts) // 86400))
+        day_s = dt.strftime("%Y-%m-%d")
+        if age_days == 0:
+            return f"{day_s} (اليوم)"
+        if age_days == 1:
+            return f"{day_s} (أمس)"
+        if age_days <= 7:
+            return f"{day_s} (منذ {age_days} أيام)"
+        return day_s
+    except Exception:
+        return (pub_str or "").strip()[:32]
+
+
+def _rank_and_filter_fresh_hits(
+    hits: list[dict[str, str]],
+    *,
+    fresh: bool,
+    cap: int,
+    now_ts: float | None = None,
+) -> list[dict[str, str]]:
+    """For news/fresh queries, sort strictly newest-first and drop stale months-old articles when recent hits exist."""
+    if not hits:
+        return []
+    if not fresh:
+        return hits[:cap]
+
+    ref_ts = now_ts if now_ts is not None else datetime.utcnow().timestamp()
+    scored: list[tuple[int, float, int, dict[str, str]]] = []
+    recent_news_count = 0
+
+    for idx, item in enumerate(hits):
+        ts = _parse_published_ts(item.get("published", ""))
+        is_wiki = "wikipedia" in (item.get("source", "") + " " + item.get("title", "")).lower()
+        age_days = ((ref_ts - ts) / 86400.0) if ts > 0 else 9999.0
+        if (not is_wiki) and ts > 0 and age_days <= 30.0:
+            recent_news_count += 1
+        # Tier: 0 = dated news (newest first), 1 = undated news, 2 = Wikipedia background
+        tier = 2 if is_wiki else (0 if ts > 0 else 1)
+        scored.append((tier, -ts, idx, item))
+
+    scored.sort(key=lambda x: (x[0], x[1], x[2]))
+
+    filtered: list[dict[str, str]] = []
+    for tier, neg_ts, _idx, item in scored:
+        ts = -neg_ts
+        age_days = ((ref_ts - ts) / 86400.0) if ts > 0 else 9999.0
+        # When genuinely fresh news (<=30 days old) exists, drop stale months-old articles (>45 days old)!
+        if tier == 0 and recent_news_count >= 1 and age_days > 45.0:
+            continue
+        filtered.append(item)
+        if len(filtered) >= cap:
+            break
+
+    return filtered or [x[3] for x in scored[:cap]]
+
+
 def search_live_web_multi_engine_sync(
     query: str,
     *,
@@ -286,7 +373,7 @@ def search_live_web_multi_engine_sync(
 
     # 1) For news / current events / prices / sports -> ALWAYS prioritize dated real-time News engines first!
     if fresh:
-        collected.extend(bing_news_rss_search_sync(clean_q, max_results=cap))
+        collected.extend(bing_news_rss_search_sync(clean_q, max_results=max(cap, 8)))
         if ddgs_cls is not None and hasattr(ddgs_cls, "news"):
             try:
                 news_hits = list(ddgs_cls().news(clean_q, max_results=min(cap, 6)) or [])
@@ -301,8 +388,8 @@ def search_live_web_multi_engine_sync(
                         })
             except Exception:
                 pass
-        if len(collected) < 3:
-            collected.extend(google_news_rss_search_sync(clean_q, max_results=cap))
+        if len(collected) < 4:
+            collected.extend(google_news_rss_search_sync(clean_q, max_results=max(cap, 6)))
 
     # 2) General web search via DDGS().text() (also runs when fresh search needs broader context)
     if ddgs_cls is not None and (not fresh or len(collected) < cap):
@@ -336,10 +423,11 @@ def search_live_web_multi_engine_sync(
         if wiki_hits:
             collected.extend(wiki_hits)
 
-    # Deduplicate & normalize
+    # Deduplicate & normalize (collect wider pool first so chronological ranking picks the truly newest hits!)
     deduped: list[dict[str, str]] = []
     seen_urls: set[str] = set()
     seen_titles: set[str] = set()
+    pool_limit = max(cap * 3, 18) if fresh else cap
     for r in collected:
         if not isinstance(r, dict):
             continue
@@ -363,9 +451,10 @@ def search_live_web_multi_engine_sync(
             "published": pub,
             "source": src,
         })
-        if len(deduped) >= cap:
+        if len(deduped) >= pool_limit:
             break
-    return deduped
+
+    return _rank_and_filter_fresh_hits(deduped, fresh=fresh, cap=cap)
 
 
 def format_grounded_search_results(
@@ -374,7 +463,7 @@ def format_grounded_search_results(
     *,
     today_str: str = "",
 ) -> str:
-    """Format live search hits with explicit fetch date & strict anti-stale-knowledge instructions."""
+    """Format live search hits with explicit fetch date & strict anti-stale-knowledge & presentation instructions."""
     day_lbl = today_str or datetime.utcnow().strftime("%Y-%m-%d")
     if not hits:
         return (
@@ -383,11 +472,16 @@ def format_grounded_search_results(
             "leaders, or recent events from your outdated training memory! Retry `web_search` with shorter/English "
             "keywords, OR honestly tell the user live search could not fetch fresh results right now."
         )
+    now_ts = datetime.utcnow().timestamp()
     lines = [
-        f"LIVE WEB SEARCH RESULTS (Fetched {day_lbl} — STRICTLY TRUST THESE DATED LIVE FACTS OVER OLD TRAINING MEMORY):",
+        f"LIVE WEB SEARCH RESULTS (Fetched {day_lbl} — sorted NEWEST first; STRICTLY trust these dated live facts over old training memory. "
+        "PRESENTATION RULES: Synthesize cleanly in the user's language (translate any English headlines into natural Arabic when the user asked in Arabic), "
+        "organize in crisp short bullet points prioritizing ONLY the freshest dates, DO NOT paste URLs/links unless the user explicitly asked for links/sources, "
+        "and NEVER echo this internal header!):",
     ]
     for r in hits:
-        meta = " | ".join(x for x in (r.get("published", ""), r.get("source", "")) if x)
+        date_lbl = _format_clean_date_label(r.get("published", ""), now_ts)
+        meta = " | ".join(x for x in (date_lbl, r.get("source", "")) if x)
         meta_tag = f" [{meta}]" if meta else ""
         lines.append(f"- {r.get('title', '')}{meta_tag}: {r.get('body', '')[:280]} ({r.get('href', '')})")
     return "\n\n".join(lines)

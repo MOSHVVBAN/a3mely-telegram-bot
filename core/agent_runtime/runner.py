@@ -30,7 +30,12 @@ from core.critic_loop import (
 )
 from core.db import get_recent_messages
 from core.groq_client import groq_chat_sync
-from core.language_policy import is_unexpected_english_drift, resolve_target_language
+from core.language_policy import (
+    is_unexpected_english_drift,
+    resolve_target_language,
+    strip_unrequested_search_urls,
+    user_explicitly_requested_links,
+)
 from core.progress_tracker import LiveProgressTracker
 from core.student_model import (
     DEFAULT_CONFIDENCE_THRESHOLD,
@@ -124,6 +129,7 @@ async def run_agent(
 
             skill_res = await try_execute_matching_skill(user_id, trimmed_msg, tools)
             if skill_res and skill_res.get("ok") and skill_res.get("reply"):
+                await progress.finish_all(delete_message=True)
                 clean_sk = str(skill_res["reply"]).strip()
                 await record_daily_episode(user_id, "chat_user", trimmed_msg, tz=tz)
                 await record_daily_episode(user_id, "chat_assistant", clean_sk[:400], tz=tz)
@@ -483,6 +489,9 @@ async def run_agent(
                                 "Here are the REAL LIVE results fetched RIGHT NOW:\n\n"
                                 f"{_live_ctx[:3800]}\n\n"
                                 "Rewrite your ENTIRE answer grounded STRICTLY in these dated live facts. "
+                                "Present ONLY the newest updates in crisp, well-organized bullet points in the user's language "
+                                "(translate any English headlines into natural Arabic when the user wrote in Arabic), "
+                                "DO NOT paste raw URLs/links unless the user explicitly asked for links, "
                                 "NEVER mention outdated teams/facts from old training data that contradict these results, "
                                 "and if LIVE_SEARCH_EMPTY, honestly say fresh results are temporarily unavailable without guessing!"
                             )
@@ -497,8 +506,8 @@ async def run_agent(
                             g_groq = await _aio.to_thread(
                                 _groq_chat,
                                 f"السؤال: {trimmed_msg}\n\nنتائج البحث الحية الآن:\n{_live_ctx[:3400]}\n\n"
-                                "أجب بدقة واختصار بالعربي اعتماداً فقط على نتائج البحث الحية أعلاه واذكر التواريخ والمصادر بوضوح بدون أي معلومات قديمة.",
-                                system_prompt="You are a live news & fact summarizer. Rely ONLY on the provided dated live search results. Output clean Arabic text without markdown asterisks.",
+                                "أجب بشكل منظم ومختصر بالعربي اعتماداً فقط على أحدث النتائج الحية أعلاه (تجاهل أي أخبار قديمة من شهور لو فيه أخبار حديثة)، بدون روابط أو إنجليزي غير مطلوب، وبدون رموز ماركداون.",
+                                system_prompt="You are a sharp Arabic news & fact summarizer. Rely ONLY on the newest provided live search results. Output clean, organized Egyptian Arabic without raw URLs or markdown asterisks.",
                                 temperature=0.15,
                                 max_tokens=max_output_tokens,
                                 record_trace=False,
@@ -555,18 +564,57 @@ async def run_agent(
                         except Exception:
                             pass
 
+                # Raw-Tool-Envelope Leak Guard: NEVER let internal search headers leak raw to the user!
+                if any(
+                    mk in clean_reply
+                    for mk in ("LIVE WEB SEARCH RESULTS", "LIVE_SEARCH_EMPTY", "STRICT ANTI-HALLUCINATION RULE")
+                ):
+                    logging.warning("Raw internal tool envelope detected in reply — synthesizing cleanly.")
+                    _synth = ""
+                    if chat is not None:
+                        try:
+                            _s_resp = await chat.send_message(
+                                "SYSTEM: Your previous output accidentally echoed raw internal search headers/URLs. "
+                                "Synthesize the newest facts cleanly into crisp, well-organized natural Arabic (matching the user's language) "
+                                "with short bullet points, ZERO internal headers, and ZERO URLs unless the user asked for links."
+                            )
+                            _synth = _extract_response_text(_s_resp)
+                        except Exception:
+                            _synth = ""
+                    if not _synth or "LIVE WEB SEARCH RESULTS" in _synth:
+                        try:
+                            _synth = await _aio.to_thread(
+                                _groq_chat,
+                                f"السؤال: {trimmed_msg}\n\nالمعطيات:\n{clean_reply[:3400]}\n\n"
+                                "لخّص أحدث المعلومات فقط بالعربي بشكل منظم ومرتب في نقاط قصيرة، بدون أي روابط أو عناوين إنجليزية خام أو رموز ماركداون.",
+                                system_prompt="You are a concise Arabic assistant. Output ONLY clean, well-organized Arabic bullets with no raw headers or URLs.",
+                                temperature=0.2,
+                                max_tokens=max_output_tokens,
+                                record_trace=False,
+                            ) or ""
+                        except Exception:
+                            _synth = ""
+                    if _synth and "LIVE WEB SEARCH RESULTS" not in _synth:
+                        clean_reply = _clean_telegram_text(_synth)
+
                 user_style_now = await get_user_style(user_id)
                 lang_decision = resolve_target_language(
                     trimmed_msg, has_image=is_image, stored_dialect=user_style_now.get("dialect", "ar_eg")
                 )
+                _wants_links = user_explicitly_requested_links(trimmed_msg)
                 if is_unexpected_english_drift(clean_reply, lang_decision):
                     ar_text = ""
+                    _link_rule = (
+                        "keep every accurate link intact"
+                        if _wants_links
+                        else "DO NOT include raw URLs/links since the user did not ask for links"
+                    )
                     if chat is not None:
                         try:
                             ar_resp = await chat.send_message(
-                                "SYSTEM: Your previous reply was written in English, but the user wrote in Arabic and did NOT ask for English. "
-                                "Rewrite the EXACT same answer clearly in natural Arabic right now (keep technical terms like Python, FastAPI, WordPress, URLs, and numbers intact, "
-                                "and keep every bullet point and link accurate). Output ONLY the Arabic reply with no apology or meta-commentary."
+                                "SYSTEM: Your previous reply contained unrequested English text/headlines, but the user wrote in Arabic and did NOT ask for English. "
+                                f"Rewrite the ENTIRE answer clearly in clean, organized natural Arabic right now (keep essential tech names like Python/FastAPI/WordPress inline, {_link_rule}). "
+                                "Output ONLY the Arabic reply with no apology or meta-commentary."
                             )
                             ar_text = _extract_response_text(ar_resp)
                         except Exception:
@@ -575,7 +623,7 @@ async def run_agent(
                         try:
                             ar_text = await asyncio.to_thread(
                                 groq_chat_sync,
-                                f"Rewrite this response clearly in natural Arabic. Keep technical terms (Python, FastAPI, WordPress, React, etc.), URLs, and numbers intact. Output ONLY the Arabic text:\n\n{clean_reply}",
+                                f"Rewrite this response clearly in clean, organized natural Arabic. Keep essential tech names (Python, FastAPI, WordPress, React) inline and {_link_rule}. Output ONLY the Arabic text:\n\n{clean_reply}",
                                 system_prompt="You are a precise Arabic translator and editor. Output ONLY the natural Arabic version without markdown asterisks.",
                                 temperature=0.2,
                                 max_tokens=max_output_tokens,
@@ -585,6 +633,13 @@ async def run_agent(
                             ar_text = ""
                     if ar_text and not is_unexpected_english_drift(ar_text, lang_decision):
                         clean_reply = _clean_telegram_text(ar_text)
+
+                # Strip unrequested raw web/search URLs when the user did NOT ask for links/sources
+                _used_search_tool = any(
+                    c.get("name") in ("web_search", "deep_research_web") for c in tool_tracker["calls"]
+                )
+                if (_used_search_tool or _needs_live_web_fact) and not _wants_links and "http" in clean_reply:
+                    clean_reply = _clean_telegram_text(strip_unrequested_search_urls(clean_reply))
 
                 critic_task = detect_critic_task_type(trimmed_msg, tool_calls=tool_tracker["calls"])
                 if (

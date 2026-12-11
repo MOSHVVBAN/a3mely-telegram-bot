@@ -7075,6 +7075,105 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("طرابزون", reply)
         self.assertNotIn("ليفربول", reply)
 
+    # 74. Anti-Raw-Dump Skill Self-Healing, Chronological Fresh News Ranking, & Clean Arabic No-Unrequested-Links
+    async def test_no_raw_skill_dump_chronological_news_and_clean_arabic_no_unrequested_links(self):
+        from datetime import datetime
+        from core.language_policy import (
+            is_unexpected_english_drift,
+            resolve_target_language,
+            strip_unrequested_search_urls,
+            user_explicitly_requested_links,
+        )
+        import core.skills as sk_mod
+        import core.skills.distiller as sk_dist
+        import features.live_search_engines as lse
+
+        # 1) Voyager distiller MUST NEVER memorize `web_search -> web_search` into a rigid blind script!
+        self.assertFalse(
+            sk_dist.is_skill_worthy_trace(
+                "عايز احدث الاخبار عن محمد صلاح",
+                [
+                    {"name": "web_search", "arguments": {"query": "احدث اخبار محمد صلاح"}},
+                    {"name": "web_search", "arguments": {"query": "Mohamed Salah latest news"}},
+                ],
+                "📰 أحدث أخبار محمد صلاح اليوم في نقاط منظمة.",
+            )
+        )
+
+        # 2) Self-healing legacy DB skill: even if `web_search -> web_search` already exists in SQLite,
+        #    `try_execute_matching_skill` auto-retires it and returns None so the intelligent LLM handles it!
+        await sk_mod.init_synthesized_skills_tables()
+        uid = 97401
+        bad_id, _ = await sk_mod.upsert_synthesized_skill(
+            user_id=uid,
+            name="مهارة أخبار قديمة",
+            description="تسلسل قديم",
+            trigger_keywords=["احدث", "الاخبار", "محمد", "صلاح"],
+            steps=[
+                {"tool": "web_search", "args": {"query": "{query}"}},
+                {"tool": "web_search", "args": {"query": "{query}"}},
+            ],
+            selectors={},
+            aggregator="summary",
+            sample_query="عايز احدث الاخبار عن محمد صلاح",
+        )
+        self.assertGreater(bad_id, 0)
+
+        async def web_search(query: str = "") -> str:
+            return "LIVE WEB SEARCH RESULTS (Fetched 2026-12-11): raw text"
+
+        replay = await sk_mod.try_execute_matching_skill(uid, "عايز احدث الاخبار عن محمد صلاح", [web_search])
+        self.assertIsNone(replay)
+        remaining = await sk_mod.list_user_skills(uid, active_only=True)
+        self.assertFalse(any(s["id"] == bad_id for s in remaining))
+
+        # 3) Chronological news ranking: Dec 10 > Dec 8, and stale 7-month-old May 22 article is DROPPED!
+        ref_now = datetime(2026, 12, 11, 12, 0, 0).timestamp()
+        mixed_hits = [
+            {
+                "title": "أساطير ليفربول يودعون صلاح",
+                "href": "https://filgoal.example/old-may",
+                "body": "خبر قديم من مايو 2026",
+                "published": "Fri, 22 May 2026 07:00:00 GMT",
+                "source": "FilGoal",
+            },
+            {
+                "title": "Trabzonspor president reveals how Mo Salah was won over",
+                "href": "https://sportsmole.example/dec8",
+                "body": "Dec 8 update",
+                "published": "Tue, 08 Dec 2026 23:41:00 GMT",
+                "source": "Sports Mole",
+            },
+            {
+                "title": "Mohamed Salah handed fresh injury concern after Trabzonspor match",
+                "href": "https://msn.example/dec10",
+                "body": "Dec 10 fresh update",
+                "published": "Thu, 10 Dec 2026 13:53:28 GMT",
+                "source": "MSN",
+            },
+        ]
+        ranked = lse._rank_and_filter_fresh_hits(mixed_hits, fresh=True, cap=5, now_ts=ref_now)
+        self.assertEqual(len(ranked), 2)
+        self.assertEqual(ranked[0]["href"], "https://msn.example/dec10")
+        self.assertEqual(ranked[1]["href"], "https://sportsmole.example/dec8")
+        self.assertFalse(any("old-may" in h["href"] for h in ranked))
+
+        # 4) Unrequested URLs & unrequested English news headlines are detected and cleaned!
+        self.assertFalse(user_explicitly_requested_links("عايز احدث الاخبار عن محمد صلاح"))
+        self.assertTrue(user_explicitly_requested_links("عايز احدث الاخبار عن محمد صلاح وهات اللينكات"))
+
+        noisy = "• إصابة جديدة لمحمد صلاح مع طرابزون سبور (https://www.msn.com/en-us/sports/ar-AA2jifLN)\n• تفاصيل أخرى https://news.google.com/rss/articles/CBMi123"
+        cleaned = strip_unrequested_search_urls(noisy)
+        self.assertNotIn("http", cleaned)
+        self.assertIn("طرابزون سبور", cleaned)
+
+        lang_ar = resolve_target_language("عايز احدث الاخبار عن محمد صلاح")
+        mixed_en_news = (
+            "أحدث الأخبار:\n"
+            "- Mohamed Salah handed fresh injury concern after key Trabzonspor moment following a positive start to life in Turkey for the winger."
+        )
+        self.assertTrue(is_unexpected_english_drift(mixed_en_news, lang_ar))
+
 
 if __name__ == "__main__":
     unittest.main()

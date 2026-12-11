@@ -273,8 +273,41 @@ def resolve_target_language(
     }
 
 
+_ENGLISH_PROSE_RUN_RE = re.compile(r"(?:\b[A-Za-z]{2,}\b[\s,:;'-]+){6,}\b[A-Za-z]{2,}\b")
+
+_LINK_REQUEST_CUES: tuple[str, ...] = (
+    "لينك", "لينكات", "رابط", "روابط", "المصدر", "المصادر", "مصدر", "مصادر",
+    "موقع", "الموقع", "url", "urls", "link", "links", "source", "sources",
+)
+
+
+def user_explicitly_requested_links(user_message: str) -> bool:
+    """Return True ONLY if the user explicitly asked for URLs, links, or clickable sources."""
+    raw = (user_message or "").strip()
+    if not raw:
+        return False
+    norm = normalize_text(raw)
+    low = raw.lower()
+    if "http://" in low or "https://" in low:
+        return True
+    return any(normalize_text(c) in norm or c in low for c in _LINK_REQUEST_CUES)
+
+
+def strip_unrequested_search_urls(reply_text: str) -> str:
+    """Cleanly remove unrequested raw web/RSS URLs from synthesized search replies while keeping clean formatting."""
+    if not reply_text:
+        return reply_text
+    cleaned = re.sub(r"\s*\(\s*https?://[^\s)]+\s*\)", "", reply_text)
+    cleaned = re.sub(r"\s*\[\s*https?://[^\s\]]+\s*\]", "", cleaned)
+    cleaned = re.sub(r"https?://(?:news\.google\.com/rss/|www\.bing\.com/news/apiclick)[^\s)]+", "", cleaned)
+    cleaned = re.sub(r"(?m)^\s*https?://\S+\s*$", "", cleaned)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    return cleaned
+
+
 def is_unexpected_english_drift(reply_text: str, lang_decision: dict) -> bool:
-    """Return True if the model accidentally replied in English on an Arabic-required turn."""
+    """Return True if the model accidentally replied in English (or pasted English news blocks) on an Arabic turn."""
     if not reply_text or reply_text.strip() == "__SILENT__":
         return False
     if lang_decision.get("target") != "ar":
@@ -284,5 +317,10 @@ def is_unexpected_english_drift(reply_text: str, lang_decision: dict) -> bool:
     if en_chars >= 70 and en_chars > ar_chars * 2.2:
         return True
     if ar_chars < 15 and en_chars >= 45:
+        return True
+    # Also catch mixed-language leaks where full English news headlines/paragraphs (>=7 consecutive words) were dumped
+    stripped = _strip_urls_and_code(reply_text)
+    en_runs = _ENGLISH_PROSE_RUN_RE.findall(stripped)
+    if en_runs and sum(len(r) for r in en_runs) >= 75 and en_chars >= ar_chars * 0.7:
         return True
     return False

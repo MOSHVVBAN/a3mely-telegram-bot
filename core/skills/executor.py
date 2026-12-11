@@ -119,6 +119,39 @@ async def _invoke_tool_safely(fn, kwargs: dict[str, Any]) -> str:
     return str(res or "").strip()
 
 
+_RAW_INTERNAL_TOOL_MARKERS: tuple[str, ...] = (
+    "LIVE WEB SEARCH RESULTS",
+    "LIVE_SEARCH_EMPTY",
+    "WEB_READ_OK:",
+    "DEEP_RESEARCH_DOSSIER",
+    "STRICT ANTI-HALLUCINATION RULE",
+)
+
+_LLM_SYNTHESIS_ONLY_TOOLS: frozenset[str] = frozenset({
+    "web_search",
+    "deep_research_web",
+    "read_webpage",
+    "recall_semantic_memory",
+    "analyze_mobile_screen_ui",
+    "execute_mobile_ui_macro",
+})
+
+
+def _is_raw_dump_or_llm_required_skill(skill: dict[str, Any]) -> bool:
+    """Return True if a stored skill is a legacy blind raw-dump (e.g. web_search->web_search) that MUST use the LLM."""
+    steps = skill.get("steps") or []
+    tool_names = [str(s.get("tool") or "").strip() for s in steps if isinstance(s, dict) and s.get("tool")]
+    distinct = set(tool_names)
+    if len(distinct) < 2:
+        return True
+    if distinct & _LLM_SYNTHESIS_ONLY_TOOLS:
+        return True
+    agg = str(skill.get("aggregator") or "summary").strip().lower()
+    if agg == "summary" and "browse_website_via_phone" in distinct:
+        return True
+    return False
+
+
 async def execute_synthesized_skill(
     skill: dict[str, Any],
     user_id: int,
@@ -130,8 +163,8 @@ async def execute_synthesized_skill(
     tool_map = {getattr(fn, "__name__", ""): fn for fn in (tools_list or []) if callable(fn)}
     steps = skill.get("steps") or []
     selectors = skill.get("selectors") or {}
-    if not steps:
-        return {"ok": False, "reply": "", "reason": "empty_steps"}
+    if not steps or _is_raw_dump_or_llm_required_skill(skill):
+        return {"ok": False, "reply": "", "reason": "requires_llm_synthesis"}
 
     # Verify ALL tools in the skill blueprint exist before starting execution
     for s in steps:
@@ -147,10 +180,15 @@ async def execute_synthesized_skill(
             fn = tool_map[tname]
             resolved_args = _resolve_step_args(s.get("args") or {}, user_query, selectors)
             out = await _invoke_tool_safely(fn, resolved_args)
-            if not out or out.startswith("❌") or "ERROR:" in out[:40]:
+            if (
+                not out
+                or out.startswith("❌")
+                or "ERROR:" in out[:40]
+                or any(marker in out for marker in _RAW_INTERNAL_TOOL_MARKERS)
+            ):
                 latency_ms = (time.monotonic() - t0) * 1000.0
                 await record_skill_run(skill["id"], user_id, user_query, succeeded=False, latency_ms=latency_ms, tokens_saved_est=0)
-                return {"ok": False, "reply": "", "reason": f"step_failed:{tname}"}
+                return {"ok": False, "reply": "", "reason": f"requires_llm_or_failed:{tname}"}
             step_outputs.append((tname, out))
             executed_calls.append({"name": tname, "arguments": resolved_args})
     except Exception as exc:
@@ -165,9 +203,9 @@ async def execute_synthesized_skill(
         step_outputs=step_outputs,
     )
     latency_ms = (time.monotonic() - t0) * 1000.0
-    if not final_text:
+    if not final_text or any(marker in final_text for marker in _RAW_INTERNAL_TOOL_MARKERS):
         await record_skill_run(skill["id"], user_id, user_query, succeeded=False, latency_ms=latency_ms, tokens_saved_est=0)
-        return {"ok": False, "reply": "", "reason": "empty_output"}
+        return {"ok": False, "reply": "", "reason": "empty_or_raw_output"}
 
     est_tokens_saved = 1200 + (len(steps) * 650)
     await record_skill_run(
@@ -196,9 +234,17 @@ async def try_execute_matching_skill(
     *,
     min_score: float = 0.62,
 ) -> dict[str, Any] | None:
-    """Fast-path check before Cloud LLM: if a proven distilled skill matches strongly, replay it directly."""
+    """Fast-path check before Cloud LLM: if a proven deterministic skill matches strongly, replay it directly."""
     skill, score = await find_matching_skill(user_id, user_query, min_score=min_score)
     if not skill:
+        return None
+    if _is_raw_dump_or_llm_required_skill(skill):
+        # Self-heal legacy production skills (e.g. web_search->web_search) so they never hijack future turns!
+        try:
+            await delete_synthesized_skill(user_id, int(skill["id"]))
+            logging.info("Auto-retired legacy raw-dump skill #%s (%s)", skill.get("id"), skill.get("name"))
+        except Exception:
+            pass
         return None
     res = await execute_synthesized_skill(skill, user_id, user_query, tools_list)
     if res.get("ok"):

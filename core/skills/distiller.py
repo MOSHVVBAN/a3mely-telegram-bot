@@ -14,7 +14,7 @@ from knowledge.text_utils import normalize_text
 
 DISTILLER_GROQ_MODEL = os.getenv("SKILL_DISTILLER_MODEL", "openai/gpt-oss-20b").strip() or "openai/gpt-oss-20b"
 
-# Never auto-distill destructive, one-off mutating, or sensitive confirmation-gated tools into blind replay skills
+# Never auto-distill destructive, one-off mutating, or open-ended reasoning/news tools into blind replay skills
 _UNSAFE_FOR_AUTO_REPLAY = frozenset({
     "send_or_draft_gmail",
     "lock_phone",
@@ -24,18 +24,23 @@ _UNSAFE_FOR_AUTO_REPLAY = frozenset({
     "manage_synthesized_skills",
     "manage_persona_rules",
     "toggle_smart_secretary_mode",
+    "web_search",
+    "deep_research_web",
+    "read_webpage",
+    "recall_semantic_memory",
+    "analyze_mobile_screen_ui",
+    "execute_mobile_ui_macro",
 })
 
 # Read/search/browse/data-gathering tools that shine in Voyager-style reusable multi-step pipelines
 _DATA_PIPELINE_TOOLS = frozenset({
     "browse_website_via_phone",
-    "search_the_web",
-    "fetch_web_page_text",
     "list_user_tasks",
     "list_user_reminders",
     "get_expenses_summary",
     "list_exams_and_quizzes",
     "evaluate_job_opportunity",
+    "compare_product_prices_egypt",
     "compare_prices",
     "manage_freelance_radar",
     "manage_price_watchdog",
@@ -64,7 +69,7 @@ def is_skill_worthy_trace(
     tool_calls: list[dict[str, Any]],
     final_reply: str,
 ) -> bool:
-    """Return True if a completed Agent turn represents a clean, reusable multi-step workflow."""
+    """Return True if a completed Agent turn represents a clean, reusable deterministic multi-step pipeline."""
     if not user_query or len(user_query.strip()) < 14:
         return False
     # Never distill ad-hoc single-URL navigation prompts (e.g. "ادخل هنا https://...") into blind raw-text replay skills
@@ -93,8 +98,12 @@ def is_skill_worthy_trace(
         distinct_tools.add(tname)
         safe_steps += 1
 
-    # Do not save duplicate consecutive calls to the exact same browser-read tool as a standalone skill
-    if distinct_tools == {"browse_website_via_phone"}:
+    # Require at least 2 DISTINCT tools (never memorize repeated calls to the same tool like web_search->web_search!)
+    if len(distinct_tools) < 2:
+        return False
+
+    # Require a structured numeric/count aggregator when web browsing is involved so raw text is never blindly dumped
+    if "browse_website_via_phone" in distinct_tools and _infer_aggregator(user_query) == "summary":
         return False
 
     return safe_steps >= 2
