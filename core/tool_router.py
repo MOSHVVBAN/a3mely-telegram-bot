@@ -40,6 +40,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "configure_daily_briefing",
         "configure_exam_lead_reminders",
         "set_phone_native_alarm",
+        "dismiss_phone_native_alarm",
         "set_phone_native_timer",
         "read_phone_alarms_and_reminders",
     },
@@ -51,6 +52,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "configure_phone_shake_or_find_gps",
         "toggle_smart_secretary_mode",
         "set_phone_native_alarm",
+        "dismiss_phone_native_alarm",
         "set_phone_native_timer",
         "read_phone_alarms_and_reminders",
         "manage_phone_notes",
@@ -140,9 +142,9 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     "alarms": (
         "منبه", "منبهات", "فكرن", "تفكرن", "ذكرن", "تذكرن", "نبهن", "تنبهن", "تذكير", "مؤقت", "تايمر", "اصح", "صحي",
         "ميعاد", "معاد", "موعد", "مواعيد", "الساعه", "ساعه", "دقيقه", "بكره", "يومين", "ايام", "قبل كل", "يوميا", "ملخص الصبح",
-        "كويز", "كويزات", "امتحان", "امتحانات", "عليا", "ورايا", "حدث", "عدل", "اجل", "اتاجل", "الغي",
+        "كويز", "كويزات", "امتحان", "امتحانات", "عليا", "ورايا", "حدث", "عدل", "اجل", "اتاجل", "الغي", "امسح", "احذف", "اقفل المنبه", "اقفل كل المنبهات",
         "في الشات", "ف الشات", "ابعتلي", "ابعتهولي", "برضو", "هيشتغل", "شوف المنبه",
-        "alarm", "alarms", "timer", "remind", "notify", "wake", "briefing", "deadline", "schedule", "reschedule", "postpone", "before",
+        "alarm", "alarms", "timer", "remind", "notify", "wake", "briefing", "deadline", "schedule", "reschedule", "postpone", "before", "dismiss",
     ),
     "phone_hw": (
         "موبايل", "فون", "تليفون", "هاتف", "شاشه", "كشاف", "فلاش", "صامت",

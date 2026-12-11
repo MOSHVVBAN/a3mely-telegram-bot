@@ -148,8 +148,21 @@ def _extract_relative_mins_and_label(rest: str, default_lbl: str = "تذكير �
     return None
 
 
+_ALARM_CANCEL_OR_CORRECTION_RE = re.compile(
+    r"(?:^|\s)و?(?:"
+    r"امسح(?:ه|ها|هم)?|احذف(?:ه|ها|هم)?|الغي(?:ه|ها|هم)?|الغاء|"
+    r"شيل(?:ه|ها|هم)?|اقفل(?:ه|ها|هم)?|وقف(?:ه|ها|هم)?|اطفي(?:ه|ها|هم)?|طفي(?:ه|ها|هم)?|"
+    r"بلاش|استني|خلي(?:ه|ها|هم)|غير(?:ه|ها)|عدل(?:ه|ها)|بدل(?:ه|ها)?|"
+    r"cancel|delete|remove|dismiss|turn\s+off|disable|stop|never\s*mind|instead|wait"
+    r")(?:\s|$|[،,.;؛?!])",
+    re.IGNORECASE,
+)
+
+
 def parse_relative_minutes(norm: str) -> tuple[int, str] | None:
     """Parse Arabic/English relative reminders & alarms into (minutes, label)."""
+    if _ALARM_CANCEL_OR_CORRECTION_RE.search(norm or ""):
+        return None
     m_en = re.match(
         r"^(?:remind me|set (?:an )?alarm) in (\d+)\s*(minute|minutes|min|mins|hour|hours|hr|hrs)\s*(?:to\s+|for\s+)?(.*)$",
         norm,
@@ -174,6 +187,8 @@ def parse_relative_minutes(norm: str) -> tuple[int, str] | None:
 
 def parse_daily_reminder(norm: str) -> tuple[int, int, str] | None:
     """Parse 'فكرني كل يوم الساعة 9 ...' or 'منبه كل يوم الساعة 7 الصبح'."""
+    if _ALARM_CANCEL_OR_CORRECTION_RE.search(norm or ""):
+        return None
     m = re.match(
         rf"^(?:(?:عايزك|عاوزك|ممكن)\s+)?(?:(?:تفكرني|فكرني|تذكرني|ذكرني)|(?:(?:ظبطلي|اضبط|ظبط|اعمل|حط)?\s*منبه))\s+كل يوم\s+(?:الساعه\s+)?(\d{{1,2}})(?::(\d{{1,2}})|\s+ونص)?(?:\s+({_PERIOD_AR}))?(?:\s+(.+))?$",
         norm,
@@ -193,6 +208,8 @@ def parse_daily_reminder(norm: str) -> tuple[int, int, str] | None:
 def parse_scheduled_alarm(norm: str, now: datetime) -> tuple[datetime, str] | None:
     """Parse weekday/today/tomorrow/exact-time alarms/reminders like:
     'ظبطلي منبه يوم الخميس الساعه 5' or 'منبه بكره الساعه 8 الصبح' or 'فكرني الساعه 6ونص'."""
+    if _ALARM_CANCEL_OR_CORRECTION_RE.search(norm or ""):
+        return None
     m = re.match(
         rf"^(?:(?:عايزك|عاوزك|ممكن)\s+)?(?:(?:(?:ظبطلي|اضبطلي|اضبط|ظبط|اعمل|اعملي|حط|حطلي|عايز|عاوز)\s+)?منبه|تفكرني|فكرني|تذكرني|ذكرني|صحيني)(?:\s+(?:يوم\s+)?({'|'.join(_WEEKDAYS_AR)}|النهارده|اليوم|بكره|غدا))?\s+(?:علي\s+)?(?:الساعه\s+)?(\d{{1,2}})(?::(\d{{1,2}})|\s*ونص)?(?:\s+({_PERIOD_AR}))?(?:\s+(.+))?$",
         norm,
@@ -217,8 +234,8 @@ _DISQUALIFY_COMPOUND_RE = re.compile(
     r"(?:"
     r"(?:^|\s)(?:قبل|بعد)\s+(?:كل|ال|ميعاد|معاد|موعد|كويز|امتحان|صلاه|جرع|فاتور)"
     r"|(?:^|\s)كل\s+(?:ما|كويز|امتحان|محاضر|فاتور|صلاه|جرع)"
-    r"|(?:^|\s)و?(?:لما|لو|اول ما|ساعه ما|بشرط|حدث|تحديث|عدل|تعديل|اجل|اتاجل|تاجيل|الغي|امسح|احذف|كويز|امتحان|ميدترم|فاينل|دواء|روشت|جرع)(?:\s|$)"
-    r"|(?:^|\s)و?(?:صرفت|دفعت|اشتريت|ضيف مهمه|اضف مهمه|سجل مهمه|افتح|اقفل|شغل|ابعت ايميل|واتساب|جوجل ميت)(?:\s|$)"
+    r"|(?:^|\s)و?(?:لما|لو|اول ما|ساعه ما|بشرط|حدث|تحديث|عدل|تعديل|اجل|اتاجل|تاجيل|كويز|امتحان|ميدترم|فاينل|دواء|روشت|جرع)(?:\s|$)"
+    r"|(?:^|\s)و?(?:صرفت|دفعت|اشتريت|ضيف مهمه|اضف مهمه|سجل مهمه|افتح|شغل|ابعت ايميل|واتساب|جوجل ميت)(?:\s|$)"
     r")",
     re.IGNORECASE,
 )
@@ -386,7 +403,7 @@ def parse_compound_reminders(norm: str, now: datetime) -> list[dict]:
         return []
     if not _REMINDER_CUE_RE.search(clean_norm):
         return []
-    if _DISQUALIFY_COMPOUND_RE.search(clean_norm):
+    if _DISQUALIFY_COMPOUND_RE.search(clean_norm) or _ALARM_CANCEL_OR_CORRECTION_RE.search(clean_norm):
         return []
 
     base_wants_alarm = any(w in clean_norm for w in ("منبه", "المنبه", "صحيني", "اصحي", "alarm", "wake"))

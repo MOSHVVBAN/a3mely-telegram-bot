@@ -1277,15 +1277,15 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok_paste)
         self.assertIn("contaminated_marker", reason)
 
-        # 3. Android v50.0 Manifest, Play Protect safety, permanent signing key, Extended Device Bridge & CI audit
-        self.assertEqual(LATEST_APK_VERSION, 50)
+        # 3. Android v51.0 Manifest, Play Protect safety, permanent signing key, Extended Device Bridge & CI audit
+        self.assertEqual(LATEST_APK_VERSION, 51)
         root_dir = Path(__file__).resolve().parent.parent
         manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
         manifest_txt = manifest_path.read_text(encoding="utf-8")
         tree = ET.fromstring(manifest_txt)
         ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "50")
-        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "50.0")
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "51")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "51.0")
         self.assertIn(".NoteViewerActivity", manifest_txt)
         self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
         self.assertIn("android.intent.action.SEARCH", manifest_txt)
@@ -1314,8 +1314,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         voice_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "VoiceCommandActivity.java").read_text(
             encoding="utf-8"
         )
-        self.assertIn("APP_VERSION_CODE = 50", bridge_java)
-        self.assertIn('info.put("ver", 50)', main_java)
+        self.assertIn("APP_VERSION_CODE = 51", bridge_java)
+        self.assertIn('info.put("ver", 51)', main_java)
         self.assertIn('case "save_note":', exec_java)
         self.assertIn('case "open_note":', exec_java)
         self.assertIn("NOT_INSTALLED:", exec_java)
@@ -7797,6 +7797,191 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("documents", compute_session_extra_domains(uid, "شيل الجزء ده من الملف"))
         clear_web_session_memory(uid)
         clear_active_pdf_doc(uid)
+
+    # 79. Alarm Anti-Hijack (Delete/Self-Correction), Weekday EXTRA_DAYS & Native Dismiss Alarm (APK v51.0)
+    async def test_alarm_anti_hijack_weekday_extra_days_and_dismiss_native_alarm_v51(self):
+        from datetime import datetime
+        from pathlib import Path
+        from unittest.mock import AsyncMock, patch
+        from zoneinfo import ZoneInfo
+
+        from core.alarm_parser import (
+            parse_compound_reminders,
+            parse_daily_reminder,
+            parse_relative_minutes,
+            parse_scheduled_alarm,
+        )
+        from core.db import add_reminder, get_user_active_reminders
+        from core.intent_guard import requires_ai_reasoning
+        from core.local_brain import try_local_brain
+        from core.tool_router import detect_tool_domains, filter_tools_for_message
+        from knowledge.fts_store import init_knowledge_tables
+        from knowledge.text_utils import normalize_text
+        from phone.smart_fallback import init_deferred_commands_table, set_alarm_with_smart_fallback
+        from phone.tools.alarm_helpers import (
+            format_android_days_ar,
+            next_datetime_for_android_days,
+            parse_android_calendar_days,
+            target_days_differ_from_next_occurrence,
+        )
+        from phone.tools.device_tools import build_device_control_tools
+
+        await init_knowledge_tables()
+        await init_deferred_commands_table()
+        tz = ZoneInfo("Africa/Cairo")
+        uid = 997901
+        fake_bot = AsyncMock()
+
+        # 1. Exact user transcript Bug #3: "في منبه الساعه 8 بكرا امسحه" MUST NEVER hijack into creating a new alarm!
+        del_msg = "في منبه الساعه 8 بكرا امسحه"
+        self.assertTrue(requires_ai_reasoning(del_msg, normalize_text(del_msg)))
+        self.assertEqual(parse_compound_reminders(del_msg, tz), [])
+        self.assertIsNone(parse_scheduled_alarm(del_msg, tz))
+        self.assertIsNone(parse_daily_reminder(del_msg))
+        self.assertIsNone(parse_relative_minutes(del_msg))
+        self.assertIsNone(await try_local_brain(fake_bot, uid, uid, del_msg, tz))
+
+        # 2. Exact user transcript Bug #1: Mid-sentence self-correction MUST bypass local parsers to full AI reasoning!
+        corr_msg = "ظبطلي منبه بكرة 7 الصبح... لأ استنى، خليه 7 ونص، وبلاش بكرة خليه يوم الأحد"
+        self.assertTrue(requires_ai_reasoning(corr_msg, normalize_text(corr_msg)))
+        self.assertEqual(parse_compound_reminders(corr_msg, tz), [])
+        self.assertIsNone(parse_scheduled_alarm(corr_msg, tz))
+        self.assertIsNone(await try_local_brain(fake_bot, uid, uid, corr_msg, tz))
+
+        # 3. Exact user transcript Bug #2: "خلاص اقفل كل المنبهات" routes to alarms+phone_hw and exposes dismiss tool
+        close_all_msg = "خلاص اقفل كل المنبهات"
+        self.assertIsNone(await try_local_brain(fake_bot, uid, uid, close_all_msg, tz))
+        close_domains = detect_tool_domains(close_all_msg)
+        self.assertIn("alarms", close_domains)
+        self.assertIn("phone_hw", close_domains)
+
+        called: list[tuple[str, dict]] = []
+        device_tools = build_device_control_tools(
+            uid, lambda name, **kw: called.append((name, kw)), bot=fake_bot, chat_id=uid, tz=tz
+        )
+        filtered_names = {f.__name__ for f in filter_tools_for_message(device_tools, close_all_msg)}
+        self.assertIn("dismiss_phone_native_alarm", filtered_names)
+        tool_map = {f.__name__: f for f in device_tools}
+
+        # 4. Alarm weekday helpers: Arabic/English -> Android Calendar constants (Sun=1..Sat=7)
+        self.assertEqual(parse_android_calendar_days("الأحد"), [1])
+        self.assertEqual(parse_android_calendar_days("الحد و الثلاثاء"), [1, 3])
+        self.assertEqual(format_android_days_ar([1]), "يوم الأحد")
+        # Friday 13:27 -> next 07:30 is Saturday, so Sunday [1] differs from next occurrence!
+        friday_now = datetime(2026, 4, 17, 13, 27, tzinfo=tz)  # Friday
+        self.assertTrue(target_days_differ_from_next_occurrence(friday_now, 7, 30, [1]))
+        next_sun = next_datetime_for_android_days(friday_now, 7, 30, [1])
+        self.assertEqual(next_sun.weekday(), 6)  # Python Sunday
+        self.assertEqual((next_sun.hour, next_sun.minute), (7, 30))
+
+        # 5. set_phone_native_alarm(hour=7, minute=30, days_of_week="الأحد") on APK v51 sends `days: [1]`!
+        dispatched_v51: list[tuple[str, dict]] = []
+
+        async def _fake_send_v51(user_id, action, params, timeout_sec=15.0):
+            dispatched_v51.append((action, dict(params)))
+            return True, "تم ضبط المنبه مباشرة في ساعة الموبايل يوم الأحد على 07:30 (منبه) ✅"
+
+        with (
+            patch("phone.android_bridge.get_paired_device", AsyncMock(return_value={"app_version": 51})),
+            patch("phone.android_bridge.send_command_to_phone", side_effect=_fake_send_v51),
+        ):
+            res_v51 = await tool_map["set_phone_native_alarm"](
+                hour=7, minute=30, label="منبه", daily=False, days_of_week="الأحد"
+            )
+        self.assertIn("الأحد", res_v51)
+        self.assertEqual(len(dispatched_v51), 1)
+        self.assertEqual(dispatched_v51[0][0], "set_alarm")
+        self.assertEqual(dispatched_v51[0][1]["days"], [1])
+        self.assertEqual((dispatched_v51[0][1]["hour"], dispatched_v51[0][1]["minute"]), (7, 30))
+
+        # 6. Legacy APK v50 safety: on Friday requesting Sunday 7:30 MUST NOT send wrong-day `set_alarm`!
+        dispatched_v50: list[tuple[str, dict]] = []
+
+        async def _fake_send_v50(user_id, action, params, timeout_sec=15.0):
+            dispatched_v50.append((action, dict(params)))
+            return True, "SHOULD NOT BE CALLED"
+
+        class _FrozenFridayDatetime(datetime):
+            @classmethod
+            def now(cls, tz_arg=None):
+                return friday_now
+
+        with (
+            patch("phone.smart_fallback.datetime", _FrozenFridayDatetime),
+            patch("phone.smart_fallback.schedule_reminder"),
+            patch("phone.android_bridge.get_paired_device", AsyncMock(return_value={"app_version": 50})),
+            patch("phone.android_bridge.send_command_to_phone", side_effect=_fake_send_v50),
+        ):
+            ok_v50, msg_v50 = await set_alarm_with_smart_fallback(
+                bot=fake_bot,
+                user_id=uid,
+                chat_id=uid,
+                tz=tz,
+                hour=7,
+                minute=30,
+                message="منبه الأحد",
+                daily=False,
+                days=[1],
+            )
+        self.assertTrue(ok_v50)
+        self.assertEqual(dispatched_v50, [])  # Never sets a Saturday alarm on legacy v50!
+        self.assertIn("v51", msg_v50)
+        self.assertIn("الأحد", msg_v50)
+
+        # 7. dismiss_phone_native_alarm(mode='all', also_cancel_chat_reminders=True) on v51 cancels DB reminders AND sends dismiss_alarm!
+        await add_reminder(uid, uid, "تذكير قديم", "2026-12-20T09:00:00+02:00")
+        self.assertGreaterEqual(len(await get_user_active_reminders(uid)), 1)
+
+        dismiss_calls_v51: list[tuple[str, dict]] = []
+
+        async def _fake_dismiss_v51(user_id, action, params, timeout_sec=15.0):
+            dismiss_calls_v51.append((action, dict(params)))
+            return True, "أرسلت أمر إغلاق/إيقاف كل المنبهات النشطة لتطبيق الساعة على موبايلك ✅"
+
+        with (
+            patch("phone.android_tools.get_paired_device", AsyncMock(return_value={"app_version": 51})),
+            patch("phone.android_tools.send_command_to_phone", side_effect=_fake_dismiss_v51),
+            patch("core.scheduler.unschedule_reminder"),
+        ):
+            dismiss_all_res = await tool_map["dismiss_phone_native_alarm"](
+                mode="all", also_cancel_chat_reminders=True
+            )
+            dismiss_time_res = await tool_map["dismiss_phone_native_alarm"](
+                mode="time", hour=8, minute=0
+            )
+        self.assertEqual(await get_user_active_reminders(uid), [])
+        self.assertIn("تليجرام", dismiss_all_res)
+        self.assertEqual(dismiss_calls_v51[0], ("dismiss_alarm", {"mode": "all"}))
+        self.assertEqual(dismiss_calls_v51[1], ("dismiss_alarm", {"mode": "time", "hour": 8, "minute": 0}))
+        self.assertIn("✅", dismiss_time_res)
+
+        # 8. dismiss_phone_native_alarm on legacy APK v50 honestly opens Clock UI instead of pretending!
+        dismiss_calls_v50: list[tuple[str, dict]] = []
+
+        async def _fake_dismiss_v50(user_id, action, params, timeout_sec=15.0):
+            dismiss_calls_v50.append((action, dict(params)))
+            return True, "opened"
+
+        with (
+            patch("phone.android_tools.get_paired_device", AsyncMock(return_value={"app_version": 50})),
+            patch("phone.android_tools.send_command_to_phone", side_effect=_fake_dismiss_v50),
+        ):
+            legacy_dismiss_res = await tool_map["dismiss_phone_native_alarm"](mode="all")
+        self.assertEqual(dismiss_calls_v50, [("get_alarms", {"open_ui": True})])
+        self.assertIn("v51", legacy_dismiss_res)
+
+        # 9. Java & Manifest v51.0 source audit
+        root_dir = Path(__file__).resolve().parent.parent
+        exec_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "DeviceExecutor.java").read_text(
+            encoding="utf-8"
+        )
+        manifest_txt = (root_dir / "android-app" / "AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertIn('case "dismiss_alarm":', exec_java)
+        self.assertIn("AlarmClock.ACTION_DISMISS_ALARM", exec_java)
+        self.assertIn('p.optJSONArray("days")', exec_java)
+        self.assertIn("android.intent.action.DISMISS_ALARM", manifest_txt)
+        self.assertNotIn("BIND_ACCESSIBILITY_SERVICE", manifest_txt)
+        self.assertNotIn("BIND_NOTIFICATION_LISTENER_SERVICE", manifest_txt)
 
 
 if __name__ == "__main__":

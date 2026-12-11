@@ -128,6 +128,8 @@ public class DeviceExecutor {
             switch (action) {
                 case "set_alarm":
                     return setNativeAlarm(params);
+                case "dismiss_alarm":
+                    return dismissNativeAlarm(params);
                 case "get_alarms":
                     return getPhoneAlarms(params.optBoolean("open_ui", false));
                 case "web_login":
@@ -295,6 +297,7 @@ public class DeviceExecutor {
         int minute = p.optInt("minute", 0);
         String msg = p.optString("message", "منبه");
         boolean daily = p.optBoolean("daily", false);
+        JSONArray daysArr = p.optJSONArray("days");
 
         Intent i = new Intent(AlarmClock.ACTION_SET_ALARM)
                 .putExtra(AlarmClock.EXTRA_HOUR, hour)
@@ -303,25 +306,143 @@ public class DeviceExecutor {
                 .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 
+        ArrayList<Integer> days = new ArrayList<>();
         if (daily) {
-            ArrayList<Integer> days = new ArrayList<>();
-            days.add(Calendar.SATURDAY);
             days.add(Calendar.SUNDAY);
             days.add(Calendar.MONDAY);
             days.add(Calendar.TUESDAY);
             days.add(Calendar.WEDNESDAY);
             days.add(Calendar.THURSDAY);
             days.add(Calendar.FRIDAY);
+            days.add(Calendar.SATURDAY);
+        } else if (daysArr != null && daysArr.length() > 0) {
+            for (int k = 0; k < daysArr.length(); k++) {
+                int d = daysArr.optInt(k, -1);
+                if (d >= Calendar.SUNDAY && d <= Calendar.SATURDAY && !days.contains(d)) {
+                    days.add(d);
+                }
+            }
+        }
+        if (!days.isEmpty()) {
             i.putExtra(AlarmClock.EXTRA_DAYS, days);
         }
 
         new Handler(Looper.getMainLooper()).post(() -> ctx.startActivity(i));
-        recordLocalAlarmEntry(hour, minute, msg, daily);
+        recordLocalAlarmEntry(hour, minute, msg, daily, days);
+        String daySuffix = formatAndroidDaysAr(days, daily);
         return new ExecResult(true, String.format(Locale.US,
-                "تم ضبط المنبه مباشرة في ساعة الموبايل على %02d:%02d (%s) ✅", hour, minute, msg));
+                "تم ضبط المنبه مباشرة في ساعة الموبايل%s على %02d:%02d (%s) ✅", daySuffix, hour, minute, msg));
     }
 
-    private void recordLocalAlarmEntry(int hour, int minute, String label, boolean daily) {
+    private String formatAndroidDaysAr(ArrayList<Integer> days, boolean daily) {
+        if (daily || (days != null && days.size() == 7)) {
+            return " يومياً";
+        }
+        if (days == null || days.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int idx = 0; idx < days.size(); idx++) {
+            int d = days.get(idx);
+            String name;
+            switch (d) {
+                case Calendar.SUNDAY: name = "الأحد"; break;
+                case Calendar.MONDAY: name = "الإثنين"; break;
+                case Calendar.TUESDAY: name = "الثلاثاء"; break;
+                case Calendar.WEDNESDAY: name = "الأربعاء"; break;
+                case Calendar.THURSDAY: name = "الخميس"; break;
+                case Calendar.FRIDAY: name = "الجمعة"; break;
+                case Calendar.SATURDAY: name = "السبت"; break;
+                default: name = ""; break;
+            }
+            if (name.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(" و");
+            sb.append(name);
+        }
+        if (sb.length() == 0) return "";
+        return days.size() == 1 ? (" يوم " + sb) : (" أيام " + sb);
+    }
+
+    private ExecResult dismissNativeAlarm(JSONObject p) {
+        if (!Settings.canDrawOverlays(ctx)) {
+            promptOverlayPermissionNotification();
+            return new ExecResult(false,
+                    "⚠️ صلاحية «الظهور فوق التطبيقات» غير مفعلة على موبايلك — فعّلها من الإشعار عشان أقدر أتحكم في ساعة الموبايل.");
+        }
+
+        String mode = p.optString("mode", "time").trim().toLowerCase(Locale.US);
+        int hour = p.optInt("hour", -1);
+        int minute = Math.max(0, Math.min(59, p.optInt("minute", 0)));
+        String label = p.optString("label", "").trim();
+
+        Intent i = new Intent(AlarmClock.ACTION_DISMISS_ALARM)
+                .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+        String successMsg;
+        if ("all".equals(mode)) {
+            i.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_ALL);
+            successMsg = "أرسلت أمر إغلاق/إيقاف كل المنبهات النشطة لتطبيق الساعة على موبايلك ✅ (لو الموبايل فتح قائمة المنبهات للتأكيد هتحتاج تلمسة واحدة لتأكيد إغلاقها).";
+        } else if ("time".equals(mode) && hour >= 0 && hour <= 23) {
+            i.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_TIME)
+                    .putExtra(AlarmClock.EXTRA_HOUR, hour)
+                    .putExtra(AlarmClock.EXTRA_MINUTES, minute);
+            successMsg = String.format(Locale.US,
+                    "أرسلت أمر إيقاف/إغلاق منبه الساعة %02d:%02d لتطبيق الساعة على موبايلك ✅", hour, minute);
+        } else if ("label".equals(mode) && !label.isEmpty()) {
+            i.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_LABEL)
+                    .putExtra(AlarmClock.EXTRA_MESSAGE, label);
+            successMsg = "أرسلت أمر إيقاف/إغلاق منبه (" + label + ") لتطبيق الساعة على موبايلك ✅";
+        } else {
+            i.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_NEXT);
+            successMsg = "أرسلت أمر إيقاف/إغلاق أقرب منبه قادم في تطبيق الساعة على موبايلك ✅";
+        }
+
+        if (i.resolveActivity(ctx.getPackageManager()) != null) {
+            new Handler(Looper.getMainLooper()).post(() -> ctx.startActivity(i));
+            removeLocalAlarmEntries(mode, hour, minute, label);
+            return new ExecResult(true, successMsg);
+        }
+
+        Intent showAlarms = new Intent(AlarmClock.ACTION_SHOW_ALARMS);
+        ExecResult uiRes = launchActivityFromBg(showAlarms, "تم فتح تطبيق الساعة ✅");
+        if (uiRes.ok) {
+            return new ExecResult(true,
+                    "تطبيق الساعة على جهازك لا يدعم إغلاق المنبهات تلقائياً في الخلفية — فتحتلك قائمة المنبهات مباشرة على شاشة الموبايل عشان تقفله بلمسة واحدة.");
+        }
+        return new ExecResult(false,
+                "تعذر إغلاق المنبه تلقائياً على هذا الجهاز — يرجى إغلاقه من تطبيق الساعة مباشرة.");
+    }
+
+    private void removeLocalAlarmEntries(String mode, int hour, int minute, String label) {
+        try {
+            android.content.SharedPreferences prefs = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
+            if ("all".equals(mode)) {
+                prefs.edit().putString("a3mely_alarms_log", "[]").apply();
+                return;
+            }
+            JSONArray arr = new JSONArray(prefs.getString("a3mely_alarms_log", "[]"));
+            JSONArray next = new JSONArray();
+            String labelLower = label == null ? "" : label.toLowerCase(Locale.US);
+            for (int idx = 0; idx < arr.length(); idx++) {
+                JSONObject obj = arr.optJSONObject(idx);
+                if (obj == null) continue;
+                boolean match = false;
+                if ("time".equals(mode) && hour >= 0) {
+                    match = (obj.optInt("hour", -1) == hour && obj.optInt("minute", -1) == minute);
+                } else if ("label".equals(mode) && !labelLower.isEmpty()) {
+                    match = obj.optString("label", "").toLowerCase(Locale.US).contains(labelLower);
+                }
+                if (!match) {
+                    next.put(obj);
+                }
+            }
+            prefs.edit().putString("a3mely_alarms_log", next.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void recordLocalAlarmEntry(int hour, int minute, String label, boolean daily, ArrayList<Integer> days) {
         try {
             android.content.SharedPreferences prefs = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
             JSONArray arr = new JSONArray(prefs.getString("a3mely_alarms_log", "[]"));
@@ -331,9 +452,11 @@ public class DeviceExecutor {
                 JSONObject obj = arr.optJSONObject(idx);
                 if (obj == null) continue;
                 boolean isDaily = obj.optBoolean("daily", false);
+                JSONArray savedDays = obj.optJSONArray("days");
+                boolean hasDays = isDaily || (savedDays != null && savedDays.length() > 0);
                 long created = obj.optLong("created_at", 0L);
-                // Keep daily alarms and one-shot alarms from last 36 hours; deduplicate same time+label
-                if (!isDaily && (nowMs - created) > 36L * 3600L * 1000L) continue;
+                // Keep recurring/weekday alarms and one-shot alarms from last 36 hours; deduplicate same time+label
+                if (!hasDays && (nowMs - created) > 36L * 3600L * 1000L) continue;
                 if (obj.optInt("hour", -1) == hour && obj.optInt("minute", -1) == minute
                         && label.equals(obj.optString("label", ""))) {
                     continue;
@@ -345,6 +468,11 @@ public class DeviceExecutor {
             entry.put("minute", minute);
             entry.put("label", label);
             entry.put("daily", daily);
+            if (days != null && !days.isEmpty()) {
+                JSONArray dArr = new JSONArray();
+                for (Integer d : days) dArr.put(d);
+                entry.put("days", dArr);
+            }
             entry.put("created_at", nowMs);
             next.put(entry);
             while (next.length() > 12) {
@@ -386,12 +514,21 @@ public class DeviceExecutor {
                 JSONObject obj = arr.optJSONObject(idx);
                 if (obj == null) continue;
                 boolean isDaily = obj.optBoolean("daily", false);
+                JSONArray savedDays = obj.optJSONArray("days");
+                ArrayList<Integer> daysList = new ArrayList<>();
+                if (savedDays != null) {
+                    for (int k = 0; k < savedDays.length(); k++) {
+                        int d = savedDays.optInt(k, -1);
+                        if (d >= Calendar.SUNDAY && d <= Calendar.SATURDAY) daysList.add(d);
+                    }
+                }
                 long created = obj.optLong("created_at", 0L);
-                if (!isDaily && (nowMs - created) > 36L * 3600L * 1000L) continue;
+                if (!isDaily && daysList.isEmpty() && (nowMs - created) > 36L * 3600L * 1000L) continue;
                 int h = obj.optInt("hour", 0);
                 int m = obj.optInt("minute", 0);
                 String lbl = obj.optString("label", "منبه");
-                lines.add(String.format(Locale.US, "• %02d:%02d — %s%s", h, m, lbl, isDaily ? " (يومي)" : ""));
+                String daySuffix = formatAndroidDaysAr(daysList, isDaily);
+                lines.add(String.format(Locale.US, "• %02d:%02d — %s%s", h, m, lbl, daySuffix));
             }
             if (!lines.isEmpty()) {
                 sb.append("\n📋 المنبهات المسجلة عبر اعملي على الجهاز:\n");

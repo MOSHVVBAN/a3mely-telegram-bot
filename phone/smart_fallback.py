@@ -122,14 +122,40 @@ async def set_alarm_with_smart_fallback(
     message: str,
     daily: bool = False,
     run_at: datetime | None = None,
+    days: list[int] | None = None,
 ) -> tuple[bool, str]:
-    """Try setting native Android Clock alarm; if phone is offline/timed out,
-    auto-fallback to Telegram Nag Alarm + .ics calendar file + queue for phone reconnect!"""
+    """Try setting native Android Clock alarm (with exact `days` support on APK v51+);
+    if phone is offline/timed out OR running an older APK (<51) when a future weekday is requested,
+    NEVER set an alarm on the wrong day — auto-fallback to exact Telegram Nag Alarm + .ics!"""
     from phone.android_bridge import get_paired_device, send_command_to_phone
+    from phone.tools.alarm_helpers import (
+        format_android_days_ar,
+        next_datetime_for_android_days,
+        parse_android_calendar_days,
+        python_weekday_to_android_day,
+        target_days_differ_from_next_occurrence,
+    )
 
-    params = {"hour": hour, "minute": minute, "message": message, "daily": daily}
+    now = datetime.now(tz)
+    norm_days = parse_android_calendar_days(days) if days else []
+    if not daily and not norm_days and run_at is not None:
+        # If target date is after tomorrow (e.g. Friday scheduling Sunday), attach its exact Android weekday!
+        if run_at.date() > (now.date() + timedelta(days=1)):
+            norm_days = [python_weekday_to_android_day(run_at.weekday())]
+
+    params: dict = {"hour": hour, "minute": minute, "message": message, "daily": daily}
+    if norm_days and not daily:
+        params["days"] = norm_days
+
     dev = await get_paired_device(user_id)
-    if dev:
+    dev_ver = int((dev or {}).get("app_version") or 0)
+    needs_v51_days = bool(
+        not daily
+        and norm_days
+        and target_days_differ_from_next_occurrence(now, hour, minute, norm_days)
+    )
+
+    if dev and (not needs_v51_days or dev_ver >= 51):
         ok, ph_msg = await send_command_to_phone(user_id, "set_alarm", params, timeout_sec=15.0)
         if ok:
             return True, ph_msg
@@ -137,12 +163,14 @@ async def set_alarm_with_smart_fallback(
         if "الظهور فوق التطبيقات" in ph_msg or "صلاحية" in ph_msg:
             return False, ph_msg
 
-    # Smart Fallback: schedule Telegram Nag Alarm + send .ics + defer phone delivery if paired
-    now = datetime.now(tz)
+    # Smart Fallback: schedule exact Telegram Nag Alarm + send .ics (+ defer phone delivery if offline)
     if run_at is None:
-        run_at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if run_at <= now:
-            run_at += timedelta(days=1)
+        if norm_days and not daily:
+            run_at = next_datetime_for_android_days(now, hour, minute, norm_days)
+        else:
+            run_at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if run_at <= now:
+                run_at += timedelta(days=1)
 
     cron_expr = f"{hour:02d}:{minute:02d}" if daily else None
     rem_id = await add_reminder(
@@ -167,12 +195,21 @@ async def set_alarm_with_smart_fallback(
             except Exception:
                 pass
 
+    when_str = f"يومياً {hour:02d}:{minute:02d}" if daily else run_at.strftime("%Y-%m-%d %H:%M")
+    if dev and needs_v51_days and dev_ver < 51:
+        day_lbl = format_android_days_ar(norm_days)
+        return (
+            True,
+            f"⚠️ نسخة تطبيق اعملي على موبايلك (v{dev_ver}) لسه مش بتدعم تحديد يوم معين للمنبه، فعشان مضبطلكش منبه غلط يصحيك بكرة:\n"
+            f"⏰ سجّلتلك تذكير دقيق على تليجرام (#{rem_id}) {day_lbl} ({when_str}) — «{message}» ✅\n"
+            f"📲 حدّث التطبيق لنسخة v51 عشان المنبهات بيوم معين تشتغل مباشرة في ساعة الموبايل!",
+        )
+
     queued_note = ""
     if dev:
         await queue_deferred_phone_command(user_id, "set_alarm", params, label=message)
         queued_note = "\n📲 وأول ما موبايلك يرجع أونلاين هبعته تلقائياً لساعة الموبايل!"
 
-    when_str = f"يومياً {hour:02d}:{minute:02d}" if daily else run_at.strftime("%Y-%m-%d %H:%M")
     return (
         True,
         f"⚠️ موبايلك غير متصل حالياً، ففعّلتلك خطة بديلة تلقائياً:\n"

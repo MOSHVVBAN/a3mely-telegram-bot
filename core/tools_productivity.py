@@ -185,13 +185,14 @@ def build_productivity_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo,
         )
 
     async def cancel_user_reminder(reminder_id: int) -> str:
-        """Cancel an active reminder by reminder_id."""
+        """Cancel an active TELEGRAM CHAT reminder in SQLite by reminder_id.
+        NOTE: This does NOT disable/dismiss native Android Clock alarms — for phone Clock alarms ('اقفل كل المنبهات', 'امسح منبه الساعة 8'), ALWAYS call `dismiss_phone_native_alarm`!"""
         _mark("cancel_user_reminder", reminder_id=reminder_id)
         ok = await cancel_reminder(user_id, reminder_id)
         if ok:
             unschedule_reminder(reminder_id)
-            return f"Reminder #{reminder_id} canceled."
-        return f"Active reminder #{reminder_id} not found."
+            return f"Telegram chat reminder #{reminder_id} canceled (note: native Android Clock alarms require `dismiss_phone_native_alarm`)."
+        return f"Active Telegram chat reminder #{reminder_id} not found."
 
     async def configure_daily_briefing(enabled: bool, hour: int = 9) -> str:
         """Enable/disable or change the hour (0-23) of the daily morning briefing."""

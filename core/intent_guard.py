@@ -58,21 +58,23 @@ _CONDITIONAL_OR_BATCH_RULE_RE = re.compile(
 
 # Conditional negation / exclusion / monitoring guards (must NEVER be hijacked by local reminder/feature NLU)
 _CONDITIONAL_NEGATION_RE = re.compile(
-    r"(?:^|\s)(?:"
-    r"لو|اذا|ملقتش|ملقيتش|محصلش|ماتحصلش|غير كده|الا لو|بلاش|"
+    r"(?:^|\s)و?(?:"
+    r"لو|اذا|ملقتش|ملقيتش|محصلش|ماتحصلش|غير كده|الا لو|بلاش|استني|لا\s+استني|"
     r"متبعتش|ماتبعتش|متعملش|ماتعملش|بدون ما|من غير ما|راقبلي|راقب\s+"
-    r"|unless|otherwise|if\s+not|don'?t\s+send|only\s+if"
+    r"|unless|otherwise|if\s+not|don'?t\s+send|only\s+if|never\s*mind|wait\b"
     r")(?:\s|$)",
     re.IGNORECASE,
 )
 
 # Polite / conversational requests & coaching / planning / mutation verbs that need real semantic reasoning
 _CONVERSATIONAL_ACTION_RE = re.compile(
-    r"(?:^|\s)(?:"
+    r"(?:^|\s)و?(?:"
     r"عايزك|محتاجك|ياريت|ممكن\s+ت|تقدر\s+ت|ساعدني|اقترح|انصحني|خطط|رتبلي|اشرح|قارن|"
     r"احسب\w*|متوسط|اجمالي|مجموع|فلتر\w*|صفي|استخرج|حلل\w*|احصائ\w*|"
     r"تفكرني|تذكرني|تنبهني|"
-    r"حدث|تحديث|عدل|تعديل|غير|اجل|اتاجل|تاجيل|الغي|خليه|انقل|بدل"
+    r"حدث|تحديث|عدل|تعديل|غير|اجل|اتاجل|تاجيل|انقل|بدل|"
+    r"امسح(?:ه|ها|هم)?|احذف(?:ه|ها|هم)?|الغي(?:ه|ها|هم)?|الغاء|شيل(?:ه|ها|هم)?|"
+    r"اقفل(?:ه|ها|هم)?|وقف(?:ه|ها|هم)?|اطفي(?:ه|ها|هم)?|طفي(?:ه|ها|هم)?|خلي(?:ه|ها|هم)"
     r")(?:\s|$)",
     re.IGNORECASE,
 )
@@ -90,10 +92,12 @@ _COMPOUND_IMPERATIVE_RE = re.compile(
 
 # Corrections & context-dependent follow-ups referencing prior chat turns
 _CORRECTION_OR_FOLLOWUP_RE = re.compile(
-    r"(?:^|\s)(?:"
+    r"(?:^|\s)و?(?:"
     r"لا\s+انا\s+قصدي|انا\s+قصدي|قصدي|اقصد|مش\s+ده|مش\s+دي|مش\s+كده|مش\s+كدا|"
     r"فهمت\s+غلط|فهمتني\s+غلط|الرد\s+غلط|ملهاش\s+علاقه|ملوش\s+علاقه|"
+    r"استني|لا\s+استني|لا\s+انت\s+عملت|انت\s+عملته|"
     r"اعملها|ابعتها|ابعته|خليها|خليه|شوفه|شوفها|قولي\s+تاني|مره\s+تانيه|"
+    r"امسحه|امسحها|احذفه|احذفها|الغيه|الغيها|شيله|شيلها|اقفله|اقفلها|وقفه|وقفها|"
     r"اللي\s+قولتلك|اللي\s+قلتلك|اللي\s+بعته|اللي\s+فات|بخصوص\s+ده|عن\s+ده"
     r")(?:\s|$)",
     re.IGNORECASE,

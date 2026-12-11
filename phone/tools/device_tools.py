@@ -24,12 +24,21 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
     """Gemini tools to control the user's paired Android phone AND self-learn new app mappings."""
 
     async def set_phone_native_alarm(
-        hour: int, minute: int = 0, label: str = "منبه", daily: bool = False
+        hour: int,
+        minute: int = 0,
+        label: str = "منبه",
+        daily: bool = False,
+        days_of_week: str = "",
     ) -> str:
         """Set a REAL native Clock alarm directly on the user's Android phone (`hour` 0-23, `minute` 0-59).
-        ONLY call when the user EXPLICITLY asks for a phone alarm or wake-up ('منبه' / 'صحيني' / 'alarm' / 'wake me up').
-        For general reminders ('فكرني بكرة أخلص اللي ورايا' / 'ذكرني...' / 'remind me...'), ALWAYS use `create_reminder` or `create_daily_reminder` (Telegram chat message) instead!"""
-        _mark("set_phone_native_alarm")
+        CRITICAL WEEKDAY RULE: Whenever the user specifies a weekday (e.g. 'يوم الأحد' / 'Sunday' / 'الاثنين والأربعاء'),
+        ALWAYS pass `days_of_week` (e.g. 'sunday', 'الأحد', 'monday,wednesday') so Android sets it on that EXACT day instead of tomorrow!
+        ONLY call when the user EXPLICITLY asks to SET a phone alarm/wake-up ('منبه' / 'صحيني' / 'alarm').
+        NEVER call this when the user asks to DELETE/CANCEL/CLOSE an alarm — call `dismiss_phone_native_alarm` instead!"""
+        from phone.tools.alarm_helpers import parse_android_calendar_days
+
+        days = parse_android_calendar_days(days_of_week) if (days_of_week and not daily) else []
+        _mark("set_phone_native_alarm", hour=hour, minute=minute, label=label, daily=daily, days=days)
         if bot is not None and tz is not None:
             from phone.smart_fallback import set_alarm_with_smart_fallback
 
@@ -42,12 +51,81 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
                 minute=minute,
                 message=label,
                 daily=daily,
+                days=days or None,
             )
             return msg
-        _, msg = await send_command_to_phone(
-            user_id, "set_alarm", {"hour": hour, "minute": minute, "message": label, "daily": daily}
-        )
+        payload: dict = {"hour": hour, "minute": minute, "message": label, "daily": daily}
+        if days:
+            payload["days"] = days
+        _, msg = await send_command_to_phone(user_id, "set_alarm", payload)
         return msg
+
+    async def dismiss_phone_native_alarm(
+        mode: str = "time",
+        hour: int = -1,
+        minute: int = 0,
+        label: str = "",
+        also_cancel_chat_reminders: bool = False,
+    ) -> str:
+        """Dismiss, disable, or turn off REAL native Android Clock alarm(s) on the user's phone!
+        ALWAYS call this when the user says 'اقفل كل المنبهات', 'امسح منبه الساعة 8', 'الغي المنبه', or 'turn off alarms'.
+        - `mode='time'`: dismiss the phone alarm at `hour` (0-23) & `minute` (0-59) (e.g. 8 AM -> hour=8, minute=0).
+        - `mode='label'`: dismiss the phone alarm matching `label`.
+        - `mode='all'`: dismiss/turn off ALL active alarms on the phone (and set `also_cancel_chat_reminders=True` to clear Telegram reminders too).
+        - `mode='next'`: dismiss the next upcoming phone alarm."""
+        norm_mode = (mode or "time").strip().lower()
+        if norm_mode not in ("time", "label", "all", "next"):
+            norm_mode = "all" if hour < 0 and not label.strip() else "time"
+        _mark(
+            "dismiss_phone_native_alarm",
+            mode=norm_mode,
+            hour=hour,
+            minute=minute,
+            label=label,
+            also_cancel_chat_reminders=also_cancel_chat_reminders,
+        )
+
+        notes: list[str] = []
+        if also_cancel_chat_reminders or norm_mode == "all":
+            from core.db import cancel_reminder, get_user_active_reminders
+            from core.scheduler import unschedule_reminder
+
+            active_rems = await get_user_active_reminders(user_id)
+            cancelled_count = 0
+            for r in active_rems:
+                rid = int(r["id"])
+                if await cancel_reminder(user_id, rid):
+                    unschedule_reminder(rid)
+                    cancelled_count += 1
+            if cancelled_count:
+                notes.append(f"💬 تم إلغاء {cancelled_count} تذكير نشط على تليجرام.")
+            else:
+                notes.append("💬 لا توجد تذكيرات نشطة على تليجرام لإلغائها.")
+
+        dev = await get_paired_device(user_id)
+        if not dev:
+            notes.append("📱 لا يوجد موبايل مربوط حالياً لقفل منبهات الساعة المحلية.")
+            return "\n".join(notes)
+
+        dev_ver = int(dev.get("app_version") or 0)
+        if dev_ver and dev_ver < 51:
+            await send_command_to_phone(user_id, "get_alarms", {"open_ui": True}, timeout_sec=12.0)
+            notes.append(
+                f"📱 نسخة تطبيق اعملي على موبايلك (v{dev_ver}) لسه مش بتدعم قفل منبهات ساعة الموبايل تلقائياً، "
+                "ففتحتلك شاشة المنبهات على الموبايل عشان تقفلها بضغطة واحدة (وحدّث التطبيق لـ v51 عشان أقفلها تلقائياً بعد كده)."
+            )
+            return "\n".join(notes)
+
+        payload: dict = {"mode": norm_mode}
+        if norm_mode == "time" and 0 <= hour <= 23:
+            payload["hour"] = hour
+            payload["minute"] = max(0, min(59, int(minute)))
+        if label.strip():
+            payload["label"] = label.strip()
+
+        ok, ph_msg = await send_command_to_phone(user_id, "dismiss_alarm", payload, timeout_sec=15.0)
+        notes.append(f"📱 {ph_msg}" if ok else f"⚠️ تعذر قفل منبه الموبايل تلقائياً: {ph_msg}")
+        return "\n".join(notes)
 
     async def set_phone_native_timer(seconds: int, label: str = "مؤقت") -> str:
         """Start a native countdown timer on the user's Android Clock app."""
@@ -214,6 +292,7 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
 
     return [
         set_phone_native_alarm,
+        dismiss_phone_native_alarm,
         set_phone_native_timer,
         read_phone_alarms_and_reminders,
         update_or_install_phone_app,
