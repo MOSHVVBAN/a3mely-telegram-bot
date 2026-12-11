@@ -23,6 +23,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "manage_persona_rules",
         "manage_custom_personas",
         "manage_synthesized_skills",
+        "web_search",
     },
     "finance": {
         "log_expense",
@@ -181,7 +182,8 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "جدول يومي", "كل يوم ادخل", "رادار", "تلقائي", "من غير ما ترجعلي", "بدون ما ترجعلي", "ميرجعليش", "اول ما يتوفر", "اول ما ينزل", "فرص قويه",
         "هدف", "اهداف", "الاهداف", "اهدافي", "مهام", "المهام", "مهامي", "راقبلي", "لو ملقتش", "لو لقيت", "ملقتش", "ملقيتش",
         "ملخص السوق", "تقييم صاحبه", "كارت الموافق", "بحث عميق", "ابحث بعمق", "قارن", "مقارنه", "دراسه", "تحليل السوق", "اسعار السوق", "احدث", "مصادر",
-        "search", "web", "site", "url", "login", "sign in", "logout", "deep research", "research", "compare", "comparison", "market", "article", "latest", "summary",
+        "عاجل", "الجديد", "التطورات", "بيلعب فين", "انتقل", "انتقال", "نادي", "ماتش", "مباراه", "نتيجه", "الدوري", "بطوله", "رييس", "اصدار", "دولار", "ذهب", "دهب", "بيتكوين", "طقس",
+        "search", "web", "site", "url", "login", "sign in", "logout", "deep research", "research", "compare", "comparison", "market", "article", "latest", "summary", "news", "breaking", "current", "transfer", "match", "score", "release", "ceo", "president", "weather",
         "portfolio", "dashboard", "orders", "inbox", "messages", "earnings", "seller", "about", "bio", "description", "skills", "projects",
         "mostaql", "khamsat", "fiverr", "upwork", "wuzzuf", "freelancer", "kafiil", "nafezly", "bahr", "indeed", "bayt", "linkedin", "apply", "applied", "proposal", "job", "gig", "gigs", "autopilot", "goals",
     ),

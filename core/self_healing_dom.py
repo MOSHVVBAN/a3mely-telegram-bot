@@ -21,7 +21,10 @@ import time
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
-from bs4 import BeautifulSoup
+try:
+    from bs4 import BeautifulSoup
+except ImportError:  # pragma: no cover
+    BeautifulSoup = None  # type: ignore[assignment]
 
 import core.db as _db_mod
 from core.groq_client import groq_chat_sync

@@ -424,6 +424,10 @@ def is_student_hybrid_eligible(user_message: str, has_media: bool = False, activ
         return False
     if "http://" in msg or "https://" in msg:
         return False
+    from features.live_search_engines import needs_live_web_grounding
+
+    if needs_live_web_grounding(user_message):
+        return False
     return not any(cue in msg for cue in _HYBRID_INELIGIBLE_CUES)
 
 

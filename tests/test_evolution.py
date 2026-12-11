@@ -6973,9 +6973,112 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("save_note", acts_fired)
         self.assertTrue(any("3450" in m for m in bot_msgs))
 
+    # 73. Universal Live News/Fact Grounding & Anti-Stale-Knowledge Hallucination Guard (ALL Topics)
+    async def test_universal_live_news_grounding_and_anti_stale_hallucination_guard(self):
+        from types import SimpleNamespace
+        import core.agent as agent_mod
+        from core.student_model import is_student_hybrid_eligible
+        from core.tool_router import TOOL_DOMAINS
+        import features.live_search_engines as lse
+        from knowledge.text_utils import is_cacheable_general_query
+
+        # 1) Universal live-fact detection works across sports, finance, tech, politics — NEVER just one player!
+        self.assertTrue(lse.needs_live_web_grounding("عايز احدث الاخبار عن محمد صلاح"))
+        self.assertTrue(lse.needs_live_web_grounding("هو مبابي بيلعب فين دلوقتي؟"))
+        self.assertTrue(lse.needs_live_web_grounding("سعر الدولار اليوم في مصر"))
+        self.assertTrue(lse.needs_live_web_grounding("مين رئيس وزراء بريطانيا حاليا"))
+        self.assertTrue(lse.needs_live_web_grounding("what is the latest Claude release"))
+        self.assertFalse(lse.needs_live_web_grounding("فكرني بعد 10 دقايق أشرب مية"))
+        self.assertFalse(lse.needs_live_web_grounding("اشرحلي يعني ايه polymorphism في OOP"))
+
+        # 2) Conversational Arabic wrapper cleanup preserves clean entity query
+        self.assertEqual(lse.clean_search_query("عايز احدث الاخبار عن محمد صلاح"), "محمد صلاح")
+        self.assertEqual(lse.clean_search_query("قولي آخر التطورات عن سعر الذهب"), "سعر الذهب")
+
+        # 3) RSS parser decodes Bing apiclick redirect URLs & preserves <pubDate> and <source>
+        sample_rss = (
+            b'<?xml version="1.0" encoding="utf-8"?><rss><channel><item>'
+            b'<title>\xd8\xa3\xd8\xae\xd8\xa8\xd8\xa7\xd8\xb1 \xd8\xb9\xd8\xa7\xd8\xac\xd9\x84\xd8\xa9 2026</title>'
+            b'<link>https://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;url=https%3A%2F%2Fnews.example.com%2Farticle-2026</link>'
+            b'<description>\xd8\xaa\xd9\x81\xd8\xa7\xd8\xb5\xd9\x8a\xd9\x84 \xd8\xac\xd8\xaf\xd9\x8a\xd8\xaf\xd8\xa9 \xd8\xa8\xd8\xaa\xd8\xa7\xd8\xb1\xd9\x8a\xd8\xae \xd8\xa7\xd9\x84\xd9\x8a\xd9\x88\xd9\x85</description>'
+            b'<pubDate>Fri, 11 Dec 2026 08:00:00 GMT</pubDate>'
+            b'<source>Example Sports</source>'
+            b'</item></channel></rss>'
+        )
+        parsed = lse._parse_rss_items(sample_rss, max_results=5)
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["href"], "https://news.example.com/article-2026")
+        self.assertIn("11 Dec 2026", parsed[0]["published"])
+        self.assertEqual(parsed[0]["source"], "Example Sports")
+
+        # 4) Empty search returns HARD anti-hallucination guard (`LIVE_SEARCH_EMPTY`)
+        empty_fmt = lse.format_grounded_search_results("test query", [], today_str="2026-12-11")
+        self.assertIn("LIVE_SEARCH_EMPTY", empty_fmt)
+        self.assertIn("DO NOT", empty_fmt)
+
+        # 5) `web_search` is ALWAYS in `core` tools; live queries never route to frozen student or shared_kb!
+        self.assertIn("web_search", TOOL_DOMAINS["core"])
+        self.assertFalse(is_student_hybrid_eligible("عايز احدث الاخبار عن محمد صلاح"))
+        self.assertFalse(is_cacheable_general_query("عايز احدث الاخبار عن محمد صلاح"))
+        self.assertFalse(is_cacheable_general_query("محمد صلاح بيلعب في اي نادي دلوقتي"))
+
+        # 6) Runtime Live-Fact Enforcement Guard in `runner.py` intercepts stale hallucinated reply
+        #    when LLM skips `web_search`, fetches live dated facts, and forces grounded rewrite!
+        from core.student_model import init_student_model_tables
+        from knowledge import init_knowledge_tables
+
+        await init_knowledge_tables()
+        await init_student_model_tables()
+        uid = 97301
+        sent_prompts: list[str] = []
+
+        class _FakeChat:
+            async def send_message(self, prompt):
+                sent_prompts.append(str(prompt))
+                if len(sent_prompts) == 1:
+                    # Stale pre-cutoff hallucination WITHOUT calling web_search!
+                    return SimpleNamespace(text="حالياً مفيش تفاصيل جديدة وغالباً التركيز على مباريات ليفربول.")
+                # Second call after SYSTEM ANTI-STALE-KNOWLEDGE OVERRIDE with live Bing News results
+                return SimpleNamespace(text="📰 أحدث أخبار محمد صلاح (ديسمبر 2026): تم اختياره ضمن أفضل 10 لاعبين في أفريقيا 2026، وتعرض لإصابة مع طرابزون سبور.")
+
+        class _FakeClient:
+            def __init__(self):
+                self.aio = SimpleNamespace(
+                    chats=SimpleNamespace(create=lambda **kw: _FakeChat())
+                )
+
+        async def _fake_ws(query: str) -> str:
+            return (
+                "LIVE WEB SEARCH RESULTS (Fetched 2026-12-11 — STRICTLY TRUST THESE DATED LIVE FACTS):\n\n"
+                "- محمد صلاح ضمن أفضل 10 لاعبين في أفريقيا لعام 2026 [Fri, 11 Dec 2026] (https://news.example/1)\n"
+                "- إصابة محمد صلاح مع طرابزون سبور [Thu, 10 Dec 2026] (https://news.example/2)"
+            )
+
+        _fake_ws.__name__ = "web_search"
+        fake_types = SimpleNamespace(
+            Part=SimpleNamespace(from_text=lambda text="": text, from_bytes=lambda **kw: kw),
+            Content=lambda **kw: kw,
+            GenerateContentConfig=lambda **kw: kw,
+        )
+        bot = _FakeBot()
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="System prompt")
+        ), patch.object(agent_mod, "get_genai_client", return_value=_FakeClient()), patch.object(
+            agent_mod, "build_user_tools", return_value=[_fake_ws]
+        ):
+            reply, _ = await agent_mod.run_agent(
+                bot, uid, uid, user_message="عايز احدث الاخبار عن محمد صلاح", user_first_name="محمد"
+            )
+
+        self.assertEqual(len(sent_prompts), 2)
+        self.assertIn("ANTI-STALE-KNOWLEDGE OVERRIDE", sent_prompts[1])
+        self.assertIn("طرابزون", reply)
+        self.assertNotIn("ليفربول", reply)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
 

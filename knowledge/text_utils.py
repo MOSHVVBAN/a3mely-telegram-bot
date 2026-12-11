@@ -19,13 +19,15 @@ NON_CACHEABLE_MARKERS = {
     "عندي", "عليا", "علي", "ورايا", "شغلي", "ليا", "لي", "بتاعي", "بتاعتي", "معايا",
     "بعتلك", "باعتلك", "قولتلك", "قلتلك", "بعته", "بعتها", "ارسمها", "اشرحها", "مبعتش", "مابعتش",
     # Live / time-sensitive queries
-    "النهارده", "اليوم", "دلوقتي", "حاليا", "بكره", "امبارح", "الاسبوع", "سعر", "اسعار", "اخبار", "طقس",
+    "النهارده", "اليوم", "دلوقتي", "حاليا", "بكره", "امبارح", "الاسبوع", "سعر", "اسعار", "اخبار", "الاخبار", "خبر", "احدث", "عاجل", "طقس",
     "درجه الحراره", "نتيجه ماتش", "متي مباراه", "الساعه كام", "تاريخ اليوم", "http", "www",
+    "بيلعب", "انتقل", "انتقال", "نادي", "ماتش", "مباراه", "نتيجه", "الدوري", "بطوله", "رييس", "اصدار", "دولار", "ذهب", "دهب", "بيتكوين",
     # Files, PDFs, devices
     "فولدر", "مجلد", "ملف", "ملفات", "pdf", "excel", "لابتوب", "اللاب", "كمبيوتر", "موبايلي", "موبايل", "جوا",
     # English personal / live markers
     "my", "about me", "who am i", "my profile", "my university", "my quiz", "my quizzes", "my exam",
     "my exams", "remind", "today", "now", "tomorrow", "yesterday", "weather", "price", "news",
+    "latest", "current", "currently", "breaking", "transfer", "match", "score", "release", "ceo", "president",
 }
 
 # Answers containing personal state references or user-specific facts must NEVER be shared across users

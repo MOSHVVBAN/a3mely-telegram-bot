@@ -131,45 +131,17 @@ def live_web_search_structured_sync(
     region: str = "wt-wt",
     timelimit: str | None = None,
 ) -> list[dict[str, str]]:
-    """Search the live internet and return deduplicated structured results: `[{title, href, body}]`."""
-    q = (query or "").strip()[:220]
-    if not q:
-        return []
-    cap = max(1, min(int(max_results or 6), 12))
-    raw_results: list[dict[str, Any]] = []
+    """Search the live internet across resilient multi-engine backends (Bing News RSS, DDGS, Google News, DDG HTML, Wikipedia)."""
+    from features.live_search_engines import search_live_web_multi_engine_sync
 
-    if DDGS is not None:
-        try:
-            kwargs: dict[str, Any] = {"max_results": cap}
-            if region:
-                kwargs["region"] = region
-            if timelimit:
-                kwargs["timelimit"] = timelimit
-            raw_results = list(DDGS().text(q, **kwargs) or [])
-        except Exception:
-            try:
-                raw_results = list(DDGS().text(q, max_results=cap) or [])
-            except Exception:
-                raw_results = []
-
-    if not raw_results:
-        raw_results = _ddg_html_fallback_search_sync(q, max_results=cap)
-
-    deduped: list[dict[str, str]] = []
-    seen: set[str] = set()
-    for r in raw_results:
-        if not isinstance(r, dict):
-            continue
-        href = str(r.get("href") or r.get("url") or "").strip()
-        title = str(r.get("title") or "").strip()
-        body = str(r.get("body") or r.get("snippet") or "").strip()
-        if not href.startswith(("http://", "https://")) or href in seen:
-            continue
-        seen.add(href)
-        deduped.append({"title": title[:180], "href": href, "body": body[:320]})
-        if len(deduped) >= cap:
-            break
-    return deduped
+    return search_live_web_multi_engine_sync(
+        query,
+        max_results=max_results,
+        region=region,
+        timelimit=timelimit,
+        ddgs_cls=DDGS,
+        ddg_html_fn=_ddg_html_fallback_search_sync,
+    )
 
 
 def live_web_search_sync(
@@ -178,16 +150,13 @@ def live_web_search_sync(
     region: str = "wt-wt",
     timelimit: str | None = None,
 ) -> str:
-    """Format live web search results cleanly for agent consumption (backward-compatible signature)."""
+    """Format dated live web search results with anti-stale-knowledge grounding instructions."""
+    from features.live_search_engines import format_grounded_search_results
+
     results = live_web_search_structured_sync(
         query, max_results=max_results, region=region, timelimit=timelimit
     )
-    if not results:
-        return "No search results found."
-    return "\n\n".join(
-        f"- {r['title']}: {r['body'][:260]} ({r['href']})"
-        for r in results
-    )
+    return format_grounded_search_results(query, results)
 
 
 def _fetch_html_safe_sync(url: str, timeout: int = 10, max_hops: int = 3) -> tuple[str, str, int, str]:
@@ -486,7 +455,7 @@ async def run_deep_research(
             "title": title,
             "domain": dom,
             "url": page.get("url") or cand["href"],
-            "published_date": page.get("published_date") or "",
+            "published_date": page.get("published_date") or cand.get("published") or "",
             "price": page.get("price") or "",
             "excerpt": excerpt,
             "full_read": bool(page.get("ok")),

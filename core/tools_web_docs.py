@@ -56,18 +56,16 @@ def _is_safe_public_url(url: str) -> tuple[bool, str]:
     return True, ""
 
 
-def _sync_web_search(query: str, max_results: int = 4) -> str:
+def _sync_web_search(query: str, max_results: int = 6, today_str: str = "") -> str:
+    from features.live_search_engines import format_grounded_search_results
+
     try:
         from features.deep_research import live_web_search_structured_sync
+
         hits = live_web_search_structured_sync(query, max_results=max_results)
     except Exception:
         hits = []
-    if not hits:
-        return "No search results found."
-    return "\n\n".join(
-        f"- {r.get('title', '')}: {r.get('body', '')[:250]} ({r.get('href', '')})"
-        for r in hits if isinstance(r, dict)
-    )
+    return format_grounded_search_results(query, hits, today_str=today_str)
 
 
 def _sync_read_webpage(url: str) -> str:
@@ -161,17 +159,42 @@ def build_web_and_doc_tools(
     user_message: str = "",
 ) -> list:
     async def web_search(query: str) -> str:
-        """Search the live internet for news, prices, facts, or current events."""
+        """Search the live internet (dated Bing News RSS + DDGS + Google News + Live Wikipedia) for news, current teams/transfers, prices, leaders, tech releases, or ANY real-world facts! ALWAYS call this before answering time-sensitive questions."""
         _mark("web_search", query=query[:80])
         if contains_profanity(query):
             return "Blocked: unsafe search query."
         async with _WEB_SEMAPHORE:
             try:
-                out = await asyncio.to_thread(_sync_web_search, query[:200])
+                today_str = datetime.now(tz).strftime("%Y-%m-%d")
+                out = await asyncio.to_thread(_sync_web_search, query[:200], 6, today_str)
+                if out.startswith("LIVE_SEARCH_EMPTY"):
+                    # Zero-stall paired-phone live search fallback when cloud engines are completely unreachable
+                    try:
+                        from urllib.parse import quote_plus
+                        from features.live_search_engines import clean_search_query
+                        from phone.android_bridge import get_paired_device
+                        import phone.android_tools as _at
+
+                        dev = await get_paired_device(user_id)
+                        if dev:
+                            cq = clean_search_query(query[:140])
+                            ok_p, p_out = await _at.send_command_to_phone(
+                                user_id,
+                                "web_read",
+                                {"url": f"https://www.bing.com/news/search?q={quote_plus(cq)}"},
+                                timeout_sec=18.0,
+                            )
+                            if ok_p and p_out and len(p_out.strip()) > 60:
+                                out = (
+                                    f"LIVE WEB SEARCH RESULTS via Paired Phone Browser (Fetched {today_str} — TRUST OVER OLD TRAINING MEMORY):\n\n"
+                                    + p_out[:3600]
+                                )
+                    except Exception:
+                        pass
                 record_browsed_output(user_id, "", out)
                 return out
             except Exception as e:
-                return f"Search temporarily unavailable: {e}"
+                return f"LIVE_SEARCH_EMPTY: Search temporarily unavailable ({e}). DO NOT guess current facts from outdated training memory."
 
     async def read_webpage(url: str) -> str:
         """Fetch and read the text content AND clickable LINKS of any public HTTP/HTTPS webpage or article URL."""

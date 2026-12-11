@@ -171,6 +171,16 @@ async def run_agent(
         any(k in _u_low for k in ("مشاريع", "مشروع", "شغل", "فرص", "وظايف", "وظائف", "راقبلي"))
         and any(c in _u_low for c in ("لو ", "ملقتش", "ملقيتش", "راقبلي", "غير كده", "بلاش تبعتلي", "لو لقيت"))
     )
+    from features.live_search_engines import needs_live_web_grounding
+
+    _needs_live_web_fact = (not media_bytes) and needs_live_web_grounding(trimmed_msg)
+    _LIVE_WEB_TOOLS = frozenset({
+        "web_search",
+        "deep_research_web",
+        "read_webpage",
+        "browse_website_via_phone",
+        "compare_product_prices_egypt",
+    })
     cascade_escalation_info: dict | None = None
     try:
         async with sem:
@@ -208,9 +218,11 @@ async def run_agent(
                 if st_res.get("ok"):
                     st_reply = st_res["reply"]
                     st_clean = "__SILENT__" if st_reply == "__SILENT__" else _clean_telegram_text(st_reply)
-                    st_claimed_without_tool = not tool_tracker["calls"] and (
-                        _explicit_timed_reminder_req or any(k in st_clean.lower() for k in _CLAIM_KWS)
-                    )
+                    st_called_live_web = any(c.get("name") in _LIVE_WEB_TOOLS for c in tool_tracker["calls"])
+                    st_claimed_without_tool = (
+                        not tool_tracker["calls"]
+                        and (_explicit_timed_reminder_req or any(k in st_clean.lower() for k in _CLAIM_KWS))
+                    ) or (_needs_live_web_fact and not st_called_live_web)
                     if not st_claimed_without_tool:
                         clean_reply = st_clean
                         model_name = f"student:{STUDENT_LORA_REPO}"
@@ -449,6 +461,56 @@ async def run_agent(
                         clean_reply = (
                             "⚠️ حصل ضغط مؤقت على السيرفر فالمهمة/الهدف ماتسجلش فعلياً في قاعدة البيانات دلوقتي — "
                             "ابعتلي الطلب تاني بعد ثواني عشان أسجلهولك فعلياً بأمان."
+                        )
+
+                # Universal Live-Fact Grounding Guard: NEVER let the LLM answer news, transfers, prices,
+                # leaders, releases, or ANY current-world question from stale training weights without live search!
+                _called_live_web = any(c.get("name") in _LIVE_WEB_TOOLS for c in tool_tracker["calls"])
+                if _needs_live_web_fact and not _called_live_web:
+                    logging.warning("Live-fact grounding guard triggered (answered without web search): %s", trimmed_msg[:80])
+                    _ws_fn = next((fn for fn in tools if getattr(fn, "__name__", "") == "web_search"), None)
+                    _live_ctx = ""
+                    if _ws_fn is not None:
+                        try:
+                            _live_ctx = await _ws_fn(query=trimmed_msg[:180])
+                        except Exception:
+                            _live_ctx = ""
+                    if chat is not None and _live_ctx:
+                        try:
+                            g_resp = await chat.send_message(
+                                "SYSTEM ANTI-STALE-KNOWLEDGE OVERRIDE: You answered a live current-events/real-world question "
+                                "WITHOUT checking live internet results (your training memory is OUTDATED!).\n"
+                                "Here are the REAL LIVE results fetched RIGHT NOW:\n\n"
+                                f"{_live_ctx[:3800]}\n\n"
+                                "Rewrite your ENTIRE answer grounded STRICTLY in these dated live facts. "
+                                "NEVER mention outdated teams/facts from old training data that contradict these results, "
+                                "and if LIVE_SEARCH_EMPTY, honestly say fresh results are temporarily unavailable without guessing!"
+                            )
+                            g_text = _extract_response_text(g_resp)
+                            g_res, g_empty = resolve_agent_reply(g_text, tool_tracker["calls"])
+                            if not g_empty:
+                                clean_reply = "__SILENT__" if g_res == "__SILENT__" else _clean_telegram_text(g_res)
+                        except Exception:
+                            pass
+                    elif _live_ctx and not _live_ctx.startswith("LIVE_SEARCH_EMPTY"):
+                        try:
+                            g_groq = await _aio.to_thread(
+                                _groq_chat,
+                                f"السؤال: {trimmed_msg}\n\nنتائج البحث الحية الآن:\n{_live_ctx[:3400]}\n\n"
+                                "أجب بدقة واختصار بالعربي اعتماداً فقط على نتائج البحث الحية أعلاه واذكر التواريخ والمصادر بوضوح بدون أي معلومات قديمة.",
+                                system_prompt="You are a live news & fact summarizer. Rely ONLY on the provided dated live search results. Output clean Arabic text without markdown asterisks.",
+                                temperature=0.15,
+                                max_tokens=max_output_tokens,
+                                record_trace=False,
+                            )
+                            if g_groq:
+                                clean_reply = _clean_telegram_text(g_groq)
+                        except Exception:
+                            pass
+                    elif _live_ctx.startswith("LIVE_SEARCH_EMPTY"):
+                        clean_reply = (
+                            "⚠️ معرفتش أجيب نتائج بحث حية دلوقتي للموضوع ده، ومش هخمن معلومات قديمة ممكن تكون اتغيرت — "
+                            "جرب تسألني تاني بعد لحظات أو ابعتلي رابط مصدر مباشر أقرأهولك فوراً."
                         )
 
                 _mismatch_code, _mismatch_reason = detect_reply_intent_mismatch(

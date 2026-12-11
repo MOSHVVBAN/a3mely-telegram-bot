@@ -66,6 +66,7 @@
 │   ├── goal_agent.py                   # Persistent Autonomous Goals engine (freelance + universal web-to-phone/device goals)
 │   ├── goal_planner.py                 # NEW (v50): Dynamic universal goal planner, multi-source fallback observer, LLM condition evaluator & phone action executor
 │   ├── deep_research.py                # Parallel live multi-source Deep Research browser dossier (`deep_research_web`)
+│   ├── live_search_engines.py          # Resilient multi-engine live search (Bing News RSS + DDGS + Google News + Live Wikipedia) & universal anti-stale-knowledge grounding guard
 │   ├── freelance_radar.py              # Backward-compatible facade over `features/radar/{store,fetcher,evaluator,scanner}.py`
 │   ├── job_apply_engine.py             # Permanent 8-gate job/freelance intelligence + duplicate protection
 │   ├── price_watchdog.py               # Universal any-site price, keyword, event & job watchdog
