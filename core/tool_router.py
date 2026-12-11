@@ -199,7 +199,7 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     "documents": (
         "pdf", "excel", "xlsx", "cv", "resume", "سيره ذاتيه", "سي في", "اكسيل",
         "شيت", "ملف", "تقرير", "خطاب", "ورقه", "مستند", "qr", "كيو ار", "باركود",
-        "تصدير", "صمم", "ارسم", "ارسمها", "رسم", "مخطط", "اشرح", "شرح", "ملخص", "لخص",
+        "تصدير", "صمم", "ارسم", "ارسمها", "رسم", "مخطط",
         "شيل الجزء", "احذف الجزء", "امسح الجزء", "الجزء ده", "الفقره دي", "بطريقتي", "باسلوبي", "بالمصري", "بالعاميه", "عيد صياغ",
         "letter", "report", "spreadsheet", "document", "schema", "diagram", "erd", "draw", "guide", "rewrite", "remove section",
     ),
@@ -245,8 +245,19 @@ def _normalize_for_routing(text: str) -> str:
     return s
 
 
-def detect_tool_domains(user_message: str, has_media: bool = False) -> set[str]:
-    """Return the minimal relevant set of tool domains for the given user request."""
+def detect_tool_domains(
+    user_message: str,
+    has_media: bool = False,
+    recent_history: Iterable[dict] | None = None,
+) -> set[str]:
+    """Return the minimal relevant set of tool domains for the given user request,
+    inheriting active domain(s) from `recent_history` on follow-ups & corrections."""
+    from core.tool_router_context import (
+        extract_domains_from_history,
+        is_context_dependent_followup,
+        is_pure_chitchat_or_knowledge_question,
+    )
+
     selected: set[str] = {"core", "profile_meta"}
     if has_media:
         # Vision / audio / document requests often chain alarms, expenses, study, health, vault, and documents
@@ -270,15 +281,29 @@ def detect_tool_domains(user_message: str, has_media: bool = False) -> set[str]:
         selected.update({"web", "alarms"})
         matched_any = True
 
-    # Conversational follow-ups/corrections (e.g. "وابعتلي ف الشات برضو", "ابحث انت عنها", "قدملي علي ده")
-    if any(cue in norm for cue in _FOLLOWUP_CUES):
+    # Context-Aware History Inheritance: follow-ups, corrections, and pronouns inherit EXACT active domains
+    is_followup = is_context_dependent_followup(norm, user_message)
+    inherited_from_history: set[str] = set()
+    if recent_history and (is_followup or not matched_any):
+        inherited_from_history = extract_domains_from_history(
+            recent_history, _DOMAIN_KEYWORDS, _normalize_for_routing
+        )
+        if inherited_from_history:
+            selected.update(inherited_from_history)
+            matched_any = True
+
+    # Legacy/no-history follow-up safety net when explicit follow-up cues appear without history context
+    if not inherited_from_history and any(cue in norm for cue in _FOLLOWUP_CUES):
         selected.update({"documents", "alarms", "study", "phone_hw", "web"})
         matched_any = True
 
-    # If the user asked a general question or short follow-up with no explicit domain match,
-    # include lightweight web search + alarms + phone_hw + documents so follow-ups still work seamlessly.
+    # If still no domain matched: keep pure conceptual/chit-chat LEAN (`core` already has web_search + memory + tasks),
+    # otherwise include a compact general action set so ambiguous prompts can still execute tools.
     if not matched_any:
-        selected.update({"web", "alarms", "phone_hw", "documents"})
+        if is_pure_chitchat_or_knowledge_question(norm):
+            selected = {"core"}
+        else:
+            selected.update({"web", "alarms", "phone_hw", "documents"})
 
     # URLs always activate web + finance watchdog
     if "http://" in norm or "https://" in norm:
@@ -357,13 +382,14 @@ def filter_tools_for_message(
     user_message: str = "",
     has_media: bool = False,
     extra_domains: Iterable[str] | None = None,
+    recent_history: Iterable[dict] | None = None,
 ) -> list[Callable]:
     """Filter full tool list down to only relevant domains (fallback to all if message is empty)."""
     tools_list = list(all_tools)
     if not user_message.strip() and not has_media:
         return tools_list
 
-    domains = detect_tool_domains(user_message, has_media=has_media)
+    domains = detect_tool_domains(user_message, has_media=has_media, recent_history=recent_history)
     if extra_domains:
         domains.update(extra_domains)
     allowed_names: set[str] = set()

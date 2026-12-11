@@ -1,7 +1,7 @@
 # A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
-> 1. **Single Source of Truth:** Every path, version, table, Android action, and invariant below reflects the exact live codebase (**APK `v50.0`**, **77/77 automated tests**).
+> 1. **Single Source of Truth:** Every path, version, table, Android action, and invariant below reflects the exact live codebase (**APK `v50.0`**, **78/78 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
 > 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines). NEVER build 1000-line monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
@@ -41,9 +41,10 @@
 │   │   ├── context_builder.py          # Slim dynamic prompt orchestrator combining `prompt_modules/` + `context_gates` + `context_sections`
 │   │   ├── helpers.py                  # Gemini client, model fallback chain, response extraction, Telegram sanitizer
 │   │   ├── model_config.py             # Gemini 4 vs 3.x config (`ThinkingConfig`, safe `max_output_tokens`, starvation detector, DB-preserving Groq fallback)
+│   │   ├── groq_fallback.py            # Tool-capable multi-round Groq fallback executor (OpenAI schema bridge + safe async tool execution)
 │   │   ├── post_processors.py          # Post-generation grounding, anti-claim, intent-coherence, language drift & Critic guards
 │   │   ├── distill_hooks.py            # Post-turn shadow eval, LoRA flywheel capture, FTS5 KB storage, Voyager & memory ingestion
-│   │   └── runner.py                   # Slim `run_agent` orchestrator (~360 lines): Voyager -> Student Cascade -> Gemini/Groq -> Guards -> Distill
+│   │   └── runner.py                   # Slim `run_agent` orchestrator: Voyager -> Student Cascade -> Gemini/Groq Tools -> Guards -> Distill
 │   ├── skills/                         # Voyager-style multi-step skill distillation & $0 Python replay
 │   │   ├── store.py                    # `synthesized_skills` & `skill_execution_runs` CRUD + matching
 │   │   ├── distiller.py                # Auto-distills safe multi-step tool chains (guards single-URL reads)
@@ -52,7 +53,7 @@
 │   ├── critic_loop.py                  # Silent Tree-of-Thoughts Critic (`>= 8/10`) for proposals, formal emails & negotiations
 │   ├── self_healing_dom.py             # Self-healing CSS/XPath + JSON-LD/OpenGraph extractor (`site_dom_patterns`)
 │   ├── speculative_cache.py            # 15-min zero-latency pre-warmed radar proposal/DOM cache
-│   ├── tool_router.py                  # Zero-API dynamic tool domain filter (`core`, `phone_hw`, `web`, `finance`, etc.)
+│   ├── tool_router.py / tool_router_context.py  # Zero-API Context-Aware Dynamic Tool Router (history-inherited follow-ups + lean chitchat)
 │   ├── tools.py / tools_productivity.py / tools_web_docs.py   # Agent tool builders
 │   ├── local_brain.py / local_brain_helpers.py / alarm_parser.py / intent_guard.py  # Tier-1 $0 NLU & compound scheduling
 │   ├── student_model.py                # Tier-2 Qwen2.5-7B LoRA runtime (`off|shadow|hybrid|cascade|primary`)
@@ -112,7 +113,7 @@
 │
 ├── training/                           # Daily Kaggle QLoRA trainer (`training/kaggle/train_a3mely.py`) & `eval_suite.py`
 ├── .github/workflows/                  # `build_apk.yml` (persistent keystore in HF dataset) -> `sync-to-huggingface.yml`
-└── tests/test_evolution.py             # Complete 77-test automated suite (SQLite + mocks + Java/XML/CI audits)
+└── tests/test_evolution.py             # Complete 78-test automated suite (SQLite + mocks + Java/XML/CI audits)
 ```
 
 ---
@@ -163,7 +164,7 @@
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Full syntax compile + 77-test automated suite (SQLite + mocks + Java/XML/CI audits)
+# 1. Full syntax compile + 78-test automated suite (SQLite + mocks + Java/XML/CI audits)
 python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v
 
 # 2. Push to private GitHub (triggers build_apk.yml if android-app/ changed -> sync-to-huggingface.yml)

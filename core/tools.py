@@ -19,6 +19,30 @@ from core.web_session_memory import has_active_web_session
 from phone.android_tools import build_android_agent_tools
 
 
+def compute_session_extra_domains(user_id: int, user_message: str = "") -> set[str]:
+    """Gate session-based extra domains so stale web/PDF sessions NEVER pollute unrelated messages."""
+    extra_domains: set[str] = set()
+    if has_active_web_session(user_id):
+        try:
+            from core.agent_runtime.context_gates import _should_inject_web_session_context
+
+            if not user_message.strip() or _should_inject_web_session_context(user_message):
+                extra_domains.add("web")
+        except Exception:
+            extra_domains.add("web")
+    try:
+        from features.pdf_editor import has_active_pdf_doc
+
+        if has_active_pdf_doc(user_id):
+            from core.agent_runtime.context_gates import should_inject_active_pdf_context
+
+            if not user_message.strip() or should_inject_active_pdf_context(user_message, set()):
+                extra_domains.add("documents")
+    except Exception:
+        pass
+    return extra_domains
+
+
 def build_user_tools(
     bot: Bot,
     user_id: int,
@@ -29,6 +53,7 @@ def build_user_tools(
     has_media: bool = False,
     progress_tracker=None,
     include_all_tools: bool = False,
+    recent_history: list[dict] | None = None,
 ) -> list:
     """Create user-scoped async tools, emit live progress updates, and dynamically route relevant tools."""
 
@@ -78,19 +103,12 @@ def build_user_tools(
     ]
     if include_all_tools:
         return all_tools
-    extra_domains: set[str] = set()
-    if has_active_web_session(user_id):
-        extra_domains.add("web")
-    try:
-        from features.pdf_editor import has_active_pdf_doc
 
-        if has_active_pdf_doc(user_id):
-            extra_domains.add("documents")
-    except Exception:
-        pass
+    extra_domains = compute_session_extra_domains(user_id, user_message=user_message)
     return filter_tools_for_message(
         all_tools,
         user_message=user_message,
         has_media=has_media,
         extra_domains=extra_domains or None,
+        recent_history=recent_history,
     )

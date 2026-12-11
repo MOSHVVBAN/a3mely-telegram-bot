@@ -118,18 +118,31 @@ def response_was_token_starved(response: Any, extracted_text: str) -> bool:
     return False
 
 
-def build_groq_fallback_system_prompt(system_instruction: str, max_chars: int = 5600) -> str:
-    """Build a compact, DB-truth-preserving system prompt for Groq text fallback.
+def build_groq_fallback_system_prompt(
+    system_instruction: str,
+    max_chars: int = 5600,
+    *,
+    allow_tools: bool = False,
+) -> str:
+    """Build a compact, DB-truth-preserving system prompt for Groq fallback.
     NEVER blindly slices `system_instruction[:6000]` (which cuts off `Now:`, `Open Tasks`,
     `Active Autonomous Goals`, `User Facts`, `USER BEHAVIORAL PERSONA RULES`, and language policy!).
     """
     raw = (system_instruction or "").strip()
-    fallback_guard = (
-        "\n\nFALLBACK MODE RULE (STRICT): Live device/DB tools are temporarily unavailable on this fallback turn. "
-        "Answer questions accurately using ONLY verified facts in the context below. "
-        "NEVER claim you executed an action, set a reminder/alarm/goal, opened an app, or modified the DB; "
-        "if the user asked for an action that requires a tool, honestly tell them to retry in a moment."
-    )
+    if allow_tools:
+        fallback_guard = (
+            "\n\nFALLBACK TOOL MODE RULE (STRICT): You have REAL live tools attached via function calling. "
+            "If the user asks to perform an action (reminder, alarm, task, expense, phone control, search, goal, PDF, exam), "
+            "CALL the exact matching tool right now before confirming. "
+            "NEVER claim you executed an action without actually calling the tool; use ONLY verified facts from the context below."
+        )
+    else:
+        fallback_guard = (
+            "\n\nFALLBACK MODE RULE (STRICT): Live device/DB tools are temporarily unavailable on this fallback turn. "
+            "Answer questions accurately using ONLY verified facts in the context below. "
+            "NEVER claim you executed an action, set a reminder/alarm/goal, opened an app, or modified the DB; "
+            "if the user asked for an action that requires a tool, honestly tell them to retry in a moment."
+        )
 
     if len(raw) + len(fallback_guard) <= max_chars:
         return raw + fallback_guard

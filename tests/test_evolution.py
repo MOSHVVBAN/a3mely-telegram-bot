@@ -7595,6 +7595,209 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("STRICT LANGUAGE POLICY", groq_sys)
         self.assertIn("FALLBACK MODE RULE", groq_sys)
 
+    async def test_tool_capable_groq_fallback_and_context_aware_tool_router(self):
+        """Test #78: Tool-capable Groq fallback (OpenAI schema bridge + real async tool execution
+        with untruncated DB-truth prompt during Gemini 503 outage) + Context-Aware Tool Router
+        (history-inherited follow-up domains, lean pure chat, and gated stale web/PDF sessions)."""
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from zoneinfo import ZoneInfo
+
+        import core.agent as agent_mod
+        from core.agent_runtime.groq_fallback import python_tool_to_openai_schema
+        from core.agent_runtime.model_config import build_groq_fallback_system_prompt
+        from core.db import init_db
+        from core.tool_router import detect_tool_domains, filter_tools_for_message
+        from core.tools import build_user_tools
+        from core.web_session_memory import (
+            clear_web_session_memory,
+            init_web_session_memory_tables,
+            record_browsed_output,
+        )
+        from features.pdf_editor import clear_active_pdf_doc, save_active_pdf_doc
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_db()
+        await init_knowledge_tables()
+        await init_web_session_memory_tables()
+
+        # 1) Python -> OpenAI JSON Schema conversion handles types, defaults, and required params cleanly
+        async def create_reminder(text: str, minutes_from_now: int = 10, urgent: bool = False) -> str:
+            """Schedule a Telegram chat reminder for the user."""
+            return f"REMINDER_SET:{text}:{minutes_from_now}:{urgent}"
+
+        schema = python_tool_to_openai_schema(create_reminder)
+        self.assertEqual(schema["type"], "function")
+        self.assertEqual(schema["function"]["name"], "create_reminder")
+        params = schema["function"]["parameters"]
+        self.assertEqual(params["required"], ["text"])
+        self.assertEqual(params["properties"]["minutes_from_now"]["type"], "integer")
+        self.assertEqual(params["properties"]["urgent"]["type"], "boolean")
+
+        # 2) Tool-capable Groq fallback during Gemini 503 outage EXECUTES real async tools & preserves DB truth!
+        executed_calls: list[dict] = []
+
+        async def _real_create_reminder(text: str, minutes_from_now: int = 10) -> str:
+            """Create a real reminder in SQLite."""
+            executed_calls.append({"text": text, "minutes_from_now": minutes_from_now})
+            return f"تم تسجيل التذكير ({text}) بعد {minutes_from_now} دقايق فعلياً."
+
+        _real_create_reminder.__name__ = "create_reminder"
+
+        groq_captured_msgs: list[list[dict]] = []
+
+        def _fake_groq_with_tools(messages, tools_schema=None, **kwargs):
+            groq_captured_msgs.append(list(messages))
+            if len(groq_captured_msgs) == 1:
+                self.assertTrue(tools_schema and any(t["function"]["name"] == "create_reminder" for t in tools_schema))
+                return {
+                    "content": "",
+                    "model": "openai/gpt-oss-120b",
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {
+                                "name": "create_reminder",
+                                "arguments": '{"text": "أشرب مية", "minutes_from_now": "15"}',
+                            },
+                        }
+                    ],
+                }
+            # Second round receives tool output and writes clean verified confirmation
+            tool_msgs = [m for m in messages if m.get("role") == "tool"]
+            self.assertEqual(len(tool_msgs), 1)
+            self.assertIn("تم تسجيل التذكير", tool_msgs[0]["content"])
+            return {
+                "content": "تمام يا محمد، سجلتلك التذكير فعلياً وهفكرك تشرب مية بعد 15 دقيقة.",
+                "model": "openai/gpt-oss-120b",
+                "tool_calls": [],
+            }
+
+        class _Always503Chat:
+            async def send_message(self, _parts):
+                raise RuntimeError("503 UNAVAILABLE: overloaded")
+
+        class _Always503Client:
+            def __init__(self):
+                self.aio = SimpleNamespace(
+                    chats=SimpleNamespace(create=lambda **kw: _Always503Chat())
+                )
+
+        fake_types = SimpleNamespace(
+            Part=SimpleNamespace(from_text=lambda text="": text, from_bytes=lambda **kw: kw),
+            Content=lambda **kw: kw,
+            GenerateContentConfig=lambda **kw: kw,
+        )
+        huge_sys = (
+            "You are A3MELY.\n"
+            + ("STATIC_RULE " * 550)
+            + "\nNow: Friday 2026-12-11 03:00 PM (24h: 15:00)\n"
+            "Open Tasks (authoritative SQLite DB): NONE (0)\n"
+            "STRICT LANGUAGE POLICY: Reply in Egyptian Arabic."
+        )
+        uid = 990078
+        with (
+            patch.object(agent_mod, "types", fake_types),
+            patch.object(agent_mod, "get_genai_client", return_value=_Always503Client()),
+            patch.object(agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value=huge_sys)),
+            patch.object(agent_mod, "build_user_tools", return_value=[_real_create_reminder]),
+            patch.object(agent_mod, "groq_chat_with_tools_sync", side_effect=_fake_groq_with_tools),
+            patch.object(agent_mod, "record_training_trace", new=AsyncMock()),
+            patch.object(agent_mod.asyncio, "sleep", new=AsyncMock()),
+            patch("core.agent_runtime.runner.get_recent_messages", new=AsyncMock(return_value=[])),
+            patch("core.agent_runtime.runner.get_effective_student_routing_mode", new=AsyncMock(return_value="off")),
+        ):
+            reply, _ = await agent_mod.run_agent(
+                bot=None,
+                user_id=uid,
+                chat_id=uid,
+                user_message="فكرني بعد 15 دقيقة أشرب مية",
+                user_first_name="محمد",
+            )
+        self.assertEqual(len(executed_calls), 1)
+        self.assertEqual(executed_calls[0], {"text": "أشرب مية", "minutes_from_now": 15})
+        self.assertIn("سجلتلك التذكير", reply)
+        self.assertNotIn("ماتسجلش فعلياً", reply)
+        # Verify the system prompt passed to Groq kept the dynamic DB tail (`Now:` + `Open Tasks`) + tool mode rule!
+        first_sys = groq_captured_msgs[0][0]["content"]
+        self.assertIn("Now: Friday 2026-12-11", first_sys)
+        self.assertIn("Open Tasks (authoritative SQLite DB): NONE", first_sys)
+        self.assertIn("FALLBACK TOOL MODE RULE", first_sys)
+        self.assertIn("FALLBACK MODE RULE", build_groq_fallback_system_prompt(huge_sys, allow_tools=False))
+
+        # 3) Context-Aware Tool Router inherits EXACT active domains from recent history on follow-ups/corrections
+        def _mk(n: str):
+            def _f():
+                return n
+            _f.__name__ = n
+            return _f
+
+        pool = [
+            _mk("save_personal_memory"),
+            _mk("web_search"),
+            _mk("log_expense"),
+            _mk("send_or_draft_gmail"),
+            _mk("schedule_google_meet"),
+            _mk("add_user_medication"),
+            _mk("create_reminder"),
+            _mk("generate_excel_or_pdf_file"),
+            _mk("control_phone_screen_or_hardware"),
+            _mk("get_islamic_prayer_times"),
+        ]
+
+        # 3a) Expense correction follow-up ("لا خليها 200") inherits `finance`, NOT `documents`/`islamic`/`phone_hw`
+        fin_hist = [
+            {"role": "user", "content": "سجل مصروف 150 جنيه غدا"},
+            {"role": "model", "content": "تم تسجيل مصروف 150 جنيه."},
+        ]
+        fin_domains = detect_tool_domains("لا خليها 200", recent_history=fin_hist)
+        self.assertIn("finance", fin_domains)
+        self.assertNotIn("documents", fin_domains)
+        self.assertNotIn("islamic", fin_domains)
+        fin_tools = {f.__name__ for f in filter_tools_for_message(pool, "لا خليها 200", recent_history=fin_hist)}
+        self.assertIn("log_expense", fin_tools)
+        self.assertNotIn("generate_excel_or_pdf_file", fin_tools)
+
+        # 3b) Gmail retry follow-up ("ابعته تاني") inherits `google`, exposing `send_or_draft_gmail`!
+        mail_hist = [
+            {"role": "user", "content": "ابعت ايميل على جيميل للعميل أحمد"},
+            {"role": "model", "content": "تمام جهزتلك الإيميل."},
+        ]
+        mail_tools = {f.__name__ for f in filter_tools_for_message(pool, "ابعته تاني", recent_history=mail_hist)}
+        self.assertIn("send_or_draft_gmail", mail_tools)
+        self.assertNotIn("generate_excel_or_pdf_file", mail_tools)
+
+        # 3c) Medication follow-up ("شيلها") inherits `health_vault`!
+        med_hist = [
+            {"role": "user", "content": "سجل دوا بنادول كل يوم الساعة 9"},
+            {"role": "model", "content": "سجلتلك جرعة الدواء."},
+        ]
+        med_domains = detect_tool_domains("شيلها", recent_history=med_hist)
+        self.assertIn("health_vault", med_domains)
+
+        # 3d) Pure conceptual/educational chat stays ultra-lean (`core` only — NO PDF/phone/alarm bloat!)
+        chat_domains = detect_tool_domains("اشرحلي الفرق بين TCP و UDP")
+        self.assertEqual(chat_domains, {"core"})
+        chat_tools = {f.__name__ for f in filter_tools_for_message(pool, "اشرحلي الفرق بين TCP و UDP")}
+        self.assertIn("web_search", chat_tools)
+        self.assertNotIn("generate_excel_or_pdf_file", chat_tools)
+        self.assertNotIn("control_phone_screen_or_hardware", chat_tools)
+        self.assertNotIn("create_reminder", chat_tools)
+
+        # 3e) Stale active web session & active PDF do NOT pollute unrelated chat via `compute_session_extra_domains`!
+        from core.tools import compute_session_extra_domains
+
+        clear_web_session_memory(uid)
+        clear_active_pdf_doc(uid)
+        record_browsed_output(uid, "https://mostaql.com/projects", "LINKS:\n- مشروع -> https://mostaql.com/project/1")
+        save_active_pdf_doc(uid, "# محاضرة\nمحتوى المحاضرة " * 15, title="محاضرة", filename="lec.pdf")
+        self.assertEqual(compute_session_extra_domains(uid, "اشرحلي الفرق بين TCP و UDP"), set())
+        self.assertIn("web", compute_session_extra_domains(uid, "افتح أول واحد"))
+        self.assertIn("documents", compute_session_extra_domains(uid, "شيل الجزء ده من الملف"))
+        clear_web_session_memory(uid)
+        clear_active_pdf_doc(uid)
+
 
 if __name__ == "__main__":
     unittest.main()

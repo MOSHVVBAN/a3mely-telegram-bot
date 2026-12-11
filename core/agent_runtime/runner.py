@@ -26,9 +26,9 @@ from core.agent_runtime.helpers import (
     get_genai_client,
     resolve_agent_reply,
 )
+from core.agent_runtime.groq_fallback import run_groq_tool_fallback
 from core.agent_runtime.model_config import (
     build_gemini_generation_config,
-    build_groq_fallback_system_prompt,
     compute_output_token_budget,
     response_was_token_starved,
 )
@@ -123,6 +123,7 @@ async def run_agent(
     _groq_chat = getattr(_agent_mod, "groq_chat_sync", groq_chat_sync)
     _aio = getattr(_agent_mod, "asyncio", asyncio)
 
+    history = await get_recent_messages(user_id, limit=14)
     system_instruction = await _build_sys(
         user_id,
         tz,
@@ -132,16 +133,29 @@ async def run_agent(
     )
     tool_tracker: dict = {"called": False, "calls": []}
     progress = LiveProgressTracker(bot, chat_id)
-    tools = _build_tools(
-        bot,
-        user_id,
-        chat_id,
-        tz,
-        tool_tracker,
-        user_message=trimmed_msg,
-        has_media=bool(media_bytes),
-        progress_tracker=progress,
-    )
+    try:
+        tools = _build_tools(
+            bot,
+            user_id,
+            chat_id,
+            tz,
+            tool_tracker,
+            user_message=trimmed_msg,
+            has_media=bool(media_bytes),
+            progress_tracker=progress,
+            recent_history=history[-6:],
+        )
+    except TypeError:
+        tools = _build_tools(
+            bot,
+            user_id,
+            chat_id,
+            tz,
+            tool_tracker,
+            user_message=trimmed_msg,
+            has_media=bool(media_bytes),
+            progress_tracker=progress,
+        )
 
     # 1. Voyager-Style Skill Fast Path: replay proven multi-step distilled skills directly in Python (~1s, $0)
     if not media_bytes and trimmed_msg and tools:
@@ -158,7 +172,6 @@ async def run_agent(
         except Exception:
             logging.debug("Synthesized skill fast-path skipped", exc_info=True)
 
-    history = await get_recent_messages(user_id, limit=14)
     routing_mode = await get_effective_student_routing_mode()
     if routing_mode in ("cascade", "hybrid", "primary") and not is_student_live_serving_enabled():
         routing_mode = "shadow"
@@ -406,31 +419,25 @@ async def run_agent(
                     if last_exc is None:
                         break
 
-                # Graceful Groq text fallback when all Gemini models hit 503/429 (preserving DB truth tail!)
+                # Tool-capable + DB-truth-preserving Groq fallback when all Gemini models hit 503/429
                 if last_exc is not None:
                     if not media_bytes and trimmed_msg and _is_transient_model_error(last_exc):
-                        groq_history = "\n".join(
-                            f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content'][:400]}"
-                            for m in history[-6:]
-                        )
-                        groq_prompt = (
-                            f"Recent chat context:\n{groq_history}\n\nLatest user message:\n{trimmed_msg}"
-                            if groq_history
-                            else trimmed_msg
-                        )
-                        groq_sys = build_groq_fallback_system_prompt(system_instruction)
-                        groq_reply = await _aio.to_thread(
-                            _groq_chat,
-                            groq_prompt,
-                            system_prompt=groq_sys,
-                            temperature=0.3,
-                            max_tokens=max_output_tokens,
-                            record_trace=False,
+                        groq_reply, groq_model_lbl = await run_groq_tool_fallback(
+                            user_message=trimmed_msg,
+                            history=history,
+                            system_instruction=system_instruction,
+                            tools=tools,
+                            tool_tracker=tool_tracker,
+                            max_output_tokens=max_output_tokens,
                         )
                         if groq_reply:
-                            logging.warning("All Gemini models unavailable; answered cleanly via Groq fallback.")
+                            logging.warning(
+                                "All Gemini models unavailable; answered cleanly via %s (tools_called=%d).",
+                                groq_model_lbl,
+                                len(tool_tracker["calls"]),
+                            )
                             raw_text = groq_reply
-                            active_model = "groq-fallback"
+                            active_model = groq_model_lbl
                             last_exc = None
                             chat = None
                     if last_exc is not None:

@@ -32,7 +32,7 @@ from core.agent_runtime.helpers import (
 from core.agent_runtime.prompts import BASE_SYSTEM_PROMPT
 from core.agent_runtime.runner import run_agent
 from core.db import get_user_active_reminders
-from core.groq_client import groq_chat_sync
+from core.groq_client import groq_chat_sync, groq_chat_with_tools_sync
 from core.language_policy import is_unexpected_english_drift, resolve_target_language
 from core.tools import build_user_tools
 from knowledge.distillation import record_training_trace
@@ -64,6 +64,7 @@ __all__ = [
     "get_genai_client",
     "get_user_active_reminders",
     "groq_chat_sync",
+    "groq_chat_with_tools_sync",
     "is_gemini_4_model",
     "record_training_trace",
     "resolve_agent_reply",

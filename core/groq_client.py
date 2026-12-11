@@ -1,13 +1,18 @@
-"""Lightweight Groq API client (`llama-3.3-70b-versatile`) via standard `requests`.
-Used for ultra-fast, high-quality Markdown structuring, study plans, and text generation."""
+"""Lightweight Groq API client via standard `requests`.
+Supports both plain text completions (`groq_chat_sync`) and OpenAI-compatible
+function-calling completions (`groq_chat_with_tools_sync`) for resilient agent fallback.
+"""
+from __future__ import annotations
+
 import logging
 import os
+from typing import Any
 import requests
 
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-
 _GROQ_MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b")
+_GROQ_TOOL_MODELS = ("openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b")
 
 
 def groq_chat_sync(
@@ -46,6 +51,7 @@ def groq_chat_sync(
                         if record_trace:
                             try:
                                 from knowledge.distillation import record_groq_trace_sync
+
                                 record_groq_trace_sync(user_prompt, txt, model_name=m, system_prompt=system_prompt)
                             except Exception:
                                 pass
@@ -53,4 +59,55 @@ def groq_chat_sync(
             logging.warning("Groq model %s status %s: %s", m, r.status_code, r.text[:160])
         except Exception:
             logging.exception("Groq API call failed for %s", m)
+    return None
+
+
+def groq_chat_with_tools_sync(
+    messages: list[dict[str, Any]],
+    tools_schema: list[dict[str, Any]] | None = None,
+    model: str | None = None,
+    temperature: float = 0.25,
+    max_tokens: int = 4096,
+) -> dict[str, Any] | None:
+    """Call Groq `/chat/completions` with OpenAI-compatible function-calling tools.
+    Returns `{"content": str, "tool_calls": list[dict], "model": str}` or `None` on failure.
+    """
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        return None
+
+    candidates = (model,) if model else _GROQ_TOOL_MODELS
+    for m in candidates:
+        payload: dict[str, Any] = {
+            "model": m,
+            "messages": messages,
+            "temperature": temperature,
+            "max_completion_tokens": int(max_tokens),
+        }
+        if tools_schema:
+            payload["tools"] = tools_schema
+            payload["tool_choice"] = "auto"
+
+        try:
+            r = requests.post(
+                _GROQ_URL,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json=payload,
+                timeout=35,
+            )
+            if r.ok:
+                choices = r.json().get("choices") or []
+                if choices:
+                    msg = choices[0].get("message") or {}
+                    content = (msg.get("content") or "").strip()
+                    tool_calls = msg.get("tool_calls") or []
+                    if content or tool_calls:
+                        return {
+                            "content": content,
+                            "tool_calls": tool_calls,
+                            "model": m,
+                        }
+            logging.warning("Groq tool model %s status %s: %s", m, r.status_code, r.text[:180])
+        except Exception:
+            logging.exception("Groq tool API call failed for %s", m)
     return None
