@@ -7,7 +7,12 @@ from aiogram.types import InlineKeyboardMarkup
 from core.db import record_local_brain_hit
 from core.disambiguation import try_smart_disambiguation
 from core.humanizer import pick_natural_greeting
-from core.intent_guard import is_conversational_question, requires_ai_reasoning
+from core.intent_guard import (
+    has_conditional_or_negation_intent,
+    is_conversational_followup_or_correction,
+    is_conversational_question,
+    requires_ai_reasoning,
+)
 from core.local_brain_helpers import (
     _CAPABILITIES_REPLY,
     _CONVERSATIONAL_FAST_REPLIES,
@@ -162,7 +167,8 @@ async def try_local_brain(
 
     # 1b. Modular feature routers ($0 API)
     _is_question = is_conversational_question(clean_raw, norm)
-    _needs_ai = requires_ai_reasoning(clean_raw, norm)
+    _is_followup_or_fix = is_conversational_followup_or_correction(clean_raw, norm)
+    _needs_ai = requires_ai_reasoning(clean_raw, norm) or _is_followup_or_fix
 
     if not _is_question and not _needs_ai:
         habit_reply = await try_local_habit_command(user_id, norm, clean_raw, today_str)
@@ -306,11 +312,13 @@ async def try_local_brain(
         return sc_res
 
     # Zero-Failure Compound & Conversational Timed Reminders ($0 API, immune to 503 spikes)
-    compound_rem_res = await try_compound_local_reminders(
-        bot, user_id, chat_id, norm, clean_raw, now, tz, today_str, _is_question
-    )
-    if compound_rem_res is not None:
-        return compound_rem_res
+    # Guarded against conditional/negation/batch-rule prompts (e.g. "لو ملقتش مشاريع... بلاش تبعتلي")
+    if not has_conditional_or_negation_intent(norm) and not _is_followup_or_fix:
+        compound_rem_res = await try_compound_local_reminders(
+            bot, user_id, chat_id, norm, clean_raw, now, tz, today_str, _is_question
+        )
+        if compound_rem_res is not None:
+            return compound_rem_res
 
     if _has_compound_intents(norm):
         return None

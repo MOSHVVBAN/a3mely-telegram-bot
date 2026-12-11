@@ -5,6 +5,13 @@ import asyncio
 import os
 from google import genai
 
+from core.agent_runtime.model_config import (
+    build_gemini_generation_config,
+    build_groq_fallback_system_prompt,
+    compute_output_token_budget,
+    is_gemini_4_model,
+    response_was_token_starved,
+)
 from core.security import redact_sensitive_output
 
 _genai_client: genai.Client | None = None

@@ -121,13 +121,39 @@ async def init_knowledge_tables() -> None:
     await purge_polluted_personal_kb_entries()
 
 
+_KB_ACTION_OR_CONTEXT_RE = None
+
+
+def _is_eligible_for_kb_lookup(raw_query: str, norm: str) -> bool:
+    """Block action verbs, negations, corrections, and conversational follow-ups from hitting static Q&A cache."""
+    import re as _re
+
+    global _KB_ACTION_OR_CONTEXT_RE
+    if _KB_ACTION_OR_CONTEXT_RE is None:
+        _KB_ACTION_OR_CONTEXT_RE = _re.compile(
+            r"(?:^|\s)(?:"
+            r"اعمل\w*|افتح\w*|اقفل\w*|شغل\w*|وقف\w*|ابعت\w*|ارسل\w*|اكتب\w*|صمم\w*|"
+            r"حول\w*|لخص\w*|ترجم\w*|راقب\w*|حدث\w*|عدل\w*|احذف\w*|امسح\w*|سجل\w*|ضيف\w*|"
+            r"بلاش|مش\s+|مفيش|مافيش|قصدي|اقصد|غلط|تاني|كمان|برضو|نفسه|نفسها"
+            r")(?:\s|$)",
+            _re.IGNORECASE,
+        )
+    if _KB_ACTION_OR_CONTEXT_RE.search(norm):
+        return False
+    # Never hijack short anaphoric follow-ups (e.g., "ايه ده", "شرح دي", "ازاي ده")
+    words = norm.split()
+    if len(words) <= 4 and any(w in ("ده", "دي", "دول", "دا", "ديه") for w in words):
+        return False
+    return True
+
+
 async def search_knowledge_base(raw_query: str) -> tuple[int, str] | None:
-    """Search 100k+ entries in <2ms using exact index first, then SQLite FTS5 + Jaccard verification."""
+    """Search 100k+ entries in <2ms using exact index first, then high-precision FTS5 + Jaccard verification."""
     # NEVER serve shared KB answers for personal, profile, schedule, or follow-up queries!
     if is_personal_or_contextual_query(raw_query):
         return None
     norm = normalize_text(raw_query)
-    if len(norm) < 6:
+    if len(norm) < 6 or not _is_eligible_for_kb_lookup(raw_query, norm):
         return None
 
     now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
@@ -144,14 +170,15 @@ async def search_knowledge_base(raw_query: str) -> tuple[int, str] | None:
         await db.commit()
         return exact_row["id"], exact_row["answer"]
 
-    # 2. FTS5 BM25 candidate retrieval + strict token overlap check
+    # 2. High-precision FTS5 BM25 candidate retrieval + strict token overlap check
+    # Queries with <= 2 meaningful tokens MUST match exact only to avoid unrelated topic hijacks!
     query_tokens = extract_meaningful_tokens(norm)
-    if len(query_tokens) < 2:
+    if len(query_tokens) < 3:
         return None
 
     # Build safe OR query over alphanumeric stemmed tokens for FTS5
     safe_tokens = [t for t in sorted(query_tokens) if t.isalnum()]
-    if len(safe_tokens) < 2:
+    if len(safe_tokens) < 3:
         return None
     fts_expr = " OR ".join(f'"{t}"' for t in safe_tokens[:8])
 
@@ -160,7 +187,7 @@ async def search_knowledge_base(raw_query: str) -> tuple[int, str] | None:
         SELECT e.id, e.tokens_str, e.answer, e.score
         FROM kb_fts f
         JOIN kb_entries e ON e.id = f.rowid
-        WHERE kb_fts MATCH ? AND e.expires_at > ? AND e.score >= 0
+        WHERE kb_fts MATCH ? AND e.expires_at > ? AND e.score >= 1
         ORDER BY bm25(kb_fts), e.score DESC, e.hits DESC
         LIMIT 25
         """,
@@ -170,17 +197,19 @@ async def search_knowledge_base(raw_query: str) -> tuple[int, str] | None:
 
     best_score = 0.0
     best_row = None
-    min_threshold = 0.72 if len(query_tokens) >= 3 else 0.85
+    min_threshold = 0.86 if len(query_tokens) >= 4 else 0.90
 
     for row in candidates:
         cand_tokens = set(row["tokens_str"].split())
-        if not cand_tokens:
+        if len(cand_tokens) < 3:
+            continue
+        if abs(len(query_tokens) - len(cand_tokens)) > 1:
             continue
         inter = len(query_tokens & cand_tokens)
         union = len(query_tokens | cand_tokens)
         jaccard = inter / union
         # Slight boost for user-verified entries (score >= 3)
-        effective = jaccard + (0.03 if row["score"] >= 3 else 0.0)
+        effective = jaccard + (0.02 if row["score"] >= 3 else 0.0)
         if jaccard >= min_threshold and effective > best_score:
             best_score = effective
             best_row = row
@@ -207,6 +236,8 @@ async def store_knowledge_entry(
         return None
 
     norm = normalize_text(raw_query)
+    if not _is_eligible_for_kb_lookup(raw_query, norm):
+        return None
     tokens = sorted(extract_meaningful_tokens(norm))
     if len(tokens) < 2:
         return None

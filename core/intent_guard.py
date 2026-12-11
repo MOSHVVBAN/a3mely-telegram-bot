@@ -1,8 +1,8 @@
 """Smart Semantic Intent & Complexity Guard for `core/local_brain.py`.
 
-Prevents rigid $0 keyword interceptors from hijacking nuanced, conditional,
-multi-intent, mutation, or conversational Arabic/English requests that require
-full AI semantic understanding and tool planning.
+Prevents rigid $0 keyword interceptors and shared FTS5 cache from hijacking
+nuanced, conditional, negated, follow-up, correction, multi-intent, mutation,
+or conversational Arabic/English requests that require full AI reasoning.
 """
 import re
 
@@ -56,6 +56,16 @@ _CONDITIONAL_OR_BATCH_RULE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Conditional negation / exclusion / monitoring guards (must NEVER be hijacked by local reminder/feature NLU)
+_CONDITIONAL_NEGATION_RE = re.compile(
+    r"(?:^|\s)(?:"
+    r"لو|اذا|ملقتش|ملقيتش|محصلش|ماتحصلش|غير كده|الا لو|بلاش|"
+    r"متبعتش|ماتبعتش|متعملش|ماتعملش|بدون ما|من غير ما|راقبلي|راقب\s+"
+    r"|unless|otherwise|if\s+not|don'?t\s+send|only\s+if"
+    r")(?:\s|$)",
+    re.IGNORECASE,
+)
+
 # Polite / conversational requests & coaching / planning / mutation verbs that need real semantic reasoning
 _CONVERSATIONAL_ACTION_RE = re.compile(
     r"(?:^|\s)(?:"
@@ -75,6 +85,17 @@ _COMPOUND_IMPERATIVE_RE = re.compile(
     r"(?:^|\s)(?:واكتب|وسجل|واحفظ|ودون|واعمل|وابعت|واضيف|وضيف|وفكرني|وانشر|وعدل|وامسح|"
     r"واحسب\w*|وهات\w*|وشوف\w*|ولخص\w*|وقارن\w*|وفلتر\w*|وطلع\w*|واستخرج\w*"
     r"|and\s+(?:write|save|send|add|create|update|delete|calculate|compute|filter|summarize|compare))(?:\s|$)",
+    re.IGNORECASE,
+)
+
+# Corrections & context-dependent follow-ups referencing prior chat turns
+_CORRECTION_OR_FOLLOWUP_RE = re.compile(
+    r"(?:^|\s)(?:"
+    r"لا\s+انا\s+قصدي|انا\s+قصدي|قصدي|اقصد|مش\s+ده|مش\s+دي|مش\s+كده|مش\s+كدا|"
+    r"فهمت\s+غلط|فهمتني\s+غلط|الرد\s+غلط|ملهاش\s+علاقه|ملوش\s+علاقه|"
+    r"اعملها|ابعتها|ابعته|خليها|خليه|شوفه|شوفها|قولي\s+تاني|مره\s+تانيه|"
+    r"اللي\s+قولتلك|اللي\s+قلتلك|اللي\s+بعته|اللي\s+فات|بخصوص\s+ده|عن\s+ده"
+    r")(?:\s|$)",
     re.IGNORECASE,
 )
 
@@ -98,14 +119,46 @@ def is_conversational_question(raw_text: str, norm_text: str) -> bool:
     return False
 
 
+def has_conditional_or_negation_intent(norm_text: str) -> bool:
+    """Return True if normalized text expresses conditional/negation/exclusion/batch-rule logic
+    that MUST go to the AI Agent rather than blind local reminder or keyword handlers."""
+    norm = (norm_text or "").strip()
+    if not norm:
+        return False
+    return bool(_CONDITIONAL_OR_BATCH_RULE_RE.search(norm) or _CONDITIONAL_NEGATION_RE.search(norm))
+
+
+def is_conversational_followup_or_correction(raw_text: str, norm_text: str) -> bool:
+    """Return True when the user is correcting the bot or sending an anaphoric follow-up
+    that depends on recent conversation history (must NEVER be hijacked by stateless local NLU/KB)."""
+    norm = (norm_text or "").strip()
+    if not norm:
+        return False
+    if _CORRECTION_OR_FOLLOWUP_RE.search(norm):
+        return True
+    words = norm.split()
+    if len(words) <= 4 and any(tok in ("ده", "دي", "دول", "تاني", "برضو", "كمان", "نفسه", "نفسها") for tok in words):
+        # Preserve ultra-short explicit standalone greetings/commands
+        if norm not in ("تمام", "شكرا", "حبيبي", "عاش"):
+            return True
+    return False
+
+
 def requires_ai_reasoning(raw_text: str, norm_text: str) -> bool:
-    """Return True when a message has nuanced phrasing, conditions, reminders tied to entities,
-    mutations, chained actions, or multi-clause structure that rigid local keyword matchers must NOT hijack."""
+    """Return True when a message has nuanced phrasing, conditions, negations, follow-ups,
+    corrections, reminders tied to entities, mutations, chained actions, or multi-clause structure
+    that rigid local keyword matchers must NOT hijack."""
     norm = (norm_text or "").strip()
     if not norm:
         return False
 
     if _CONDITIONAL_OR_BATCH_RULE_RE.search(norm):
+        return True
+
+    if _CONDITIONAL_NEGATION_RE.search(norm):
+        return True
+
+    if is_conversational_followup_or_correction(raw_text, norm):
         return True
 
     if _CONVERSATIONAL_ACTION_RE.search(norm):
@@ -116,6 +169,10 @@ def requires_ai_reasoning(raw_text: str, norm_text: str) -> bool:
 
     words = norm.split()
     if len(words) >= 7 and _MULTI_CLAUSE_RE.search(norm):
+        return True
+
+    # Long natural narrative/explanatory prompts (>= 13 words) without an explicit direct imperative prefix
+    if len(words) >= 13 and not _IMPERATIVE_EXPLICIT.search(norm):
         return True
 
     return False

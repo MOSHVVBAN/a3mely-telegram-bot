@@ -7400,6 +7400,201 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(ranked), 12)
         self.assertEqual(ranked[0]["id"], 99)
 
+    async def test_anti_hijack_local_brain_fts_and_model_config_starvation_groq_truth(self):
+        """Test #77: Anti-hijacking hardening (intent_guard, local_brain, fts_store) +
+        model-aware Gemini 4/3.x generation config, thinking token-starvation recovery,
+        and DB-truth-preserving Groq fallback prompt."""
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+
+        import core.agent as agent_mod
+        from core.agent_runtime.model_config import (
+            build_gemini_generation_config,
+            build_groq_fallback_system_prompt,
+            compute_output_token_budget,
+            is_gemini_4_model,
+            response_was_token_starved,
+        )
+        from core.db import init_db
+        from core.intent_guard import (
+            has_conditional_or_negation_intent,
+            is_conversational_followup_or_correction,
+            requires_ai_reasoning,
+        )
+        from core.local_brain import try_local_brain
+        from knowledge.fts_store import (
+            init_knowledge_tables,
+            search_knowledge_base,
+            store_knowledge_entry,
+        )
+        from knowledge.text_utils import normalize_text
+
+        await init_db()
+        await init_knowledge_tables()
+
+        # 1) intent_guard catches conditional/negation, corrections, and anaphoric follow-ups while keeping direct commands fast
+        cond_msg = "لو ملقتش مشاريع برمجة النهاردة بلاش تبعتلي حاجة، غير كده فكرني بكره الصبح"
+        self.assertTrue(has_conditional_or_negation_intent(normalize_text(cond_msg)))
+        self.assertTrue(requires_ai_reasoning(cond_msg, normalize_text(cond_msg)))
+        fix_msg = "لا انا قصدي مشروع تاني مش ده"
+        self.assertTrue(is_conversational_followup_or_correction(fix_msg, normalize_text(fix_msg)))
+        self.assertTrue(requires_ai_reasoning(fix_msg, normalize_text(fix_msg)))
+        anaph_msg = "اعملها تاني"
+        self.assertTrue(is_conversational_followup_or_correction(anaph_msg, normalize_text(anaph_msg)))
+        self.assertTrue(requires_ai_reasoning(anaph_msg, normalize_text(anaph_msg)))
+        # Simple direct local commands MUST still pass through to tier-1 $0 local brain
+        simple_rem = "فكرني بعد 10 دقايق اشرب ميه"
+        simple_exp = "صرفت 50 جنيه قهوة"
+        self.assertFalse(requires_ai_reasoning(simple_rem, normalize_text(simple_rem)))
+        self.assertFalse(requires_ai_reasoning(simple_exp, normalize_text(simple_exp)))
+
+        # 2) local_brain MUST NOT hijack conditional/negation reminders or correction follow-ups
+        from zoneinfo import ZoneInfo
+
+        uid = 990077
+        tz = ZoneInfo("Africa/Cairo")
+        hijack_cond = await try_local_brain(None, uid, uid, cond_msg, tz)
+        self.assertIsNone(hijack_cond, f"local_brain hijacked conditional prompt: {hijack_cond}")
+        hijack_fix = await try_local_brain(None, uid, uid, "لا مش قصدي ده، فكرني بالمشروع التاني بعد ساعتين وبلاش تبعتلي لو خلصت", tz)
+        self.assertIsNone(hijack_fix, f"local_brain hijacked correction/negation prompt: {hijack_fix}")
+
+        # 3) FTS5 Knowledge Base blocks action commands, follow-ups, negations, and loose 2-token false positives
+        #    while still serving exact & high-precision evergreen Q&A
+        await store_knowledge_entry(
+            "ما هي عاصمة اليابان وتاريخها؟",
+            "عاصمة اليابان هي طوكيو وهي أكبر مدينة من حيث عدد السكان.",
+        )
+        # Action commands / negations / short follow-ups MUST NEVER be stored or served by KB
+        self.assertIsNone(await store_knowledge_entry("افتح واتساب وابعت لأحمد", "حاضر فتحت واتساب"))
+        self.assertIsNone(await store_knowledge_entry("لا انا قصدي التاني", "تمام عدلتها"))
+        self.assertIsNone(await search_knowledge_base("فكرني بعد 10 دقايق عاصمة اليابان"))
+        self.assertIsNone(await search_knowledge_base("لا مش قصدي عاصمة اليابان"))
+        self.assertIsNone(await search_knowledge_base("عاصمة اليابان"))  # only 2 tokens -> blocked from fuzzy hijack
+        # Exact evergreen question still hits cleanly!
+        exact_hit = await search_knowledge_base("ما هي عاصمة اليابان وتاريخها؟")
+        self.assertIsNotNone(exact_hit)
+        self.assertIn("طوكيو", exact_hit[1])
+
+        # 4) Model-aware Gemini config: Gemini 4 omits deprecated `temperature` & attaches ThinkingConfig;
+        #    Gemini 3.x sets sharp `temperature=0.3`; output budget floor is 4096 / 6144 compound / 8192 retry boost
+        class _FakeThinkingLevel:
+            LOW = "LEVEL_LOW"
+            MEDIUM = "LEVEL_MEDIUM"
+
+        fake_types = SimpleNamespace(
+            ThinkingLevel=_FakeThinkingLevel,
+            ThinkingConfig=lambda **kw: {"thinking_config": kw},
+            GenerateContentConfig=lambda **kw: kw,
+        )
+        self.assertTrue(is_gemini_4_model("gemini-4-hydrogen"))
+        self.assertFalse(is_gemini_4_model("gemini-3.5-flash-lite"))
+        self.assertEqual(compute_output_token_budget(2048), 4096)
+        self.assertEqual(compute_output_token_budget(2048, is_compound=True), 6144)
+        self.assertEqual(compute_output_token_budget(2048, retry_boost=True), 8192)
+
+        g4_cfg = build_gemini_generation_config(
+            fake_types, "gemini-4-hydrogen", "SYS", [], max_output_tokens=4096, is_compound=False
+        )
+        self.assertNotIn("temperature", g4_cfg)
+        self.assertEqual(g4_cfg["max_output_tokens"], 4096)
+        self.assertEqual(g4_cfg["thinking_config"], {"thinking_config": {"thinking_level": "LEVEL_LOW"}})
+
+        g4_compound_cfg = build_gemini_generation_config(
+            fake_types, "gemini-4-hydrogen", "SYS", [], max_output_tokens=6144, is_compound=True
+        )
+        self.assertEqual(g4_compound_cfg["thinking_config"], {"thinking_config": {"thinking_level": "LEVEL_MEDIUM"}})
+
+        g3_cfg = build_gemini_generation_config(
+            fake_types, "gemini-3.5-flash-lite", "SYS", [], max_output_tokens=4096, is_compound=False
+        )
+        self.assertEqual(g3_cfg["temperature"], 0.3)
+
+        # 5) Token-starvation detector + end-to-end auto-recovery inside run_agent
+        starved_resp = SimpleNamespace(
+            text="",
+            candidates=[
+                SimpleNamespace(
+                    finish_reason="MAX_TOKENS",
+                    content=SimpleNamespace(parts=[SimpleNamespace(thought=True, text="deep reasoning...")]),
+                )
+            ],
+        )
+        good_resp = SimpleNamespace(
+            text="الإجابة الواضحة بالعربي بعد رفع حدود التفكير.",
+            candidates=[
+                SimpleNamespace(
+                    finish_reason="STOP",
+                    content=SimpleNamespace(parts=[SimpleNamespace(thought=False, text="الإجابة الواضحة بالعربي بعد رفع حدود التفكير.")]),
+                )
+            ],
+        )
+        self.assertTrue(response_was_token_starved(starved_resp, ""))
+        self.assertFalse(response_was_token_starved(good_resp, "الإجابة الواضحة"))
+
+        created_configs: list[dict] = []
+
+        class _StarveThenRecoverChat:
+            def __init__(self, idx: int):
+                self._idx = idx
+
+            async def send_message(self, _parts):
+                return starved_resp if self._idx == 0 else good_resp
+
+        class _StarveClient:
+            def __init__(self):
+                self.call_idx = 0
+                self.aio = SimpleNamespace(chats=SimpleNamespace(create=self._create))
+
+            def _create(self, *, model, history, config):
+                created_configs.append({"model": model, "config": config})
+                ch = _StarveThenRecoverChat(self.call_idx)
+                self.call_idx += 1
+                return ch
+
+        fake_client = _StarveClient()
+        mock_types_run = SimpleNamespace(
+            Part=SimpleNamespace(from_text=lambda text="": text, from_bytes=lambda data=b"", mime_type="": data),
+            Content=lambda role="", parts=None: {"role": role, "parts": parts or []},
+            ThinkingLevel=_FakeThinkingLevel,
+            ThinkingConfig=lambda **kw: {"thinking_config": kw},
+            GenerateContentConfig=lambda **kw: kw,
+        )
+        with (
+            patch.object(agent_mod, "types", mock_types_run),
+            patch.object(agent_mod, "get_genai_client", return_value=fake_client),
+            patch.object(agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYS_PROMPT")),
+            patch.object(agent_mod, "build_user_tools", return_value=[]),
+            patch.object(agent_mod, "record_training_trace", new=AsyncMock()),
+            patch("core.agent_runtime.runner.get_recent_messages", new=AsyncMock(return_value=[])),
+            patch("core.agent_runtime.runner.get_effective_student_routing_mode", new=AsyncMock(return_value="off")),
+        ):
+            recovered_reply, _ = await agent_mod.run_agent(
+                bot=None, user_id=uid, chat_id=uid, user_message="اشرحلي الفرق بين REST و GraphQL"
+            )
+        self.assertIn("الإجابة الواضحة", recovered_reply)
+        self.assertEqual(len(created_configs), 2)
+        self.assertGreaterEqual(created_configs[0]["config"]["max_output_tokens"], 4096)
+        self.assertGreaterEqual(created_configs[1]["config"]["max_output_tokens"], 8192)
+
+        # 6) Groq fallback prompt preserves dynamic DB truth tail even when full system prompt exceeds 10,000 chars!
+        huge_system = (
+            "You are A3MELY, a sharp personal AI assistant.\n"
+            + ("STATIC_RULES_PADDING " * 500)
+            + "\nNow: Friday 2026-12-11 02:30 PM (24h: 14:30)\n"
+            "Open Tasks (authoritative SQLite DB): NONE (0)\n"
+            "Active Autonomous Goals (authoritative SQLite DB — ONLY list these!):\n"
+            "- [ID 7] مراقبة مشاريع Next.js فوق $150\n"
+            "STRICT LANGUAGE POLICY: Reply in natural Egyptian Arabic."
+        )
+        self.assertGreater(len(huge_system), 10000)
+        groq_sys = build_groq_fallback_system_prompt(huge_system, max_chars=5600)
+        self.assertLessEqual(len(groq_sys), 5700)
+        self.assertIn("Now: Friday 2026-12-11", groq_sys)
+        self.assertIn("Open Tasks (authoritative SQLite DB): NONE", groq_sys)
+        self.assertIn("مراقبة مشاريع Next.js", groq_sys)
+        self.assertIn("STRICT LANGUAGE POLICY", groq_sys)
+        self.assertIn("FALLBACK MODE RULE", groq_sys)
+
 
 if __name__ == "__main__":
     unittest.main()
