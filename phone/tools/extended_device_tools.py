@@ -1,0 +1,228 @@
+"""Extended Android Device Bridge Agent Tools (v50.0):
+- Local file browsing, smart search, preview, folder creation, renaming & direct app sharing
+- Contacts search, SMS inbox reading & confirmation-gated SMS sending
+- On-device Background Task Runner (conditional delayed/periodic multi-step automation)
+"""
+from __future__ import annotations
+
+import json
+import re
+
+from phone.tools.apps_and_sites import _find_saved_contact_phone, resolve_app_package
+
+
+async def send_command_to_phone(
+    user_id: int, action: str, params: dict | None = None, timeout_sec: float = 25.0
+):
+    import phone.android_tools as _at
+
+    return await _at.send_command_to_phone(user_id, action, params or {}, timeout_sec=timeout_sec)
+
+
+def build_extended_device_tools(user_id: int, _mark, bot=None, chat_id: int = 0) -> list:
+    """Expose Extended Device Bridge tools for local files, SMS/Contacts, and background tasks."""
+
+    async def manage_phone_local_files(
+        action: str = "search",
+        path: str = "",
+        query: str = "",
+        ext_filter: str = "",
+        new_name: str = "",
+        target_app: str = "",
+        extra_text: str = "",
+        limit: int = 15,
+    ) -> str:
+        """Browse, search, inspect, organize, or share REAL local files on the user's Android phone!
+        - `action='list'`: list files inside `path` (e.g. 'downloads', 'documents', 'pictures', or full `/storage/...` path).
+        - `action='search'`: recursively search across Downloads, Documents, DCIM, WhatsApp Media & MediaStore using `query` and optional `ext_filter` (e.g. 'pdf', 'jpg').
+        - `action='read_info'`: inspect metadata + read text preview of a local file (`path`).
+        - `action='mkdir'`: create a folder at `path`.
+        - `action='rename'`: rename file at `path` to `new_name`.
+        - `action='share'`: share/send local file `path` directly into `target_app` (e.g. 'واتساب', 'تيليجرام', 'جيميل') with optional `extra_text`!"""
+        _mark("manage_phone_local_files", action=action, query=query[:50], path=path[:60])
+        act = (action or "search").strip().lower()
+
+        if act == "list":
+            _, msg = await send_command_to_phone(
+                user_id,
+                "files_list",
+                {"path": path.strip(), "ext": ext_filter.strip(), "limit": max(1, min(int(limit or 25), 50))},
+                timeout_sec=18.0,
+            )
+            return msg
+
+        if act == "search":
+            _, msg = await send_command_to_phone(
+                user_id,
+                "files_search",
+                {"query": query.strip(), "ext": ext_filter.strip(), "limit": max(1, min(int(limit or 15), 30))},
+                timeout_sec=18.0,
+            )
+            return msg
+
+        if act in ("read", "read_info", "info", "inspect"):
+            _, msg = await send_command_to_phone(
+                user_id, "files_read_info", {"path": path.strip()}, timeout_sec=15.0
+            )
+            return msg
+
+        if act in ("mkdir", "rename", "share"):
+            pkg = (await resolve_app_package(target_app.strip()) or "") if target_app.strip() else ""
+            _, msg = await send_command_to_phone(
+                user_id,
+                "files_manage",
+                {
+                    "op": act,
+                    "path": path.strip(),
+                    "new_name": new_name.strip(),
+                    "package": pkg,
+                    "text": extra_text.strip(),
+                },
+                timeout_sec=18.0,
+            )
+            return msg
+
+        return "⚠️ إجراء غير مدعوم للملفات — استخدم: list | search | read_info | mkdir | rename | share."
+
+    async def manage_phone_sms_and_contacts(
+        action: str = "contacts_search",
+        query: str = "",
+        phone_or_name: str = "",
+        message_text: str = "",
+        sender_filter: str = "",
+        limit: int = 10,
+    ) -> str:
+        """Read phone Contacts, read SMS inbox messages, or send an SMS (ALWAYS protected by a Confirmation Card!).
+        - `action='contacts_search'`: find contact names & phone numbers on the user's phone (also checks saved memories).
+        - `action='sms_read'`: read recent SMS inbox messages matching optional `query` or `sender_filter`.
+        - `action='sms_send'`: resolve recipient (`phone_or_name` can be a phone number OR a contact name!) and open an interactive Confirmation Card before sending the SMS."""
+        _mark("manage_phone_sms_and_contacts", action=action, query=(query or phone_or_name)[:50])
+        act = (action or "contacts_search").strip().lower()
+
+        if act in ("contacts", "contacts_search", "find_contact"):
+            q = (query or phone_or_name).strip()
+            ok, msg = await send_command_to_phone(
+                user_id, "contacts_search", {"query": q, "limit": max(1, min(int(limit or 15), 30))}, timeout_sec=15.0
+            )
+            if ok:
+                return msg
+            saved_ph = await _find_saved_contact_phone(user_id, q) if q else None
+            if saved_ph:
+                return f"📇 وجدت رقم «{q}» في ذاكرتك المحفوظة: {saved_ph}\n({msg})"
+            return msg
+
+        if act in ("sms_read", "read_sms", "inbox"):
+            _, msg = await send_command_to_phone(
+                user_id,
+                "sms_read",
+                {
+                    "query": query.strip(),
+                    "sender": sender_filter.strip(),
+                    "limit": max(1, min(int(limit or 10), 25)),
+                },
+                timeout_sec=16.0,
+            )
+            return msg
+
+        if act in ("sms_send", "send_sms"):
+            raw_target = (phone_or_name or query).strip()
+            body = (message_text or "").strip()
+            if not raw_target or not body:
+                return "⚠️ لازم تحدد اسم/رقم المستلم ونص الرسالة لإرسال SMS."
+
+            digits = re.sub(r"[^0-9+]", "", raw_target)
+            contact_name = ""
+            resolved_phone = digits if len(digits) >= 7 else ""
+
+            if not resolved_phone:
+                contact_name = raw_target
+                ok_c, c_msg = await send_command_to_phone(
+                    user_id, "contacts_search", {"query": raw_target, "limit": 5}, timeout_sec=12.0
+                )
+                m_ph = re.search(r"(\+?\d[\d\s\-]{6,16}\d)", c_msg or "") if ok_c else None
+                if m_ph:
+                    resolved_phone = re.sub(r"[\s\-]+", "", m_ph.group(1))
+                else:
+                    saved_ph = await _find_saved_contact_phone(user_id, raw_target)
+                    if saved_ph:
+                        resolved_phone = saved_ph
+
+            if not resolved_phone:
+                return f"⚠️ ملقتش رقم محفوظ لـ «{raw_target}» — ابعتلي رقمه عشان أجهّزلك رسالة SMS فوراً."
+
+            if bot is not None:
+                from core.action_confirm import create_pending_confirmation, render_confirmation_preview
+
+                payload = {"phone": resolved_phone, "text": body, "contact_name": contact_name}
+                preview = render_confirmation_preview("send_sms", payload)
+                _, status_msg = await create_pending_confirmation(
+                    bot,
+                    user_id,
+                    chat_id or user_id,
+                    action_type="send_sms",
+                    payload=payload,
+                    preview_text=preview,
+                )
+                return status_msg
+
+            _, msg = await send_command_to_phone(
+                user_id, "sms_send", {"phone": resolved_phone, "text": body}, timeout_sec=15.0
+            )
+            return msg
+
+        return "⚠️ إجراء غير مدعوم — استخدم: contacts_search | sms_read | sms_send."
+
+    async def manage_phone_background_tasks(
+        action: str = "run",
+        task_name: str = "مهمة أتمتة خلفية",
+        steps_json: str = "[]",
+        delay_seconds: int = 0,
+        interval_minutes: int = 0,
+        condition: str = "always",
+        task_id: str = "",
+    ) -> str:
+        """Run, schedule, list, or cancel local Android Background Automation Tasks directly on the phone!
+        - `action='run'` (or `'schedule'`): run or schedule a multi-step local workflow (`steps_json` is a JSON list of `{"action": "<DeviceExecutor action>", "params": {...}}`).
+          Supports `delay_seconds` (0..86400), optional `interval_minutes` (0..1440), and runtime `condition`:
+          `'always'`, `'charging'`, `'not_charging'`, `'wifi_connected'`, `'battery_below:<N>'`, `'battery_above:<N>'`.
+        - `action='list'`: list active/scheduled on-device background tasks and their latest execution logs.
+        - `action='cancel'`: stop & remove a scheduled background task by `task_id`."""
+        _mark("manage_phone_background_tasks", action=action, task_name=task_name[:50])
+        act = (action or "run").strip().lower()
+
+        if act == "list":
+            _, msg = await send_command_to_phone(user_id, "bg_task_list", {}, timeout_sec=14.0)
+            return msg
+
+        if act in ("cancel", "stop", "delete"):
+            _, msg = await send_command_to_phone(
+                user_id, "bg_task_cancel", {"task_id": task_id.strip()}, timeout_sec=14.0
+            )
+            return msg
+
+        # Validate steps_json cleanly before dispatching to Android
+        try:
+            parsed = json.loads(steps_json or "[]")
+            if not isinstance(parsed, list) or not parsed:
+                return "⚠️ لازم تمرر `steps_json` كقائمة JSON فيها خطوة واحدة على الأقل للتنفيذ الخلفي."
+            safe_steps_json = json.dumps(parsed[:10], ensure_ascii=False)
+        except Exception:
+            return "⚠️ صيغة `steps_json` غير صالحة — يجب أن تكون JSON array."
+
+        params = {
+            "task_name": (task_name or "مهمة خلفية").strip()[:100],
+            "steps_json": safe_steps_json,
+            "delay_seconds": max(0, min(int(delay_seconds or 0), 86400)),
+            "interval_minutes": max(0, min(int(interval_minutes or 0), 1440)),
+            "condition": (condition or "always").strip()[:40],
+        }
+        if task_id.strip():
+            params["task_id"] = task_id.strip()[:40]
+        _, msg = await send_command_to_phone(user_id, "bg_task_run", params, timeout_sec=16.0)
+        return msg
+
+    return [
+        manage_phone_local_files,
+        manage_phone_sms_and_contacts,
+        manage_phone_background_tasks,
+    ]

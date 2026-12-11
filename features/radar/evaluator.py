@@ -86,7 +86,9 @@ def _generate_proposal_sync(
         "• استخدم فقط المهارات الحقيقية المذكورة أعلاه، وممنوع تماماً اختلاق خبرات أو سنوات خبرة أو روابط غير موجودة.\n"
         "• بدون علامات ** أو مقدمات خارج العرض (اكتب نص العرض الجاهز مباشرة)."
     )
-    out = groq_chat_sync(
+    import features.freelance_radar as _fr_mod
+
+    out = _fr_mod.groq_chat_sync(
         prompt,
         system_prompt="You are an honest, top-rated freelance & job application writer who never fabricates experience.",
         temperature=0.3,
@@ -191,9 +193,11 @@ async def prepare_validated_radar_package(
         validate_proposal_against_profile,
     )
 
+    import features.freelance_radar as _fr_mod
+
     full_body = str(proj.get("full_text") or "").strip()
     if len(full_body) < 80:
-        full_body = await asyncio.to_thread(_fetch_project_full_details_sync, proj["url"], proj.get("snippet", ""))
+        full_body = await asyncio.to_thread(_fr_mod._fetch_project_full_details_sync, proj["url"], proj.get("snippet", ""))
         # If cloud HTTP failed/blocked on an auth/Cloudflare site & phone is paired -> read silently via paired phone!
         if len(full_body) < 80:
             try:
@@ -227,7 +231,7 @@ async def prepare_validated_radar_package(
         logging.debug("Radar filtered out %s (%s)", proj["url"], reject_reason)
         return None
 
-    proposal = await asyncio.to_thread(_generate_proposal_sync, proj, ev["profile"], ev["estimate"])
+    proposal = await asyncio.to_thread(_fr_mod._generate_proposal_sync, proj, ev["profile"], ev["estimate"])
     rec_cost = str(ev["estimate"].get("recommended_cost") or 50)
     rec_days = str(ev["estimate"].get("recommended_days") or 3)
     val = validate_proposal_against_profile(
@@ -308,7 +312,9 @@ async def generate_proposal_for_project_id(pid: str, user_id: int = 0) -> str:
             f"📊 التوافق: {ev['match']['label_ar']} | الحجم: {ev['estimate']['scope_ar']} | "
             f"المخاطر: {ev['risk']['label_ar']} | التقدير: {ev['estimate']['summary_ar']}\n\n"
         )
-    proposal = await asyncio.to_thread(_generate_proposal_sync, proj, profile)
+    import features.freelance_radar as _fr_mod
+
+    proposal = await asyncio.to_thread(_fr_mod._generate_proposal_sync, proj, profile)
     return f"✍️ عرض جاهز للفرصة ({proj['title']}):\n{header_extra}{proposal}"
 
 
@@ -346,7 +352,9 @@ async def open_one_tap_apply_card(bot: Bot | None, user_id: int, chat_id: int, p
     if not proj:
         return "⚠️ الفرصة دي مبقتش متاحة في القائمة، اطلب مني أفحص الفرص الجديدة تاني."
 
-    pkg = await prepare_validated_radar_package(user_id, proj, min_score=45, for_auto_apply=False)
+    import features.freelance_radar as _fr_mod
+
+    pkg = await _fr_mod.prepare_validated_radar_package(user_id, proj, min_score=45, for_auto_apply=False)
     if not pkg:
         dup = await check_duplicate_application(user_id, proj["url"])
         if dup:

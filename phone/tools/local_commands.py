@@ -5,13 +5,21 @@ import re
 
 from core.db import record_local_brain_hit
 from knowledge.text_utils import normalize_text
-from phone.android_bridge import get_paired_device
-from phone.android_tools import send_command_to_phone
 from phone.intent_filters import (
     extract_whatsapp_phone_from_chat_cmd,
     has_explicit_app_cue,
     is_non_app_open_target,
 )
+
+
+async def get_paired_device(user_id: int):
+    import phone.android_tools as _at
+    return await _at.get_paired_device(user_id)
+
+
+async def send_command_to_phone(user_id: int, action: str, params: dict | None = None, timeout_sec: float = 25.0):
+    import phone.android_tools as _at
+    return await _at.send_command_to_phone(user_id, action, params or {}, timeout_sec=timeout_sec)
 from phone.tools.apps_and_sites import (
     _find_saved_contact_phone,
     _find_saved_social_profile_url,

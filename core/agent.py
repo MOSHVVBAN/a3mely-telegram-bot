@@ -1,6 +1,10 @@
 """Modular AI Agent orchestrator facade."""
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime
+from google.genai import types
+
 from core.agent_runtime.context_builder import (
     _EXPLICIT_WEB_REFERENCE_CUES,
     _INTERNAL_STATE_QUERY_CUES,
@@ -22,8 +26,11 @@ from core.agent_runtime.helpers import (
 )
 from core.agent_runtime.prompts import BASE_SYSTEM_PROMPT
 from core.agent_runtime.runner import run_agent
+from core.db import get_user_active_reminders
+from core.groq_client import groq_chat_sync
 from core.language_policy import is_unexpected_english_drift, resolve_target_language
 from core.tools import build_user_tools
+from knowledge.distillation import record_training_trace
 
 # target_lang=
 
@@ -41,10 +48,16 @@ __all__ = [
     "_is_model_not_found_error",
     "_is_transient_model_error",
     "_should_inject_web_session_context",
+    "asyncio",
     "build_user_tools",
+    "datetime",
     "get_agent_model_chain",
     "get_ai_semaphore",
     "get_genai_client",
+    "get_user_active_reminders",
+    "groq_chat_sync",
+    "record_training_trace",
     "resolve_agent_reply",
     "run_agent",
+    "types",
 ]

@@ -15,7 +15,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from core.db import get_db
 
 CONFIRM_TTL_SEC = 600  # 10 minutes
-EDITABLE_ACTION_TYPES = ("web_interact", "send_gmail")
+EDITABLE_ACTION_TYPES = ("web_interact", "send_gmail", "send_sms")
 
 # user_id -> {"token": str, "field_key": str, "field_label": str, "card_chat_id": int, "card_message_id": int, "expires_at": float}
 _ACTIVE_EDIT_SESSIONS: dict[int, dict] = {}
@@ -97,6 +97,19 @@ def render_confirmation_preview(action_type: str, payload: dict, fallback_previe
             f"• <b>المحتوى:</b>\n{_html.escape(body_txt)}"
         )
 
+    if action_type == "send_sms":
+        phone = str(payload.get("phone") or "")
+        cname = str(payload.get("contact_name") or "").strip()
+        txt = str(payload.get("text") or "")
+        if len(txt) > 1600:
+            txt = txt[:1599].rstrip() + "…"
+        recip = f"{_html.escape(cname)} (<code>{_html.escape(phone)}</code>)" if cname else f"<code>{_html.escape(phone)}</code>"
+        return (
+            "💬 <b>إرسال رسالة قصيرة (SMS) من موبايلك</b>\n"
+            f"• المستلم: {recip}\n\n"
+            f"• <b>نص الرسالة:</b>\n{_html.escape(txt)}"
+        )
+
     return fallback_preview
 
 
@@ -137,6 +150,11 @@ def get_editable_fields(action_type: str, payload: dict) -> list[dict]:
             {"key": "subject", "label": "الموضوع", "value": str(payload.get("subject") or "")},
             {"key": "body", "label": "المحتوى", "value": str(payload.get("body") or "")},
             {"key": "to_email", "label": "المستلم", "value": str(payload.get("to_email") or "")},
+        ]
+    if action_type == "send_sms":
+        return [
+            {"key": "text", "label": "نص الرسالة", "value": str(payload.get("text") or "")},
+            {"key": "phone", "label": "رقم المستلم", "value": str(payload.get("phone") or "")},
         ]
     return []
 
@@ -220,6 +238,11 @@ async def update_confirmation_field(
             return False, None, "⚠️ تعذر تعديل هذه الخانة."
     elif action_type == "send_gmail":
         if field_key not in ("subject", "body", "to_email"):
+            return False, None, "⚠️ الخانة المطلوبة غير موجودة."
+        old_val_len = len(str(payload.get(field_key) or ""))
+        payload[field_key] = clean_val
+    elif action_type == "send_sms":
+        if field_key not in ("phone", "text"):
             return False, None, "⚠️ الخانة المطلوبة غير موجودة."
         old_val_len = len(str(payload.get(field_key) or ""))
         payload[field_key] = clean_val
@@ -490,6 +513,14 @@ async def execute_confirmed_action(bot: Bot | None, user_id: int, token: str) ->
         mins = max(1, min(int(payload.get("minutes") or 15), 240))
         ok, msg = await send_command_to_phone(user_id, "focus_lock", {"minutes": mins})
         return ok, (f"🔒 {msg}" if ok else f"⚠️ {msg}")
+
+    if action_type == "send_sms":
+        import phone.android_tools as _at
+
+        phone = str(payload.get("phone") or "").strip()
+        txt = str(payload.get("text") or "").strip()
+        ok, msg = await _at.send_command_to_phone(user_id, "sms_send", {"phone": phone, "text": txt}, timeout_sec=16.0)
+        return ok, (msg if ok else f"⚠️ {msg}")
 
     return False, f"⚠️ نوع أمر غير معروف: {action_type}"
 

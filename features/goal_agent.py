@@ -84,6 +84,16 @@ async def init_goal_agent_tables() -> None:
     await db.execute(
         "CREATE INDEX IF NOT EXISTS idx_auto_goals_status ON autonomous_goals(status, user_id)"
     )
+    for col_sql in (
+        "ALTER TABLE autonomous_goals ADD COLUMN goal_type TEXT NOT NULL DEFAULT 'freelance'",
+        "ALTER TABLE autonomous_goals ADD COLUMN plan_json TEXT NOT NULL DEFAULT '{}'",
+        "ALTER TABLE autonomous_goals ADD COLUMN step_state_json TEXT NOT NULL DEFAULT '{}'",
+        "ALTER TABLE autonomous_goals ADD COLUMN phone_actions_json TEXT NOT NULL DEFAULT '[]'",
+    ):
+        try:
+            await db.execute(col_sql)
+        except Exception:
+            pass
     await db.commit()
 
 
@@ -324,12 +334,30 @@ async def create_autonomous_goal(
     deadline_hours: float | None = None,
     deadline_at: str = "",
     send_summary_if_none: bool = True,
+    goal_type: str = "",
+    phone_actions_json: str = "",
     tz: ZoneInfo | None = None,
 ) -> tuple[int, str]:
-    """Create and persist a Goal-Driven Background Agent mission in SQLite."""
+    """Create and persist a Goal-Driven Background Agent mission in SQLite (freelance OR universal web+phone)."""
     await init_goal_agent_tables()
     used_tz = tz or get_tz()
     parsed = parse_goal_constraints(goal_text, tz=used_tz)
+
+    from features.goal_planner import build_universal_goal_plan, is_universal_or_phone_goal
+
+    is_universal = is_universal_or_phone_goal(goal_text, explicit_goal_type=goal_type, phone_actions_json=phone_actions_json)
+    univ_plan = (
+        build_universal_goal_plan(
+            goal_text,
+            custom_urls=custom_urls or parsed["custom_urls"],
+            keywords=keywords or parsed["keywords"],
+            phone_actions_json=phone_actions_json,
+        )
+        if is_universal
+        else {}
+    )
+    final_goal_type = str(univ_plan.get("goal_type") or "freelance") if is_universal else "freelance"
+    final_phone_actions = list(univ_plan.get("phone_actions") or [])
 
     final_kw = keywords.strip() or parsed["keywords"]
     final_plats = platforms.strip() or parsed["platforms"] or "all"
@@ -337,8 +365,10 @@ async def create_autonomous_goal(
     final_budget = float(min_budget) if (min_budget is not None and float(min_budget) > 0) else parsed["min_budget"]
     final_rating = float(min_client_rating) if (min_client_rating is not None and float(min_client_rating) > 0) else parsed["min_client_rating"]
     final_action = (action_mode.strip().lower() if action_mode.strip() else parsed["action_mode"])
-    if final_action not in ("prepare_approval_card", "notify_only", "auto_apply"):
-        final_action = "prepare_approval_card"
+    if final_action not in ("prepare_approval_card", "notify_only", "auto_apply", "phone_action"):
+        final_action = "phone_action" if final_phone_actions else "prepare_approval_card"
+    elif is_universal and final_phone_actions and not action_mode.strip():
+        final_action = "phone_action"
 
     final_deadline = deadline_at.strip()
     if not final_deadline:
@@ -368,8 +398,9 @@ async def create_autonomous_goal(
         INSERT INTO autonomous_goals (
             user_id, chat_id, goal_text, keywords, platforms, custom_urls,
             min_budget, min_client_rating, min_match_score, action_mode,
-            deadline_at, send_summary_if_none, seen_urls_json, stats_json, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, 'active')
+            deadline_at, send_summary_if_none, seen_urls_json, stats_json, status,
+            goal_type, plan_json, step_state_json, phone_actions_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, 'active', ?, ?, '{}', ?)
         """,
         (
             user_id,
@@ -385,6 +416,9 @@ async def create_autonomous_goal(
             final_deadline,
             1 if final_send_summary else 0,
             json.dumps(init_stats, ensure_ascii=False),
+            final_goal_type,
+            json.dumps(univ_plan, ensure_ascii=False),
+            json.dumps(final_phone_actions, ensure_ascii=False),
         ),
     )
     await db.commit()
@@ -393,6 +427,19 @@ async def create_autonomous_goal(
         asyncio.create_task(backup_db_snapshot())
     except RuntimeError:
         pass
+
+    if is_universal:
+        src_lbl = univ_plan.get("watch_source", "web_search")
+        act_names = ", ".join(a.get("action", "") for a in final_phone_actions) or "تنبيه فوري على تليجرام"
+        return (
+            goal_id,
+            f"🤖 تم تشغيل وكيل المهام الذاتية المستقلة #{goal_id} بنجاح!\n\n"
+            f"• الهدف: {goal_text.strip()[:180]}\n"
+            f"• مصدر المراقبة التكيفي: {src_lbl}\n"
+            f"• التنفيذ التلقائي عند تحقق الشرط: {act_names}\n"
+            f"• الموعد النهائي: {final_deadline[:16].replace('T', ' ')}\n\n"
+            "الوكيل شغال في الخلفية باستمرار، بيتكيّف تلقائياً مع أي تغيير في المصادر، وهينفّذ خطوة بخطوة فور تحقق الشرط.",
+        )
 
     conds: list[str] = []
     if final_kw:
@@ -406,6 +453,7 @@ async def create_autonomous_goal(
         "prepare_approval_card": "كتابة عرض مخصص وتجهيزه في كارت الموافقة بضغطة واحدة",
         "auto_apply": "تقديم تلقائي بعد اجتياز الـ 8 بوابات والشروط بالكامل",
         "notify_only": "تنبيه فوري بتفاصيل الفرصة",
+        "phone_action": "تنفيذ تلقائي على الموبايل عند تحقق الشرط",
     }[final_action]
     conds.append(f"• التصرف عند التطابق: {action_ar}")
     if final_deadline:
@@ -600,6 +648,95 @@ async def run_autonomous_goal_tick(
         stats.setdefault("ratings_seen", [])
         stats.setdefault("sample_titles", [])
         stats.setdefault("reject_log", [])
+
+        g_type = str(goal.get("goal_type") or "freelance").strip().lower()
+        if g_type != "freelance":
+            from features.goal_planner import (
+                build_universal_goal_plan,
+                evaluate_universal_condition,
+                execute_goal_phone_actions,
+                observe_universal_goal,
+            )
+
+            try:
+                plan = json.loads(goal.get("plan_json") or "{}")
+            except Exception:
+                plan = {}
+            if not plan:
+                plan = build_universal_goal_plan(
+                    str(goal.get("goal_text") or ""),
+                    custom_urls=str(goal.get("custom_urls") or ""),
+                    keywords=str(goal.get("keywords") or ""),
+                    phone_actions_json=str(goal.get("phone_actions_json") or ""),
+                )
+            try:
+                step_state = json.loads(goal.get("step_state_json") or "{}")
+            except Exception:
+                step_state = {}
+
+            obs_ok, used_src, obs_text = await observe_universal_goal(uid, plan, step_state)
+            stats["runs"] = int(stats.get("runs", 0)) + 1
+            if obs_ok:
+                stats["scanned"] = int(stats.get("scanned", 0)) + 1
+            verdict = await evaluate_universal_condition(plan, obs_text) if obs_ok else {"matched": False, "summary_ar": "", "next_query": ""}
+            if verdict.get("next_query"):
+                step_state["adapted_query"] = verdict["next_query"]
+            step_state["last_source"] = used_src
+
+            u_status = "active"
+            u_matched = 0
+            u_decisions = [{"source": used_src, "obs_ok": obs_ok, "matched": bool(verdict.get("matched"))}]
+            if verdict.get("matched"):
+                u_matched = 1
+                stats["matched"] = int(stats.get("matched", 0)) + 1
+                await execute_goal_phone_actions(
+                    bot, uid, cid, gid, plan, str(verdict.get("summary_ar") or obs_text[:350])
+                )
+                summary_counters["cards_prepared"] += 1
+                u_status = "completed"
+            else:
+                deadline_str = str(goal.get("deadline_at") or "").strip()
+                if deadline_str:
+                    try:
+                        dl_dt = datetime.fromisoformat(deadline_str)
+                        if dl_dt.tzinfo is None:
+                            dl_dt = dl_dt.replace(tzinfo=tz)
+                        curr_cmp = curr if curr.tzinfo is not None else curr.replace(tzinfo=tz)
+                        if curr_cmp >= dl_dt:
+                            if bool(goal.get("send_summary_if_none", 1)) and bot is not None:
+                                await bot.send_message(
+                                    chat_id=cid,
+                                    text=(
+                                        f"📊 ملخص انتهاء الهدف الخلفي #{gid}\n\n"
+                                        f"• الهدف: {str(goal.get('goal_text') or '')[:180]}\n"
+                                        f"• عدد جولات المراقبة: {stats['runs']} (مصدر: {used_src})\n"
+                                        f"• النتيجة: لم يتحقق الشرط حتى انتهاء المهلة."
+                                    ),
+                                )
+                                summary_counters["summaries_sent"] += 1
+                                u_status = "expired_summarized"
+                            else:
+                                u_status = "completed"
+                    except Exception:
+                        pass
+
+            await db.execute(
+                """
+                UPDATE autonomous_goals
+                SET stats_json = ?, step_state_json = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (json.dumps(stats, ensure_ascii=False), json.dumps(step_state, ensure_ascii=False), u_status, gid),
+            )
+            await db.execute(
+                """
+                INSERT INTO autonomous_goal_runs (goal_id, scanned_count, matched_count, decisions_json)
+                VALUES (?, ?, ?, ?)
+                """,
+                (gid, 1 if obs_ok else 0, u_matched, json.dumps(u_decisions, ensure_ascii=False)),
+            )
+            await db.commit()
+            continue
 
         kw_list = [k.strip() for k in re.split(r"[,،]+", goal.get("keywords") or "") if len(k.strip()) >= 2]
         min_budget = goal.get("min_budget")
@@ -861,16 +998,22 @@ def build_goal_agent_tools(bot: Bot | None, user_id: int, chat_id: int, tz: Zone
         action_mode: str = "prepare_approval_card",
         deadline_hours: float = 0.0,
         send_summary_if_none: bool = True,
+        goal_type: str = "",
+        phone_actions_json: str = "",
         goal_id: int = 0,
     ) -> str:
         """Create, list, run immediately, or pause an Autonomous Multi-Step Background Goal Agent in SQLite!
-        Use whenever the user gives a conditional open-ended background goal or asks to list/check active goals.
-        [ILLUSTRATIVE EXAMPLE ONLY — NEVER show as user's real goals: monitoring projects matching keywords/budget/rating].
+        Handles BOTH freelance/job goals AND ANY universal web-to-phone or device-monitoring background goal
+        (e.g., watching any website/price/news/SMS/battery/downloads and automatically executing phone actions
+        like urgent_ring, ringer, save_note, open_app, sms_send [confirmation-gated], or ui_macro!).
         - `action`: 'create' | 'list' | 'run_now' | 'cancel'
-        - `action_mode`: 'prepare_approval_card' (default), 'notify_only', or 'auto_apply' (ONLY if user explicitly asks to submit without approval)."""
+        - `goal_type`: '' (auto-detect) | 'freelance' | 'web_to_phone' | 'device_monitor' | 'universal'
+        - `phone_actions_json`: optional JSON list of phone actions `[{"action":"urgent_ring|ringer|tts|save_note|open_app|sms_send|ui_macro", "params":{...}}]`
+        - `action_mode`: 'prepare_approval_card' (default), 'phone_action', 'notify_only', or 'auto_apply'."""
         _mark(
             "manage_autonomous_goal",
             action=action,
+            goal_type=goal_type[:30],
             keywords=keywords[:60],
             platforms=platforms[:40],
             min_budget=min_budget,
@@ -886,7 +1029,7 @@ def build_goal_agent_tools(bot: Bot | None, user_id: int, chat_id: int, tz: Zone
             res = await run_autonomous_goal_tick(bot, target_goal_id=int(goal_id) if goal_id else None)
             return (
                 f"✅ تم تشغيل جولة فحص فورية للوكيل الخلفي "
-                f"(أهداف: {res['goals_checked']} | كروت موافقة جاهزة: {res['cards_prepared']} | ملخصات سوق: {res['summaries_sent']})."
+                f"(أهداف: {res['goals_checked']} | إجراءات/كروت جاهزة: {res['cards_prepared']} | ملخصات: {res['summaries_sent']})."
             )
 
         _, msg = await create_autonomous_goal(
@@ -902,6 +1045,8 @@ def build_goal_agent_tools(bot: Bot | None, user_id: int, chat_id: int, tz: Zone
             action_mode=action_mode,
             deadline_hours=deadline_hours if deadline_hours > 0 else None,
             send_summary_if_none=bool(send_summary_if_none),
+            goal_type=goal_type,
+            phone_actions_json=phone_actions_json,
             tz=tz,
         )
         return msg

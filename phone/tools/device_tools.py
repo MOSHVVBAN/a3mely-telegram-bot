@@ -3,13 +3,21 @@ from __future__ import annotations
 
 import re
 
-from phone.android_bridge import get_paired_device
-from phone.android_tools import send_command_to_phone
 from phone.tools.apps_and_sites import (
     _find_saved_contact_phone,
     resolve_app_package,
     save_learned_app,
 )
+
+
+async def get_paired_device(user_id: int):
+    import phone.android_tools as _at
+    return await _at.get_paired_device(user_id)
+
+
+async def send_command_to_phone(user_id: int, action: str, params: dict | None = None, timeout_sec: float = 25.0):
+    import phone.android_tools as _at
+    return await _at.send_command_to_phone(user_id, action, params or {}, timeout_sec=timeout_sec)
 
 
 def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, tz=None) -> list:

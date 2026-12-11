@@ -60,9 +60,11 @@ async def run_freelance_radar_scan(
         kw_raw = str(s["keywords"] or "").strip()
         cache_key = (plat_spec, kw_raw[:60], custom_urls)
 
+        import features.freelance_radar as _fr_mod
+
         if cache_key not in feed_cache:
             feed_cache[cache_key] = await asyncio.to_thread(
-                _fetch_all_platform_feeds_sync,
+                _fr_mod._fetch_all_platform_feeds_sync,
                 plat_spec,
                 8,
                 kw_raw,
@@ -96,7 +98,7 @@ async def run_freelance_radar_scan(
                 continue
             new_seen.add(p["id"])
 
-            pkg = await prepare_validated_radar_package(
+            pkg = await _fr_mod.prepare_validated_radar_package(
                 uid,
                 p,
                 keywords=kws,
@@ -104,7 +106,7 @@ async def run_freelance_radar_scan(
                 for_auto_apply=auto_apply,
             )
             if pkg is None and auto_apply:
-                pkg = await prepare_validated_radar_package(
+                pkg = await _fr_mod.prepare_validated_radar_package(
                     uid, p, keywords=kws, min_score=min_score, for_auto_apply=False
                 )
                 allow_auto_this = False

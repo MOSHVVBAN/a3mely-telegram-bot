@@ -87,7 +87,17 @@ async def run_agent(
     is_image = bool(media_bytes and media_mime_type and media_mime_type.startswith("image/"))
     if is_image and media_bytes:
         remember_last_screen_image(user_id, media_bytes, media_mime_type or "image/jpeg")
-    system_instruction = await _build_dynamic_system_prompt(
+    import core.agent as _agent_mod
+
+    _types = getattr(_agent_mod, "types", types)
+    _build_sys = getattr(_agent_mod, "_build_dynamic_system_prompt", _build_dynamic_system_prompt)
+    _build_tools = getattr(_agent_mod, "build_user_tools", build_user_tools)
+    _get_client = getattr(_agent_mod, "get_genai_client", get_genai_client)
+    _groq_chat = getattr(_agent_mod, "groq_chat_sync", groq_chat_sync)
+    _rec_trace = getattr(_agent_mod, "record_training_trace", record_training_trace)
+    _aio = getattr(_agent_mod, "asyncio", asyncio)
+
+    system_instruction = await _build_sys(
         user_id,
         tz,
         user_first_name=user_first_name,
@@ -96,7 +106,7 @@ async def run_agent(
     )
     tool_tracker: dict = {"called": False, "calls": []}
     progress = LiveProgressTracker(bot, chat_id)
-    tools = build_user_tools(
+    tools = _build_tools(
         bot,
         user_id,
         chat_id,
@@ -262,28 +272,28 @@ async def run_agent(
             last_exc: Exception | None = None
 
             if not served_by_student:
-                client = get_genai_client()
+                client = _get_client()
                 chat_history = [
-                    types.Content(
+                    _types.Content(
                         role="user" if m["role"] == "user" else "model",
-                        parts=[types.Part.from_text(text=m["content"])],
+                        parts=[_types.Part.from_text(text=m["content"])],
                     )
                     for m in history
                 ]
                 message_parts: list = []
                 if media_bytes and media_mime_type:
-                    message_parts.append(types.Part.from_bytes(data=media_bytes, mime_type=media_mime_type))
+                    message_parts.append(_types.Part.from_bytes(data=media_bytes, mime_type=media_mime_type))
                 if is_image:
-                    message_parts.append(types.Part.from_text(text=build_photo_workflow_prompt(trimmed_msg)))
+                    message_parts.append(_types.Part.from_text(text=build_photo_workflow_prompt(trimmed_msg)))
                 elif trimmed_msg:
-                    message_parts.append(types.Part.from_text(text=trimmed_msg))
+                    message_parts.append(_types.Part.from_text(text=trimmed_msg))
                 elif media_bytes:
                     prompt_hint = (
                         "اسمع الرسالة الصوتية دي كويس ورد عليها بشكل طبيعي ومختصر، ولو فيها طلب نفذه فوراً."
                         if (media_mime_type and media_mime_type.startswith("audio/"))
                         else build_photo_workflow_prompt("")
                     )
-                    message_parts.append(types.Part.from_text(text=prompt_hint))
+                    message_parts.append(_types.Part.from_text(text=prompt_hint))
 
                 model_chain = get_agent_model_chain(model_name)
                 active_model = model_chain[0]
@@ -296,7 +306,7 @@ async def run_agent(
                             chat = client.aio.chats.create(
                                 model=candidate_model,
                                 history=chat_history,
-                                config=types.GenerateContentConfig(
+                                config=_types.GenerateContentConfig(
                                     system_instruction=system_instruction,
                                     tools=tools,
                                     temperature=0.5,
@@ -317,7 +327,7 @@ async def run_agent(
                                 )
                                 expanded_all_tools = True
                                 try:
-                                    tools = build_user_tools(
+                                    tools = _build_tools(
                                         bot,
                                         user_id,
                                         chat_id,
@@ -329,7 +339,7 @@ async def run_agent(
                                         include_all_tools=True,
                                     )
                                 except TypeError:
-                                    tools = build_user_tools(
+                                    tools = _build_tools(
                                         bot,
                                         user_id,
                                         chat_id,
@@ -353,7 +363,7 @@ async def run_agent(
                                 )
                                 attempt += 1
                                 if attempt < max_attempts:
-                                    await asyncio.sleep(1.2 * attempt)
+                                    await _aio.sleep(1.2 * attempt)
                                     continue
                                 break
                             if idx > 0 and _is_model_not_found_error(exc):
@@ -375,7 +385,7 @@ async def run_agent(
                             else trimmed_msg
                         )
                         groq_reply = await asyncio.to_thread(
-                            groq_chat_sync,
+                            _groq_chat,
                             groq_prompt,
                             system_prompt=system_instruction[:6000],
                             temperature=0.4,
@@ -670,7 +680,7 @@ async def run_agent(
                     learned_cache_id = await store_knowledge_entry(
                         trimmed_msg, clean_reply, user_first_name=user_first_name
                     )
-                await record_training_trace(
+                await _rec_trace(
                     source="gemini_chat",
                     user_prompt=trimmed_msg,
                     assistant_reply=clean_reply,
@@ -678,7 +688,7 @@ async def run_agent(
                     system_hint=trace_hint,
                 )
             else:
-                await record_training_trace(
+                await _rec_trace(
                     source="gemini_tool",
                     user_prompt=trimmed_msg,
                     assistant_reply=clean_reply,

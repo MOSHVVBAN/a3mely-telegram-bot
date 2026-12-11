@@ -1277,15 +1277,15 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok_paste)
         self.assertIn("contaminated_marker", reason)
 
-        # 3. Android v49.0 Manifest, Play Protect safety, permanent signing key, Facebook People-Search, upgraded WebReader & CI audit
-        self.assertEqual(LATEST_APK_VERSION, 49)
+        # 3. Android v50.0 Manifest, Play Protect safety, permanent signing key, Extended Device Bridge & CI audit
+        self.assertEqual(LATEST_APK_VERSION, 50)
         root_dir = Path(__file__).resolve().parent.parent
         manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
         manifest_txt = manifest_path.read_text(encoding="utf-8")
         tree = ET.fromstring(manifest_txt)
         ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "49")
-        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "49.0")
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "50")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "50.0")
         self.assertIn(".NoteViewerActivity", manifest_txt)
         self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
         self.assertIn("android.intent.action.SEARCH", manifest_txt)
@@ -1314,8 +1314,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         voice_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "VoiceCommandActivity.java").read_text(
             encoding="utf-8"
         )
-        self.assertIn("APP_VERSION_CODE = 49", bridge_java)
-        self.assertIn('info.put("ver", 49)', main_java)
+        self.assertIn("APP_VERSION_CODE = 50", bridge_java)
+        self.assertIn('info.put("ver", 50)', main_java)
         self.assertIn('case "save_note":', exec_java)
         self.assertIn('case "open_note":', exec_java)
         self.assertIn("NOT_INSTALLED:", exec_java)
@@ -1493,8 +1493,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("جاري تجهيز التحديث", txt_stale)
                 self.assertIn("جاري تجهيز", kb_stale.inline_keyboard[0][0].text)
 
-                # Once phone is on v49 -> renders "✅ التطبيق على أحدث إصدار"!
-                up_dev = {**stale_dev, "app_version": 49}
+                # Once phone is on latest version -> renders "✅ التطبيق على أحدث إصدار"!
+                up_dev = {**stale_dev, "app_version": ab.LATEST_APK_VERSION}
                 with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=up_dev)):
                     txt_ok, kb_ok = await render_phone_hub_view(927)
                 self.assertIn("على أحدث إصدار", txt_ok)
@@ -1960,8 +1960,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("android.intent.action.SHOW_ALARMS", manifest_txt)
         self.assertNotIn("BIND_ACCESSIBILITY_SERVICE", manifest_txt)
         self.assertNotIn("BIND_NOTIFICATION_LISTENER_SERVICE", manifest_txt)
-        self.assertNotIn("READ_SMS", manifest_txt)
-        self.assertNotIn("READ_CONTACTS", manifest_txt)
+        self.assertIn("READ_SMS", manifest_txt)
+        self.assertIn("READ_CONTACTS", manifest_txt)
 
         # 8. Generalized multi-app curriculum + 3 new Golden Eval Gate checks
         curr_txt = "\n".join(TOOL_CURRICULUM)
@@ -2946,7 +2946,7 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
 
         # 6. Agent system prompt explicitly enforces universal private web login & forbids Anti-Ban refusal on freelance sites
         root_dir = Path(__file__).resolve().parent.parent
-        agent_src = (root_dir / "core" / "agent.py").read_text(encoding="utf-8")
+        agent_src = (root_dir / "core" / "agent_runtime" / "prompts.py").read_text(encoding="utf-8")
         self.assertIn("UNIVERSAL PRIVATE WEB LOGIN", agent_src)
         self.assertIn("https://www.fiverr.com/login", agent_src)
 
@@ -6748,6 +6748,223 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("https://store1.example/rtx5070", dr["dossier"])
         self.assertIn("https://bench2.example/rtx5070-review", dr["dossier"])
         self.assertIn("web", detect_tool_domains("اعملي بحث عميق وقارن أسعار السوق"))
+
+    # 70. Adaptive Vision UI Macro Automation (Cross-App Chaining, Self-Recovery, Zero-Stall, & UiMacroExecutor.java Audit)
+    async def test_adaptive_vision_ui_macro_automation_and_self_recovery(self):
+        import json as _json
+        import features.vision_macro_engine as vme
+        from features.vision_screen_agent import build_vision_action_keyboard, handle_vision_callback_action
+
+        uid = 97001
+        await vme.init_vision_macro_tables()
+
+        dispatched: list[tuple[str, dict]] = []
+
+        async def _fake_phone(user_id, action, params=None, timeout_sec=25.0):
+            dispatched.append((action, dict(params or {})))
+            if action == "contacts_search":
+                return True, "📇 نتائج جهات الاتصال:\n• أحمد علي — 01099887766"
+            if action == "files_search":
+                return True, "🔎 نتائج البحث:\n📄 contract_2026.pdf (120 KB)\n   PATH:/storage/emulated/0/Download/contract_2026.pdf"
+            if action == "files_manage":
+                return False, "FAILED: Direct WhatsApp share blocked by picker"
+            if action == "intent_action":
+                return True, "تم فتح محادثة واتساب للرقم 01099887766 ✅"
+            if action == "ui_macro":
+                return True, "• [GUIDED_OVERLAY_READY] تم تحديد موضع الإرسال بمؤشر بصري"
+            return True, "OK"
+
+        plan_json = _json.dumps({
+            "steps": [
+                {"action": "lookup_contact", "label": "البحث عن رقم أحمد", "params": {"query": "أحمد"}},
+                {"action": "find_file", "label": "البحث عن ملف العقد", "params": {"query": "contract"}},
+                {"action": "share_file", "label": "إرسال الملف على واتساب", "params": {"path": "{{file_path}}", "target_app": "واتساب", "phone": "{{contact_phone}}"}},
+                {"action": "tap", "label": "زر إرسال", "params": {"x": 910, "y": 930}},
+            ]
+        }, ensure_ascii=False)
+        recovery_json = _json.dumps({
+            "action": "intent_action",
+            "label": "بديل فتح شات واتساب مباشرة",
+            "params": {"type": "whatsapp", "target": "{{contact_phone}}", "text": "بعتلك الملف"},
+        }, ensure_ascii=False)
+
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_phone), patch.object(
+            vme, "groq_chat_sync", side_effect=[plan_json, recovery_json]
+        ):
+            res = await vme.execute_adaptive_ui_macro(
+                user_id=uid,
+                goal_text="افتح واتساب، ابعت لأحمد ملف العقد، واضغط إرسال",
+                app_name="واتساب",
+                auto_adapt=True,
+            )
+
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["status"], "completed")
+        self.assertEqual(res["adaptations"], 1)
+        self.assertEqual(res["vars"].get("contact_phone"), "01099887766")
+        self.assertEqual(res["vars"].get("file_path"), "/storage/emulated/0/Download/contract_2026.pdf")
+        # Verify recovery injected resolved {{contact_phone}} dynamically!
+        intent_calls = [p for act, p in dispatched if act == "intent_action"]
+        self.assertEqual(len(intent_calls), 1)
+        self.assertEqual(intent_calls[0]["target"], "01099887766")
+        # Verify UiMacroExecutor.java exists, has balanced braces/parens, and zero forbidden APIs
+        from pathlib import Path
+        macro_java = (
+            Path(__file__).resolve().parent.parent
+            / "android-app" / "src" / "ai" / "vora" / "a3mely" / "UiMacroExecutor.java"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(macro_java.count("{"), macro_java.count("}"))
+        self.assertEqual(macro_java.count("("), macro_java.count(")"))
+        self.assertIn("showTapBeaconOverlay", macro_java)
+        self.assertNotIn("AccessibilityService", macro_java)
+        # Verify Vision keyboard exposes 1-tap macro button
+        kb = build_vision_action_keyboard({
+            "session_id": 77,
+            "app_name": "WhatsApp",
+            "ui_elements": [{"label": "Send", "center_xy": [900, 900]}],
+            "resolution_steps": ["اضغط إرسال"],
+            "suggested_replies": [],
+        })
+        cb_vals = [b.callback_data for r in kb.inline_keyboard for b in r]
+        self.assertIn("vis:macro:77", cb_vals)
+
+    # 71. Extended Device Bridge (Files, SMS/Contacts + Confirmation Card, Background Task Runner + Java v50.0 Audits)
+    async def test_extended_device_bridge_files_sms_contacts_and_bg_tasks(self):
+        import json as _json
+        from pathlib import Path
+        from types import SimpleNamespace
+        from core.action_confirm import (
+            execute_confirmed_action,
+            init_action_confirmations_table,
+            update_confirmation_field,
+        )
+        from core.tool_router import detect_tool_domains
+        from phone.tools.extended_device_tools import build_extended_device_tools
+
+        uid = 97101
+        await init_action_confirmations_table()
+        sent_cards: list[dict] = []
+
+        class _FakeSmsBot:
+            async def send_message(self, chat_id, text, reply_markup=None, parse_mode=None):
+                sent_cards.append({"chat_id": chat_id, "text": text, "reply_markup": reply_markup})
+                return SimpleNamespace(message_id=710)
+
+        dispatched: list[tuple[str, dict]] = []
+
+        async def _fake_phone(user_id, action, params=None, timeout_sec=25.0):
+            dispatched.append((action, dict(params or {})))
+            if action == "contacts_search":
+                return True, "📇 نتائج:\n• كريم حسن — 01122334455"
+            if action == "files_search":
+                return True, "🔎 نتائج:\n📄 invoice.pdf\n   PATH:/storage/emulated/0/Download/invoice.pdf"
+            if action == "sms_send":
+                return True, "✅ تم إرسال رسالة SMS مباشرة إلى 01122334455 بنجاح."
+            if action == "bg_task_run":
+                return True, "⏱️ تم جدولة المهمة الخلفية بنجاح ✅"
+            return True, "OK"
+
+        bot = _FakeSmsBot()
+        tools = {fn.__name__: fn for fn in build_extended_device_tools(uid, lambda *a, **k: None, bot=bot, chat_id=uid)}
+
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_phone):
+            f_out = await tools["manage_phone_local_files"](action="search", query="invoice", ext_filter="pdf")
+            self.assertIn("invoice.pdf", f_out)
+
+            # SMS Send MUST resolve contact name & open Confirmation Card first!
+            s_out = await tools["manage_phone_sms_and_contacts"](
+                action="sms_send", phone_or_name="كريم", message_text="هتأخر 10 دقايق"
+            )
+            self.assertIn("PENDING_USER_CONFIRMATION", s_out)
+            self.assertEqual(len(sent_cards), 1)
+            self.assertIn("01122334455", sent_cards[0]["text"])
+            # Extract token from confirmation card, edit text inline, then approve & execute!
+            ok_cb = sent_cards[0]["reply_markup"].inline_keyboard[0][0].callback_data
+            tok = ok_cb.split(":", 1)[1]
+            ed_ok, _, _ = await update_confirmation_field(uid, tok, "text", "وصلت قدام الباب")
+            self.assertTrue(ed_ok)
+            exec_ok, exec_msg = await execute_confirmed_action(bot, uid, tok)
+            self.assertTrue(exec_ok)
+            self.assertIn("01122334455", exec_msg)
+            sms_calls = [p for act, p in dispatched if act == "sms_send"]
+            self.assertEqual(len(sms_calls), 1)
+            self.assertEqual(sms_calls[0]["text"], "وصلت قدام الباب")
+
+            # On-device Background Task Runner with battery condition
+            bg_steps = _json.dumps([{"action": "ringer", "params": {"mode": "silent"}}])
+            bg_out = await tools["manage_phone_background_tasks"](
+                action="run",
+                task_name="وضع توفير البطارية",
+                steps_json=bg_steps,
+                interval_minutes=15,
+                condition="battery_below:20",
+            )
+            self.assertIn("تم جدولة", bg_out)
+
+        # Tool router activates phone_hw for files, SMS, contacts, macros, and background automation
+        self.assertIn("phone_hw", detect_tool_domains("دور في ملفات التنزيلات على ملف pdf"))
+        self.assertIn("phone_hw", detect_tool_domains("ابعت رسالة sms لكريم"))
+        self.assertIn("phone_hw", detect_tool_domains("شغل مهمة في الخلفية لما البطارية تقل"))
+
+        # Audit all 3 new Android Java files + DeviceExecutor.java for balanced braces/parens
+        java_dir = Path(__file__).resolve().parent.parent / "android-app" / "src" / "ai" / "vora" / "a3mely"
+        for fname in ("DeviceFilesHelper.java", "DeviceSmsContactsHelper.java", "BackgroundTaskRunner.java", "DeviceExecutor.java"):
+            src = (java_dir / fname).read_text(encoding="utf-8")
+            self.assertEqual(src.count("{"), src.count("}"), f"Unbalanced braces in {fname}")
+            self.assertEqual(src.count("("), src.count(")"), f"Unbalanced parens in {fname}")
+            self.assertNotIn("androidx.", src, f"Forbidden AndroidX import in {fname}")
+
+    # 72. Universal Adaptive Autonomous Goals (Web-to-Phone & Device Monitoring with Zero-Stall Fallback)
+    async def test_universal_adaptive_autonomous_goals_web_to_phone_execution(self):
+        from types import SimpleNamespace
+        from zoneinfo import ZoneInfo
+        import features.goal_agent as ga
+        import features.goal_planner as gp
+
+        uid = 97201
+        tz = ZoneInfo("Africa/Cairo")
+        await ga.init_goal_agent_tables()
+        bot_msgs: list[str] = []
+        phone_cmds: list[tuple[str, dict]] = []
+
+        class _FakeGoalBot:
+            async def send_message(self, chat_id, text, reply_markup=None, parse_mode=None):
+                bot_msgs.append(text)
+                return SimpleNamespace(message_id=720)
+
+        async def _fake_phone(user_id, action, params=None, timeout_sec=25.0):
+            phone_cmds.append((action, dict(params or {})))
+            if action == "web_read":
+                return True, "URL: https://gold.example/eg\nTEXT: سعر الجرام اليوم نزل إلى 3450 جنيه مصري."
+            if action == "urgent_ring":
+                return True, "تم إرسال رنة تنبيه عاجل للهاتف 🔔"
+            if action == "save_note":
+                return True, "تم حفظ الملاحظة على موبايلك ✅"
+            return True, "OK"
+
+        # Create a universal Web-to-Phone goal ("تابع الموقع ده، ولو السعر نزل تحت 3500 رن على الموبايل واحفظها في ملاحظات الموبايل")
+        gid, created_msg = await ga.create_autonomous_goal(
+            user_id=uid,
+            chat_id=uid,
+            goal_text="تابع https://gold.example/eg ولو السعر نزل تحت 3500 رن على الموبايل واحفظها في ملاحظات الموبايل",
+            tz=tz,
+        )
+        self.assertGreater(gid, 0)
+        self.assertIn("وكيل المهام الذاتية المستقلة", created_msg)
+
+        # Cloud webpage read is blocked -> MUST auto-adapt to paired-phone `web_read` fallback WITHOUT stalling!
+        with patch("features.deep_research.smart_read_webpage_sync", return_value={"ok": False, "blocked": True, "main_text": ""}), patch(
+            "phone.android_tools.send_command_to_phone", new=_fake_phone
+        ):
+            counters = await ga.run_autonomous_goal_tick(_FakeGoalBot(), target_goal_id=gid)
+
+        self.assertEqual(counters["goals_checked"], 1)
+        self.assertEqual(counters["cards_prepared"], 1)
+        acts_fired = [a for a, _ in phone_cmds]
+        self.assertIn("web_read", acts_fired)
+        self.assertIn("urgent_ring", acts_fired)
+        self.assertIn("save_note", acts_fired)
+        self.assertTrue(any("3450" in m for m in bot_msgs))
 
 
 if __name__ == "__main__":

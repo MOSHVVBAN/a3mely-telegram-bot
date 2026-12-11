@@ -223,6 +223,58 @@ public class DeviceExecutor {
                     );
                 case "delete_note":
                     return PhoneNotesHelper.deleteNote(ctx, params.optString("query", ""));
+                case "ui_macro":
+                    return UiMacroExecutor.executeMacro(ctx, this, params.optString("steps_json", "[]"));
+                case "files_list":
+                    return DeviceFilesHelper.listFiles(
+                            ctx,
+                            params.optString("path", ""),
+                            params.optString("ext", ""),
+                            params.optInt("limit", 25)
+                    );
+                case "files_search":
+                    return DeviceFilesHelper.searchFiles(
+                            ctx,
+                            params.optString("query", ""),
+                            params.optString("ext", ""),
+                            params.optInt("limit", 15)
+                    );
+                case "files_read_info":
+                    return DeviceFilesHelper.readFileInfo(ctx, params.optString("path", ""));
+                case "files_manage":
+                    return DeviceFilesHelper.manageFile(
+                            ctx,
+                            params.optString("op", "share"),
+                            params.optString("path", ""),
+                            params.optString("new_name", ""),
+                            params.optString("package", ""),
+                            params.optString("text", "")
+                    );
+                case "contacts_search":
+                    return DeviceSmsContactsHelper.searchContacts(
+                            ctx,
+                            params.optString("query", ""),
+                            params.optInt("limit", 15)
+                    );
+                case "sms_read":
+                    return DeviceSmsContactsHelper.readSmsInbox(
+                            ctx,
+                            params.optString("query", ""),
+                            params.optString("sender", ""),
+                            params.optInt("limit", 10)
+                    );
+                case "sms_send":
+                    return DeviceSmsContactsHelper.sendSmsMessage(
+                            ctx,
+                            params.optString("phone", ""),
+                            params.optString("text", "")
+                    );
+                case "bg_task_run":
+                    return BackgroundTaskRunner.scheduleOrRunTask(ctx, this, params);
+                case "bg_task_list":
+                    return BackgroundTaskRunner.listTasks(ctx);
+                case "bg_task_cancel":
+                    return BackgroundTaskRunner.cancelTask(ctx, params.optString("task_id", ""));
                 default:
                     return new ExecResult(false, "أمر غير معروف: " + action);
             }

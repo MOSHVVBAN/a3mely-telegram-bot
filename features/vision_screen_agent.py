@@ -470,6 +470,15 @@ def build_vision_action_keyboard(analysis: dict[str, Any]) -> InlineKeyboardMark
                 )
             ]
         )
+    if (analysis.get("ui_elements") or []) and (analysis.get("resolution_steps") or replies):
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="⚡ نفّذ الخطوات تلقائياً على الموبايل (Macro)",
+                    callback_data=f"vis:macro:{sid}",
+                )
+            ]
+        )
     return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 
@@ -546,6 +555,18 @@ async def handle_vision_callback_action(user_id: int, callback_data: str) -> str
             return f"📱 فتحتلك {app_name} على موبايلك."
         return f"⚠️ مقدرتش أفتح {app_name} على الموبايل ({msg[:120]})."
 
+    if action == "macro":
+        from features.vision_macro_engine import execute_adaptive_ui_macro
+
+        goal_txt = str(sess.get("context_summary") or "تنفيذ خطوات الشاشة الحالية")
+        res = await execute_adaptive_ui_macro(
+            user_id=user_id,
+            goal_text=goal_txt,
+            app_name=str(sess.get("app_name") or ""),
+            auto_adapt=True,
+        )
+        return str(res.get("summary") or "⚠️ تعذر تنفيذ خطوات الماكرو حالياً.")
+
     return "⚠️ إجراء غير مدعوم."
 
 
@@ -602,4 +623,32 @@ def build_vision_screen_agent_tools(
                     pass
         return report
 
-    return [analyze_mobile_screen_ui]
+    async def execute_mobile_ui_macro(
+        goal: str,
+        app_name: str = "",
+        steps_json: str = "",
+        auto_adapt: bool = True,
+    ) -> str:
+        """Vision UI Agent Automation (Tap & Type Macros + Adaptive Cross-App Execution)!
+        Dynamically plans and executes a multi-step sequence on ANY Android app (even without an official API),
+        combining contacts lookup, local file search/sharing, app launch, clipboard/typing, and normalized (0..1000)
+        Tap/Type/Swipe/Visual Overlay Guide macros — with automatic self-recovery if any step fails!
+        Examples:
+        - 'افتح واتساب، ابعت لأحمد ملف العقد، وراجع الرد'
+        - Execute Tap & Type steps derived from `analyze_mobile_screen_ui` coordinates (`steps_json`).
+        Pass optional `steps_json` as a JSON list of steps `[{"action":"open_app|lookup_contact|find_file|share_file|tap|type|swipe|clipboard|intent_action|sms_read|sms_send|wait|overlay_guide", "params":{...}}]` or leave empty for dynamic planning."""
+        _mark("execute_mobile_ui_macro", app_name=app_name[:50], goal=goal[:90])
+        from features.vision_macro_engine import execute_adaptive_ui_macro
+
+        res = await execute_adaptive_ui_macro(
+            user_id=user_id,
+            goal_text=goal,
+            app_name=app_name,
+            explicit_steps_json=steps_json,
+            auto_adapt=bool(auto_adapt),
+            bot=bot,
+            chat_id=chat_id,
+        )
+        return str(res.get("summary") or "⚠️ تعذر تنفيذ الماكرو حالياً.")
+
+    return [analyze_mobile_screen_ui, execute_mobile_ui_macro]

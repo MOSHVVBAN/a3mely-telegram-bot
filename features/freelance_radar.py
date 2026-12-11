@@ -1,6 +1,7 @@
 """Smart 8-Gate Universal Freelance & Job Radar + Optional Auto-Apply Autopilot (Facade)."""
 from __future__ import annotations
 
+from core.groq_client import groq_chat_sync
 from features.radar.evaluator import (
     _build_platform_fields_json,
     _detect_submit_cta_from_text,

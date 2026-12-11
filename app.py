@@ -24,6 +24,7 @@ from features.exam_coach import init_exams_table, register_exam_coach_job
 from features.bills_splitter import init_bills_table, register_bills_reminder_job
 from features.freelance_radar import init_freelance_radar_table, register_freelance_radar_job
 from features.goal_agent import init_goal_agent_tables, register_goal_agent_job
+from features.vision_macro_engine import init_vision_macro_tables
 from features.vision_screen_agent import init_vision_screen_tables
 from features.job_apply_engine import init_job_applications_table
 from features.med_tracker import init_med_tracker_table, register_med_tracker_job
@@ -125,6 +126,7 @@ async def _run_bot() -> None:
     await init_custom_personas_tables()
     await init_goal_agent_tables()
     await init_vision_screen_tables()
+    await init_vision_macro_tables()
     asyncio.create_task(ensure_azkar_cached())
     asyncio.create_task(ensure_hadith_cached())
     await seed_starter_knowledge()

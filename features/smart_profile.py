@@ -27,6 +27,7 @@ async def init_smart_profile_table() -> None:
 
 
 async def get_smart_profile(user_id: int) -> dict | None:
+    await init_smart_profile_table()
     db = await get_db()
     row = await (
         await db.execute(

@@ -1,164 +1,163 @@
-# A3MELY | اعملي — Complete Project Handoff & AI Context (Single Source of Truth)
+# A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
-> **READ THIS FIRST:** Every file path, version number, callback prefix, Android action name, and invariant below reflects the **exact live codebase (APK v49.0, 67/67 unit tests passing)**. Never guess flat paths like `bot.py` or `db.py` — the codebase is organized into modular packages: `core/`, `core/agent_runtime/`, `core/skills/`, `features/`, `features/radar/`, `handlers/`, `phone/`, `phone/tools/`, `voice/`, `knowledge/`, `training/`, `web-secure-login/`, `android-app/`, `.github/workflows/`, `tests/`. **TOKEN-SAVER RULE:** Use this file as your direct path map and `grep -n` for exact line numbers — NEVER waste tokens reading unrelated files! **MODULARITY RULE:** Split new features into small focused modules (~150–350 lines each) — NEVER create 1000-line monoliths!
-
----
-
-## 1. Project Identity & Infrastructure
-- **Bot & App Name:** `A3MELY | اعملي` (`@A3mely_bot` on Telegram) — developed by **VORA** (founder: **Mohamed**, Portfolio: `https://vora-portfolio.vercel.app`, WhatsApp: `https://wa.me/201098290657`).
-- **Production Host:** Hugging Face Spaces `moshvvban/a3mely-bot` (**100% PRIVATE**, Gradio SDK 6.33.0, Python 3.12, ZeroGPU).
-- **GitHub Repo:** `MOSHVVBAN/a3mely-telegram-bot` (**100% PRIVATE** — push from Codespace with `env -u GITHUB_TOKEN git push origin main`).
-- **Database & Backup:** Async SQLite (`a3mely.db`, WAL mode) via `core/db.py`, backed up to Private HF Dataset `moshvvban/a3mely-brain-db` (`core/brain_backup.py`: restores on startup, syncs every ~4m, and immediately on phone pairing, `/train_on`, & `/student_mode`).
-  - **SQLite Tables (MUST be initialized in BOTH `app.py` AND `core/bot.py`):** core tables + `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`, `user_exam_prefs`, `job_applications`, `student_settings`, `student_eval_logs`, `web_session_state`, `web_session_links`, `web_session_read_pages`, `dynamic_eval_cases`, `freelance_radar_subs`, `freelance_radar_items`, `web_watchdogs`, `site_dom_patterns`, `semantic_memory_nodes`, `semantic_memory_edges`, `autonomous_goals`, `autonomous_goal_runs`, `vision_screen_sessions`, `critic_eval_logs`, `user_persona_rules`, `daily_episode_buffer`, `episodic_consolidation_runs`, `synthesized_skills`, `skill_execution_runs`, `speculative_action_cache`.
-- **AI Stack (3-Tier Confidence-Based Cascade):**
-  - **Tier 1 — $0 Local Brain & Compound Scheduling:** `core/local_brain.py` + `core/local_brain_helpers.py` + `core/alarm_parser.py` + `core/intent_guard.py` (runs BEFORE cloud LLMs; `parse_compound_reminders()` & `try_compound_local_reminders()` schedule conversational & multi-clause timed reminders at `$0` API even during 503 spikes, while `requires_ai_reasoning()` preserves conditional/cross-entity/analytical/computation/goal-agent prompts — including `"احسبلي"`, `"متوسط"`, `"فلتر"`, `"واحسبلي"`, `"وهاتلي"`, `"وشوفلي"` — for full AI & Voyager execution).
-  - **Tier 2 — Trained Student LoRA Model + Confidence Cascade + Auto-Regression Flywheel:** Private HF Repo `moshvvban/a3mely-qwen2.5-7b-lora` (`core/student_model.py`, Qwen2.5-7B-Instruct QLoRA, auto-trained daily via `.github/workflows/auto_train_a3mely.yml` -> Kaggle GPU `moshvvban/a3mely-auto-trainer`, gated by `training/eval_suite.py`).
-    - Live modes via `/student_mode <off|shadow|hybrid|cascade|primary>` or inline `sm:*` buttons in `/train_status` (auto-activates `shadow` on GPU when unconfigured; `/train_status` hides raw `[synthetic_teacher]` labels and renders clean Arabic summaries).
-    - **Confidence-Based Cascade Routing (`cascade`):** Evaluates LoRA logprobs/confidence score + `<tool_call>` schema validation + **Egyptian Conditional/Double-Negation Safety Lock** (`-0.35` penalty + scheduling tool block & Force Escalate on `"لو "`, `"ملقتش"`, `"غير كده"`, `"إلا لو"`, `"بلاش"`, etc.) before execution. High-confidence simple requests (`>= 85%`) execute immediately via direct Python `<tool_call>`; conditional/ambiguous requests auto-escalate to Cloud LLM and log into `regression_flywheel` (`capture_cascade_escalation` -> `hard_negative_miner` `3×` nightly Kaggle training) so external API reliance drops safely toward 0%.
-    - Real-world user chat corrections are auto-captured by `knowledge/distillation/regression_flywheel.py` into `training_traces` (`regression_correction`, `quality_score=4`) + `dynamic_eval_cases`.
-  - **Tier 3 — Cloud Primary Agent LLM + Vision + Groq Failover:**
-    - Primary: `gemini-3.5-flash-lite` (`core/agent.py` facade -> `core/agent_runtime/`) with Dynamic Tool Routing (`core/tool_router.py`), Plan-and-Execute loop, Live Progress Tracking (`core/progress_tracker.py`), Photo-to-Workflow (`features/photo_workflows.py`), and Vision-Guided Mobile UI & Screen Reasoning (`features/vision_screen_agent.py`).
-    - Fast Fallback: `core/groq_client.py` (`openai/gpt-oss-120b` + `openai/gpt-oss-20b`) on Gemini 503/quota spikes.
-  - **Local Voice STT:** `faster-whisper` (`base`, `int8`, `ar`) in `voice/local_stt.py`.
-- **Android Companion Relay ($0 Forever):** Firebase Realtime Database (`https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay`) via Short REST GET (`phone/firebase_relay.py` + `phone/firebase_media_sync.py`). ZERO HF URL inside the APK.
-- **Secure Login Web Page:** Vercel `https://a3mely-telegram-bot-web-secure-logi.vercel.app` (`web-secure-login/{index.html,logo.png}`).
-- **Android Companion App (Current Version: `v49.0`):**
-  - Pure Java, Android SDK 34, `minSdk 26`, compiled with `javac -g:none --release 11`, packaged with `d8` + `aapt2`, signed with permanent `a3mely.keystore`.
-  - **Permanent Keystore Persistence (v45.0+):** `.github/workflows/build_apk.yml` fetches/saves `ci/a3mely.keystore` inside private HF dataset `moshvvban/a3mely-brain-db` (using `HF_TOKEN` or `KEYSTORE_B64` secret) so EVERY new APK installs in-place over the previous version without uninstalling!
-  - **CI Auto-Deploy Chain:** Pushing to `main` runs `build_apk.yml` -> builds & signs `static/a3mely-companion.apk` + `.idsig` + `static/apk_meta.json` -> commits to `main` -> triggers `sync-to-huggingface.yml` via `workflow_run` using `HfApi.upload_folder`.
+> **AI QUICKSTART & TOKEN-SAVER RULES:**
+> 1. **Single Source of Truth:** Every path, version, table, Android action, and invariant below reflects the exact live codebase (**APK `v50.0`**, **72/72 automated tests**).
+> 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
+> 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines). NEVER build 1000-line monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
 ---
 
-## 2. Complete Directory & Module Map
+## 1. Quick System Snapshot
 
-### `core/` & `core/agent_runtime/` (Bot Entry, Modular Agent Runtime, Routing, Persistence, Confirmation, Web Memory, Self-Healing DOM)
-- `core/bot.py` — Main Telegram dispatcher (`@dp.message(F.text)`), initializes ALL DB tables & schedulers (including `run_due_autonomous_goals_job` and Dawn `register_episodic_consolidation_job`), intercepts active confirmation-card edits (`try_apply_pending_confirmation_edit`), coalesces split long messages (`coalesce_incoming_text`), stores verbatim long text (`remember_long_user_text`), logs daily behavioral episodes, runs local brain -> cascade/agent.
-- `core/agent.py` — Backward-compatible Package Facade re-exporting all symbols from `core/agent_runtime/`:
-  - `core/agent_runtime/prompts.py` — `BASE_SYSTEM_PROMPT` including universal multi-hop exploration rules across any website (known or unknown), strict zero-fabrication on webpages, 8 permanent job-application gates, and persona-adaptive formatting.
-  - `core/agent_runtime/context_builder.py` — `_build_dynamic_system_prompt`, `_is_compound_request`, `_should_inject_web_session_context` (injects `format_recent_web_links_for_agent`, exam `[#id]` context, Proactive Semantic Memory insights, Last Analyzed Mobile Screen context, Behavioral Persona Rules, and active SQLite goals/tasks/radar state).
-  - `core/agent_runtime/helpers.py` — `get_genai_client`, `get_ai_semaphore`, `get_agent_model_chain`, transient/not-found error detectors, `_clean_telegram_text`, `_extract_response_text`, `resolve_agent_reply`.
-  - `core/agent_runtime/runner.py` — Main `run_agent` loop: Voyager Skill fast-path, Student LoRA Cascade execution, Gemini AFC loop with Groq text failover, anti-hallucination & intent-coherence guards, language anti-drift guard, silent Tree-of-Thoughts Critic Loop (`critique_and_refine_output`), and post-turn distillation.
-- `core/critic_loop.py` — **Tree-of-Thoughts + Lightweight Critic Loop (`critic_eval_logs`):**
-  - Before surfacing high-stakes outputs (job/freelance proposals, client negotiations/formal emails, deep comparative research) or rendering Confirmation Cards (`web_interact` job apply & `send_gmail`), a fast `$0` Groq Critic (`openai/gpt-oss-20b` + deterministic profile/cliché/specificity/persona checks) scores drafts `0..10`.
-  - Any draft scoring `< 8.0/10` is silently rewritten in the background using Tree-of-Thoughts strategic angles (`technical_execution_plan`, `roi_and_proof`, `concise_direct_value`) + hard `validate_proposal_against_profile` anti-fabrication re-check until `>= 8/10`, never leaking internal critic scores/tags to Telegram.
-  - Successful `<8 -> >=8` refinements automatically feed the LoRA Distillation Flywheel (`capture_critic_refinement` -> `training_traces` `source='critic_refined'`, `q=4` + `crt_*` `dynamic_eval_cases`).
-- `core/skills/` — **Voyager-Style Reusable Skill Distillation & Fast Execution (`synthesized_skills`, `skill_execution_runs`):**
-  - `core/skills/store.py` — SQLite schema, normalized `$0` lexical/domain matching (`find_matching_skill`), CRUD & run stats.
-  - `core/skills/distiller.py` — Auto-distills successful multi-step Agent tool chains (`>= 2` safe steps) into parameterized reusable skills + DOM selectors + safe numeric aggregators (`average_price`, `min_max_price`, `count_items`), and captures golden LoRA traces (`capture_distilled_skill_trace` -> `source='skill_distilled'`, `q=4` + `skl_*` eval cases). **Guard:** Rejects ad-hoc single-URL prompts (`http://`/`https://`) and duplicate consecutive `browse_website_via_phone` reads so single-page inspections are never replayed as raw un-summarized text.
-  - `core/skills/executor.py` — Sub-second direct Python replay (`try_execute_matching_skill` wired into `core/agent_runtime/runner.py` BEFORE Cloud LLM at `$0` tokens!) + `manage_synthesized_skills` tool (`list`/`inspect`/`delete`).
-- `core/speculative_cache.py` — **15-Minute Speculative Execution Cache (`speculative_action_cache` + hot RAM dict):**
-  - Triggered in the background (`schedule_speculative_lead_prep`) the moment `features/radar/scanner.py` sends a strong opportunity alert: pre-warms live form DOM selectors, Critic-refines the tailored proposal (`>= 8/10`), runs pre-apply gates, and caches the full Confirmation Card bundle for 15 minutes (`900s`).
-  - When the user taps `fr_apply:` or `fr_prop:`, `open_one_tap_apply_card` & `generate_proposal_for_project_id` hit the cache in `<1ms` with ZERO LLM wait and skip redundant Critic re-scoring in `core/action_confirm.py`.
-- `core/self_healing_dom.py` — **Self-Healing Web DOM Extractor (`site_dom_patterns`):**
-  - Extracts structured items/fields from arbitrary HTML using cached CSS/XPath selectors at `$0` cost.
-  - Whenever extraction returns empty or site HTML layout changes, sends a compact HTML skeleton to the LLM **once** to infer new CSS/XPath selectors, saves them to SQLite `site_dom_patterns`, and auto-reheals automatically on future redesigns. Wired into `features/radar/fetcher.py`, `price_watchdog.py`, and `phone/tools/web_browser_tool.py`.
-- `core/intent_guard.py` — Smart Semantic Intent & Complexity Guard (`is_conversational_question`, `requires_ai_reasoning`); ensures compound imperatives (`واحسبلي`, `وهاتلي`, `وشوفلي`, `ولخصلي`, `وقارنلي`, `وفلترلي`) and analytical/calculation verbs (`احسب`, `متوسط`, `فلتر`, `حلل`) bypass rigid `$0` shortcuts and route to the full Agent + Voyager distiller.
-- `core/student_model.py` — Gradual Student LoRA runtime (`off`, `shadow`, `hybrid`, `cascade`, `primary`), confidence/logprob scoring + `<tool_call>` syntax/schema verification, guaranteed `user_persona_rules` preservation even under system-prompt truncation, direct Python tool execution, `student_settings` + `student_eval_logs` telemetry, and automatic escalation handoff into `regression_flywheel`.
-- `core/action_confirm.py` — **Sensitive Action Confirmation Gate + Full Preview + Interactive Inline Editing + Self-Healing Web Submission:**
-  - Actions gated: `web_interact`, `send_gmail`, `lock_phone`, `focus_lock` (10-min TTL, strict `user_id` isolation in `pending_action_confirmations`).
-  - `render_confirmation_preview()` renders **full untruncated** proposals/emails (up to ~3350 chars safely inside Telegram's 4096-char HTML limit), humanized Arabic field labels (ZERO raw CSS selectors like `input[name=...]`), and short clickable HTML links (`mostaql.com/project/1297977`).
-  - `build_confirmation_keyboard()` adds `✅ تأكيد وتنفيذ الآن` (`act_ok:<tok>`), `❌ إلغاء` (`act_no:<tok>`), and `✏️ تعديل البيانات` (`act_ed:<tok>`) for `web_interact` & `send_gmail`.
-  - Zero-API ($0) inline field editing: `get_editable_fields`, `build_edit_fields_keyboard` (`act_ef:<tok>:<key>`, `act_eb:<tok>`, `act_ec:<tok>`), `start_confirmation_edit_session`, `update_confirmation_field`, `try_apply_pending_confirmation_edit`.
-  - `analyze_web_interact_result()` inspects `ACTION_LOG:` + `TEXT:` to detect: `http_error`, `captcha_required`, `login_required`, `site_validation`, `form_not_found`, `submit_not_clicked`, or verified `success`. NEVER lies with `✅` or dumps raw `ACTION_LOG:`/`LINKS:`.
-  - `_execute_web_interact_with_self_healing()` (36s timeout): repairs URLs via `sanitize_and_repair_url`, auto-retries canonical ID URL, auto-opens `web_login` on expired session, and **auto-opens pre-filled `web_autofill`** inside `WebPortalActivity` on the phone if CAPTCHA/Cloudflare/background-block occurs!
-- `core/web_session_memory.py` — Per-user 2-hour TTL web session, link & verbatim snapshot memory **persisted to SQLite** (`web_session_state`, `web_session_links`, `web_session_read_pages` via Unix epoch timestamps so active sites/links survive server restarts seamlessly; `record_browsed_output`, `score_links_against_query`, `format_recent_web_links_for_agent`, `init_web_session_memory_tables`), plus `humanize_form_field_label`, `build_canonical_short_url`, `sanitize_and_repair_url`, `format_short_display_url`.
-- `core/message_coalescer.py` — Buffers rapid multi-part Telegram messages (>4096 chars split by Telegram) into one merged turn, and keeps verbatim long text (`remember_long_user_text`) for lossless multi-page PDF export.
-- `core/tool_router.py` — Dynamic domain tool router (`detect_tool_domains`, `filter_tools_for_message`), routes multi-site apply follow-ups, autonomous goals (`manage_autonomous_goals`), mobile screen vision (`analyze_mobile_screen_ui`, auto-enabled on `has_media=True` and screenshot/UI keywords), chat reminders vs phone clock alarms accurately.
-- `core/tools.py`, `core/tools_productivity.py`, `core/tools_web_docs.py` — Modular agent tool builders (`_sync_read_webpage` detects `_SESSION_SENSITIVE_DOMAINS` like Fiverr/Upwork/Mostaql/Khamsat/Kafiil/Nafezly/LinkedIn/Wuzzuf and instructs the Agent to use `browse_website_via_phone` with paired-phone cookies instead of unauthenticated cloud fetches).
-- `core/scheduler.py` — APScheduler reminders + background jobs (chat reminders, Nag Alarm `core/nag_alarm.py`, Freelance Radar, Price/Job Watchdogs, Autonomous Goal Agent).
-- `core/language_policy.py` — Smart Context-Aware Language Policy & Post-Response Anti-Drift Guard (`resolve_target_language`, `is_unexpected_english_drift`).
-- `core/disambiguation.py`, `core/progress_tracker.py`, `core/session_store.py`, `core/security.py`, `core/file_guard.py`, `core/google_workspace.py`, `core/brain_backup.py`, `core/db.py`.
-
-### `knowledge/` (Semantic Memory Graph, FTS5, Distillation & Flywheel)
-- `knowledge/semantic_memory_graph.py` — **Semantic Memory & Proactive Associative Graph (`semantic_memory_nodes`, `semantic_memory_edges`):**
-  - Combines FTS5 + lightweight local vector embeddings + associative cross-entity linking across chats, uploaded screenshots/PDFs, exams, and URLs.
-  - Surfaces proactive contextual reminders automatically (e.g., user sends an exam PDF/screenshot last week and says "أنا خارج مع صحابي بالليل" -> bot proactively connects the two events and warns about tomorrow's exam + offers a 5-point quick review even if never registered on the calendar).
-- `knowledge/episodic_consolidation.py` — **Episodic Memory Consolidation ("Nightly Bot Dreams") & User Behavioral Graph (`user_persona_rules`, `daily_episode_buffer`, `episodic_consolidation_runs`):**
-  - Captures lightweight daily episodes (chats, local-hour signals, confirmation card edits/cancellations) before rolling chat history expires, then runs a Dawn Cron Job once daily (`03:30 AM` user timezone via APScheduler) combining deterministic behavioral extractors + fast `$0` Groq (`openai/gpt-oss-20b`).
-  - Extracts & reinforces durable behavioral rules (e.g., rejecting `<3`-day projects, concise direct formal emails, late-night study habits after 11 PM) into `user_persona_rules`, links them into `semantic_memory_graph`, injects them automatically into BOTH Cloud Agent (`core/agent_runtime/context_builder.py`), Student LoRA (`core/student_model.py`), and Critic Loop (`core/critic_loop.py`), exposes `manage_persona_rules` tool, and feeds strong rules into LoRA distillation (`source='persona_consolidation'`, `q=4`).
-- `knowledge/distillation/hard_negative_miner.py` — **Drift Measurement & Hard-Negative Mining for Daily Kaggle LoRA Training:**
-  - Classifies traces into `hard_negative` (`3×` weight: LoRA low-confidence `cascade_escalation`, `critic_refined` first-attempt rejections, real `regression_correction`, and complex Egyptian Arabic conditional/double-negation phrases like *"لو كذا محصلش اعمل كذا، غير كده بلاش"*), `high_value` (`2×` weight: `skill_distilled`, `persona_consolidation`, multi-step tools, `q>=4`), `standard`, and `easy_routine` (capped at `<= 25%` of train split to prevent overfitting).
-  - Wired into `knowledge/distillation/exporter.py`, mirrored standalone in `training/kaggle/train_a3mely.py`, taught via `synthetic_teacher.py`, and gated by Egyptian double-negation Golden Benchmark cases in `training/eval_suite.py`.
-- `knowledge/distillation/regression_flywheel.py` — Captures real-world user corrections, low-confidence cascade escalations (`capture_cascade_escalation`), Critic Loop `<8 -> >=8` refinements (`capture_critic_refinement`), Voyager distilled skills (`capture_distilled_skill_trace`), and consolidated behavioral persona rules (`capture_persona_rule_trace`) into `training_traces` + `dynamic_eval_cases`.
-- `knowledge/distillation/owner_train_commands.py` — `/train_status`, `/train_on`, `/student_mode`, and `sm:*` inline buttons (`sm:off`, `sm:shadow`, `sm:hybrid`, `sm:cascade`, `sm:primary`).
-- `knowledge/fts_store.py`, `knowledge/style_learner.py`, `knowledge/feedback_trainer.py`, `knowledge/intent_miner.py`, `knowledge/seed_data.py`, `knowledge/text_utils.py`.
-
-### `features/` & `features/radar/` (Autonomous Goals, Vision UI Reasoning, Modular Radar, Watchdogs, Productivity, PDF, Exams)
-- `features/goal_agent.py` — **Autonomous Multi-Step Background Goal Agent (`autonomous_goals`, `autonomous_goal_runs`):**
-  - Async goal-driven agent (NOT a dumb cron job): accepts open-ended goals with criteria, budget/rating thresholds, deadline, and fallback summary instructions (e.g., *"راقبلي مشاريع الـ Next.js على مستقل أو أي موقع، أول ما ينزل مشروع ميزانيته فوق 200 دولار وتقييم صاحبه فوق 4.5، اكتبلي عرض مناسب لخبراتي وحضّرهولي في كارت الموافقة، ولو مجاش لحد بكره بالليل ابعتلي ملخص السوق"*).
-  - Periodically evaluates live candidates using the 8-gate engine + self-healing DOM extractor, skips weak leads, prepares 1-tap approval cards for strong leads, and delivers a market summary digest at deadline if unmet. Tool: `manage_autonomous_goals`.
-- `features/vision_screen_agent.py` — **Vision-Guided Mobile UI & Screen Reasoning (`vision_screen_sessions`):**
-  - Bounded LRU image cache (`remember_last_screen_image` / `get_last_screen_image`, max 40 users) fed from `handlers/bot_media_handlers.py` and `core/agent_runtime/runner.py`.
-  - Calls Gemini Vision (`analyze_screen_image`, tool `analyze_mobile_screen_ui`) grounded in the user's verified Smart Profile (`smart_profile.py`), migrated memory (`memory_migration.py`), communication style (`style_learner.py`), and semantic memory graph.
-  - Normalizes interactive UI bounding boxes (`bbox_1000` -> validated `0..1000`, tap `center_xy`, Arabic screen positions like `أعلى اليمين` / `أسفل اليمين`), extracts context & resolution steps, and drafts context-aware replies (e.g., reading a WhatsApp client work chat screenshot and proposing tailored replies matching the user's real past projects & tone).
-  - Attaches 1-tap Telegram action buttons (`vis:copy:<sid>:<idx>` -> sends reply directly to phone `clipboard`, `vis:open:<sid>` -> launches detected app via `resolve_app_package` + `open_app`), and injects persisted screen sessions into follow-up turns via `build_vision_screen_context_for_agent`.
-- `features/photo_workflows.py` — 5-Pipeline Photo Workflow router (includes Pipeline #5: Vision-Guided UI & Screen Reasoning).
-- `features/freelance_radar.py` — Backward-compatible Package Facade re-exporting all symbols from `features/radar/`:
-  - `features/radar/store.py` — Constants, platform domain/Arabic maps, SQLite `freelance_radar_subs` & `freelance_radar_items` persistence, project cache, and subscription CRUD (`subscribe_radar`, `set_radar_auto_apply`, `get_radar_status`, `stop_radar`).
-  - `features/radar/fetcher.py` — Multi-platform & custom-URL project/job feed fetchers (`_fetch_mostaql_projects_sync`, `_fetch_khamsat_requests_sync`, `_extract_listing_links_from_html`, `_fetch_custom_url_listings_sync`, `_fetch_remoteok_jobs_sync`, `_fetch_web_search_jobs_sync`, `_fetch_all_platform_feeds_sync`, `_fetch_project_full_details_sync`), category/search URL resolver (`_resolve_category_or_search_url`), query keyword extractor (`_extract_query_keywords_from_text`), and regex budget extractor (`_extract_budget_label`).
-  - `features/radar/evaluator.py` — 8-Gate quality filter (`passes_radar_quality_filter`), anti-fabrication proposal generator (`_generate_proposal_sync`), `prepare_validated_radar_package`, 1-Tap approval card launcher (`open_one_tap_apply_card` via Speculative Cache), `generate_proposal_for_project_id`, and `_try_autopilot_submit`.
-  - `features/radar/scanner.py` — Periodic scan job (`run_freelance_radar_scan`, `register_freelance_radar_job`), `$0` local radar command handler (`try_local_freelance_radar`), and Agent tools (`manage_freelance_radar` + `fetch_live_opportunities` for live category-filtered & budget-annotated queries).
-- `features/price_watchdog.py` — Condition, Price-Threshold (`target_price`), Keyword/Event (`target_keyword`), and Multi-Job (`watch_mode='job'` + `auto_apply` + paired-phone `web_read` fallback + self-healing DOM) background watchdog across ANY public or logged-in URL.
-- `features/job_apply_engine.py` — Permanent 8-gate Job & Freelance Application Intelligence Engine (`Project Matcher`, `Risk Analyzer`, `Skills Profile + Anti-Fabrication Validator`, `Fair Price & Duration Estimator`, `Workflow Read Gate`, `Approval Card Assessment`, `Submission Verification`, SQLite `job_applications` duplicate prevention).
-- `features/smart_reactions.py` — Context-aware emoji reactions (NEVER triggers sad reaction on isolated lecture words like `"مشكلة"`).
-- `features/pdf_structurer.py`, `features/rich_pdf_maker.py` & `features/pdf_editor.py` — Multi-page WeasyPrint RTL Arabic/English PDF generator + stateful Active PDF session editor (`edit_or_rewrite_recent_pdf` tool: Arabic PDF copy-paste ligature-tolerant surgical section deletion `"شيل الجزء ده"`, chunked full-document Egyptian/personal-style rewriting `"بطريقتي / بالمصري"` without `local_brain` hijack, and anti-stub fallback in `generate_excel_or_pdf_file`).
-- `features/exam_coach.py` & `features/exam_reminders.py` — Bilingual exam CRUD (`update_exam_or_quiz`, `delete_exam_or_quiz`) + proactive lead-day reminders (`configure_exam_lead_reminders`) + Semantic Memory Graph indexing.
-- Plus: `daily_negotiator.py`, `web_workflows.py`, `med_tracker.py`, `vault.py`, `memory_migration.py`, `smart_profile.py`, `islamic_hub.py` + `islamic_data.py` + `islamic_scheduler.py`, `habits.py`, `pomodoro.py`, `flashcards.py`, `images_to_pdf.py`, `pdf_merger.py`, `doc_exporter.py`, `cv_builder.py`, `price_hunter.py`, `reply_coach.py`, etc.
-
-### `handlers/` (Telegram Callbacks, Media, UI Views)
-- `handlers/bot_callbacks.py` — Handles `menu:*`, `profile:*`, `send_apk`/`send_apk_update`, `ics_dl:*`, `kb_vote:*`, `task_done:*`, `rem_cancel:*`, `rem_ack:*`, `rem_snooze:*`, `neg:*`, `disamb:*`, `fr_apply:*`, **Vision Screen callbacks (`vis:copy:*`, `vis:open:*`)**, and Confirmation + Edit callbacks (`act_ok:*`, `act_no:*`, `act_ed:*`, `act_ef:*`, `act_eb:*`, `act_ec:*`).
-- `handlers/bot_media_handlers.py` — Handles photos/docs/voice; caches uploaded photo bytes via `remember_last_screen_image` before `run_agent` and indexes uploaded study/document signals into `semantic_memory_graph`.
-- `handlers/ui_views.py` — Renders `/tasks`, `/reminders`, `/expenses`, `/google`, `/phone` hub (honest APK state via binary version check).
-- `handlers/bot_feature_handlers.py`, `handlers/islamic_habit_handlers.py`.
-
-### `phone/` & `phone/tools/` (Android Bridge, Modular Phone Tools, Smart Fallback, APK Updater)
-- `phone/android_bridge.py` — **`LATEST_APK_VERSION = 49`**, Firebase command dispatch (`send_command_to_phone`), APK metadata & binary validation (`get_available_apk_info`, `get_effective_latest_apk_version`).
-- `phone/android_tools.py` — Backward-compatible Package Facade re-exporting all symbols from `phone/tools/`:
-  - `phone/tools/apps_and_sites.py` — `_SEED_APPS`, `_KNOWN_SITE_LOGIN_URLS`, `_SOCIAL_ANTI_BAN_DOMAINS`, SQLite `learned_apps` table (`init_learned_apps_table`, `resolve_app_package`, `save_learned_app`), `resolve_website_login_url`, `_find_saved_contact_phone`, `_find_saved_social_profile_url`.
-  - `phone/tools/local_commands.py` — `$0` local Android NLU parser (`try_local_android_command`: secretary mode, focus lock/unlock, flashlight, ringer, GPS locate/ring, shake gestures, Play Store updates, universal `web_login`, WhatsApp/Facebook safe helpers, compound in-app search, clipboard, TTS, dial).
-  - `phone/tools/device_tools.py` — `build_device_control_tools` (`set_phone_native_alarm`, `set_phone_native_timer`, `read_phone_alarms_and_reminders`, `update_or_install_phone_app`, `control_phone_screen_or_hardware`, `launch_phone_app_or_action`, `copy_to_phone_clipboard`, `configure_phone_shake_or_find_gps`, `toggle_smart_secretary_mode`).
-  - `phone/tools/web_browser_tool.py` — `build_web_browser_tool` (`browse_website_via_phone` with Social Anti-Ban Guard, self-healing DOM integration, multi-hop exploration directives, `PORTFOLIO_OR_PROJECT_LINKS:` surfacing, and anti-hallucination inspection notes).
-- `phone/apk_version.py`, `phone/update_notifier.py`, `phone/phone_notes.py`, `phone/smart_fallback.py`, `phone/context_triggers.py`, `phone/firebase_media_sync.py`, `phone/firebase_relay.py`, `phone/smart_routines.py`, `phone/security_camera_tools.py`.
-
-### `android-app/` (Companion APK — `v49.0`)
-- `AndroidManifest.xml` — `versionCode="49"`, `versionName="49.0"`. **STRICTLY ZERO `BIND_NOTIFICATION_LISTENER_SERVICE` and ZERO `BIND_ACCESSIBILITY_SERVICE`** (Play Protect clean).
-- `src/ai/vora/a3mely/BackgroundWebReader.java` (**v49.0 Engine**) — Stealth Mobile Chrome UA, offscreen `1080x1920` layout, `pollUntilDomReady()` (12×650ms), `triggerLazyElementsAndExtract()` (hydrates `data-src`/`data-lazy-src`/`data-original`, removes `loading="lazy"`, triggers scroll/resize events), extracts `img[alt]`, `aria-label`, `title`, card headings, and `MEDIA_ALT:` section for dynamic portfolio/gig cards (Fiverr/Upwork), crash-proof `buildFillAndClickJs`, `AutoConfirmChromeClient`, `SilentClient`.
-- `src/ai/vora/a3mely/WebPortalActivity.java` (**v49.0**) — Modes: `"login"`, `"read"`, `"autofill"` (`EXTRA_FIELDS_JSON`, `EXTRA_CLICK_TEXT`).
-- `src/ai/vora/a3mely/BridgeService.java` (`APP_VERSION_CODE = 49`) — Short REST GET command polling, Focus Lock guard, and automatic `WebPortalActivity` `"read"` fallback via `looksBlockedOrSparseRead()` when background `web_read` hits bot shields/CAPTCHAs or sparse output.
-- `src/ai/vora/a3mely/DeviceExecutor.java`, `MainActivity.java` (`info.put("ver", 49)`), `FloatingVoiceService.java`, `NoteViewerActivity.java`, `PhoneNotesHelper.java`, `ShareReceiverActivity.java`, `A3melyQuickTileService.java`, `VoiceCommandActivity.java`, `ContextTriggerReceiver.java`, `ShakeDetectorHelper.java`, `A3melyDeviceAdminReceiver.java`, `BridgeKeepAliveReceiver.java`, `ActivityLogHelper.java`.
+| Property | Value |
+|---|---|
+| **Bot & Companion Name** | `A3MELY \| اعملي` (`@A3mely_bot` on Telegram) — by **VORA** (Founder: Mohamed) |
+| **Production Runtime** | Private Hugging Face Space `moshvvban/a3mely-bot` (Gradio SDK 6.33.0, Python 3.12, ZeroGPU) |
+| **Git Repository** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` (push: `env -u GITHUB_TOKEN git push origin main`) |
+| **Database & Backup** | Async SQLite (`a3mely.db`, WAL mode) via `core/db.py` -> Private HF Dataset `moshvvban/a3mely-brain-db` |
+| **Android Companion APK** | **`v50.0`** (`versionCode=50`), Pure Java + Android SDK 34 (`minSdk=26`, ZERO AndroidX, Play Protect clean) |
+| **Phone Relay ($0 Forever)** | Firebase RTDB REST (`phone/firebase_relay.py`) — ZERO HF URLs inside APK |
+| **AI Cascade Stack** | Tier 1: `$0` Local Brain + Voyager Skills -> Tier 2: Student LoRA (`moshvvban/a3mely-qwen2.5-7b-lora`) -> Tier 3: Cloud Gemini + Groq Failover |
+| **Voice STT (Local)** | `faster-whisper` (`base`, `int8`, `ar`) in `voice/local_stt.py` |
+| **Verify Command** | `python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v` |
 
 ---
 
-## 3. Owner Notes, Product Philosophy & Future Backlog
-- **Universal Any-Site Design (CRITICAL User Note):** Never restrict freelance, job, price, or background monitoring features to just Mostaql/Khamsat. Those are examples only — every radar, watchdog, DOM extractor, autonomous goal, and phone browser workflow must work seamlessly on **any website, job board, store, or custom URL** (public or paired-phone logged-in).
-- **Gradual Independence from External APIs:** The strategic goal is driving external API cost/dependency toward 0% via: `$0 Local Brain` -> `Self-Healing Local DOM Cache` -> `Student LoRA (Qwen2.5-7B)` with Confidence Cascade (`>= 85%`) -> nightly `Auto-Regression Flywheel` training from real user corrections & escalated turns.
-- **Next Planned Tasks:**
-  - Add targeted Unit Tests in `tests/test_evolution.py` covering compound intent guard routing (`requires_ai_reasoning`), radar category/budget extraction (`features/radar/fetcher.py`), Voyager single-URL distillation guard (`core/skills/distiller.py`), and session-sensitive domain routing (`core/tools_web_docs.py`).
-  - Keep APK at `v49.0` unless additional `.java` or `AndroidManifest.xml` changes are explicitly requested.
-- **Communication Preference:** Reply to the owner in concise, natural Egyptian Arabic; never expose internal developer labels (like `[synthetic_teacher]`, CSS selectors, raw logs, or internal filenames) in the Telegram bot UI.
+## 2. Visual Directory Tree & Module Map
+
+```text
+/
+├── app.py                              # HF Spaces FastAPI + Gradio + Telegram webhook/polling bootstrap (DB init #1)
+├── PROJECT_HANDOFF.md                  # THIS FILE — master path & invariant map
+│
+├── core/                               # Bot dispatcher, Agent runtime, routing, safety gates, skills, DOM healing
+│   ├── bot.py                          # Main Telegram dispatcher + scheduler startup (DB init #2)
+│   ├── agent.py                        # Backward-compatible Agent facade (re-exports runtime + patchable hooks)
+│   ├── agent_runtime/
+│   │   ├── prompts.py                  # BASE_SYSTEM_PROMPT (multi-hop browsing, 8 gates, adaptive full-device rules)
+│   │   ├── context_builder.py          # Dynamic prompt assembly (DB truth, semantic graph, custom persona, vision screen)
+│   │   ├── helpers.py                  # Gemini client, model fallback chain, response extraction, Telegram sanitizer
+│   │   └── runner.py                   # Main `run_agent` loop: Voyager -> Student Cascade -> Gemini/Groq -> Critic -> Distill
+│   ├── skills/                         # Voyager-style multi-step skill distillation & $0 Python replay
+│   │   ├── store.py                    # `synthesized_skills` & `skill_execution_runs` CRUD + matching
+│   │   ├── distiller.py                # Auto-distills safe multi-step tool chains (guards single-URL reads)
+│   │   └── executor.py                 # Sub-second `$0` direct replay + `manage_synthesized_skills` tool
+│   ├── action_confirm.py               # Confirmation Cards + Inline Editing + Self-Healing Submit (`web_interact`, `send_gmail`, `send_sms`, `lock_phone`, `focus_lock`)
+│   ├── critic_loop.py                  # Silent Tree-of-Thoughts Critic (`>= 8/10`) for proposals, formal emails & negotiations
+│   ├── self_healing_dom.py             # Self-healing CSS/XPath + JSON-LD/OpenGraph extractor (`site_dom_patterns`)
+│   ├── speculative_cache.py            # 15-min zero-latency pre-warmed radar proposal/DOM cache
+│   ├── tool_router.py                  # Zero-API dynamic tool domain filter (`core`, `phone_hw`, `web`, `finance`, etc.)
+│   ├── tools.py / tools_productivity.py / tools_web_docs.py   # Agent tool builders
+│   ├── local_brain.py / local_brain_helpers.py / alarm_parser.py / intent_guard.py  # Tier-1 $0 NLU & compound scheduling
+│   ├── student_model.py                # Tier-2 Qwen2.5-7B LoRA runtime (`off|shadow|hybrid|cascade|primary`)
+│   ├── web_session_memory.py           # Persistent 2-hour SQLite web session/link/snapshot memory
+│   ├── groq_client.py / language_policy.py / message_coalescer.py / progress_tracker.py / scheduler.py / db.py / brain_backup.py
+│
+├── knowledge/                          # Long-term memory, custom personas, episodic dreams & LoRA distillation
+│   ├── semantic_memory_graph.py        # 1-hop associative memory graph (`semantic_memory_nodes`, `semantic_memory_edges`) + Smart Profile auto-sync
+│   ├── custom_personas.py              # ChatGPT Custom GPTs-style switchable personas + real-time signal capture (`user_custom_personas`)
+│   ├── episodic_consolidation.py       # Dawn "Bot Dreams" consolidation (`user_persona_rules`, `daily_episode_buffer`)
+│   ├── fts_store.py / style_learner.py / feedback_trainer.py / intent_miner.py / text_utils.py
+│   └── distillation/                   # `regression_flywheel.py`, `hard_negative_miner.py`, `exporter.py`, `owner_train_commands.py`
+│
+├── features/                           # High-level autonomous & productivity capabilities
+│   ├── vision_screen_agent.py          # Gemini Vision UI screen analyzer (0..1000 coords, 1-tap buttons, `analyze_mobile_screen_ui`, `execute_mobile_ui_macro`)
+│   ├── vision_macro_engine.py          # NEW (v50): Adaptive cross-app Tap & Type Macro planner, variable chaining & zero-stall self-recovery (`vision_macro_runs`)
+│   ├── goal_agent.py                   # Persistent Autonomous Goals engine (freelance + universal web-to-phone/device goals)
+│   ├── goal_planner.py                 # NEW (v50): Dynamic universal goal planner, multi-source fallback observer, LLM condition evaluator & phone action executor
+│   ├── deep_research.py                # Parallel live multi-source Deep Research browser dossier (`deep_research_web`)
+│   ├── freelance_radar.py              # Backward-compatible facade over `features/radar/{store,fetcher,evaluator,scanner}.py`
+│   ├── job_apply_engine.py             # Permanent 8-gate job/freelance intelligence + duplicate protection
+│   ├── price_watchdog.py               # Universal any-site price, keyword, event & job watchdog
+│   ├── photo_workflows.py              # 5-Pipeline photo router (includes Vision UI Reasoning)
+│   ├── pdf_structurer.py / rich_pdf_maker.py / pdf_editor.py / exam_coach.py / smart_profile.py / memory_migration.py / ...
+│
+├── phone/                              # Server-side Android bridge & modular phone tools
+│   ├── android_bridge.py               # `LATEST_APK_VERSION = 50`, FastAPI device routes, Firebase dispatch, APK binary verification
+│   ├── android_tools.py                # Backward-compatible facade over `phone/tools/`
+│   ├── tools/
+│   │   ├── apps_and_sites.py           # App package resolver (`learned_apps`), universal site login URLs, Anti-Ban list
+│   │   ├── local_commands.py           # `$0` local Android hardware/app/login NLU
+│   │   ├── device_tools.py             # Alarms, timers, apps, hardware, clipboard, GPS, shake, secretary mode
+│   │   ├── extended_device_tools.py    # NEW (v50): `manage_phone_local_files`, `manage_phone_sms_and_contacts`, `manage_phone_background_tasks`
+│   │   └── web_browser_tool.py         # `browse_website_via_phone` multi-hop stealth reader & form submitter
+│   └── firebase_relay.py / firebase_media_sync.py / phone_notes.py / smart_fallback.py / apk_version.py / update_notifier.py
+│
+├── handlers/                           # Telegram UI handlers & callbacks
+│   ├── bot_callbacks.py                # Inline callbacks: `menu:*`, `act_*`, `fr_*`, `vis:copy:*`, `vis:open:*`, `vis:macro:*`, `sm:*`
+│   ├── bot_media_handlers.py           # Photos/docs/voice ingestion + Vision screen LRU cache + semantic indexing
+│   └── ui_views.py / bot_feature_handlers.py / islamic_habit_handlers.py
+│
+├── android-app/                        # Companion APK v50.0 (Pure Java, Android SDK 34, Play Protect clean)
+│   ├── AndroidManifest.xml             # `versionCode="50"`, `versionName="50.0"` (ZERO Accessibility/NotificationListener)
+│   └── src/ai/vora/a3mely/
+│       ├── DeviceExecutor.java         # Master command router for ALL Android bridge actions
+│       ├── UiMacroExecutor.java        # NEW (v50): Tap/Type/Swipe/Back/Wait executor + Floating Visual Tap Beacon overlay fallback
+│       ├── DeviceFilesHelper.java      # NEW (v50): Safe canonical local file browser, recursive + MediaStore search, text preview, mkdir/rename/share
+│       ├── DeviceSmsContactsHelper.java# NEW (v50): Arabic-normalized Contacts search, SMS inbox reader & SMS sender (with safe composer fallback)
+│       ├── BackgroundTaskRunner.java   # NEW (v50): Local conditional delayed/periodic multi-step automation runner (`battery_below`, `charging`, `wifi_connected`)
+│       ├── BackgroundWebReader.java    # Stealth mobile Chrome WebView DOM reader/filler
+│       ├── WebPortalActivity.java      # Interactive login/read/autofill WebView portal
+│       ├── BridgeService.java          # `APP_VERSION_CODE = 50`, Firebase REST poller & Focus Lock guard
+│       ├── MainActivity.java           # `info.put("ver", 50)`, pairing UI & status dashboard
+│       └── PhoneNotesHelper.java / NoteViewerActivity.java / FloatingVoiceService.java / VoiceCommandActivity.java / ...
+│
+├── training/                           # Daily Kaggle QLoRA trainer (`training/kaggle/train_a3mely.py`) & `eval_suite.py`
+├── .github/workflows/                  # `build_apk.yml` (persistent keystore in HF dataset) -> `sync-to-huggingface.yml`
+└── tests/test_evolution.py             # Complete 72-test automated suite (SQLite + mocks + Java/XML/CI audits)
+```
 
 ---
 
-## 4. Strict Invariants & Pitfalls (NEVER Violate!)
-1. **4-Place Version Bump Rule (whenever modifying any `.java` or `AndroidManifest.xml`):** Always update ALL 4 places + tests together:
-  - `android-app/AndroidManifest.xml` (`versionCode` & `versionName`)
-  - `android-app/src/ai/vora/a3mely/BridgeService.java` (`APP_VERSION_CODE`)
-  - `android-app/src/ai/vora/a3mely/MainActivity.java` (`info.put("ver", N)`)
-  - `phone/android_bridge.py` (`LATEST_APK_VERSION`)
-  - `tests/test_evolution.py` (update version assertions in Test 27 & Test 29)
-   *(If changes are Python/server-side ONLY, do NOT touch `android-app/` or bump APK version — users don't need a new APK!)*
+## 3. Complete Android Bridge Action Catalog (`DeviceExecutor.java` v50.0)
+
+| Category | Android Action | Java Handler | Python Entrypoint / Tool | Confirmation Gate |
+|---|---|---|---|---|
+| **Vision UI Macros** | `ui_macro` | `UiMacroExecutor.java` | `execute_mobile_ui_macro` (`vision_macro_engine.py`) | SMS sub-steps gated |
+| **Local Files** | `files_list`, `files_search`, `files_read_info`, `files_manage` (`mkdir`/`rename`/`share`) | `DeviceFilesHelper.java` | `manage_phone_local_files` (`extended_device_tools.py`) | Safe canonical root guard |
+| **SMS & Contacts** | `contacts_search`, `sms_read`, `sms_send` | `DeviceSmsContactsHelper.java` | `manage_phone_sms_and_contacts` (`extended_device_tools.py`) | **`send_sms` ALWAYS gated** |
+| **Background Runner** | `bg_task_run`, `bg_task_list`, `bg_task_cancel` | `BackgroundTaskRunner.java` | `manage_phone_background_tasks` (`extended_device_tools.py`) | Bounded steps/intervals |
+| **Web Automation** | `web_login`, `web_read`, `web_interact`, `web_autofill`, `web_logout` | `BackgroundWebReader.java` / `WebPortalActivity.java` | `browse_website_via_phone` (`web_browser_tool.py`) | **`web_interact` ALWAYS gated** |
+| **Alarms & Notes** | `set_alarm`, `get_alarms`, `set_timer`, `save_note`, `list_notes`, `read_note`, `open_note`, `delete_note` | `DeviceExecutor.java` / `PhoneNotesHelper.java` | `device_tools.py` / `phone_notes.py` | Direct |
+| **Apps & Hardware** | `open_app`, `play_store_open`, `list_apps`, `intent_action`, `dial`, `flashlight`, `ringer`, `find_phone`, `urgent_ring`, `status`, `tts`, `clipboard`, `shake_config`, `locate_phone`, `secretary`, `lock_phone`, `focus_lock`, `focus_unlock`, `take_photo`, `anti_theft` | `DeviceExecutor.java` | `device_tools.py` / `local_commands.py` | **`lock_phone` & `focus_lock` gated** |
+
+---
+
+## 4. Database Schema Index (MUST initialize in BOTH `app.py` AND `core/bot.py`)
+
+- **Core & Sessions:** `users`, `messages`, `tasks`, `reminders`, `expenses`, `memories`, `paired_devices`, `learned_apps`, `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`.
+- **Memory & Personas:** `user_smart_profiles`, `semantic_memory_nodes`, `semantic_memory_edges`, `user_custom_personas`, `user_persona_rules`, `daily_episode_buffer`, `episodic_consolidation_runs`.
+- **Web, Research & Skills:** `web_session_state`, `web_session_links`, `web_session_read_pages`, `site_dom_patterns`, `synthesized_skills`, `skill_execution_runs`, `speculative_action_cache`, `critic_eval_logs`.
+- **Autonomous Automation & Vision:** `vision_screen_sessions`, `vision_macro_runs`, `autonomous_goals` (with `goal_type`, `plan_json`, `step_state_json`, `phone_actions_json`), `autonomous_goal_runs`, `freelance_radar_subs`, `freelance_radar_items`, `web_watchdogs`, `job_applications`, `user_exam_prefs`.
+- **LoRA Distillation:** `student_settings`, `student_eval_logs`, `training_traces`, `dynamic_eval_cases`.
+
+---
+
+## 5. Strict Non-Negotiable Invariants (NEVER Violate!)
+
+1. **4-Place APK Version Bump Rule (ONLY when editing `android-app/`):** Update ALL 4 places + tests together:
+   - `android-app/AndroidManifest.xml` (`versionCode` & `versionName`)
+   - `android-app/src/ai/vora/a3mely/BridgeService.java` (`APP_VERSION_CODE`)
+   - `android-app/src/ai/vora/a3mely/MainActivity.java` (`info.put("ver", N)`)
+   - `phone/android_bridge.py` (`LATEST_APK_VERSION`)
+   - `tests/test_evolution.py` (Test #25 assertions)
+   *(Skip APK version bump for Python-only changes.)*
 2. **Play Protect Zero-Risk Rule:** NEVER add `BIND_NOTIFICATION_LISTENER_SERVICE` or `BIND_ACCESSIBILITY_SERVICE` to `AndroidManifest.xml`.
-3. **Java `d8` Build Rule (`build-tools 34.0.0` + Java 21 `--release 11`):** Never use nested anonymous inner classes or generic inner classes (`implements ValueCallback<String>`); always use `private static class` for listeners and Java lambdas (`val -> ...`) for `ValueCallback<String>`.
-4. **Java Brace/Paren Audit Rule:** `tests/test_evolution.py` checks `count("{") == count("}")` and `count("(") == count(")")` on `BackgroundWebReader.java`, `WebPortalActivity.java`, `DeviceExecutor.java`, etc. Avoid unbalanced literal braces/parens inside string literals or comments.
-5. **User-Facing Cleanliness Rule:** Never expose CSS selectors (`input[name=...]`), raw `ACTION_LOG:`/`LINKS:`/`PORTFOLIO_OR_PROJECT_LINKS:`/`[PAGE_INSPECTION_NOTE]` logs, internal dataset tags (`[synthetic_teacher]`), technical jargon (`AES-256-GCM`, `Gemini`, `API`, `FTS5`), or false `✅` messages when an action failed. Always show full untruncated proposal/email text + short clickable links + `✏️ تعديل البيانات` button in confirmation cards.
-6. **Social Anti-Ban Rule:** Never allow automated `browse_website_via_phone(mode="edit")` on Facebook/Instagram/TikTok/X/Snapchat; route to safe in-app search (`facebook_people` / `app_search`).
-7. **DB & Router Sync Rule:** Initialize every SQLite table in BOTH `app.py` and `core/bot.py`. Keep `try_apply_pending_confirmation_edit` at the top of `handle_text` BEFORE message coalescing & local brain.
-8. **Zero Cost & 100% Private Rule:** Keep GitHub repo, HF Space, HF Dataset, HF LoRA model, and Kaggle trainer private; zero paid APIs/relays.
-9. **Build Workflow Rule:** `.github/workflows/build_apk.yml` uses `actions/setup-python@v5` before `pip install huggingface_hub` (required on Ubuntu 24.04 PEP 668) to persist `ci/a3mely.keystore` in `moshvvban/a3mely-brain-db`.
+3. **Pure Android SDK 34 Java Rule:** ZERO `androidx.*` imports! Compile target is `javac -g:none --release 11` + `d8 --min-api 26`. Avoid nested anonymous inner classes or generic inner classes; use `private static class` or lambdas. Every `.java` file MUST have balanced `{}` and `()`.
+4. **Adaptive Zero-Stall Design:** NEVER hardcode brittle single-path scenarios that fail when a website changes, a permission is missing, or an app lacks an official API. Always provide dynamic LLM planning/evaluation + multi-source fallbacks (`cloud DOM -> phone web_read -> live search`, `direct SMS -> composer Intent`, `direct tap -> visual overlay beacon`).
+5. **Facade Dynamic Lookup Rule:** When splitting modules behind facades (`core/agent.py`, `features/freelance_radar.py`, `phone/android_tools.py`), sub-modules MUST resolve patchable collaborators dynamically via the facade so unit tests and runtime hooks stay 100% compatible.
+6. **Clean User-Facing UI:** Never expose raw CSS selectors, `ACTION_LOG:`, `LINKS:`, `[synthetic_teacher]`, internal filenames, or technical jargon (`AES-256-GCM`, `FTS5`, `API`) in Telegram replies. Reply to the owner in concise, natural Egyptian Arabic.
+7. **Social Anti-Ban Rule:** Never allow automated `browse_website_via_phone(mode="edit")` on Facebook/Instagram/TikTok/X/Snapchat.
+8. **100% Private & Zero Paid Relays:** GitHub repo, HF Space, HF Dataset, HF LoRA model, and Kaggle trainer remain strictly private.
 
 ---
 
-## 5. Verification & Deploy Commands
-- **Python Syntax & Full Automated Suite (67/67 tests with real SQLite + Java/XML/CI audits):**
-  ```bash
-  python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v
+## 6. Verification & Deploy Commands
+
+```bash
+# 1. Full syntax compile + 72-test automated suite (SQLite + mocks + Java/XML/CI audits)
+python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v
+
+# 2. Push to private GitHub (triggers build_apk.yml if android-app/ changed -> sync-to-huggingface.yml)
+env -u GITHUB_TOKEN git push origin main
+```

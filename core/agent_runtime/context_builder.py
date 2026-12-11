@@ -81,7 +81,11 @@ async def _build_dynamic_system_prompt(
     user_query: str = "",
     has_image: bool = False,
 ) -> str:
-    now_dt = datetime.now(tz)
+    import core.agent as _agent_mod
+
+    _dt_cls = getattr(_agent_mod, "datetime", datetime)
+    _get_rems = getattr(_agent_mod, "get_user_active_reminders", get_user_active_reminders)
+    now_dt = _dt_cls.now(tz)
     hour24 = now_dt.hour
     if 0 <= hour24 < 5:
         day_part = "Late Night / فجر بعد نص الليل"
@@ -108,7 +112,7 @@ async def _build_dynamic_system_prompt(
     except Exception:
         upcoming_exams = []
     try:
-        active_reminders = await get_user_active_reminders(user_id)
+        active_reminders = await _get_rems(user_id)
     except Exception:
         active_reminders = []
 
