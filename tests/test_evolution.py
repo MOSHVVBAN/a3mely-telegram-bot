@@ -2937,11 +2937,11 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("browse_website_via_phone", routed)
         self.assertTrue(is_job_listing_url("https://www.fiverr.com/gig/12345-python-bot"))
 
-        # 6. Agent system prompt explicitly enforces universal private web login & forbids Anti-Ban refusal on freelance sites
-        root_dir = Path(__file__).resolve().parent.parent
-        agent_src = (root_dir / "core" / "agent_runtime" / "prompts.py").read_text(encoding="utf-8")
-        self.assertIn("UNIVERSAL PRIVATE WEB LOGIN", agent_src)
-        self.assertIn("https://www.fiverr.com/login", agent_src)
+        # 6. Agent modular system prompt explicitly enforces universal private web login & forbids Anti-Ban refusal on freelance sites
+        from core.agent_runtime.prompts import BASE_SYSTEM_PROMPT
+
+        self.assertIn("UNIVERSAL PRIVATE WEB LOGIN", BASE_SYSTEM_PROMPT)
+        self.assertIn("https://www.fiverr.com/login", BASE_SYSTEM_PROMPT)
 
     # 38. Active-Site Context Navigation (Fiverr Portfolio != VORA) & Full Student Model Curriculum/Eval Gate
     async def test_active_site_portfolio_context_and_student_model_full_curriculum(self):
@@ -7281,6 +7281,124 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(sent_prompts), 2)
         self.assertIn("زيزو", reply)
         self.assertNotIn("بيرسي تاو", reply)
+
+    # 76. Modular On-Demand System Prompts & Strict OPT-IN Context Injection Gates
+    async def test_modular_prompt_slimming_and_strict_context_gates(self):
+        """Verify modular prompt_modules shrink normal chat prompts drastically, inject ONLY relevant
+        domain playbooks, enforce strict OPT-IN web/PDF/profile gates, and rank User Facts by relevance."""
+        from zoneinfo import ZoneInfo
+
+        from core.agent import _build_dynamic_system_prompt, _should_inject_web_session_context
+        from core.agent_runtime.context_gates import (
+            select_prompt_domains,
+            select_relevant_user_facts,
+            should_inject_active_pdf_context,
+            should_inject_smart_profile,
+        )
+        from core.agent_runtime.prompt_modules import (
+            CORE_SYSTEM_PROMPT,
+            FULL_SYSTEM_PROMPT,
+            assemble_modular_system_prompt,
+        )
+        from core.db import add_memory, init_db
+        from core.web_session_memory import (
+            clear_web_session_memory,
+            init_web_session_memory_tables,
+            record_browsed_output,
+        )
+        from features.exam_coach import init_exams_table
+        from features.goal_agent import init_goal_agent_tables
+        from features.memory_migration import init_migrated_memory_table
+        from features.pdf_editor import clear_active_pdf_doc, save_active_pdf_doc
+        from features.smart_profile import init_smart_profile_table, upsert_smart_profile
+        from knowledge.feedback_trainer import init_feedback_trainer_table
+        from knowledge.fts_store import init_knowledge_tables
+        from knowledge.semantic_memory_graph import init_semantic_memory_tables
+        from phone.android_bridge import init_device_tables
+
+        await init_db()
+        await init_knowledge_tables()
+        await init_device_tables()
+        await init_smart_profile_table()
+        await init_migrated_memory_table()
+        await init_feedback_trainer_table()
+        await init_web_session_memory_tables()
+        await init_exams_table()
+        await init_semantic_memory_tables()
+        await init_goal_agent_tables()
+
+        uid = 990076
+        tz = ZoneInfo("Africa/Cairo")
+        clear_web_session_memory(uid)
+        clear_active_pdf_doc(uid)
+
+        # 1) Core prompt is drastically leaner than full combined prompt
+        self.assertLess(len(CORE_SYSTEM_PROMPT), len(FULL_SYSTEM_PROMPT) * 0.45)
+
+        # 2) Precision domain selection: normal chat loads ZERO extra domain modules
+        chat_domains = select_prompt_domains("اشرحلي الفرق بين TCP و UDP ببساطة")
+        self.assertEqual(chat_domains, set())
+        chat_base = assemble_modular_system_prompt(chat_domains)
+        self.assertEqual(chat_base, CORE_SYSTEM_PROMPT)
+        self.assertNotIn("Autonomous Multi-Site Job Applying", chat_base)
+        self.assertNotIn("Phone Control, Alarms", chat_base)
+
+        # Phone query loads ONLY phone module (not 8-gate job applying)
+        phone_base = assemble_modular_system_prompt(select_prompt_domains("افتح الواتساب وابحث عن أحمد"))
+        self.assertIn("Phone Control, Alarms", phone_base)
+        self.assertNotIn("Autonomous Multi-Site Job Applying", phone_base)
+
+        # Freelance/web query loads ONLY web_jobs module (not phone hardware rules)
+        web_base = assemble_modular_system_prompt(select_prompt_domains("سجل دخول على فايفر"))
+        self.assertIn("UNIVERSAL PRIVATE WEB LOGIN", web_base)
+        self.assertNotIn("Phone Control, Alarms", web_base)
+
+        # Study/PDF query loads ONLY study_docs module
+        pdf_base = assemble_modular_system_prompt(select_prompt_domains("شيل الجزء ده من الـ pdf"))
+        self.assertIn("edit_or_rewrite_recent_pdf", pdf_base)
+        self.assertNotIn("UNIVERSAL PRIVATE WEB LOGIN", pdf_base)
+
+        # 3) Strict OPT-IN web session gate blocks stale websites on generic chat, allows explicit refs & nav follow-ups
+        for non_web_q in ("ازيك عامل ايه", "اشرحلي يعني ايه Docker", "سجل مصروف 50 جنيه قهوة", "وريني الأهداف الشغالة حالياً"):
+            self.assertFalse(_should_inject_web_session_context(non_web_q), f"Leaked web context on: {non_web_q}")
+        for web_q in ("افتح البورتفوليو", "وريني النبذة على مستقل", "افتح أول واحد", "2"):
+            self.assertTrue(_should_inject_web_session_context(web_q), f"Missed web context on: {web_q}")
+
+        # 4) Seed stale Mostaql session + active PDF + smart profile + 16 User Facts -> generic chat stays clean!
+        record_browsed_output(uid, "https://mostaql.com/projects", "LINKS:\n- مشروع تطوير -> https://mostaql.com/project/1")
+        save_active_pdf_doc(uid, "# محاضرة شبكات\nشرح طبقات OSI بالكامل " * 20, title="محاضرة شبكات", filename="net.pdf")
+        await upsert_smart_profile(uid, full_name="Mohamed", role_title="Full-Stack Dev", skills="Python, Next.js")
+        for i in range(15):
+            await add_memory(uid, f"معلومة عامة رقم {i}", "general")
+        await add_memory(uid, "بحب أشرب قهوة سادة الصبح بدري", "preference")
+
+        generic_prompt = await _build_dynamic_system_prompt(
+            uid, tz, user_first_name="محمد", user_query="اشرحلي الفرق بين TCP و UDP"
+        )
+        self.assertNotIn("mostaql.com/project/1", generic_prompt)
+        self.assertNotIn("Active PDF Document in Session", generic_prompt)
+        self.assertNotIn("Full-Stack Dev", generic_prompt)
+        self.assertLess(len(generic_prompt), 7000)
+
+        # PDF edit query DOES inject Active PDF context
+        self.assertTrue(should_inject_active_pdf_context("شيل الجزء ده من الملف", set()))
+        self.assertFalse(should_inject_active_pdf_context("اشرحلي الفرق بين TCP و UDP", set()))
+        pdf_prompt = await _build_dynamic_system_prompt(
+            uid, tz, user_first_name="محمد", user_query="شيل الجزء ده من الـ pdf"
+        )
+        self.assertIn("Active PDF Document in Session", pdf_prompt)
+        self.assertNotIn("mostaql.com/project/1", pdf_prompt)
+
+        # Personal/profile query DOES inject Smart Profile
+        self.assertTrue(should_inject_smart_profile("تعرف ايه عني ومهاراتي؟", set()))
+        self.assertFalse(should_inject_smart_profile("نور الكشاف", {"phone_hw"}))
+
+        # 5) Relevance-ranked User Facts caps to 12 and bubbles matching facts to the top
+        all_mems = [{"id": i, "fact": f"حقيقة عامة {i}"} for i in range(1, 20)]
+        all_mems.append({"id": 99, "fact": "رقم فاطمة على الواتساب 01012345678"})
+        ranked = select_relevant_user_facts(all_mems, "ابعت لفاطمة على الواتساب", max_facts=12)
+        self.assertEqual(len(ranked), 12)
+        self.assertEqual(ranked[0]["id"], 99)
 
 
 if __name__ == "__main__":

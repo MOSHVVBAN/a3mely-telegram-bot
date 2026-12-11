@@ -34,8 +34,11 @@
 │   ├── bot.py                          # Main Telegram dispatcher + scheduler startup (DB init #2)
 │   ├── agent.py                        # Backward-compatible Agent facade (re-exports runtime + patchable hooks)
 │   ├── agent_runtime/
-│   │   ├── prompts.py                  # BASE_SYSTEM_PROMPT (multi-hop browsing, 8 gates, adaptive full-device rules)
-│   │   ├── context_builder.py          # Dynamic prompt assembly (DB truth, semantic graph, custom persona, vision screen)
+│   │   ├── prompt_modules/             # Modular on-demand prompt playbooks (`core_rules`, `phone_rules`, `web_and_jobs_rules`, `study_docs_rules`)
+│   │   ├── prompts.py                  # Backward-compatible facade over `prompt_modules/` (`BASE_SYSTEM_PROMPT`, `assemble_modular_system_prompt`)
+│   │   ├── context_gates.py            # Strict OPT-IN web/PDF/profile relevance gates, precision domain selector & top-K User Facts ranker
+│   │   ├── context_sections.py         # Modular SQLite & session section builders (time, schedule, goals/radar, memory, overlays)
+│   │   ├── context_builder.py          # Slim dynamic prompt orchestrator combining `prompt_modules/` + `context_gates` + `context_sections`
 │   │   ├── helpers.py                  # Gemini client, model fallback chain, response extraction, Telegram sanitizer
 │   │   └── runner.py                   # Main `run_agent` loop: Voyager -> Student Cascade -> Gemini/Groq -> Critic -> Distill
 │   ├── skills/                         # Voyager-style multi-step skill distillation & $0 Python replay
