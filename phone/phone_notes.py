@@ -41,8 +41,8 @@ async def _resolve_target_notes_app(
     target_app: str,
     target_package: str,
     auto_discover: bool,
-) -> tuple[str, str, str | None]:
-    """Resolve `(package, app_label, early_return_message)` for real phone Notes apps."""
+) -> tuple[str, str, str | None, list[dict]]:
+    """Resolve `(package, app_label, early_return_message, candidate_apps)` for real phone Notes apps."""
     from phone.tools.app_discovery import (
         discover_phone_apps_for_task,
         set_preferred_app,
@@ -66,17 +66,17 @@ async def _resolve_target_notes_app(
             await set_preferred_app(user_id, "notes", req_app or req_pkg, req_pkg)
             if req_app:
                 await save_learned_app(req_app, req_pkg)
-        return req_pkg, req_app, None
+        return req_pkg, req_app, None, []
 
     if not auto_discover:
-        return "", "", None
+        return "", "", None, []
 
     disc = await discover_phone_apps_for_task(user_id, category="notes", respect_saved_preference=True)
     if disc["status"] == "multiple":
-        return "", "", disc["message"]
+        return "", "", disc["message"], list(disc.get("apps") or [])
     if disc["status"] in ("single", "preferred") and disc.get("chosen"):
-        return disc["chosen"]["package"], disc["chosen"]["label"], None
-    return "", "", None
+        return disc["chosen"]["package"], disc["chosen"]["label"], None, []
+    return "", "", None, []
 
 
 async def execute_phone_note_action(
@@ -90,6 +90,8 @@ async def execute_phone_note_action(
     target_app: str = "",
     target_package: str = "",
     auto_discover_app: bool = False,
+    bot=None,
+    chat_id: int = 0,
 ) -> str:
     act = (action or "save").strip().lower()
 
@@ -126,13 +128,35 @@ async def execute_phone_note_action(
             )
 
         effective_show = bool(show_on_screen or target_app.strip() or target_package.strip())
-        resolved_pkg, resolved_app, choose_msg = await _resolve_target_notes_app(
+        resolved_pkg, resolved_app, choose_msg, candidate_apps = await _resolve_target_notes_app(
             user_id=user_id,
             target_app=target_app,
             target_package=target_package,
             auto_discover=bool(auto_discover_app and effective_show),
         )
         if choose_msg:
+            if bot is not None and candidate_apps:
+                from phone.tools.app_picker_ui import send_app_picker_keyboard
+
+                sent, _ = await send_app_picker_keyboard(
+                    bot=bot,
+                    user_id=user_id,
+                    chat_id=chat_id or user_id,
+                    category="notes",
+                    action_type="save_note",
+                    payload={
+                        "action": act,
+                        "title": clean_title,
+                        "content": clean_content if is_append else merged_content,
+                        "append": is_append,
+                    },
+                    apps=candidate_apps,
+                )
+                if sent:
+                    return (
+                        f"{choose_msg}\n"
+                        "📲 بعتلك أزرار اختيار سريعة تحت — اضغط على التطبيق المطلوب وهحفظ الملاحظة فيه فوراً!"
+                    )
             return choose_msg
 
         params: dict = {
@@ -189,13 +213,30 @@ async def execute_phone_note_action(
         fb_title = (vault_item.get("title") if vault_item else title) or ""
         fb_content = (vault_item.get("content") if vault_item else content) or ""
 
-        resolved_pkg, resolved_app, choose_msg = await _resolve_target_notes_app(
+        resolved_pkg, resolved_app, choose_msg, candidate_apps = await _resolve_target_notes_app(
             user_id=user_id,
             target_app=target_app,
             target_package=target_package,
             auto_discover=bool(auto_discover_app),
         )
         if choose_msg:
+            if bot is not None and candidate_apps:
+                from phone.tools.app_picker_ui import send_app_picker_keyboard
+
+                sent, _ = await send_app_picker_keyboard(
+                    bot=bot,
+                    user_id=user_id,
+                    chat_id=chat_id or user_id,
+                    category="notes",
+                    action_type="open_note",
+                    payload={"query": search_q, "title": fb_title, "content": fb_content},
+                    apps=candidate_apps,
+                )
+                if sent:
+                    return (
+                        f"{choose_msg}\n"
+                        "📲 بعتلك أزرار اختيار سريعة تحت — اضغط على التطبيق وهفتحلك الملاحظة فيه فوراً!"
+                    )
             return choose_msg
 
         open_params: dict = {
@@ -259,7 +300,7 @@ async def execute_phone_note_action(
     return "حدد العملية المطلوبة للملاحظات: save أو open أو list أو read أو delete."
 
 
-def build_phone_notes_agent_tools(user_id: int, _mark) -> list:
+def build_phone_notes_agent_tools(user_id: int, _mark, bot=None, chat_id: int = 0) -> list:
     async def manage_phone_notes(
         action: str = "save",
         title: str = "",
@@ -315,6 +356,8 @@ def build_phone_notes_agent_tools(user_id: int, _mark) -> list:
             target_app=target_app,
             target_package=target_package,
             auto_discover_app=True,
+            bot=bot,
+            chat_id=chat_id,
         )
 
     return [manage_phone_notes]

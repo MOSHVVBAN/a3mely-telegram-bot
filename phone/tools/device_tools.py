@@ -176,6 +176,12 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
         _, msg = await send_command_to_phone(
             user_id, "play_store_open", {"package": pkg, "query": app_name_spoken}
         )
+        try:
+            from phone.tools.app_cache import invalidate_app_cache
+
+            await invalidate_app_cache(user_id)
+        except Exception:
+            pass
         return msg
 
     async def control_phone_screen_or_hardware(action: str, value: str = "") -> str:
@@ -220,12 +226,14 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
         query: str = "",
         save_choice_app: str = "",
         save_choice_package: str = "",
+        force_refresh: bool = False,
     ) -> str:
         """UNIVERSAL APP DISCOVERY: Search ALL real apps installed on the user's Android phone for ANY category or task
         (e.g. category='notes', 'music', 'browser', 'email', 'maps', 'calendar', 'chat', 'pdf', 'video', 'files', 'shopping')
         OR search by a specific app name (`query='colornote'`, `'spotify'`, etc.).
+        - Uses a fast 6-hour local cache; pass `force_refresh=True` if the user just installed/uninstalled an app!
         - If 1 suitable app is installed -> use it immediately!
-        - If 2+ suitable apps are installed -> returns `CHOOSE_APP_REQUIRED:` listing them so you ask the user which one to use!
+        - If 2+ suitable apps are installed -> returns `CHOOSE_APP_REQUIRED:` listing them (and sends 1-tap inline buttons) so you ask the user which one to use!
         - Once the user picks their preferred app for a category, pass `category=<cat>`, `save_choice_app=<label>`, `save_choice_package=<pkg>` so A3MELY remembers it permanently!"""
         from phone.tools.app_discovery import (
             discover_phone_apps_for_task,
@@ -237,12 +245,17 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
             category=category,
             query=query,
             save_choice_app=save_choice_app,
+            force_refresh=force_refresh,
         )
         if save_choice_app.strip() and category.strip():
             pkg_to_save = save_choice_package.strip() or (await resolve_app_package(save_choice_app.strip()) or "")
             if not pkg_to_save:
                 found = await discover_phone_apps_for_task(
-                    user_id, category=category, query=save_choice_app.strip(), respect_saved_preference=False
+                    user_id,
+                    category=category,
+                    query=save_choice_app.strip(),
+                    respect_saved_preference=False,
+                    force_refresh=force_refresh,
                 )
                 if found.get("chosen"):
                     pkg_to_save = found["chosen"]["package"]
@@ -252,7 +265,29 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
                 await save_learned_app(save_choice_app.strip(), pkg_to_save)
                 return f"✅ حفظت «{save_choice_app.strip()}» ({pkg_to_save}) كتطبيقك المفضل لـ {category}."
 
-        res = await discover_phone_apps_for_task(user_id, category=category, query=query)
+        res = await discover_phone_apps_for_task(
+            user_id,
+            category=category,
+            query=query,
+            force_refresh=force_refresh,
+        )
+        if res.get("status") == "multiple" and bot is not None and res.get("apps"):
+            from phone.tools.app_picker_ui import send_app_picker_keyboard
+
+            sent, _ = await send_app_picker_keyboard(
+                bot=bot,
+                user_id=user_id,
+                chat_id=chat_id or user_id,
+                category=(category or "general").strip().lower(),
+                action_type="pick_only",
+                payload={"category": category, "query": query},
+                apps=res["apps"],
+            )
+            if sent:
+                return (
+                    f"{res['message']}\n"
+                    "📲 بعتلك أزرار اختيار سريعة تحت — اضغط على التطبيق المفضل عندك وهحفظهولك فوراً!"
+                )
         return res["message"]
 
     async def launch_phone_app_or_action(
@@ -289,7 +324,26 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
                 gen_cat = detect_generic_app_category(clean_target)
                 if gen_cat:
                     disc = await discover_phone_apps_for_task(user_id, category=gen_cat)
-                    if disc["status"] in ("multiple", "none"):
+                    if disc["status"] == "multiple":
+                        if bot is not None and disc.get("apps"):
+                            from phone.tools.app_picker_ui import send_app_picker_keyboard
+
+                            sent, _ = await send_app_picker_keyboard(
+                                bot=bot,
+                                user_id=user_id,
+                                chat_id=chat_id or user_id,
+                                category=gen_cat,
+                                action_type="open_app",
+                                payload={"target": clean_target},
+                                apps=disc["apps"],
+                            )
+                            if sent:
+                                return (
+                                    f"{disc['message']}\n"
+                                    "📲 بعتلك أزرار اختيار سريعة تحت — اضغط على التطبيق وهفتحهولك فوراً!"
+                                )
+                        return disc["message"]
+                    if disc["status"] == "none":
                         return disc["message"]
                     if disc["status"] in ("single", "preferred") and disc.get("chosen"):
                         pkg = disc["chosen"]["package"]

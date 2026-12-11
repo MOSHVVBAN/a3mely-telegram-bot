@@ -1,7 +1,7 @@
 # A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
-> 1. **Single Source of Truth:** Every path, version, table, Android action, and invariant below reflects the exact live codebase (**APK `v52.0`**, **80/80 automated tests**).
+> 1. **Single Source of Truth:** Every path, version, table, Android action, and invariant below reflects the exact live codebase (**APK `v52.0`**, **81/81 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
 > 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines). NEVER build 1000-line monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
@@ -86,7 +86,9 @@
 │   ├── android_tools.py                # Backward-compatible facade over `phone/tools/`
 │   ├── tools/
 │   │   ├── apps_and_sites.py           # App package resolver (`learned_apps`), universal site login URLs, Anti-Ban list
+│   │   ├── app_cache.py                # 6h SQLite cache (`phone_installed_apps_cache`) for instant app discovery with APK-version auto-invalidation
 │   │   ├── app_discovery.py            # Universal installed-app discovery across categories/queries + `user_app_preferences` memory
+│   │   ├── app_picker_ui.py            # 1-tap Telegram Inline App Picker (`pending_app_choices`, `apick:*`) + $0 auto-resume
 │   │   ├── local_commands.py           # `$0` local Android hardware/app/login NLU
 │   │   ├── alarm_helpers.py            # Android `Calendar` weekday parser (`EXTRA_DAYS`), formatter & wrong-day guard
 │   │   ├── device_tools.py             # Alarms (`set_phone_native_alarm`, `dismiss_phone_native_alarm`), `find_installed_phone_apps`, timers, apps, hardware, sensors
@@ -95,7 +97,7 @@
 │   └── firebase_relay.py / firebase_media_sync.py / phone_notes.py / smart_fallback.py / apk_version.py / update_notifier.py
 │
 ├── handlers/                           # Telegram UI handlers & callbacks
-│   ├── bot_callbacks.py                # Inline callbacks: `menu:*`, `act_*`, `fr_*`, `vis:copy:*`, `vis:open:*`, `vis:macro:*`, `sm:*`
+│   ├── bot_callbacks.py                # Inline callbacks: `menu:*`, `act_*`, `fr_*`, `vis:copy:*`, `vis:open:*`, `vis:macro:*`, `apick:*`, `sm:*`
 │   ├── bot_media_handlers.py           # Photos/docs/voice ingestion + Vision screen LRU cache + semantic indexing
 │   └── ui_views.py / bot_feature_handlers.py / islamic_habit_handlers.py
 │
@@ -116,7 +118,7 @@
 │
 ├── training/                           # Daily Kaggle QLoRA trainer (`training/kaggle/train_a3mely.py`) & `eval_suite.py`
 ├── .github/workflows/                  # `build_apk.yml` (persistent keystore in HF dataset) -> `sync-to-huggingface.yml`
-└── tests/test_evolution.py             # Complete 80-test automated suite (SQLite + mocks + Java/XML/CI audits)
+└── tests/test_evolution.py             # Complete 81-test automated suite (SQLite + mocks + Java/XML/CI audits)
 ```
 
 ---
@@ -137,7 +139,7 @@
 
 ## 4. Database Schema Index (MUST initialize in BOTH `app.py` AND `core/bot.py`)
 
-- **Core & Sessions:** `users`, `messages`, `tasks`, `reminders`, `expenses`, `memories`, `paired_devices`, `learned_apps`, `user_app_preferences`, `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`.
+- **Core & Sessions:** `users`, `messages`, `tasks`, `reminders`, `expenses`, `memories`, `paired_devices`, `learned_apps`, `user_app_preferences`, `phone_installed_apps_cache`, `pending_app_choices`, `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`.
 - **Memory & Personas:** `user_smart_profiles`, `semantic_memory_nodes`, `semantic_memory_edges`, `user_custom_personas`, `user_persona_rules`, `daily_episode_buffer`, `episodic_consolidation_runs`.
 - **Web, Research & Skills:** `web_session_state`, `web_session_links`, `web_session_read_pages`, `site_dom_patterns`, `synthesized_skills`, `skill_execution_runs`, `speculative_action_cache`, `critic_eval_logs`.
 - **Autonomous Automation & Vision:** `vision_screen_sessions`, `vision_macro_runs`, `autonomous_goals` (with `goal_type`, `plan_json`, `step_state_json`, `phone_actions_json`), `autonomous_goal_runs`, `freelance_radar_subs`, `freelance_radar_items`, `web_watchdogs`, `job_applications`, `user_exam_prefs`.
@@ -167,7 +169,7 @@
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Full syntax compile + 78-test automated suite (SQLite + mocks + Java/XML/CI audits)
+# 1. Full syntax compile + 81-test automated suite (SQLite + mocks + Java/XML/CI audits)
 python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v
 
 # 2. Push to private GitHub (triggers build_apk.yml if android-app/ changed -> sync-to-huggingface.yml)

@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from core.tool_router import is_chat_proposal_draft_request
+from core.tool_router_context import extract_domains_from_history, is_context_dependent_followup
 from knowledge.text_utils import extract_meaningful_tokens, normalize_text
 
 _PROMPT_DOMAIN_CUES: dict[str, tuple[str, ...]] = {
@@ -152,9 +153,11 @@ def select_prompt_domains(
     has_image: bool = False,
     has_active_web: bool = False,
     has_active_pdf: bool = False,
+    recent_history: list[dict[str, Any]] | None = None,
 ) -> set[str]:
     """Select ONLY the precision domains whose prompt playbooks should be injected for this turn.
-    Unlike `detect_tool_domains`, this NEVER falls back to dumping all domains on generic chat!
+    Unlike `detect_tool_domains`, this NEVER falls back to dumping all domains on generic chat,
+    while inheriting active domains on short follow-ups/picks (e.g. '2', 'ColorNote', 'لا خليها 8').
     """
     selected: set[str] = set()
     raw = (user_query or "").strip()
@@ -171,6 +174,16 @@ def select_prompt_domains(
 
         if "http://" in low or "https://" in low:
             selected.add("web")
+
+    if recent_history and (not selected or is_context_dependent_followup(norm, raw)):
+        if is_context_dependent_followup(norm, raw):
+            inherited = extract_domains_from_history(
+                recent_history,
+                _PROMPT_DOMAIN_CUES,
+                normalize_text,
+                max_messages=4,
+            )
+            selected.update(inherited)
 
     if has_image:
         selected.update({"phone_hw", "documents"})

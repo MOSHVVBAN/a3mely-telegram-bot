@@ -14,7 +14,9 @@ from features.memory_migration import init_migrated_memory_table
 from features.smart_profile import init_smart_profile_table
 from phone.android_bridge import init_device_tables, register_device_routes
 from phone.android_tools import init_learned_apps_table
+from phone.tools.app_cache import init_app_cache_table
 from phone.tools.app_discovery import init_app_preferences_table
+from phone.tools.app_picker_ui import init_pending_app_choices_table
 from phone.update_notifier import init_update_notifier_table, notify_users_of_new_apk_update
 from phone.firebase_media_sync import firebase_inbox_poll_loop
 import core.bot as bot_module
@@ -96,6 +98,8 @@ async def _run_bot() -> None:
     await init_watchdog_table()
     await init_learned_apps_table()
     await init_app_preferences_table()
+    await init_app_cache_table()
+    await init_pending_app_choices_table()
     await init_routines_table()
     await init_habits_tables()
     await init_pomodoro_tables()

@@ -45,6 +45,9 @@ CLAIM_WITHOUT_TOOL_KWS: tuple[str, ...] = (
     "sent the pdf", "generated and sent", "sent you the file",
     "تم تحديث", "تم تعديل", "تم تاجيل", "تم تأجيل", "تم حذف", "تم الغاء", "تم إلغاء",
     "حدثت ميعاد", "عدلت ميعاد", "اجلت كويز", "أجلت كويز", "وبقى الأسبوع", "وبقي الاسبوع",
+    "حفظتلك", "حفظتها", "حفظته", "حفظتهالك", "حفظت النوت", "حفظت الملاحظة", "حفظت الملاحظه",
+    "مسحت المنبه", "مسحت كل", "قفلت المنبه", "قفلت كل المنبهات", "لغيت المنبه", "ألغيت المنبه",
+    "saved the note", "saved it to", "turned off all alarms", "dismissed the alarm", "cancelled all alarms",
 )
 
 LIVE_WEB_TOOLS: frozenset[str] = frozenset({
@@ -91,8 +94,8 @@ async def run_post_generation_guards(
                     "NEVER say 'تمام ظبطتها' or invent fake goals/tasks (like CS101/lectures/habits)! "
                     "If the user asked for conditional project monitoring ('لو ملقتش مشاريع... بلاش تبعتلي، غير كده...'), IMMEDIATELY call `manage_autonomous_goal(action='create', ..., send_summary_if_none=False)` RIGHT NOW! "
                     "If the user asked to view active goals/tasks, call `manage_autonomous_goal(action='list')` and report ONLY real rows from `Active Autonomous Goals` / `Open Tasks` (or say honestly there are NONE). "
-                    "Otherwise call the exact required tool (`create_reminder`, `read_phone_alarms_and_reminders`, `launch_phone_app_or_action`, `update_exam_or_quiz`), "
-                    "then give a brief, natural confirmation in the user's language. "
+                    "Otherwise call the exact required tool (`manage_phone_notes`, `dismiss_phone_native_alarm`, `set_phone_native_alarm`, `find_installed_phone_apps`, `create_reminder`, `read_phone_alarms_and_reminders`, `launch_phone_app_or_action`, `update_exam_or_quiz`), "
+                    "then give a brief, natural confirmation in the user's language based strictly on what the tool actually returned. "
                     "STRICTLY NEVER mention system glitches, internal tools, or unrelated actions!"
                 )
                 retry_text = _extract_response_text(retry_resp)

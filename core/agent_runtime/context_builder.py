@@ -36,6 +36,7 @@ async def _build_dynamic_system_prompt(
     user_first_name: str = "",
     user_query: str = "",
     has_image: bool = False,
+    recent_history: list[dict] | None = None,
 ) -> str:
     """Assemble a focused, low-bloat system prompt containing ONLY rules & context needed for this turn."""
     import core.agent as _agent_mod
@@ -62,6 +63,7 @@ async def _build_dynamic_system_prompt(
         has_image=has_image,
         has_active_web=has_active_web_session(user_id),
         has_active_pdf=has_active_pdf,
+        recent_history=recent_history,
     )
     needs_live_web = (not has_image) and bool(user_query.strip()) and needs_live_web_grounding(user_query)
 

@@ -555,3 +555,20 @@ async def handle_vision_action_cb(callback: CallbackQuery) -> None:
             pass
 
 
+@callbacks_router.callback_query(F.data.startswith("apick:"))
+async def handle_app_picker_cb(callback: CallbackQuery) -> None:
+    from phone.tools.app_picker_ui import handle_app_picker_callback
+
+    ok, res_msg = await handle_app_picker_callback(callback.from_user.id, callback.data or "")
+    await callback.answer("تم الاختيار والتنفيذ ✅" if ok else res_msg[:180], show_alert=not ok)
+    if callback.message:
+        try:
+            await callback.message.edit_text(res_msg, reply_markup=None)
+        except Exception:
+            try:
+                await callback.message.answer(res_msg)
+            except Exception:
+                pass
+
+
+

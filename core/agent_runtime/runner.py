@@ -124,13 +124,23 @@ async def run_agent(
     _aio = getattr(_agent_mod, "asyncio", asyncio)
 
     history = await get_recent_messages(user_id, limit=14)
-    system_instruction = await _build_sys(
-        user_id,
-        tz,
-        user_first_name=user_first_name,
-        user_query=trimmed_msg,
-        has_image=is_image,
-    )
+    try:
+        system_instruction = await _build_sys(
+            user_id,
+            tz,
+            user_first_name=user_first_name,
+            user_query=trimmed_msg,
+            has_image=is_image,
+            recent_history=history[-6:],
+        )
+    except TypeError:
+        system_instruction = await _build_sys(
+            user_id,
+            tz,
+            user_first_name=user_first_name,
+            user_query=trimmed_msg,
+            has_image=is_image,
+        )
     tool_tracker: dict = {"called": False, "calls": []}
     progress = LiveProgressTracker(bot, chat_id)
     try:

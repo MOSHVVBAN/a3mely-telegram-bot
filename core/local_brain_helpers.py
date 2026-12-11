@@ -109,7 +109,22 @@ _CONVERSATIONAL_FAST_REPLIES: dict[str, str] = {
 
 def _has_compound_intents(norm: str) -> bool:
     action_roots = ("فكرن", "ذكرن", "صرفت", "دفعت", "اشتريت", "ضيف مهمه", "سجل مهمه", "اضف مهمه")
-    return sum(1 for root in action_roots if root in norm) >= 2
+    if sum(1 for root in action_roots if root in norm) >= 2:
+        return True
+    # Cross-domain multi-step requests (e.g. "شوفلي سعر الدولار واحفظهولي في نوتة على الموبايل")
+    domain_groups = (
+        ("سعر الدولار", "سعر الذهب", "سعر الدهب", "اسعار العملات", "سعر الصرف", "طقس", "الطقس", "درجه الحراره", "ابحث", "شوفلي", "اخبار"),
+        ("نوته", "نوتة", "ملاحظه", "ملاحظات", "colornote", "خزنه", "احفظهولي", "احفظها", "احفظه في", "اكتبها في"),
+        ("منبه", "صحيني", "فكرن", "ذكرن", "نبهن"),
+        ("ابعت", "ارسل", "ايميل", "واتساب", "رساله"),
+        ("حول pdf", "ملف pdf", "شيت اكسيل"),
+    )
+    has_connector = any(c in norm for c in (" و", " وبعدها ", " ثم ", " وبعدين ", " مع ", " and ", " then "))
+    if has_connector:
+        group_hits = sum(1 for grp in domain_groups if any(k in norm for k in grp))
+        if group_hits >= 2:
+            return True
+    return False
 
 
 def _parse_currency(norm_fragment: str) -> str:

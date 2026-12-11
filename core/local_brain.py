@@ -124,18 +124,20 @@ async def try_local_brain(
                     pass
             return await summarize_youtube(yt_url), None
 
-    # 0a. URL-capable tools ($0 API)
-    for fn_call in (
-        try_local_video_download(bot, user_id, chat_id, clean_raw, today_str),
-        try_local_qr_command(bot, chat_id, norm, clean_raw, today_str),
-        try_local_vault_command(user_id, norm, clean_raw, today_str),
-        try_local_web_workflow_command(user_id, chat_id, norm, clean_raw, today_str),
-        try_local_watchdog_command(user_id, chat_id, norm, clean_raw, today_str),
-        try_local_price_hunt(norm, clean_raw, today_str),
-    ):
-        res = await fn_call
-        if res is not None:
-            return res, None
+    # 0a. URL-capable & single-intent local tools ($0 API) — NEVER hijack compound multi-step requests!
+    _is_compound_msg = _has_compound_intents(norm)
+    if not _is_compound_msg:
+        for fn_call in (
+            try_local_video_download(bot, user_id, chat_id, clean_raw, today_str),
+            try_local_qr_command(bot, chat_id, norm, clean_raw, today_str),
+            try_local_vault_command(user_id, norm, clean_raw, today_str),
+            try_local_web_workflow_command(user_id, chat_id, norm, clean_raw, today_str),
+            try_local_watchdog_command(user_id, chat_id, norm, clean_raw, today_str),
+            try_local_price_hunt(norm, clean_raw, today_str),
+        ):
+            res = await fn_call
+            if res is not None:
+                return res, None
 
     if any(k in norm for k in ("شيت اكسيل", "ملف اكسيل", "excel", "xlsx")) and any(w in norm for w in ("مصاريف", "كشف حساب", "تقرير")):
         await record_local_brain_hit(today_str)
@@ -239,7 +241,7 @@ async def try_local_brain(
         await record_local_brain_hit(today_str)
         return "__START_TEXT_PDF__", None
 
-    if not _needs_ai:
+    if not _needs_ai and not _is_compound_msg:
         pw_reply = await try_local_password_command(norm, clean_raw, today_str)
         if pw_reply is not None:
             return pw_reply

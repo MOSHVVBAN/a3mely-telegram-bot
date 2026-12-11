@@ -252,16 +252,22 @@ async def discover_phone_apps_for_task(
     category: str = "",
     query: str = "",
     respect_saved_preference: bool = True,
+    force_refresh: bool = False,
 ) -> dict:
     """Discover real installed apps on the user's phone for `category` or `query`.
+
+    Uses instant SQLite cache (`phone_installed_apps_cache`, 6h TTL) before hitting Firebase,
+    auto-invalidating on APK upgrade or `force_refresh=True`.
 
     Returns a dict:
       - `status`: 'no_device' | 'offline' | 'none' | 'preferred' | 'single' | 'multiple'
       - `apps`: list[{'label': str, 'package': str}]
       - `chosen`: dict | None (set when status in ('preferred', 'single'))
+      - `from_cache`: bool
       - `message`: human-readable Arabic summary (or CHOOSE_APP_REQUIRED prompt)
     """
     import phone.android_tools as _at
+    from phone.tools.app_cache import get_cached_apps, set_cached_apps
 
     dev = await _at.get_paired_device(user_id)
     if not dev:
@@ -269,36 +275,58 @@ async def discover_phone_apps_for_task(
             "status": "no_device",
             "apps": [],
             "chosen": None,
+            "from_cache": False,
             "message": "📱 مفيش موبايل مربوط حالياً عشان أفحص التطبيقات المثبتة عليه.",
         }
 
     cat = normalize_category(category)
     q = (query or "").strip()
     dev_ver = int(dev.get("app_version") or 0)
+    cache_key = f"cat:{cat}" if (cat and not q) else ("all" if (not cat and not q) else "")
 
-    # Try v52 `find_apps` first; gracefully fall back to `list_apps` on legacy APKs (<52)
-    apps: list[dict[str, str]] = []
-    if dev_ver == 0 or dev_ver >= 52:
-        ok, raw = await _at.send_command_to_phone(
-            user_id,
-            "find_apps",
-            {"category": cat, "query": q, "limit": 25},
-            timeout_sec=12.0,
-        )
-        if ok:
-            apps = parse_apps_response(raw)
-        elif "أمر غير معروف" in (raw or ""):
+    apps: list[dict[str, str]] | None = None
+    from_cache = False
+
+    if not force_refresh:
+        if cache_key:
+            apps = await get_cached_apps(user_id, cache_key, device_ver=dev_ver)
+            if apps is not None:
+                from_cache = True
+        if apps is None:
+            all_cached = await get_cached_apps(user_id, "all", device_ver=dev_ver)
+            if all_cached is not None:
+                apps = filter_apps_locally(all_cached, category=cat, query=q)
+                from_cache = True
+
+    if apps is None:
+        # Try v52 `find_apps` first; gracefully fall back to `list_apps` on legacy APKs (<52)
+        if dev_ver == 0 or dev_ver >= 52:
+            ok, raw = await _at.send_command_to_phone(
+                user_id,
+                "find_apps",
+                {"category": cat, "query": q, "limit": 25},
+                timeout_sec=12.0,
+            )
+            if ok:
+                apps = parse_apps_response(raw)
+                if cache_key:
+                    await set_cached_apps(user_id, cache_key, apps, device_ver=dev_ver)
+            elif "أمر غير معروف" in (raw or ""):
+                ok2, raw2 = await _at.send_command_to_phone(user_id, "list_apps", {}, timeout_sec=12.0)
+                if not ok2:
+                    return {"status": "offline", "apps": [], "chosen": None, "from_cache": False, "message": raw2}
+                all_parsed = parse_apps_response(raw2)
+                await set_cached_apps(user_id, "all", all_parsed, device_ver=dev_ver)
+                apps = filter_apps_locally(all_parsed, category=cat, query=q)
+            else:
+                return {"status": "offline", "apps": [], "chosen": None, "from_cache": False, "message": raw}
+        else:
             ok2, raw2 = await _at.send_command_to_phone(user_id, "list_apps", {}, timeout_sec=12.0)
             if not ok2:
-                return {"status": "offline", "apps": [], "chosen": None, "message": raw2}
-            apps = filter_apps_locally(parse_apps_response(raw2), category=cat, query=q)
-        else:
-            return {"status": "offline", "apps": [], "chosen": None, "message": raw}
-    else:
-        ok2, raw2 = await _at.send_command_to_phone(user_id, "list_apps", {}, timeout_sec=12.0)
-        if not ok2:
-            return {"status": "offline", "apps": [], "chosen": None, "message": raw2}
-        apps = filter_apps_locally(parse_apps_response(raw2), category=cat, query=q)
+                return {"status": "offline", "apps": [], "chosen": None, "from_cache": False, "message": raw2}
+            all_parsed = parse_apps_response(raw2)
+            await set_cached_apps(user_id, "all", all_parsed, device_ver=dev_ver)
+            apps = filter_apps_locally(all_parsed, category=cat, query=q)
 
     if not apps:
         target_desc = q or cat or "المهمة دي"
@@ -306,6 +334,7 @@ async def discover_phone_apps_for_task(
             "status": "none",
             "apps": [],
             "chosen": None,
+            "from_cache": from_cache,
             "message": f"ملقتش تطبيق مناسب مثبت على موبايلك لـ «{target_desc}». تحب أفتحلك متجر Google Play عشان تختار وتحمّل واحد؟",
         }
 
@@ -316,6 +345,7 @@ async def discover_phone_apps_for_task(
             "status": "single",
             "apps": apps,
             "chosen": chosen,
+            "from_cache": from_cache,
             "message": f"لقيت تطبيق واحد مناسب مثبت على موبايلك: {chosen['label']} ({chosen['package']}).",
         }
 
@@ -329,6 +359,7 @@ async def discover_phone_apps_for_task(
                         "status": "preferred",
                         "apps": apps,
                         "chosen": item,
+                        "from_cache": from_cache,
                         "message": f"تطبيقك المفضل لـ {cat}: {item['label']} ({item['package']}).",
                     }
 
@@ -338,6 +369,7 @@ async def discover_phone_apps_for_task(
         "status": "multiple",
         "apps": apps,
         "chosen": None,
+        "from_cache": from_cache,
         "message": (
             "CHOOSE_APP_REQUIRED: لقيت أكتر من تطبيق مناسب مثبت على موبايلك:\n"
             + "\n".join(lines)

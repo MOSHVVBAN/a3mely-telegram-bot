@@ -8181,9 +8181,210 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("TARGET_APP_NOT_FOUND:", notes_java)
         self.assertIn("opened_external:", notes_java)
 
+    # 81. History-Aware Prompt Domains, Compound Anti-Hijack, Anti-Claim Guard, Instant App Cache & 1-Tap Inline App Picker
+    async def test_followup_prompt_domains_compound_anti_hijack_app_cache_and_inline_picker(self):
+        import json
+        from pathlib import Path
+        from zoneinfo import ZoneInfo
+
+        from core.agent_runtime.context_gates import select_prompt_domains
+        from core.agent_runtime.post_processors import CLAIM_WITHOUT_TOOL_KWS
+        from core.local_brain import try_local_brain
+        from core.local_brain_helpers import _has_compound_intents
+        from features.vault import init_vault_table
+        from knowledge.fts_store import init_knowledge_tables
+        from phone.android_bridge import init_device_tables
+        from phone.android_tools import init_learned_apps_table
+        from phone.phone_notes import build_phone_notes_agent_tools
+        from phone.tools.app_cache import init_app_cache_table, invalidate_app_cache
+        from phone.tools.app_discovery import (
+            discover_phone_apps_for_task,
+            get_preferred_app,
+            init_app_preferences_table,
+        )
+        from phone.tools.app_picker_ui import (
+            handle_app_picker_callback,
+            init_pending_app_choices_table,
+        )
+        from phone.tools.device_tools import build_device_control_tools
+
+        await init_knowledge_tables()
+        await init_device_tables()
+        await init_learned_apps_table()
+        await init_app_preferences_table()
+        await init_app_cache_table()
+        await init_pending_app_choices_table()
+        await init_vault_table()
+
+        uid = 990081
+        tz = ZoneInfo("Africa/Cairo")
+
+        # 1. History-aware prompt domains: short follow-ups ("2", "ColorNote") inherit phone_hw rules; chitchat stays lean!
+        notes_history = [
+            {"role": "user", "content": "احفظلي سعر الدولار في نوتة على الموبايل"},
+            {"role": "model", "content": "لقيت تطبيقين على موبايلك: 1. Samsung Notes و 2. ColorNote — تحب أحفظ في أنهي واحد؟"},
+        ]
+        self.assertIn("phone_hw", select_prompt_domains("2", recent_history=notes_history))
+        self.assertIn("phone_hw", select_prompt_domains("ColorNote", recent_history=notes_history))
+        self.assertEqual(select_prompt_domains("ازيك عامل ايه", recent_history=notes_history), set())
+
+        # 2. Compound cross-domain anti-hijack: live rate + phone note MUST bypass single-intent local_brain handlers!
+        compound_prompt = "شوفلي سعر الدولار في البنك المركزي المصري النهاردة كام واحفظهولي في نوتة على الموبايل باسم سعر الصرف"
+        self.assertTrue(_has_compound_intents(compound_prompt))
+        fake_bot = _FakeBot()
+        with (
+            patch("core.local_brain.try_local_gold_currency", AsyncMock(return_value="HIJACKED_GOLD")),
+            patch("core.local_brain.try_local_vault_command", AsyncMock(return_value="HIJACKED_VAULT")),
+        ):
+            lb_res = await try_local_brain(fake_bot, uid, uid, compound_prompt, tz)
+        self.assertIsNone(lb_res, "Compound cross-domain prompt must NOT be hijacked by single-intent local handlers!")
+
+        # 3. Anti-claim guardrail catches fake note-save & fake alarm-dismiss claims when no tool ran
+        fake_note_claim = "حفظتلك البيانات في ColorNote على موبايلك ✅"
+        fake_alarm_claim = "قفلت كل المنبهات ومسحت منبه الساعة 8 زي ما طلبت"
+        self.assertTrue(any(kw in fake_note_claim for kw in CLAIM_WITHOUT_TOOL_KWS))
+        self.assertTrue(any(kw in fake_alarm_claim for kw in CLAIM_WITHOUT_TOOL_KWS))
+
+        # 4. Instant 6-hour SQLite Installed Apps Cache (first call queries phone, second is 0ms SQLite hit, force_refresh/invalidate re-queries!)
+        two_notes_payload = "APPS_JSON:" + json.dumps(
+            {
+                "category": "notes",
+                "count": 2,
+                "apps": [
+                    {"label": "Samsung Notes", "package": "com.samsung.android.app.notes"},
+                    {"label": "ColorNote", "package": "com.socialnmobile.dictapps.notepad.color.note"},
+                ],
+            },
+            ensure_ascii=False,
+        )
+        find_calls = {"n": 0}
+
+        async def _counting_find_apps(user_id, action, params, timeout_sec=14.0):
+            if action == "find_apps":
+                find_calls["n"] += 1
+                return True, two_notes_payload
+            return True, "ok"
+
+        with (
+            patch("phone.android_tools.get_paired_device", AsyncMock(return_value={"app_version": 52})),
+            patch("phone.android_tools.send_command_to_phone", side_effect=_counting_find_apps),
+        ):
+            r1 = await discover_phone_apps_for_task(uid, category="notes", respect_saved_preference=False)
+            self.assertFalse(r1.get("from_cache"))
+            self.assertEqual(find_calls["n"], 1)
+
+            r2 = await discover_phone_apps_for_task(uid, category="notes", respect_saved_preference=False)
+            self.assertTrue(r2.get("from_cache"))
+            self.assertEqual(find_calls["n"], 1, "Second discovery within TTL must serve instantly from SQLite cache!")
+
+            r3 = await discover_phone_apps_for_task(
+                uid, category="notes", respect_saved_preference=False, force_refresh=True
+            )
+            self.assertFalse(r3.get("from_cache"))
+            self.assertEqual(find_calls["n"], 2, "force_refresh=True must bypass cache and re-query phone!")
+
+            await invalidate_app_cache(uid)
+            r4 = await discover_phone_apps_for_task(uid, category="notes", respect_saved_preference=False)
+            self.assertFalse(r4.get("from_cache"))
+            self.assertEqual(find_calls["n"], 3, "invalidate_app_cache must force fresh phone query!")
+
+        # 5. 1-Tap Inline App Picker Buttons + $0 Auto-Resume (Notes + Generic Music App)
+        picker_bot = _FakeBot()
+        notes_tool = build_phone_notes_agent_tools(uid, lambda *_a, **_kw: None, bot=picker_bot, chat_id=uid)[0]
+        dev_tools = build_device_control_tools(uid, lambda *_a, **_kw: None, bot=picker_bot, chat_id=uid, tz=tz)
+        dev_map = {fn.__name__: fn for fn in dev_tools}
+
+        resumed_note_cmds: list[tuple[str, dict]] = []
+
+        async def _fake_note_exec(user_id, action, params, timeout_sec=14.0):
+            resumed_note_cmds.append((action, dict(params)))
+            if action == "find_apps":
+                return True, two_notes_payload
+            return True, f"تم حفظ الملاحظة «{params.get('title')}» داخل {params.get('target_app')} ✅"
+
+        with (
+            patch("phone.phone_notes.get_paired_device", AsyncMock(return_value={"app_version": 52})),
+            patch("phone.phone_notes.send_command_to_phone", side_effect=_fake_note_exec),
+            patch("phone.android_tools.get_paired_device", AsyncMock(return_value={"app_version": 52})),
+            patch("phone.android_tools.send_command_to_phone", side_effect=_fake_note_exec),
+        ):
+            pick_res = await notes_tool(action="save", title="سعر الصرف", content="الشراء 54.19")
+            self.assertIn("CHOOSE_APP_REQUIRED:", pick_res)
+            self.assertEqual(len(picker_bot.sent_messages), 1)
+            kb = picker_bot.sent_messages[0]["kwargs"]["reply_markup"]
+            buttons = [btn for row in kb.inline_keyboard for btn in row]
+            self.assertEqual(len(buttons), 2)
+            cn_btn = next(b for b in buttons if "ColorNote" in b.text)
+            self.assertTrue(cn_btn.callback_data.startswith("apick:"))
+
+            # User taps [📱 ColorNote] -> $0 auto-resume saves preference + sends `save_note` with ColorNote package!
+            ok_tap, tap_msg = await handle_app_picker_callback(uid, cn_btn.callback_data)
+            self.assertTrue(ok_tap)
+            self.assertIn("ColorNote", tap_msg)
+            self.assertEqual(resumed_note_cmds[-1][0], "save_note")
+            self.assertEqual(
+                resumed_note_cmds[-1][1]["target_package"],
+                "com.socialnmobile.dictapps.notepad.color.note",
+            )
+            saved_notes_pref = await get_preferred_app(uid, "notes")
+            self.assertEqual(saved_notes_pref["package"], "com.socialnmobile.dictapps.notepad.color.note")
+
+            # Double-tap on already-consumed button is safely rejected (idempotent)
+            ok_dup, _ = await handle_app_picker_callback(uid, cn_btn.callback_data)
+            self.assertFalse(ok_dup)
+
+        # 5b. Generic Music App 1-tap inline picker -> tapping [📱 Spotify] saves pref + sends `open_app`!
+        two_music_payload = "APPS_JSON:" + json.dumps(
+            {
+                "category": "music",
+                "count": 2,
+                "apps": [
+                    {"label": "Spotify", "package": "com.spotify.music"},
+                    {"label": "Anghami", "package": "com.anghami"},
+                ],
+            },
+            ensure_ascii=False,
+        )
+        music_cmds: list[tuple[str, dict]] = []
+
+        async def _fake_music_exec(user_id, action, params, timeout_sec=14.0):
+            music_cmds.append((action, dict(params)))
+            if action == "find_apps":
+                return True, two_music_payload
+            return True, f"تم فتح «{params.get('label')}» على الهاتف ✅"
+
+        picker_bot.sent_messages.clear()
+        with (
+            patch("phone.android_tools.get_paired_device", AsyncMock(return_value={"app_version": 52})),
+            patch("phone.android_tools.send_command_to_phone", side_effect=_fake_music_exec),
+        ):
+            m_res = await dev_map["launch_phone_app_or_action"](intent_type="app", target="تطبيق موسيقى")
+            self.assertIn("CHOOSE_APP_REQUIRED:", m_res)
+            self.assertEqual(len(picker_bot.sent_messages), 1)
+            m_btns = [btn for row in picker_bot.sent_messages[0]["kwargs"]["reply_markup"].inline_keyboard for btn in row]
+            sp_btn = next(b for b in m_btns if "Spotify" in b.text)
+
+            ok_sp, sp_msg = await handle_app_picker_callback(uid, sp_btn.callback_data)
+            self.assertTrue(ok_sp)
+            self.assertIn("Spotify", sp_msg)
+            self.assertEqual(music_cmds[-1], ("open_app", {"package": "com.spotify.music", "label": "Spotify"}))
+            saved_music_pref = await get_preferred_app(uid, "music")
+            self.assertEqual(saved_music_pref["package"], "com.spotify.music")
+
+        # 6. Startup DB init & callback routing audit
+        root_dir = Path(__file__).resolve().parent.parent
+        app_src = (root_dir / "app.py").read_text(encoding="utf-8")
+        bot_src = (root_dir / "core" / "bot.py").read_text(encoding="utf-8")
+        cb_src = (root_dir / "handlers" / "bot_callbacks.py").read_text(encoding="utf-8")
+        for fn_name in ("init_app_cache_table", "init_pending_app_choices_table"):
+            self.assertIn(fn_name, app_src)
+            self.assertIn(fn_name, bot_src)
+        self.assertIn('F.data.startswith("apick:")', cb_src)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
 
