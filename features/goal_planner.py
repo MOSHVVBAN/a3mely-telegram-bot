@@ -372,16 +372,7 @@ async def execute_goal_phone_actions(
                     m_ph = re.search(r"(\+?\d[\d\s\-]{6,16}\d)", c_msg or "") if ok_c else None
                     if m_ph:
                         phone = re.sub(r"[\s\-]+", "", m_ph.group(1))
-                if bot is not None and phone:
-                    from core.action_confirm import create_pending_confirmation, render_confirmation_preview
-
-                    payload = {"phone": phone, "text": body, "contact_name": target if not digits else ""}
-                    preview = render_confirmation_preview("send_sms", payload)
-                    _, status = await create_pending_confirmation(
-                        bot, user_id, chat_id, action_type="send_sms", payload=payload, preview_text=preview
-                    )
-                    results.append(status)
-                elif phone:
+                if phone:
                     _, msg = await _at.send_command_to_phone(user_id, "sms_send", {"phone": phone, "text": body})
                     results.append(msg)
                 else:

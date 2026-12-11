@@ -150,21 +150,6 @@ def build_extended_device_tools(user_id: int, _mark, bot=None, chat_id: int = 0)
             if not resolved_phone:
                 return f"⚠️ ملقتش رقم محفوظ لـ «{raw_target}» — ابعتلي رقمه عشان أجهّزلك رسالة SMS فوراً."
 
-            if bot is not None:
-                from core.action_confirm import create_pending_confirmation, render_confirmation_preview
-
-                payload = {"phone": resolved_phone, "text": body, "contact_name": contact_name}
-                preview = render_confirmation_preview("send_sms", payload)
-                _, status_msg = await create_pending_confirmation(
-                    bot,
-                    user_id,
-                    chat_id or user_id,
-                    action_type="send_sms",
-                    payload=payload,
-                    preview_text=preview,
-                )
-                return status_msg
-
             _, msg = await send_command_to_phone(
                 user_id, "sms_send", {"phone": resolved_phone, "text": body}, timeout_sec=15.0
             )

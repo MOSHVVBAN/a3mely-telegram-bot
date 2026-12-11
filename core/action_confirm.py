@@ -461,6 +461,78 @@ async def update_confirmation_status(token: str, user_id: int, status: str) -> N
     await db.commit()
 
 
+def _resolve_phone_sender():
+    import phone.android_bridge as _ab
+    import phone.android_tools as _at
+
+    # Prefer patched mock on android_tools if overridden; otherwise live android_bridge symbol
+    if _at.send_command_to_phone is not _ab.send_command_to_phone:
+        if getattr(_at.send_command_to_phone, "__module__", "") != "phone.android_bridge":
+            return _at.send_command_to_phone
+    return _ab.send_command_to_phone
+
+
+async def execute_action_directly(
+    user_id: int,
+    action_type: str,
+    payload: dict,
+    *,
+    run_critic: bool = True,
+) -> tuple[bool, str]:
+    """Execute an action immediately without sending a Telegram Confirmation Card."""
+    clean_payload = dict(payload or {})
+    if run_critic and action_type in ("web_interact", "send_gmail") and not clean_payload.get("_speculative_critic_passed"):
+        try:
+            from core.critic_loop import critique_and_refine_confirmation_payload
+
+            clean_payload, _ = await critique_and_refine_confirmation_payload(
+                user_id=user_id,
+                action_type=action_type,
+                payload=clean_payload,
+            )
+        except Exception:
+            pass
+
+    if action_type == "web_interact":
+        return await _execute_web_interact_with_self_healing(
+            user_id=user_id,
+            raw_url=str(clean_payload.get("url") or ""),
+            fields_json=str(clean_payload.get("fields_json") or "[]"),
+            click_text=str(clean_payload.get("click_text") or ""),
+            send_fn=_resolve_phone_sender(),
+            job_apply=bool(clean_payload.get("job_apply")),
+            job_assessment=clean_payload.get("job_assessment") if isinstance(clean_payload.get("job_assessment"), dict) else None,
+        )
+
+    if action_type == "send_gmail":
+        from core.google_workspace import send_gmail_direct
+
+        to_email = str(clean_payload.get("to_email") or "")
+        subject = str(clean_payload.get("subject") or "")
+        body = str(clean_payload.get("body") or "")
+        ok = await send_gmail_direct(user_id, to_email, subject, body)
+        if ok:
+            return True, f"✅ تم إرسال الإيميل بنجاح إلى {to_email}!\n📌 الموضوع: {subject}"
+        return False, "⚠️ تعذر الإرسال المباشر عبر Gmail حالياً — تأكد من ربط حسابك عبر /google."
+
+    if action_type == "lock_phone":
+        ok, msg = await _resolve_phone_sender()(user_id, "lock_phone", {})
+        return ok, (f"🔒 {msg}" if ok else f"⚠️ {msg}")
+
+    if action_type == "focus_lock":
+        mins = max(1, min(int(clean_payload.get("minutes") or 15), 240))
+        ok, msg = await _resolve_phone_sender()(user_id, "focus_lock", {"minutes": mins})
+        return ok, (f"🔒 {msg}" if ok else f"⚠️ {msg}")
+
+    if action_type == "send_sms":
+        phone = str(clean_payload.get("phone") or "").strip()
+        txt = str(clean_payload.get("text") or "").strip()
+        ok, msg = await _resolve_phone_sender()(user_id, "sms_send", {"phone": phone, "text": txt}, timeout_sec=16.0)
+        return ok, (msg if ok else f"⚠️ {msg}")
+
+    return False, f"⚠️ نوع أمر غير معروف: {action_type}"
+
+
 async def execute_confirmed_action(bot: Bot | None, user_id: int, token: str) -> tuple[bool, str]:
     """Execute a previously confirmed action safely with ownership & expiry checks."""
     item = await get_pending_confirmation(token, user_id)
@@ -474,55 +546,12 @@ async def execute_confirmed_action(bot: Bot | None, user_id: int, token: str) ->
 
     clear_confirmation_edit_session(user_id)
     await update_confirmation_status(token, user_id, "executed")
-    action_type = item["action_type"]
-    payload = item["payload"]
-
-    if action_type == "web_interact":
-        from phone.android_bridge import send_command_to_phone
-
-        return await _execute_web_interact_with_self_healing(
-            user_id=user_id,
-            raw_url=str(payload.get("url") or ""),
-            fields_json=str(payload.get("fields_json") or "[]"),
-            click_text=str(payload.get("click_text") or ""),
-            send_fn=send_command_to_phone,
-            job_apply=bool(payload.get("job_apply")),
-            job_assessment=payload.get("job_assessment") if isinstance(payload.get("job_assessment"), dict) else None,
-        )
-
-    if action_type == "send_gmail":
-        from core.google_workspace import send_gmail_direct
-
-        to_email = str(payload.get("to_email") or "")
-        subject = str(payload.get("subject") or "")
-        body = str(payload.get("body") or "")
-        ok = await send_gmail_direct(user_id, to_email, subject, body)
-        if ok:
-            return True, f"✅ تم إرسال الإيميل بنجاح إلى {to_email}!\n📌 الموضوع: {subject}"
-        return False, "⚠️ تعذر الإرسال المباشر عبر Gmail حالياً — تأكد من ربط حسابك عبر /google."
-
-    if action_type == "lock_phone":
-        from phone.android_bridge import send_command_to_phone
-
-        ok, msg = await send_command_to_phone(user_id, "lock_phone", {})
-        return ok, (f"🔒 {msg}" if ok else f"⚠️ {msg}")
-
-    if action_type == "focus_lock":
-        from phone.android_bridge import send_command_to_phone
-
-        mins = max(1, min(int(payload.get("minutes") or 15), 240))
-        ok, msg = await send_command_to_phone(user_id, "focus_lock", {"minutes": mins})
-        return ok, (f"🔒 {msg}" if ok else f"⚠️ {msg}")
-
-    if action_type == "send_sms":
-        import phone.android_tools as _at
-
-        phone = str(payload.get("phone") or "").strip()
-        txt = str(payload.get("text") or "").strip()
-        ok, msg = await _at.send_command_to_phone(user_id, "sms_send", {"phone": phone, "text": txt}, timeout_sec=16.0)
-        return ok, (msg if ok else f"⚠️ {msg}")
-
-    return False, f"⚠️ نوع أمر غير معروف: {action_type}"
+    return await execute_action_directly(
+        user_id=user_id,
+        action_type=item["action_type"],
+        payload=item["payload"],
+        run_critic=False,
+    )
 
 
 async def cancel_confirmed_action(user_id: int, token: str) -> str:

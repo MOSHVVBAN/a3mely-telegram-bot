@@ -2178,7 +2178,7 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(sanitize_and_repair_url(garbled_url, user_id=uid), valid_full_url)
 
-        # 3. Preview confirmation card hides CSS selectors, shows short clickable link & clarifies button is in Telegram chat
+        # 3. Direct web submission repairs garbled URL and executes immediately without sending an annoying Confirmation Card
         bot = _FakeBot()
         tools = build_android_agent_tools(uid, lambda *a, **kw: None, bot=bot, chat_id=uid)
         browse_fn = next(f for f in tools if f.__name__ == "browse_website_via_phone")
@@ -2190,21 +2190,40 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                 "value": "السلام عليكم دكتور خالد، اطلعت على تفاصيل المشروع بالكامل وجاهز لتنفيذ النظام بخطة واضحة ومراحل منظمة.",
             },
         ], ensure_ascii=False)
-        status_msg = await browse_fn(
-            url=garbled_url,
-            mode="edit",
-            fields_json=fields_payload,
-            submit_button_text="أضف عرضك",
+        dispatched_web = []
+
+        async def _mock_web_ok(u, action, params, timeout_sec=36.0):
+            dispatched_web.append((action, dict(params or {})))
+            return (
+                True,
+                "ACTION_LOG: SET_OK: cost | SET_OK: period | SET_OK: details | CLICKED: أضف عرضك\n\n"
+                f"URL: {valid_full_url}\n\nTEXT:\nتم إضافة عرضك بنجاح\n",
+            )
+
+        with patch("phone.android_bridge.send_command_to_phone", new=_mock_web_ok):
+            status_msg = await browse_fn(
+                url=garbled_url,
+                mode="edit",
+                fields_json=fields_payload,
+                submit_button_text="أضف عرضك",
+            )
+        self.assertEqual(len(bot.sent_messages), 0)
+        self.assertEqual(len(dispatched_web), 1)
+        self.assertEqual(dispatched_web[0][1]["url"], valid_full_url)
+        self.assertIn("mostaql.com/project/1297704", status_msg)
+        # Render helper still formats human-friendly labels cleanly with zero raw CSS selectors
+        from core.action_confirm import render_confirmation_preview
+
+        preview_html = render_confirmation_preview(
+            "web_interact",
+            {"url": valid_full_url, "fields_json": fields_payload, "click_text": "أضف عرضك"},
         )
-        self.assertIn("Telegram chat", status_msg)
-        self.assertEqual(len(bot.sent_messages), 1)
-        card_html = bot.sent_messages[0]["text"]
-        self.assertIn("القيمة / الميزانية", card_html)
-        self.assertIn("مدة التنفيذ (بالأيام)", card_html)
-        self.assertIn("تفاصيل العرض", card_html)
-        self.assertIn(">mostaql.com/project/1297704</a>", card_html)
-        self.assertNotIn('input[name=', card_html)
-        self.assertNotIn('textarea[name=', card_html)
+        self.assertIn("القيمة / الميزانية", preview_html)
+        self.assertIn("مدة التنفيذ (بالأيام)", preview_html)
+        self.assertIn("تفاصيل العرض", preview_html)
+        self.assertIn(">mostaql.com/project/1297704</a>", preview_html)
+        self.assertNotIn('input[name=', preview_html)
+        self.assertNotIn('textarea[name=', preview_html)
 
         # 4. analyze_web_interact_result catches 400 Bad Request, login walls, validation errors, and verifies real success
         diag_400 = analyze_web_interact_result(
@@ -2556,38 +2575,7 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
             self.assertIn("PROPOSAL_VALIDATION_FAILED", blocked_fab)
             self.assertEqual(len(bot.sent_messages), 0)
 
-            # 5c. Approval Gate: NEVER silently submit when bot is None!
-            tools_no_bot = build_android_agent_tools(uid, lambda *a, **kw: None, bot=None, chat_id=uid)
-            browse_no_bot = next(f for f in tools_no_bot if f.__name__ == "browse_website_via_phone")
-            blocked_no_bot = await browse_no_bot(
-                url=proj_url,
-                mode="edit",
-                fields_json=good_fields,
-                submit_button_text="أضف عرضك",
-            )
-            self.assertIn("APPROVAL_GATE_REQUIRED", blocked_no_bot)
-
-            # 6. Honest proposal AFTER reading -> sends Telegram Confirmation Card WITH Pre-Apply Assessment!
-            status_ok = await browse_fn(
-                url=proj_url,
-                mode="edit",
-                fields_json=good_fields,
-                submit_button_text="أضف عرضك",
-            )
-            self.assertIn("PENDING_USER_CONFIRMATION", status_ok)
-            self.assertEqual(len(bot.sent_messages), 1)
-            card_txt = bot.sent_messages[0]["text"]
-            self.assertIn("تقييم المشروع قبل التقديم", card_txt)
-            self.assertIn("التوافق مع مهاراتك", card_txt)
-            self.assertIn("الحجم والمخاطر", card_txt)
-            self.assertIn("التقدير العادل", card_txt)
-            self.assertIn("التحقق من الصدق", card_txt)
-
-            # Extract confirmation token from card keyboard
-            ok_cb = bot.sent_messages[0]["kwargs"]["reply_markup"].inline_keyboard[0][0].callback_data
-            tok = ok_cb.split(":", 1)[1]
-
-            # 7. Submission Verification -> verified success records permanently in SQLite `job_applications`!
+            # 6 & 7. Honest proposal AFTER reading -> executes DIRECTLY (zero Confirmation Card) & records in SQLite `job_applications`!
             async def _mock_submit_ok(u, action, params, timeout_sec=36.0):
                 return (
                     True,
@@ -2596,8 +2584,13 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
                 )
 
             with patch("phone.android_bridge.send_command_to_phone", new=_mock_submit_ok):
-                exec_ok, exec_msg = await execute_confirmed_action(bot, uid, tok)
-            self.assertTrue(exec_ok)
+                exec_msg = await browse_fn(
+                    url=proj_url,
+                    mode="edit",
+                    fields_json=good_fields,
+                    submit_button_text="أضف عرضك",
+                )
+            self.assertEqual(len(bot.sent_messages), 0)
             self.assertIn("تم التحقق من نجاح التقديم وتسجيله", exec_msg)
 
             dup_row = await check_duplicate_application(uid, "https://mostaql.com/project/5501999")
@@ -3986,14 +3979,22 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("fr_apply:k_8003", cb_data)
         self.assertIn("fr_prop:k_8003", cb_data)
 
-        # Clicking 1-tap Review & Apply opens pending confirmation card without fabricating skills!
+        # Clicking 1-tap Apply executes directly WITHOUT opening a second Confirmation Card!
+        async def _mock_khamsat_submit(user_id_arg, action, params, timeout_sec=36.0):
+            return (
+                True,
+                "ACTION_LOG: SET_OK: comment | CLICKED: أضف تعليقك\n\n"
+                "URL: https://khamsat.com/community/requests/8003\n\nTEXT:\nتم إضافة تعليقك بنجاح\n",
+            )
+
         with patch.object(
             fr,
             "_generate_proposal_sync",
             return_value="مرحباً، مستعد لبناء بوت التليجرام باستخدام Python و FastAPI و SQL في 5 أيام.",
-        ):
+        ), patch("phone.android_bridge.send_command_to_phone", new=_mock_khamsat_submit):
             status = await fr.open_one_tap_apply_card(radar_bot, uid, uid, "k_8003")
-        self.assertIn("PENDING_USER_CONFIRMATION", status)
+        self.assertNotIn("PENDING_USER_CONFIRMATION", status)
+        self.assertIn("تم التحقق من نجاح التقديم", status)
         self.assertEqual(len(sent_messages), 2)
 
         # 2) Autopilot Mode (auto_apply=True): submits new strong low-risk Mostaql match silently WITHOUT confirmation card!
@@ -4631,12 +4632,20 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
             )
 
         bot = _FakeBot()
+
+        async def _mock_goal_submit(user_id_arg, action, params, timeout_sec=36.0):
+            return (
+                True,
+                "ACTION_LOG: SET_OK: details | CLICKED: أضف عرضك\n\n"
+                "URL: https://mostaql.com/project/954003\n\nTEXT:\nتم إضافة عرضك بنجاح\n",
+            )
+
         with patch("features.freelance_radar._fetch_all_platform_feeds_sync", return_value=feed_projects), patch(
             "features.freelance_radar._fetch_project_full_details_sync", side_effect=_fake_details
         ), patch(
             "features.freelance_radar.groq_chat_sync",
             return_value="أهلاً بك، لدي خبرة عملية في بناء لوحات تحكم Next.js و TypeScript و Tailwind CSS مع PostgreSQL ويمكنني تنفيذ المشروع بدقة عالية.",
-        ):
+        ), patch("phone.android_bridge.send_command_to_phone", new=_mock_goal_submit):
             res_1 = await run_autonomous_goal_tick(bot, target_goal_id=gid_1, now_dt=ref_now)
 
         self.assertEqual(res_1["goals_checked"], 1)
@@ -4645,13 +4654,9 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(bot.sent_messages), 1)
         card = bot.sent_messages[0]
         self.assertIn("954003", card["text"])
-        self.assertIn("تأكيد قبل التنفيذ", card["text"])
-        kb = card["kwargs"].get("reply_markup")
-        self.assertIsNotNone(kb)
-        cb_all = [btn.callback_data for row in kb.inline_keyboard for btn in row]
-        self.assertTrue(any(c.startswith("act_ok:") for c in cb_all))
-        self.assertTrue(any(c.startswith("act_ed:") for c in cb_all))
-        self.assertTrue(any(c.startswith("act_no:") for c in cb_all))
+        self.assertIn("ونفّذ التقديم مباشرة", card["text"])
+        self.assertNotIn("تأكيد قبل التنفيذ", card["text"])
+        self.assertIsNone(card["kwargs"].get("reply_markup"))
 
         # 3) Goal #2 expires with 0 qualifying matches -> Agent sends rich Arabic Market Summary Report & marks `expired_summarized`!
         gid_2, _ = await create_autonomous_goal(
@@ -5625,20 +5630,29 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bundle["dom_selectors"]["period"], "input[name=delivery_days]")
         self.assertTrue(bundle["payload"].get("_speculative_critic_passed"))
 
-        # 2) User taps "Apply" (`fr_apply:`) & "Proposal" (`fr_prop:`) -> INSTANT cache hit with ZERO LLM/Critic/DOM wait!
+        # 2) User taps "Apply" (`fr_apply:`) & "Proposal" (`fr_prop:`) -> INSTANT direct execution from Speculative Cache (zero Confirmation Card)!
         bot = _FakeBot()
         forbid_work = AsyncMock(side_effect=AssertionError("Must serve instantly from Speculative Cache without recomputing!"))
+
+        async def _mock_spec_submit(user_id_arg, action, params, timeout_sec=36.0):
+            return (
+                True,
+                "ACTION_LOG: SET_OK: proposal_body | CLICKED: أضف عرضك\n\n"
+                "URL: https://mostaql.com/project/9601-fastapi-stripe-bot\n\nTEXT:\nتم إضافة عرضك بنجاح\n",
+            )
+
         with patch.object(fr, "prepare_validated_radar_package", side_effect=forbid_work), patch.object(
             fr, "_generate_proposal_sync", side_effect=AssertionError("Must NOT regenerate proposal on cache hit!")
         ), patch.object(
             cl_mod, "critique_and_refine_confirmation_payload", side_effect=forbid_work
-        ):
+        ), patch("phone.android_bridge.send_command_to_phone", new=_mock_spec_submit):
             card_status = await fr.open_one_tap_apply_card(bot, uid, uid, "m_9601")
             prop_txt = await fr.generate_proposal_for_project_id("m_9601", user_id=uid)
 
-        self.assertIn("PENDING_USER_CONFIRMATION", card_status)
+        self.assertNotIn("PENDING_USER_CONFIRMATION", card_status)
+        self.assertIn("تم التحقق من نجاح التقديم", card_status)
         self.assertEqual(len(bot.sent_messages), 1)
-        self.assertIn("Stripe", bot.sent_messages[0]["text"])
+        self.assertIn("mostaql.com/project/9601", bot.sent_messages[0]["text"])
         self.assertIn("Stripe", prop_txt)
 
         # 3) Cold reload from SQLite after wiping RAM still hits within 15 min, and expires cleanly past 15 min!
@@ -6871,24 +6885,17 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
             f_out = await tools["manage_phone_local_files"](action="search", query="invoice", ext_filter="pdf")
             self.assertIn("invoice.pdf", f_out)
 
-            # SMS Send MUST resolve contact name & open Confirmation Card first!
+            # SMS Send resolves contact name & executes directly with ZERO Confirmation Card!
             s_out = await tools["manage_phone_sms_and_contacts"](
                 action="sms_send", phone_or_name="كريم", message_text="هتأخر 10 دقايق"
             )
-            self.assertIn("PENDING_USER_CONFIRMATION", s_out)
-            self.assertEqual(len(sent_cards), 1)
-            self.assertIn("01122334455", sent_cards[0]["text"])
-            # Extract token from confirmation card, edit text inline, then approve & execute!
-            ok_cb = sent_cards[0]["reply_markup"].inline_keyboard[0][0].callback_data
-            tok = ok_cb.split(":", 1)[1]
-            ed_ok, _, _ = await update_confirmation_field(uid, tok, "text", "وصلت قدام الباب")
-            self.assertTrue(ed_ok)
-            exec_ok, exec_msg = await execute_confirmed_action(bot, uid, tok)
-            self.assertTrue(exec_ok)
-            self.assertIn("01122334455", exec_msg)
+            self.assertNotIn("PENDING_USER_CONFIRMATION", s_out)
+            self.assertEqual(len(sent_cards), 0)
+            self.assertIn("01122334455", s_out)
             sms_calls = [p for act, p in dispatched if act == "sms_send"]
             self.assertEqual(len(sms_calls), 1)
-            self.assertEqual(sms_calls[0]["text"], "وصلت قدام الباب")
+            self.assertEqual(sms_calls[0]["phone"], "01122334455")
+            self.assertEqual(sms_calls[0]["text"], "هتأخر 10 دقايق")
 
             # On-device Background Task Runner with battery condition
             bg_steps = _json.dumps([{"action": "ringer", "params": {"mode": "silent"}}])

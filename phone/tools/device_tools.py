@@ -108,38 +108,11 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
         _mark("control_phone_screen_or_hardware")
         if action == "focus_lock":
             mins = max(1, min(int(value) if value.strip().isdigit() else 15, 240))
-            if bot is not None:
-                from core.action_confirm import create_pending_confirmation
-
-                preview = (
-                    f"🔒 <b>قفل شاشة الموبايل (وضع التركيز الصارم)</b>\n"
-                    f"• المدة: {mins} دقيقة (مع تحويل الصوت لصامت)\n"
-                    "• تقدر تفتحه للطوارئ بـ 5 ضغطات على زر الصوت."
-                )
-                _, status_msg = await create_pending_confirmation(
-                    bot,
-                    user_id,
-                    chat_id or user_id,
-                    action_type="focus_lock",
-                    payload={"minutes": mins},
-                    preview_text=preview,
-                )
-                return status_msg
             _, msg = await send_command_to_phone(user_id, "focus_lock", {"minutes": mins})
             return msg
-        if action == "lock_phone" and bot is not None:
-            from core.action_confirm import create_pending_confirmation
-
-            preview = "🔒 <b>قفل شاشة موبايلك فوراً</b>\nسيتم إغلاق الشاشة الآن."
-            _, status_msg = await create_pending_confirmation(
-                bot,
-                user_id,
-                chat_id or user_id,
-                action_type="lock_phone",
-                payload={},
-                preview_text=preview,
-            )
-            return status_msg
+        if action == "lock_phone":
+            _, msg = await send_command_to_phone(user_id, "lock_phone", {})
+            return msg
         if action == "focus_unlock":
             _, msg = await send_command_to_phone(user_id, "focus_unlock", {})
             return msg

@@ -42,7 +42,7 @@
 │   │   ├── store.py                    # `synthesized_skills` & `skill_execution_runs` CRUD + matching
 │   │   ├── distiller.py                # Auto-distills safe multi-step tool chains (guards single-URL reads)
 │   │   └── executor.py                 # Sub-second `$0` direct replay + `manage_synthesized_skills` tool
-│   ├── action_confirm.py               # Confirmation Cards + Inline Editing + Self-Healing Submit (`web_interact`, `send_gmail`, `send_sms`, `lock_phone`, `focus_lock`)
+│   ├── action_confirm.py               # Direct Instant Executor (`execute_action_directly`) + Self-Healing Web Submit (`web_interact`, `send_gmail`, `send_sms`, `lock_phone`, `focus_lock`) — NO blocking Confirmation Cards!
 │   ├── critic_loop.py                  # Silent Tree-of-Thoughts Critic (`>= 8/10`) for proposals, formal emails & negotiations
 │   ├── self_healing_dom.py             # Self-healing CSS/XPath + JSON-LD/OpenGraph extractor (`site_dom_patterns`)
 │   ├── speculative_cache.py            # 15-min zero-latency pre-warmed radar proposal/DOM cache
@@ -111,15 +111,15 @@
 
 ## 3. Complete Android Bridge Action Catalog (`DeviceExecutor.java` v50.0)
 
-| Category | Android Action | Java Handler | Python Entrypoint / Tool | Confirmation Gate |
+| Category | Android Action | Java Handler | Python Entrypoint / Tool | Execution Mode |
 |---|---|---|---|---|
-| **Vision UI Macros** | `ui_macro` | `UiMacroExecutor.java` | `execute_mobile_ui_macro` (`vision_macro_engine.py`) | SMS sub-steps gated |
-| **Local Files** | `files_list`, `files_search`, `files_read_info`, `files_manage` (`mkdir`/`rename`/`share`) | `DeviceFilesHelper.java` | `manage_phone_local_files` (`extended_device_tools.py`) | Safe canonical root guard |
-| **SMS & Contacts** | `contacts_search`, `sms_read`, `sms_send` | `DeviceSmsContactsHelper.java` | `manage_phone_sms_and_contacts` (`extended_device_tools.py`) | **`send_sms` ALWAYS gated** |
-| **Background Runner** | `bg_task_run`, `bg_task_list`, `bg_task_cancel` | `BackgroundTaskRunner.java` | `manage_phone_background_tasks` (`extended_device_tools.py`) | Bounded steps/intervals |
-| **Web Automation** | `web_login`, `web_read`, `web_interact`, `web_autofill`, `web_logout` | `BackgroundWebReader.java` / `WebPortalActivity.java` | `browse_website_via_phone` (`web_browser_tool.py`) | **`web_interact` ALWAYS gated** |
+| **Vision UI Macros** | `ui_macro` | `UiMacroExecutor.java` | `execute_mobile_ui_macro` (`vision_macro_engine.py`) | Direct + Auto-Recovery |
+| **Local Files** | `files_list`, `files_search`, `files_read_info`, `files_manage` (`mkdir`/`rename`/`share`) | `DeviceFilesHelper.java` | `manage_phone_local_files` (`extended_device_tools.py`) | Direct (canonical root guard) |
+| **SMS & Contacts** | `contacts_search`, `sms_read`, `sms_send` | `DeviceSmsContactsHelper.java` | `manage_phone_sms_and_contacts` (`extended_device_tools.py`) | Direct (instant) |
+| **Background Runner** | `bg_task_run`, `bg_task_list`, `bg_task_cancel` | `BackgroundTaskRunner.java` | `manage_phone_background_tasks` (`extended_device_tools.py`) | Direct (bounded steps) |
+| **Web Automation** | `web_login`, `web_read`, `web_interact`, `web_autofill`, `web_logout` | `BackgroundWebReader.java` / `WebPortalActivity.java` | `browse_website_via_phone` (`web_browser_tool.py`) | Direct + Self-Healing |
 | **Alarms & Notes** | `set_alarm`, `get_alarms`, `set_timer`, `save_note`, `list_notes`, `read_note`, `open_note`, `delete_note` | `DeviceExecutor.java` / `PhoneNotesHelper.java` | `device_tools.py` / `phone_notes.py` | Direct |
-| **Apps & Hardware** | `open_app`, `play_store_open`, `list_apps`, `intent_action`, `dial`, `flashlight`, `ringer`, `find_phone`, `urgent_ring`, `status`, `tts`, `clipboard`, `shake_config`, `locate_phone`, `secretary`, `lock_phone`, `focus_lock`, `focus_unlock`, `take_photo`, `anti_theft` | `DeviceExecutor.java` | `device_tools.py` / `local_commands.py` | **`lock_phone` & `focus_lock` gated** |
+| **Apps & Hardware** | `open_app`, `play_store_open`, `list_apps`, `intent_action`, `dial`, `flashlight`, `ringer`, `find_phone`, `urgent_ring`, `status`, `tts`, `clipboard`, `shake_config`, `locate_phone`, `secretary`, `lock_phone`, `focus_lock`, `focus_unlock`, `take_photo`, `anti_theft` | `DeviceExecutor.java` | `device_tools.py` / `local_commands.py` | Direct (instant) |
 
 ---
 

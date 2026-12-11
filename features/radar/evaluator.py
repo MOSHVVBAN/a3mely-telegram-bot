@@ -319,8 +319,8 @@ async def generate_proposal_for_project_id(pid: str, user_id: int = 0) -> str:
 
 
 async def open_one_tap_apply_card(bot: Bot | None, user_id: int, chat_id: int, pid: str) -> str:
-    """Create the interactive 1-Tap Confirm/Edit/Cancel card for ANY Radar/Watchdog opportunity (instant via Speculative Cache)."""
-    from core.action_confirm import create_pending_confirmation, render_confirmation_preview
+    """Execute 1-Tap apply immediately for ANY Radar/Watchdog opportunity (instant via Speculative Cache, no Confirmation Card)."""
+    from core.action_confirm import execute_action_directly
     from features.job_apply_engine import check_duplicate_application, run_pre_apply_gates
 
     # Zero-Latency Fast Path: serve pre-warmed proposal + DOM selectors + gates from 15-min Speculative Cache!
@@ -333,18 +333,13 @@ async def open_one_tap_apply_card(bot: Bot | None, user_id: int, chat_id: int, p
             dup = await check_duplicate_application(user_id, cached_url) if cached_url else None
             if dup:
                 return f"🛑 أنت قدّمت بالفعل على «{cached.get('title') or cached_url}» بتاريخ {str(dup.get('applied_at') or '')[:10]} — تم منع التكرار."
-            preview = str(cached.get("preview_html") or "") or render_confirmation_preview("web_interact", cached["payload"])
+            _, result_msg = await execute_action_directly(user_id, "web_interact", dict(cached["payload"]))
             if bot is not None:
-                _, status = await create_pending_confirmation(
-                    bot,
-                    user_id,
-                    chat_id,
-                    action_type="web_interact",
-                    payload=dict(cached["payload"]),
-                    preview_text=preview,
-                )
-                return status
-            return preview
+                try:
+                    await bot.send_message(chat_id=chat_id, text=result_msg, parse_mode="HTML", disable_web_page_preview=True)
+                except Exception:
+                    await bot.send_message(chat_id=chat_id, text=result_msg)
+            return result_msg
     except Exception:
         pass
 
@@ -376,18 +371,13 @@ async def open_one_tap_apply_card(bot: Bot | None, user_id: int, chat_id: int, p
         "click_text": pkg["click_text"],
         **job_meta,
     }
-    preview = render_confirmation_preview("web_interact", payload)
+    _, result_msg = await execute_action_directly(user_id, "web_interact", payload)
     if bot is not None:
-        _, status = await create_pending_confirmation(
-            bot,
-            user_id,
-            chat_id,
-            action_type="web_interact",
-            payload=payload,
-            preview_text=preview,
-        )
-        return status
-    return preview
+        try:
+            await bot.send_message(chat_id=chat_id, text=result_msg, parse_mode="HTML", disable_web_page_preview=True)
+        except Exception:
+            await bot.send_message(chat_id=chat_id, text=result_msg)
+    return result_msg
 
 
 async def _try_autopilot_submit(bot: Bot, user_id: int, chat_id: int, pkg: dict[str, Any]) -> tuple[bool, str]:

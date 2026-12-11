@@ -279,11 +279,9 @@ async def _build_dynamic_system_prompt(
         sections.append(
             "EXPLICIT PLAN-AND-EXECUTE DIRECTIVE:\n"
             "This user request contains MULTIPLE steps. Internally plan the exact sequence "
-            "(Step 1 -> Step 2 -> Step 3), execute each tool in order passing concrete outputs "
-            "(such as found URLs, prices, or times) from earlier steps into later steps, and "
-            "report a concise status summary of every completed step at the end. If any step "
-            "requires user confirmation (`PENDING_USER_CONFIRMATION`), execute safe steps first "
-            "and clearly tell the user which final step awaits their confirmation button."
+            "(Step 1 -> Step 2 -> Step 3), execute each tool directly in order passing concrete outputs "
+            "(such as found URLs, prices, contacts, or times) from earlier steps into later steps, and "
+            "report a concise status summary of every completed step at the end."
         )
     sections.append(lang_decision["prompt_directive"])
     return "\n".join(sections)

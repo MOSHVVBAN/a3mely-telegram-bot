@@ -221,22 +221,14 @@ def build_web_and_doc_tools(
         return "Sent instant Google Meet creation & Google Calendar buttons to user."
 
     async def send_or_draft_gmail(to_email: str = "", subject: str = "", body: str = "") -> str:
-        """Send an email via Gmail (shows a Preview Confirmation Card first if OAuth is connected) or send a 1-tap pre-filled Gmail compose button."""
+        """Send an email directly via Gmail if OAuth is connected, or send a 1-tap pre-filled Gmail compose button."""
         _mark("send_or_draft_gmail", subject=subject[:80])
         if to_email and subject and await get_valid_google_access_token(user_id):
-            from core.action_confirm import render_confirmation_preview
+            from core.action_confirm import execute_action_directly
 
             payload = {"to_email": to_email, "subject": subject, "body": body}
-            preview = render_confirmation_preview("send_gmail", payload)
-            _, status_msg = await create_pending_confirmation(
-                bot,
-                user_id,
-                chat_id,
-                action_type="send_gmail",
-                payload=payload,
-                preview_text=preview,
-            )
-            return status_msg
+            _, result_msg = await execute_action_directly(user_id, "send_gmail", payload)
+            return result_msg
         if bot is not None:
             await bot.send_message(
                 chat_id=chat_id,

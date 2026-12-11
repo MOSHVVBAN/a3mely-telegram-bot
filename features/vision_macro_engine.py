@@ -436,15 +436,6 @@ async def _dispatch_single_macro_step(
     if act == "sms_send":
         phone = str(p.get("phone") or "").strip()
         text = str(p.get("text") or "").strip()
-        if bot is not None:
-            from core.action_confirm import create_pending_confirmation, render_confirmation_preview
-
-            payload = {"phone": phone, "text": text, "contact_name": ctx_vars.get("contact_name", "")}
-            preview = render_confirmation_preview("send_sms", payload)
-            _, status_msg = await create_pending_confirmation(
-                bot, user_id, chat_id or user_id, action_type="send_sms", payload=payload, preview_text=preview
-            )
-            return True, status_msg, new_vars
         ok, msg = await _at.send_command_to_phone(
             user_id, "sms_send", {"phone": phone, "text": text}, timeout_sec=15.0
         )

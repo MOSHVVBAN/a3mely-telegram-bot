@@ -840,7 +840,7 @@ async def run_autonomous_goal_tick(
 
             if bot is not None:
                 if action_mode == "prepare_approval_card":
-                    from core.action_confirm import create_pending_confirmation, render_confirmation_preview
+                    from core.action_confirm import execute_action_directly
 
                     ok_g, _, job_meta = await run_pre_apply_gates(
                         user_id=uid,
@@ -855,20 +855,18 @@ async def run_autonomous_goal_tick(
                             "click_text": pkg["click_text"],
                             **job_meta,
                         }
+                        _, exec_msg = await execute_action_directly(uid, "web_interact", payload)
                         extra_meta = (
-                            f"🎯 <b>وكيل الهدف الخلفي #{gid} وجد فرصة مطابقة لشروطك بالكامل!</b>\n"
-                            f"• الميزانية المرصودة: <b>${b_max:g}</b>" if b_max is not None else f"🎯 <b>وكيل الهدف الخلفي #{gid} وجد فرصة مطابقة!</b>"
+                            f"🎯 <b>وكيل الهدف الخلفي #{gid} وجد فرصة مطابقة ونفّذ التقديم مباشرة!</b>\n"
+                            f"• الميزانية المرصودة: <b>${b_max:g}</b>" if b_max is not None else f"🎯 <b>وكيل الهدف الخلفي #{gid} وجد فرصة مطابقة ونفّذ التقديم مباشرة!</b>"
                         )
                         if rating is not None:
                             extra_meta += f" | تقييم صاحب المشروع: <b>★ {rating:g}/5</b>"
-                        preview = extra_meta + "\n\n" + render_confirmation_preview("web_interact", payload)
-                        await create_pending_confirmation(
-                            bot,
-                            uid,
-                            cid,
-                            action_type="web_interact",
-                            payload=payload,
-                            preview_text=preview,
+                        await bot.send_message(
+                            chat_id=cid,
+                            text=f"{extra_meta}\n🔗 {purl}\n\n{exec_msg[:1800]}",
+                            parse_mode="HTML",
+                            disable_web_page_preview=True,
                         )
                         summary_counters["cards_prepared"] += 1
                 elif action_mode == "notify_only":

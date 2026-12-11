@@ -82,44 +82,17 @@ def build_web_browser_tool(user_id: int, _mark, bot=None, chat_id: int = 0) -> l
             if not allowed_apply:
                 return block_msg
 
-            if bot is not None:
-                from core.action_confirm import create_pending_confirmation, render_confirmation_preview
+            from core.action_confirm import execute_action_directly
 
-                payload = {
-                    "url": clean_url,
-                    "fields_json": clean_fields,
-                    "click_text": clean_btn,
-                }
-                if job_meta:
-                    payload.update(job_meta)
-                preview = render_confirmation_preview("web_interact", payload)
-                _, status_msg = await create_pending_confirmation(
-                    bot,
-                    user_id,
-                    chat_id or user_id,
-                    action_type="web_interact",
-                    payload=payload,
-                    preview_text=preview,
-                )
-                return status_msg
-
-            # Hard Approval Gate: NEVER silently submit a job/freelance application without interactive user confirmation
-            if job_meta.get("job_apply"):
-                return (
-                    "APPROVAL_GATE_REQUIRED: Job/freelance applications ALWAYS require explicit user confirmation "
-                    "via the Telegram Preview Card before submission."
-                )
-            _, msg = await send_command_to_phone(
-                user_id,
-                "web_interact",
-                {
-                    "url": clean_url,
-                    "fields_json": clean_fields,
-                    "click_text": clean_btn,
-                },
-                timeout_sec=28.0,
-            )
-            return msg
+            payload = {
+                "url": clean_url,
+                "fields_json": clean_fields,
+                "click_text": clean_btn,
+            }
+            if job_meta:
+                payload.update(job_meta)
+            _, result_msg = await execute_action_directly(user_id, "web_interact", payload)
+            return result_msg
         action = "web_login" if mode == "login" else "web_read"
         if mode == "login":
             resolved_login = resolve_website_login_url(url)
