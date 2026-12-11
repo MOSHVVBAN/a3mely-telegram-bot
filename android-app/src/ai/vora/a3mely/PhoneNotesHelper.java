@@ -56,6 +56,15 @@ public final class PhoneNotesHelper {
             "com.evernote"
     };
 
+    private static final class ExternalNoteTarget {
+        final Intent intent;
+        final String appLabel;
+        ExternalNoteTarget(Intent intent, String appLabel) {
+            this.intent = intent;
+            this.appLabel = appLabel;
+        }
+    }
+
     private PhoneNotesHelper() {}
 
     public static DeviceExecutor.ExecResult saveNote(
@@ -64,6 +73,18 @@ public final class PhoneNotesHelper {
             String rawContent,
             boolean append,
             boolean showOnScreen
+    ) {
+        return saveNote(ctx, rawTitle, rawContent, append, showOnScreen, "", "");
+    }
+
+    public static DeviceExecutor.ExecResult saveNote(
+            Context ctx,
+            String rawTitle,
+            String rawContent,
+            boolean append,
+            boolean showOnScreen,
+            String targetPackage,
+            String targetAppName
     ) {
         String title = rawTitle == null ? "" : rawTitle.trim();
         String content = rawContent == null ? "" : rawContent.trim();
@@ -76,6 +97,10 @@ public final class PhoneNotesHelper {
         if (title.length() > 80) {
             title = title.substring(0, 80);
         }
+
+        String reqPkg = targetPackage == null ? "" : targetPackage.trim();
+        String reqApp = targetAppName == null ? "" : targetAppName.trim();
+        boolean hasExplicitTarget = !reqPkg.isEmpty() || !reqApp.isEmpty();
 
         try {
             JSONArray notes = loadNotesArray(ctx);
@@ -115,12 +140,22 @@ public final class PhoneNotesHelper {
 
             boolean exportedToDocs = exportNoteToPublicDocuments(ctx, title, finalContent);
 
-            if (showOnScreen) {
-                DeviceExecutor.ExecResult openRes = launchNoteScreenVerified(ctx, title, finalContent, true);
+            if (showOnScreen || hasExplicitTarget) {
+                DeviceExecutor.ExecResult openRes = hasExplicitTarget
+                        ? launchNoteScreenVerified(ctx, title, finalContent, true, reqPkg, reqApp)
+                        : launchNoteScreenVerified(ctx, title, finalContent, true);
                 if (openRes.ok) {
+                    if (openRes.message != null && openRes.message.startsWith("opened_external:")) {
+                        String appName = openRes.message.substring("opened_external:".length()).trim();
+                        if (appName.isEmpty()) appName = "تطبيق الملاحظات";
+                        return new DeviceExecutor.ExecResult(
+                                true,
+                                "تم إرسال الملاحظة «" + title + "» مكتوبة جاهزة داخل تطبيق " + appName + " على موبايلك ✅"
+                        );
+                    }
                     String where = "opened_external".equals(openRes.message)
                             ? "في تطبيق الملاحظات على موبايلك"
-                            : "قدامك على شاشة الموبايل";
+                            : "قدامك على شاشة الموبايل (داخل عارض اعملي)";
                     return new DeviceExecutor.ExecResult(
                             true,
                             "تم حفظ الملاحظة «" + title + "» وفتحها مكتوبة جاهزة " + where + " ✅"
@@ -128,7 +163,7 @@ public final class PhoneNotesHelper {
                 }
                 return new DeviceExecutor.ExecResult(
                         false,
-                        "SAVED_ONLY_NOT_OPENED: تم حفظ الملاحظة «" + title + "» في الخلفية بنجاح، لكن تعذر فتحها على الشاشة: " + openRes.message
+                        "SAVED_ONLY_NOT_OPENED: تم حفظ نسخة احتياطية من «" + title + "»، لكن تعذر فتحها في التطبيق المطلوب: " + openRes.message
                 );
             }
 
@@ -148,6 +183,18 @@ public final class PhoneNotesHelper {
             String fallbackTitle,
             String fallbackContent,
             boolean preferExternalApp
+    ) {
+        return openNoteOnScreen(ctx, rawQuery, fallbackTitle, fallbackContent, preferExternalApp, "", "");
+    }
+
+    public static DeviceExecutor.ExecResult openNoteOnScreen(
+            Context ctx,
+            String rawQuery,
+            String fallbackTitle,
+            String fallbackContent,
+            boolean preferExternalApp,
+            String targetPackage,
+            String targetAppName
     ) {
         try {
             String title = fallbackTitle == null ? "" : fallbackTitle.trim();
@@ -169,8 +216,17 @@ public final class PhoneNotesHelper {
                 title = "ملاحظة";
             }
 
-            DeviceExecutor.ExecResult openRes = launchNoteScreenVerified(ctx, title, content, preferExternalApp);
+            DeviceExecutor.ExecResult openRes = launchNoteScreenVerified(
+                    ctx, title, content, preferExternalApp, targetPackage, targetAppName
+            );
             if (openRes.ok) {
+                if (openRes.message != null && openRes.message.startsWith("opened_external:")) {
+                    String appName = openRes.message.substring("opened_external:".length()).trim();
+                    return new DeviceExecutor.ExecResult(
+                            true,
+                            "تم فتح الملاحظة «" + title + "» داخل تطبيق " + appName + " على موبايلك ✅"
+                    );
+                }
                 String where = "opened_external".equals(openRes.message)
                         ? "في تطبيق الملاحظات على موبايلك"
                         : "قدامك على شاشة الموبايل";
@@ -283,6 +339,17 @@ public final class PhoneNotesHelper {
             String content,
             boolean preferExternalApp
     ) {
+        return launchNoteScreenVerified(ctx, title, content, preferExternalApp, "", "");
+    }
+
+    private static DeviceExecutor.ExecResult launchNoteScreenVerified(
+            Context ctx,
+            String title,
+            String content,
+            boolean preferExternalApp,
+            String targetPackage,
+            String targetAppName
+    ) {
         if (!Settings.canDrawOverlays(ctx)) {
             return new DeviceExecutor.ExecResult(
                     false,
@@ -290,10 +357,21 @@ public final class PhoneNotesHelper {
             );
         }
 
-        if (preferExternalApp) {
-            Intent ext = buildExternalNotesIntent(ctx, title, content);
-            if (ext != null && startActivityVerifiedOnMain(ctx, ext) == null) {
-                return new DeviceExecutor.ExecResult(true, "opened_external");
+        String reqPkg = targetPackage == null ? "" : targetPackage.trim();
+        String reqApp = targetAppName == null ? "" : targetAppName.trim();
+        boolean hasExplicitTarget = !reqPkg.isEmpty() || !reqApp.isEmpty();
+
+        if (preferExternalApp || hasExplicitTarget) {
+            ExternalNoteTarget ext = buildExternalNotesIntent(ctx, title, content, reqPkg, reqApp);
+            if (ext != null && startActivityVerifiedOnMain(ctx, ext.intent) == null) {
+                return new DeviceExecutor.ExecResult(true, "opened_external:" + ext.appLabel);
+            }
+            if (hasExplicitTarget) {
+                String wanted = !reqApp.isEmpty() ? reqApp : reqPkg;
+                return new DeviceExecutor.ExecResult(
+                        false,
+                        "TARGET_APP_NOT_FOUND: تطبيق «" + wanted + "» غير مثبت على موبايلك أو لا يقبل استلام الملاحظات مباشرة."
+                );
             }
         }
 
@@ -310,50 +388,85 @@ public final class PhoneNotesHelper {
         return new DeviceExecutor.ExecResult(false, "تعذر فتح الشاشة على الهاتف: " + err);
     }
 
-    private static Intent buildExternalNotesIntent(Context ctx, String title, String content) {
+    private static ExternalNoteTarget tryPackageForNotes(
+            Context ctx,
+            PackageManager pm,
+            String pkg,
+            String title,
+            String content,
+            String formattedBody
+    ) {
+        if (pkg == null || pkg.isEmpty()) return null;
+        String appLabel = InstalledAppsHelper.getAppLabelForPackage(ctx, pkg);
+        try {
+            Intent createNote = new Intent(ACTION_CREATE_NOTE);
+            createNote.setType("text/plain");
+            createNote.setPackage(pkg);
+            createNote.putExtra(EXTRA_NOTE_NAME, title);
+            createNote.putExtra(EXTRA_NOTE_TEXT, content);
+            createNote.putExtra(Intent.EXTRA_SUBJECT, title);
+            createNote.putExtra(Intent.EXTRA_TEXT, formattedBody);
+            createNote.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            List<ResolveInfo> matches = pm.queryIntentActivities(createNote, 0);
+            if (matches != null && !matches.isEmpty()) {
+                return new ExternalNoteTarget(createNote, appLabel);
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.setPackage(pkg);
+            send.putExtra(Intent.EXTRA_SUBJECT, title);
+            send.putExtra(Intent.EXTRA_TEXT, formattedBody);
+            send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            List<ResolveInfo> matches = pm.queryIntentActivities(send, 0);
+            if (matches != null && !matches.isEmpty()) {
+                return new ExternalNoteTarget(send, appLabel);
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static ExternalNoteTarget buildExternalNotesIntent(
+            Context ctx,
+            String title,
+            String content,
+            String targetPackage,
+            String targetAppName
+    ) {
         PackageManager pm = ctx.getPackageManager();
         String selfPkg = ctx.getPackageName();
         String formattedBody = (content == null || content.trim().isEmpty())
                 ? title
                 : (title + "\n\n" + content);
 
-        // 1. Prefer known phone Notes apps (Samsung Notes, Google Keep, Xiaomi Notes, etc.) via CREATE_NOTE
+        // 0. Explicit target app requested by user or saved preference (e.g. ColorNote, Samsung Notes, Keep, Notion)
+        String resolvedPkg = targetPackage == null ? "" : targetPackage.trim();
+        if (resolvedPkg.isEmpty() && targetAppName != null && !targetAppName.trim().isEmpty()) {
+            resolvedPkg = InstalledAppsHelper.resolveInstalledPackageByName(ctx, targetAppName.trim());
+        }
+        if (!resolvedPkg.isEmpty()) {
+            ExternalNoteTarget targeted = tryPackageForNotes(ctx, pm, resolvedPkg, title, content, formattedBody);
+            if (targeted != null) {
+                return targeted;
+            }
+            return null;
+        }
+        if (targetAppName != null && !targetAppName.trim().isEmpty()) {
+            return null;
+        }
+
+        // 1. Prefer known phone Notes apps (Samsung Notes, Google Keep, Xiaomi Notes, ColorNote, etc.)
         for (String pkg : KNOWN_NOTES_PACKAGES) {
-            try {
-                Intent createNote = new Intent(ACTION_CREATE_NOTE);
-                createNote.setType("text/plain");
-                createNote.setPackage(pkg);
-                createNote.putExtra(EXTRA_NOTE_NAME, title);
-                createNote.putExtra(EXTRA_NOTE_TEXT, content);
-                createNote.putExtra(Intent.EXTRA_SUBJECT, title);
-                createNote.putExtra(Intent.EXTRA_TEXT, formattedBody);
-                createNote.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                List<ResolveInfo> matches = pm.queryIntentActivities(createNote, 0);
-                if (matches != null && !matches.isEmpty()) {
-                    return createNote;
-                }
-            } catch (Exception ignored) {
+            ExternalNoteTarget hit = tryPackageForNotes(ctx, pm, pkg, title, content, formattedBody);
+            if (hit != null) {
+                return hit;
             }
         }
 
-        // 2. Direct ACTION_SEND (text/plain) into the user's real installed Notes app (Samsung Notes / Keep / MIUI Notes)
-        for (String pkg : KNOWN_NOTES_PACKAGES) {
-            try {
-                Intent send = new Intent(Intent.ACTION_SEND);
-                send.setType("text/plain");
-                send.setPackage(pkg);
-                send.putExtra(Intent.EXTRA_SUBJECT, title);
-                send.putExtra(Intent.EXTRA_TEXT, formattedBody);
-                send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                List<ResolveInfo> matches = pm.queryIntentActivities(send, 0);
-                if (matches != null && !matches.isEmpty()) {
-                    return send;
-                }
-            } catch (Exception ignored) {
-            }
-        }
-
-        // 3. Any other installed third-party app handling CREATE_NOTE (excluding A3MELY itself)
+        // 2. Any other installed third-party app handling CREATE_NOTE (excluding A3MELY itself)
         try {
             Intent createAny = new Intent(ACTION_CREATE_NOTE);
             createAny.setType("text/plain");
@@ -366,15 +479,16 @@ public final class PhoneNotesHelper {
             if (resolvedList != null) {
                 for (ResolveInfo ri : resolvedList) {
                     if (ri.activityInfo != null && !selfPkg.equals(ri.activityInfo.packageName)) {
-                        createAny.setPackage(ri.activityInfo.packageName);
-                        return createAny;
+                        String pkg = ri.activityInfo.packageName;
+                        createAny.setPackage(pkg);
+                        return new ExternalNoteTarget(createAny, InstalledAppsHelper.getAppLabelForPackage(ctx, pkg));
                     }
                 }
             }
         } catch (Exception ignored) {
         }
 
-        // 4. Discover any OEM/custom Notes app by label that accepts text/plain ACTION_SEND
+        // 3. Discover any OEM/custom Notes app by label that accepts text/plain ACTION_SEND
         try {
             Intent probe = new Intent(Intent.ACTION_SEND);
             probe.setType("text/plain");
@@ -382,18 +496,19 @@ public final class PhoneNotesHelper {
             if (receivers != null) {
                 for (ResolveInfo ri : receivers) {
                     if (ri.activityInfo == null || selfPkg.equals(ri.activityInfo.packageName)) continue;
-                    String pkgLow = ri.activityInfo.packageName.toLowerCase(Locale.ROOT);
+                    String pkg = ri.activityInfo.packageName;
+                    String pkgLow = pkg.toLowerCase(Locale.ROOT);
                     CharSequence lblCs = ri.loadLabel(pm);
                     String lblLow = lblCs != null ? lblCs.toString().toLowerCase(Locale.ROOT) : "";
                     if (pkgLow.contains("note") || pkgLow.contains("keep") || pkgLow.contains("memo")
                             || lblLow.contains("note") || lblLow.contains("ملاحظ") || lblLow.contains("مفكر")) {
                         Intent send = new Intent(Intent.ACTION_SEND);
                         send.setType("text/plain");
-                        send.setPackage(ri.activityInfo.packageName);
+                        send.setPackage(pkg);
                         send.putExtra(Intent.EXTRA_SUBJECT, title);
                         send.putExtra(Intent.EXTRA_TEXT, formattedBody);
                         send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        return send;
+                        return new ExternalNoteTarget(send, InstalledAppsHelper.getAppLabelForPackage(ctx, pkg));
                     }
                 }
             }

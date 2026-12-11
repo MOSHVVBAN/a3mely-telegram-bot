@@ -215,15 +215,56 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
         _, msg = await send_command_to_phone(user_id, act, params)
         return msg
 
+    async def find_installed_phone_apps(
+        category: str = "",
+        query: str = "",
+        save_choice_app: str = "",
+        save_choice_package: str = "",
+    ) -> str:
+        """UNIVERSAL APP DISCOVERY: Search ALL real apps installed on the user's Android phone for ANY category or task
+        (e.g. category='notes', 'music', 'browser', 'email', 'maps', 'calendar', 'chat', 'pdf', 'video', 'files', 'shopping')
+        OR search by a specific app name (`query='colornote'`, `'spotify'`, etc.).
+        - If 1 suitable app is installed -> use it immediately!
+        - If 2+ suitable apps are installed -> returns `CHOOSE_APP_REQUIRED:` listing them so you ask the user which one to use!
+        - Once the user picks their preferred app for a category, pass `category=<cat>`, `save_choice_app=<label>`, `save_choice_package=<pkg>` so A3MELY remembers it permanently!"""
+        from phone.tools.app_discovery import (
+            discover_phone_apps_for_task,
+            set_preferred_app,
+        )
+
+        _mark(
+            "find_installed_phone_apps",
+            category=category,
+            query=query,
+            save_choice_app=save_choice_app,
+        )
+        if save_choice_app.strip() and category.strip():
+            pkg_to_save = save_choice_package.strip() or (await resolve_app_package(save_choice_app.strip()) or "")
+            if not pkg_to_save:
+                found = await discover_phone_apps_for_task(
+                    user_id, category=category, query=save_choice_app.strip(), respect_saved_preference=False
+                )
+                if found.get("chosen"):
+                    pkg_to_save = found["chosen"]["package"]
+                    save_choice_app = found["chosen"]["label"]
+            if pkg_to_save:
+                await set_preferred_app(user_id, category, save_choice_app.strip(), pkg_to_save)
+                await save_learned_app(save_choice_app.strip(), pkg_to_save)
+                return f"✅ حفظت «{save_choice_app.strip()}» ({pkg_to_save}) كتطبيقك المفضل لـ {category}."
+
+        res = await discover_phone_apps_for_task(user_id, category=category, query=query)
+        return res["message"]
+
     async def launch_phone_app_or_action(
         intent_type: str, target: str, extra_text: str = "", android_package_id: str = ""
     ) -> str:
         """Open an ALREADY-INSTALLED app, perform REAL IN-APP SEARCH across ANY major app, or launch deep actions (YouTube, Maps, Facebook, Instagram, TikTok, X, LinkedIn, Spotify, Amazon/Noon/Jumia, WhatsApp, SMS, Email, Calendar, Dialer).
         CRITICAL RULES (APPLY TO ALL APPS):
+- If the user asks for a generic category ('افتح تطبيق موسيقى', 'افتح متصفح', 'افتح قارئ PDF') without naming an app, this tool automatically discovers installed apps on the phone: if 1 matches it opens it; if 2+ match it returns `CHOOSE_APP_REQUIRED:` so you ask the user to pick!
 - WHENEVER the user asks to open an app AND search/play/find something inside it (e.g. 'افتح تطبيق الفيس وابحث عن احمد جمال', 'افتح تيك توك ودور على برمجة', 'افتح سبوتيفاي وشغل عمرو دياب', 'افتح امازون وابحث عن سماعات'):
           ALWAYS call `intent_type='app_search'`, `target=<app name>` (e.g. 'facebook' / 'الفيس' / 'tiktok' / 'spotify' / 'amazon'), `extra_text=<search query>` (e.g. 'احمد جمال')!
           NEVER just call `intent_type='app'` and tell the user to search manually!
-- NEVER use this to open a Notes app and tell the user to paste text — use `manage_phone_notes(show_on_screen=True)` instead (it opens the user's real phone Notes app pre-filled!).
+- NEVER use this to open a Notes app and tell the user to paste text — use `manage_phone_notes(show_on_screen=True, target_app=...)` instead (it opens the user's real phone Notes app pre-filled!).
 - If this tool returns `NOT_INSTALLED:`, the app is NOT on the user's phone: DO NOT auto-call `update_or_install_phone_app` / Google Play! Tell the user intelligently that the app isn't installed and ask if they want to open Google Play to download it.
 - If this tool returns `FAILED:`, NEVER claim you opened the app on screen — report the exact reason honestly!
         `intent_type` options:
@@ -239,6 +280,20 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
         clean_target = re.sub(r"^(?:تطبيق|برنامج|ابلكيشن|ابليكيشن|لعبه|لعبة|اسمه|اسمها|باسم)\s+", "", (target or "").strip()).strip()
         pkg = android_package_id.strip() or (await resolve_app_package(clean_target) or "")
         if intent_type == "app":
+            if not pkg and clean_target:
+                from phone.tools.app_discovery import (
+                    detect_generic_app_category,
+                    discover_phone_apps_for_task,
+                )
+
+                gen_cat = detect_generic_app_category(clean_target)
+                if gen_cat:
+                    disc = await discover_phone_apps_for_task(user_id, category=gen_cat)
+                    if disc["status"] in ("multiple", "none"):
+                        return disc["message"]
+                    if disc["status"] in ("single", "preferred") and disc.get("chosen"):
+                        pkg = disc["chosen"]["package"]
+                        clean_target = disc["chosen"]["label"]
             if android_package_id.strip():
                 await save_learned_app(clean_target, android_package_id.strip())
             ok, msg = await send_command_to_phone(user_id, "open_app", {"package": pkg, "label": clean_target})
@@ -296,6 +351,7 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
         set_phone_native_timer,
         read_phone_alarms_and_reminders,
         update_or_install_phone_app,
+        find_installed_phone_apps,
         control_phone_screen_or_hardware,
         launch_phone_app_or_action,
         copy_to_phone_clipboard,

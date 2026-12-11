@@ -1,7 +1,7 @@
 # A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
-> 1. **Single Source of Truth:** Every path, version, table, Android action, and invariant below reflects the exact live codebase (**APK `v51.0`**, **79/79 automated tests**).
+> 1. **Single Source of Truth:** Every path, version, table, Android action, and invariant below reflects the exact live codebase (**APK `v52.0`**, **80/80 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
 > 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines). NEVER build 1000-line monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
@@ -15,7 +15,7 @@
 | **Production Runtime** | Private Hugging Face Space `moshvvban/a3mely-bot` (Gradio SDK 6.33.0, Python 3.12, ZeroGPU) |
 | **Git Repository** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` (push: `env -u GITHUB_TOKEN git push origin main`) |
 | **Database & Backup** | Async SQLite (`a3mely.db`, WAL mode) via `core/db.py` -> Private HF Dataset `moshvvban/a3mely-brain-db` |
-| **Android Companion APK** | **`v51.0`** (`versionCode=51`), Pure Java + Android SDK 34 (`minSdk=26`, ZERO AndroidX, Play Protect clean) |
+| **Android Companion APK** | **`v52.0`** (`versionCode=52`), Pure Java + Android SDK 34 (`minSdk=26`, ZERO AndroidX, Play Protect clean) |
 | **Phone Relay ($0 Forever)** | Firebase RTDB REST (`phone/firebase_relay.py`) — ZERO HF URLs inside APK |
 | **AI Cascade Stack** | Tier 1: `$0` Local Brain + Voyager Skills -> Tier 2: Student LoRA (`moshvvban/a3mely-qwen2.5-7b-lora`) -> Tier 3: Cloud Gemini + Groq Failover |
 | **Voice STT (Local)** | `faster-whisper` (`base`, `int8`, `ar`) in `voice/local_stt.py` |
@@ -82,13 +82,14 @@
 │   ├── pdf_structurer.py / rich_pdf_maker.py / pdf_editor.py / exam_coach.py / smart_profile.py / memory_migration.py / ...
 │
 ├── phone/                              # Server-side Android bridge & modular phone tools
-│   ├── android_bridge.py               # `LATEST_APK_VERSION = 51`, FastAPI device routes, Firebase dispatch, APK binary verification
+│   ├── android_bridge.py               # `LATEST_APK_VERSION = 52`, FastAPI device routes, Firebase dispatch, APK binary verification
 │   ├── android_tools.py                # Backward-compatible facade over `phone/tools/`
 │   ├── tools/
 │   │   ├── apps_and_sites.py           # App package resolver (`learned_apps`), universal site login URLs, Anti-Ban list
+│   │   ├── app_discovery.py            # Universal installed-app discovery across categories/queries + `user_app_preferences` memory
 │   │   ├── local_commands.py           # `$0` local Android hardware/app/login NLU
 │   │   ├── alarm_helpers.py            # Android `Calendar` weekday parser (`EXTRA_DAYS`), formatter & wrong-day guard
-│   │   ├── device_tools.py             # Alarms (`set_phone_native_alarm`, `dismiss_phone_native_alarm`), timers, apps, hardware, clipboard, GPS, shake, secretary
+│   │   ├── device_tools.py             # Alarms (`set_phone_native_alarm`, `dismiss_phone_native_alarm`), `find_installed_phone_apps`, timers, apps, hardware, sensors
 │   │   ├── extended_device_tools.py    # NEW (v50): `manage_phone_local_files`, `manage_phone_sms_and_contacts`, `manage_phone_background_tasks`
 │   │   └── web_browser_tool.py         # `browse_website_via_phone` multi-hop stealth reader & form submitter
 │   └── firebase_relay.py / firebase_media_sync.py / phone_notes.py / smart_fallback.py / apk_version.py / update_notifier.py
@@ -98,28 +99,29 @@
 │   ├── bot_media_handlers.py           # Photos/docs/voice ingestion + Vision screen LRU cache + semantic indexing
 │   └── ui_views.py / bot_feature_handlers.py / islamic_habit_handlers.py
 │
-├── android-app/                        # Companion APK v51.0 (Pure Java, Android SDK 34, Play Protect clean)
-│   ├── AndroidManifest.xml             # `versionCode="51"`, `versionName="51.0"` (ZERO Accessibility/NotificationListener)
+├── android-app/                        # Companion APK v52.0 (Pure Java, Android SDK 34, Play Protect clean)
+│   ├── AndroidManifest.xml             # `versionCode="52"`, `versionName="52.0"` (ZERO Accessibility/NotificationListener)
 │   └── src/ai/vora/a3mely/
-│       ├── DeviceExecutor.java         # Master command router for ALL Android bridge actions (`set_alarm` EXTRA_DAYS + `dismiss_alarm`)
+│       ├── DeviceExecutor.java         # Master command router for ALL Android bridge actions (`set_alarm` EXTRA_DAYS, `dismiss_alarm`, `find_apps`)
+│       ├── InstalledAppsHelper.java    # NEW (v52): Universal category/intent/query installed-app discovery across ALL launcher & intent apps
 │       ├── UiMacroExecutor.java        # NEW (v50): Tap/Type/Swipe/Back/Wait executor + Floating Visual Tap Beacon overlay fallback
 │       ├── DeviceFilesHelper.java      # NEW (v50): Safe canonical local file browser, recursive + MediaStore search, text preview, mkdir/rename/share
 │       ├── DeviceSmsContactsHelper.java# NEW (v50): Arabic-normalized Contacts search, SMS inbox reader & SMS sender (with safe composer fallback)
 │       ├── BackgroundTaskRunner.java   # NEW (v50): Local conditional delayed/periodic multi-step automation runner (`battery_below`, `charging`, `wifi_connected`)
 │       ├── BackgroundWebReader.java    # Stealth mobile Chrome WebView DOM reader/filler
 │       ├── WebPortalActivity.java      # Interactive login/read/autofill WebView portal
-│       ├── BridgeService.java          # `APP_VERSION_CODE = 51`, Firebase REST poller & Focus Lock guard
-│       ├── MainActivity.java           # `info.put("ver", 51)`, pairing UI & status dashboard
+│       ├── BridgeService.java          # `APP_VERSION_CODE = 52`, Firebase REST poller & Focus Lock guard
+│       ├── MainActivity.java           # `info.put("ver", 52)`, pairing UI & status dashboard
 │       └── PhoneNotesHelper.java / NoteViewerActivity.java / FloatingVoiceService.java / VoiceCommandActivity.java / ...
 │
 ├── training/                           # Daily Kaggle QLoRA trainer (`training/kaggle/train_a3mely.py`) & `eval_suite.py`
 ├── .github/workflows/                  # `build_apk.yml` (persistent keystore in HF dataset) -> `sync-to-huggingface.yml`
-└── tests/test_evolution.py             # Complete 79-test automated suite (SQLite + mocks + Java/XML/CI audits)
+└── tests/test_evolution.py             # Complete 80-test automated suite (SQLite + mocks + Java/XML/CI audits)
 ```
 
 ---
 
-## 3. Complete Android Bridge Action Catalog (`DeviceExecutor.java` v51.0)
+## 3. Complete Android Bridge Action Catalog (`DeviceExecutor.java` v52.0)
 
 | Category | Android Action | Java Handler | Python Entrypoint / Tool | Execution Mode |
 |---|---|---|---|---|
@@ -128,14 +130,14 @@
 | **SMS & Contacts** | `contacts_search`, `sms_read`, `sms_send` | `DeviceSmsContactsHelper.java` | `manage_phone_sms_and_contacts` (`extended_device_tools.py`) | Direct (instant) |
 | **Background Runner** | `bg_task_run`, `bg_task_list`, `bg_task_cancel` | `BackgroundTaskRunner.java` | `manage_phone_background_tasks` (`extended_device_tools.py`) | Direct (bounded steps) |
 | **Web Automation** | `web_login`, `web_read`, `web_interact`, `web_autofill`, `web_logout` | `BackgroundWebReader.java` / `WebPortalActivity.java` | `browse_website_via_phone` (`web_browser_tool.py`) | Direct + Self-Healing |
-| **Alarms & Notes** | `set_alarm` (`EXTRA_DAYS`), `dismiss_alarm`, `get_alarms`, `set_timer`, `save_note`, `list_notes`, `read_note`, `open_note`, `delete_note` | `DeviceExecutor.java` / `PhoneNotesHelper.java` | `device_tools.py` / `phone_notes.py` | Direct |
-| **Apps & Hardware** | `open_app`, `play_store_open`, `list_apps`, `intent_action`, `dial`, `flashlight`, `ringer`, `find_phone`, `urgent_ring`, `status`, `tts`, `clipboard`, `shake_config`, `locate_phone`, `secretary`, `lock_phone`, `focus_lock`, `focus_unlock`, `take_photo`, `anti_theft` | `DeviceExecutor.java` | `device_tools.py` / `local_commands.py` | Direct (instant) |
+| **Alarms & Notes** | `set_alarm` (`EXTRA_DAYS`), `dismiss_alarm`, `get_alarms`, `set_timer`, `save_note` (`target_package`/`target_app`), `list_notes`, `read_note`, `open_note`, `delete_note` | `DeviceExecutor.java` / `PhoneNotesHelper.java` | `device_tools.py` / `phone_notes.py` | Direct (Real-App-First) |
+| **Apps & Hardware** | `find_apps`, `open_app`, `play_store_open`, `list_apps`, `intent_action`, `dial`, `flashlight`, `ringer`, `find_phone`, `urgent_ring`, `status`, `tts`, `clipboard`, `shake_config`, `locate_phone`, `secretary`, `lock_phone`, `focus_lock`, `focus_unlock`, `take_photo`, `anti_theft` | `DeviceExecutor.java` / `InstalledAppsHelper.java` | `device_tools.py` / `app_discovery.py` / `local_commands.py` | Direct (instant) |
 
 ---
 
 ## 4. Database Schema Index (MUST initialize in BOTH `app.py` AND `core/bot.py`)
 
-- **Core & Sessions:** `users`, `messages`, `tasks`, `reminders`, `expenses`, `memories`, `paired_devices`, `learned_apps`, `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`.
+- **Core & Sessions:** `users`, `messages`, `tasks`, `reminders`, `expenses`, `memories`, `paired_devices`, `learned_apps`, `user_app_preferences`, `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`.
 - **Memory & Personas:** `user_smart_profiles`, `semantic_memory_nodes`, `semantic_memory_edges`, `user_custom_personas`, `user_persona_rules`, `daily_episode_buffer`, `episodic_consolidation_runs`.
 - **Web, Research & Skills:** `web_session_state`, `web_session_links`, `web_session_read_pages`, `site_dom_patterns`, `synthesized_skills`, `skill_execution_runs`, `speculative_action_cache`, `critic_eval_logs`.
 - **Autonomous Automation & Vision:** `vision_screen_sessions`, `vision_macro_runs`, `autonomous_goals` (with `goal_type`, `plan_json`, `step_state_json`, `phone_actions_json`), `autonomous_goal_runs`, `freelance_radar_subs`, `freelance_radar_items`, `web_watchdogs`, `job_applications`, `user_exam_prefs`.

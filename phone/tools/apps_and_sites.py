@@ -97,6 +97,22 @@ _SEED_APPS: dict[str, str] = {
     "gmail": "com.google.android.gm",
     "كروم": "com.android.chrome",
     "chrome": "com.android.chrome",
+    "colornote": "com.socialnmobile.dictapps.notepad.color.note",
+    "color note": "com.socialnmobile.dictapps.notepad.color.note",
+    "كلر نوت": "com.socialnmobile.dictapps.notepad.color.note",
+    "كولور نوت": "com.socialnmobile.dictapps.notepad.color.note",
+    "كالور نوت": "com.socialnmobile.dictapps.notepad.color.note",
+    "samsung notes": "com.samsung.android.app.notes",
+    "سامسونج نوتس": "com.samsung.android.app.notes",
+    "google keep": "com.google.android.keep",
+    "keep": "com.google.android.keep",
+    "جوجل كيب": "com.google.android.keep",
+    "كيب": "com.google.android.keep",
+    "notion": "notion.id",
+    "نوشن": "notion.id",
+    "onenote": "com.microsoft.office.onenote",
+    "وان نوت": "com.microsoft.office.onenote",
+    "evernote": "com.evernote",
 }
 
 _SOCIAL_ANTI_BAN_DOMAINS = (

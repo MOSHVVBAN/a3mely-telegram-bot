@@ -1,9 +1,11 @@
-"""Silent Background Phone Notes & Verified On-Screen Viewer for A3MELY (v39.0).
+"""Real-App-First Phone Notes & Universal App Discovery Integration for A3MELY (v52.0).
 
-Writes, appends, lists, reads, opens on screen, and deletes notes directly on the paired Android phone
-(internal JSON + public Documents/A3MELY/*.txt + native NoteViewerActivity) AND syncs to SQLite `saved_vault`,
-completely silently in the background with ZERO clipboard copy/paste.
-Strictly honest: NEVER claims a note opened on screen if the Android companion did not verify the launch!
+Writes, appends, lists, reads, opens on screen, and deletes notes directly inside the user's
+REAL installed Notes app on Android (e.g., ColorNote, Samsung Notes, Google Keep, Notion,
+MIUI Notes, OneNote) — discovering installed Notes apps automatically and asking the user
+to choose whenever multiple Notes apps are installed — while also syncing a backup to SQLite
+`saved_vault` with ZERO clipboard copy/paste.
+Strictly honest: NEVER claims a note was saved inside a phone app if only the backup vault ran!
 """
 from __future__ import annotations
 
@@ -34,6 +36,49 @@ async def _get_latest_vault_note(user_id: int, search_q: str) -> dict | None:
     return dict(row) if row else None
 
 
+async def _resolve_target_notes_app(
+    user_id: int,
+    target_app: str,
+    target_package: str,
+    auto_discover: bool,
+) -> tuple[str, str, str | None]:
+    """Resolve `(package, app_label, early_return_message)` for real phone Notes apps."""
+    from phone.tools.app_discovery import (
+        discover_phone_apps_for_task,
+        set_preferred_app,
+    )
+    from phone.tools.apps_and_sites import resolve_app_package, save_learned_app
+
+    req_pkg = (target_package or "").strip()
+    req_app = (target_app or "").strip()
+
+    if req_pkg or req_app:
+        if not req_pkg and req_app:
+            req_pkg = (await resolve_app_package(req_app)) or ""
+            if not req_pkg:
+                disc = await discover_phone_apps_for_task(
+                    user_id, category="notes", query=req_app, respect_saved_preference=False
+                )
+                if disc["status"] in ("single", "preferred") and disc.get("chosen"):
+                    req_pkg = disc["chosen"]["package"]
+                    req_app = disc["chosen"]["label"]
+        if req_pkg:
+            await set_preferred_app(user_id, "notes", req_app or req_pkg, req_pkg)
+            if req_app:
+                await save_learned_app(req_app, req_pkg)
+        return req_pkg, req_app, None
+
+    if not auto_discover:
+        return "", "", None
+
+    disc = await discover_phone_apps_for_task(user_id, category="notes", respect_saved_preference=True)
+    if disc["status"] == "multiple":
+        return "", "", disc["message"]
+    if disc["status"] in ("single", "preferred") and disc.get("chosen"):
+        return disc["chosen"]["package"], disc["chosen"]["label"], None
+    return "", "", None
+
+
 async def execute_phone_note_action(
     user_id: int,
     action: str = "save",
@@ -42,6 +87,9 @@ async def execute_phone_note_action(
     append: bool = False,
     show_on_screen: bool = False,
     query: str = "",
+    target_app: str = "",
+    target_package: str = "",
+    auto_discover_app: bool = False,
 ) -> str:
     act = (action or "save").strip().lower()
 
@@ -62,37 +110,61 @@ async def execute_phone_note_action(
             if existing and existing.get("content"):
                 merged_content = f"{existing['content'].rstrip()}\n{clean_content}".strip()
 
-        # Always persist safely in cloud vault so nothing is ever lost
+        # Always persist a backup copy in cloud vault so nothing is ever lost
         await save_vault_item(user_id, clean_title, merged_content or clean_title)
 
-        if not await get_paired_device(user_id):
-            if show_on_screen:
+        dev = await get_paired_device(user_id)
+        if not dev:
+            if show_on_screen or target_app.strip() or target_package.strip():
                 return (
-                    f"SAVED_ONLY_NOT_OPENED: حفظت الملاحظة «{clean_title}» في خزنتك السحابية بنجاح ✅\n"
-                    "لكن مفيش موبايل مربوط حالياً عشان أفتحها قدامك على الشاشة (استخدم /phone لربط موبايلك)."
+                    f"SAVED_ONLY_NOT_OPENED: حفظت نسخة احتياطية من «{clean_title}» هنا في الشات فقط ✅\n"
+                    "لكن مفيش موبايل مربوط حالياً عشان أحفظها داخل تطبيق الملاحظات على موبايلك (استخدم /phone لربط موبايلك)."
                 )
             return (
                 f"📝 كتبت وحفظت الملاحظة «{clean_title}» في الخلفية بنجاح ✅\n\n"
                 f"{merged_content}"
             )
 
-        params = {
+        effective_show = bool(show_on_screen or target_app.strip() or target_package.strip())
+        resolved_pkg, resolved_app, choose_msg = await _resolve_target_notes_app(
+            user_id=user_id,
+            target_app=target_app,
+            target_package=target_package,
+            auto_discover=bool(auto_discover_app and effective_show),
+        )
+        if choose_msg:
+            return choose_msg
+
+        params: dict = {
             "title": clean_title,
             "content": clean_content if is_append else merged_content,
             "append": is_append,
-            "show_on_screen": bool(show_on_screen),
+            "show_on_screen": effective_show,
         }
+        if resolved_pkg:
+            params["target_package"] = resolved_pkg
+        if resolved_app:
+            params["target_app"] = resolved_app
+
         ok, msg = await send_command_to_phone(user_id, "save_note", params, timeout_sec=14.0)
         if ok:
-            return f"📝 {msg}\n(ومحفوظة كمان في سحابة اعملي عشان تقدر تقرأها أو تفتحها من هنا في أي وقت ✅)"
+            dev_ver = int(dev.get("app_version") or 0)
+            if (resolved_pkg or resolved_app) and dev_ver and dev_ver < 52:
+                wanted_lbl = resolved_app or resolved_pkg
+                return (
+                    f"📝 {msg}\n"
+                    f"ℹ️ ملحوظة: نسخة تطبيق اعملي على موبايلك (v{dev_ver}) لسه مش بتحدد تطبيق «{wanted_lbl}» بالاسم مباشرة — "
+                    "حدّث التطبيق لـ v52 عشان يبعت الملاحظة جوه التطبيق اللي تختاره بالظبط."
+                )
+            return f"📝 {msg}"
 
-        if "SAVED_ONLY_NOT_OPENED" in msg:
+        if "TARGET_APP_NOT_FOUND" in msg or "SAVED_ONLY_NOT_OPENED" in msg:
             return msg
 
         if "أمر غير معروف" in msg:
             return (
-                f"SAVED_ONLY_NOT_OPENED: كتبت وحفظت الملاحظة «{clean_title}» في خزنتك السحابية ✅، "
-                "لكن إصدار تطبيق اعملي على موبايلك قديم ومحتاج تحديث للإصدار الجديد عشان يكتب ويفتح الملاحظات على الموبايل مباشرة."
+                f"SAVED_ONLY_NOT_OPENED: حفظت نسخة احتياطية من «{clean_title}» فقط، "
+                "لكن إصدار تطبيق اعملي على موبايلك قديم ومحتاج تحديث للإصدار الجديد عشان يكتب ويفتح الملاحظات داخل تطبيق الملاحظات على موبايلك."
             )
 
         # Phone temporarily offline -> queue silent background sync for auto-delivery
@@ -102,10 +174,10 @@ async def execute_phone_note_action(
             {**params, "show_on_screen": False},
             label=f"ملاحظة: {clean_title}",
         )
-        prefix = "SAVED_ONLY_NOT_OPENED: " if show_on_screen else "📝 "
+        prefix = "SAVED_ONLY_NOT_OPENED: " if effective_show else "📝 "
         return (
             f"{prefix}كتبت وحفظت الملاحظة «{clean_title}» في الخلفية بنجاح ✅\n"
-            "📲 موبايلك غير متصل لحظياً (فما اتفتحتش على الشاشة دلوقتي)، وجدولت مزامنتها تلقائياً على تخزين الموبايل أول ما يرجع أونلاين."
+            "📲 موبايلك غير متصل لحظياً (فما اتفتحتش في تطبيق الملاحظات دلوقتي)، وجدولت مزامنتها تلقائياً على تخزين الموبايل أول ما يرجع أونلاين."
         )
 
     if act == "open" or (act in ("read", "get", "find") and show_on_screen):
@@ -117,17 +189,27 @@ async def execute_phone_note_action(
         fb_title = (vault_item.get("title") if vault_item else title) or ""
         fb_content = (vault_item.get("content") if vault_item else content) or ""
 
-        ok, msg = await send_command_to_phone(
-            user_id,
-            "open_note",
-            {
-                "query": search_q,
-                "title": fb_title,
-                "content": fb_content,
-                "prefer_external": True,
-            },
-            timeout_sec=14.0,
+        resolved_pkg, resolved_app, choose_msg = await _resolve_target_notes_app(
+            user_id=user_id,
+            target_app=target_app,
+            target_package=target_package,
+            auto_discover=bool(auto_discover_app),
         )
+        if choose_msg:
+            return choose_msg
+
+        open_params: dict = {
+            "query": search_q,
+            "title": fb_title,
+            "content": fb_content,
+            "prefer_external": True,
+        }
+        if resolved_pkg:
+            open_params["target_package"] = resolved_pkg
+        if resolved_app:
+            open_params["target_app"] = resolved_app
+
+        ok, msg = await send_command_to_phone(user_id, "open_note", open_params, timeout_sec=14.0)
         if ok:
             return f"📲 {msg}"
         if "أمر غير معروف" in msg:
@@ -135,7 +217,7 @@ async def execute_phone_note_action(
                 "FAILED: إصدار تطبيق اعملي على موبايلك قديم ولا يدعم فتح الملاحظة على الشاشة بعد — "
                 "نزّل التحديث الأخير للتطبيق من /phone وجرب تاني."
             )
-        return msg if msg.startswith("FAILED:") else f"FAILED: {msg}"
+        return msg if msg.startswith(("FAILED:", "TARGET_APP_NOT_FOUND:")) else f"FAILED: {msg}"
 
     if act in ("list", "show_all", "all"):
         if await get_paired_device(user_id):
@@ -183,26 +265,32 @@ def build_phone_notes_agent_tools(user_id: int, _mark) -> list:
         title: str = "",
         content: str = "",
         append: bool = False,
-        show_on_screen: bool = False,
+        show_on_screen: bool = True,
         query: str = "",
+        target_app: str = "",
+        target_package: str = "",
     ) -> str:
-        """Write, append, open visibly on phone screen, list, read, or delete notes & checklists on the user's phone AND cloud vault.
+        """Save, append, open, list, read, or delete notes inside the user's REAL installed phone Notes app (e.g., ColorNote, Samsung Notes, Google Keep, Notion, MIUI Notes).
 
-        CRITICAL SILENT-FIRST, ZERO-PASTE & STRICT HONESTY RULES:
-        - Writing/creating/saving a note (`action='save'`): Runs 100% SILENTLY IN THE BACKGROUND by default (`show_on_screen=False`).
-          NEVER copy to clipboard or ask the user to Paste!
-        - Displaying/opening a saved note visibly on the phone screen (e.g. 'افتحها على الموبايل' / 'افتح الملاحظة قدامي'):
-          Call `action='open', show_on_screen=True, query=<title or empty for latest>`!
-        - Reading a note silently in chat (`action='read', show_on_screen=False`): returns the text in chat without opening the phone screen.
-        - STRICT HONESTY: If this tool returns `FAILED:` or `SAVED_ONLY_NOT_OPENED:`, NEVER tell the user it opened on their phone screen! Explain honestly what succeeded and why the phone screen could not open (e.g. needs APK update or Overlay permission).
+        CRITICAL REAL-APP-FIRST, AUTO-DISCOVERY & STRICT HONESTY RULES:
+        - REAL PHONE APP BY DEFAULT (`show_on_screen=True`): Whenever the user asks to save/write a note on their phone, ALWAYS send it into their REAL installed Notes app — NEVER stash it only in an internal database and pretend it's in their phone's Notes app!
+        - SPECIFIC APP NAMED BY USER (e.g. 'ابلكيشن النوت اسمه colornote', 'في Samsung Notes', 'في Google Keep'):
+          ALWAYS pass `target_app='ColorNote'` (or the exact app name) so it opens directly inside that app and remembers their preference!
+        - NO APP NAMED BY USER: This tool automatically scans installed Notes apps on the phone:
+          • If 1 Notes app is installed -> opens & saves into it immediately!
+          • If 2+ Notes apps are installed -> returns `CHOOSE_APP_REQUIRED:` listing them so YOU MUST ask the user which app they want! Once they reply, re-call with `target_app=<chosen>`!
+        - ZERO-PASTE RULE: NEVER copy to clipboard or ask the user to Paste!
+        - STRICT HONESTY: If this tool returns `CHOOSE_APP_REQUIRED:`, `TARGET_APP_NOT_FOUND:`, `SAVED_ONLY_NOT_OPENED:`, or `FAILED:`, NEVER claim the note was saved inside their phone Notes app — report the exact result or ask them to pick their app!
 
         Args:
-            action: 'save', 'append', 'open' (visibly opens note on phone screen), 'list', 'read' (chat text only), or 'delete'.
+            action: 'save', 'append', 'open', 'list', 'read' (chat text only), or 'delete'.
             title: Short descriptive title for the note.
             content: Full formatted note/list body.
             append: True to append `content` to an existing note with the same title.
-            show_on_screen: Default False (100% silent background). Set True ONLY when user explicitly asks to see it on their phone screen.
+            show_on_screen: Default True (opens/writes into the user's real phone Notes app). Set False ONLY if user explicitly asks for silent background storage only.
             query: Search title/keyword when action is 'open', 'read', or 'delete' (empty opens/reads latest note).
+            target_app: Specific installed Notes app name requested by user (e.g. 'ColorNote', 'Samsung Notes', 'Google Keep', 'Notion').
+            target_package: Optional Android package ID if already known (e.g. 'com.socialnmobile.dictapps.notepad.color.note').
         """
         _mark(
             "manage_phone_notes",
@@ -212,6 +300,8 @@ def build_phone_notes_agent_tools(user_id: int, _mark) -> list:
                 "append": append,
                 "show_on_screen": show_on_screen,
                 "query": query,
+                "target_app": target_app,
+                "target_package": target_package,
             },
         )
         return await execute_phone_note_action(
@@ -222,6 +312,9 @@ def build_phone_notes_agent_tools(user_id: int, _mark) -> list:
             append=append,
             show_on_screen=show_on_screen,
             query=query,
+            target_app=target_app,
+            target_package=target_package,
+            auto_discover_app=True,
         )
 
     return [manage_phone_notes]

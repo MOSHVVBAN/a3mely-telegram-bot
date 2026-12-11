@@ -19,6 +19,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "complete_user_task",
         "delete_user_task",
         "manage_phone_notes",
+        "find_installed_phone_apps",
         "recall_semantic_memory",
         "manage_persona_rules",
         "manage_custom_personas",
@@ -46,6 +47,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
     },
     "phone_hw": {
         "update_or_install_phone_app",
+        "find_installed_phone_apps",
         "control_phone_screen_or_hardware",
         "launch_phone_app_or_action",
         "copy_to_phone_clipboard",
@@ -108,11 +110,13 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "generate_ats_cv_pdf",
         "generate_formal_letter_pdf",
         "create_qr_code",
+        "find_installed_phone_apps",
     },
     "health_vault": {
         "add_user_medication",
         "save_to_personal_vault",
         "manage_phone_notes",
+        "find_installed_phone_apps",
         "set_phone_native_alarm",
     },
     "islamic": {

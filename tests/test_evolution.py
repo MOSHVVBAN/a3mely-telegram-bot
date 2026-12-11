@@ -1277,15 +1277,15 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok_paste)
         self.assertIn("contaminated_marker", reason)
 
-        # 3. Android v51.0 Manifest, Play Protect safety, permanent signing key, Extended Device Bridge & CI audit
-        self.assertEqual(LATEST_APK_VERSION, 51)
+        # 3. Android v52.0 Manifest, Play Protect safety, permanent signing key, Extended Device Bridge & CI audit
+        self.assertEqual(LATEST_APK_VERSION, 52)
         root_dir = Path(__file__).resolve().parent.parent
         manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
         manifest_txt = manifest_path.read_text(encoding="utf-8")
         tree = ET.fromstring(manifest_txt)
         ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "51")
-        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "51.0")
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "52")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "52.0")
         self.assertIn(".NoteViewerActivity", manifest_txt)
         self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
         self.assertIn("android.intent.action.SEARCH", manifest_txt)
@@ -1314,8 +1314,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         voice_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "VoiceCommandActivity.java").read_text(
             encoding="utf-8"
         )
-        self.assertIn("APP_VERSION_CODE = 51", bridge_java)
-        self.assertIn('info.put("ver", 51)', main_java)
+        self.assertIn("APP_VERSION_CODE = 52", bridge_java)
+        self.assertIn('info.put("ver", 52)', main_java)
         self.assertIn('case "save_note":', exec_java)
         self.assertIn('case "open_note":', exec_java)
         self.assertIn("NOT_INSTALLED:", exec_java)
@@ -7982,6 +7982,204 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertIn("android.intent.action.DISMISS_ALARM", manifest_txt)
         self.assertNotIn("BIND_ACCESSIBILITY_SERVICE", manifest_txt)
         self.assertNotIn("BIND_NOTIFICATION_LISTENER_SERVICE", manifest_txt)
+
+    # 80. Universal Installed-App Discovery, Multi-App User Choice & Real-App-First Phone Notes (APK v52.0)
+    async def test_universal_app_discovery_multi_app_selection_and_real_notes_app_targeting_v52(self):
+        import json
+        from pathlib import Path
+        from unittest.mock import AsyncMock, patch
+
+        from core.tool_router import filter_tools_for_message
+        from features.vault import init_vault_table
+        from phone.phone_notes import build_phone_notes_agent_tools
+        from phone.tools.app_discovery import (
+            discover_phone_apps_for_task,
+            get_preferred_app,
+            init_app_preferences_table,
+        )
+        from phone.tools.apps_and_sites import init_learned_apps_table
+        from phone.tools.device_tools import build_device_control_tools
+
+        await init_vault_table()
+        await init_learned_apps_table()
+        await init_app_preferences_table()
+
+        uid = 998001
+        marks: list = []
+        notes_tool = build_phone_notes_agent_tools(uid, lambda *a, **kw: marks.append((a, kw)))[0]
+        device_tools = build_device_control_tools(uid, lambda *a, **kw: marks.append((a, kw)))
+        dev_map = {f.__name__: f for f in device_tools}
+
+        # Tool router must expose `find_installed_phone_apps` alongside `manage_phone_notes`
+        routed_names = {
+            f.__name__
+            for f in filter_tools_for_message(
+                [notes_tool, dev_map["find_installed_phone_apps"], dev_map["launch_phone_app_or_action"]],
+                "احفظلي سعر الدولار في نوتة على الموبايل",
+            )
+        }
+        self.assertIn("manage_phone_notes", routed_names)
+        self.assertIn("find_installed_phone_apps", routed_names)
+
+        # 1. Generic note save when phone has 2 Notes apps (Samsung Notes + ColorNote) -> asks user to choose!
+        two_notes_payload = "APPS_JSON:" + json.dumps(
+            {
+                "category": "notes",
+                "count": 2,
+                "apps": [
+                    {"label": "Samsung Notes", "package": "com.samsung.android.app.notes"},
+                    {"label": "ColorNote", "package": "com.socialnmobile.dictapps.notepad.color.note"},
+                ],
+            },
+            ensure_ascii=False,
+        )
+        sent_step1: list[tuple[str, dict]] = []
+
+        async def _fake_phone_two_notes(user_id, action, params, timeout_sec=14.0):
+            sent_step1.append((action, dict(params)))
+            if action == "find_apps":
+                return True, two_notes_payload
+            return True, "unexpected"
+
+        with (
+            patch("phone.phone_notes.get_paired_device", AsyncMock(return_value={"app_version": 52})),
+            patch("phone.phone_notes.send_command_to_phone", side_effect=_fake_phone_two_notes),
+            patch("phone.android_tools.get_paired_device", AsyncMock(return_value={"app_version": 52})),
+            patch("phone.android_tools.send_command_to_phone", side_effect=_fake_phone_two_notes),
+        ):
+            choose_res = await notes_tool(
+                action="save",
+                title="سعر الصرف",
+                content="الشراء: 54.19 — البيع: 54.33",
+            )
+        self.assertIn("CHOOSE_APP_REQUIRED:", choose_res)
+        self.assertIn("Samsung Notes", choose_res)
+        self.assertIn("ColorNote", choose_res)
+        self.assertEqual([a for a, _ in sent_step1], ["find_apps"])  # Did NOT silently dump to system DB!
+
+        # 2. Exact user transcript: user specifies `colornote` -> targets ColorNote directly & remembers preference!
+        sent_step2: list[tuple[str, dict]] = []
+
+        async def _fake_phone_colornote(user_id, action, params, timeout_sec=14.0):
+            sent_step2.append((action, dict(params)))
+            return True, "تم إرسال الملاحظة «سعر الصرف» مكتوبة جاهزة داخل تطبيق ColorNote على موبايلك ✅"
+
+        with (
+            patch("phone.phone_notes.get_paired_device", AsyncMock(return_value={"app_version": 52})),
+            patch("phone.phone_notes.send_command_to_phone", side_effect=_fake_phone_colornote),
+            patch("phone.android_tools.get_paired_device", AsyncMock(return_value={"app_version": 52})),
+            patch("phone.android_tools.send_command_to_phone", side_effect=_fake_phone_colornote),
+        ):
+            cn_res = await notes_tool(
+                action="save",
+                title="سعر الصرف",
+                content="الجمعة 11 ديسمبر 2026\nالشراء: 54.19 جنيه\nالبيع: 54.33 جنيه",
+                target_app="colornote",
+            )
+        self.assertIn("ColorNote", cn_res)
+        self.assertEqual(sent_step2[0][0], "save_note")
+        self.assertTrue(sent_step2[0][1]["show_on_screen"])
+        self.assertEqual(sent_step2[0][1]["target_package"], "com.socialnmobile.dictapps.notepad.color.note")
+        saved_pref = await get_preferred_app(uid, "notes")
+        self.assertIsNotNone(saved_pref)
+        self.assertEqual(saved_pref["package"], "com.socialnmobile.dictapps.notepad.color.note")
+
+        # 3. Subsequent note save WITHOUT naming app automatically uses saved ColorNote preference!
+        sent_step3: list[tuple[str, dict]] = []
+
+        async def _fake_phone_pref(user_id, action, params, timeout_sec=14.0):
+            sent_step3.append((action, dict(params)))
+            if action == "find_apps":
+                return True, two_notes_payload
+            return True, "تم إرسال الملاحظة «مشتريات» مكتوبة جاهزة داخل تطبيق ColorNote على موبايلك ✅"
+
+        with (
+            patch("phone.phone_notes.get_paired_device", AsyncMock(return_value={"app_version": 52})),
+            patch("phone.phone_notes.send_command_to_phone", side_effect=_fake_phone_pref),
+            patch("phone.android_tools.get_paired_device", AsyncMock(return_value={"app_version": 52})),
+            patch("phone.android_tools.send_command_to_phone", side_effect=_fake_phone_pref),
+        ):
+            auto_res = await notes_tool(action="save", title="مشتريات", content="لبن وخبز")
+        self.assertIn("ColorNote", auto_res)
+        self.assertEqual(sent_step3[-1][0], "save_note")
+        self.assertEqual(sent_step3[-1][1]["target_package"], "com.socialnmobile.dictapps.notepad.color.note")
+
+        # 4. UNIVERSAL (NON-NOTES): Generic "افتح تطبيق موسيقى" with 2 installed music apps -> asks user, remembers choice!
+        two_music_payload = "APPS_JSON:" + json.dumps(
+            {
+                "category": "music",
+                "count": 2,
+                "apps": [
+                    {"label": "Spotify", "package": "com.spotify.music"},
+                    {"label": "Anghami", "package": "com.anghami"},
+                ],
+            },
+            ensure_ascii=False,
+        )
+        music_cmds: list[tuple[str, dict]] = []
+
+        async def _fake_music_phone(user_id, action, params, timeout_sec=14.0):
+            music_cmds.append((action, dict(params)))
+            if action == "find_apps":
+                return True, two_music_payload
+            if action == "open_app":
+                return True, f"تم فتح «{params.get('label')}» على الهاتف ✅"
+            return True, "ok"
+
+        with (
+            patch("phone.android_tools.get_paired_device", AsyncMock(return_value={"app_version": 52})),
+            patch("phone.android_tools.send_command_to_phone", side_effect=_fake_music_phone),
+        ):
+            ask_music = await dev_map["launch_phone_app_or_action"](intent_type="app", target="تطبيق موسيقى")
+            self.assertIn("CHOOSE_APP_REQUIRED:", ask_music)
+            self.assertIn("Spotify", ask_music)
+            self.assertIn("Anghami", ask_music)
+
+            # User chooses Spotify -> saved via `find_installed_phone_apps`
+            save_choice = await dev_map["find_installed_phone_apps"](
+                category="music", save_choice_app="Spotify", save_choice_package="com.spotify.music"
+            )
+            self.assertIn("Spotify", save_choice)
+
+            # Next generic "تطبيق موسيقى" opens Spotify automatically!
+            opened_music = await dev_map["launch_phone_app_or_action"](intent_type="app", target="تطبيق موسيقى")
+            self.assertIn("Spotify", opened_music)
+            self.assertEqual(music_cmds[-1], ("open_app", {"package": "com.spotify.music", "label": "Spotify"}))
+
+        # 5. Legacy APK (<52) fallback: falls back cleanly to `list_apps` + local filtering!
+        legacy_list = (
+            "التطبيقات المثبتة:\n"
+            "• ColorNote (com.socialnmobile.dictapps.notepad.color.note)\n"
+            "• Chrome (com.android.chrome)\n"
+        )
+        with (
+            patch("phone.android_tools.get_paired_device", AsyncMock(return_value={"app_version": 50})),
+            patch("phone.android_tools.send_command_to_phone", AsyncMock(return_value=(True, legacy_list))),
+        ):
+            leg = await discover_phone_apps_for_task(uid, category="notes", respect_saved_preference=False)
+        self.assertEqual(leg["status"], "single")
+        self.assertEqual(leg["chosen"]["package"], "com.socialnmobile.dictapps.notepad.color.note")
+
+        # 6. Android v52.0 Java & Manifest audit
+        root_dir = Path(__file__).resolve().parent.parent
+        apps_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "InstalledAppsHelper.java").read_text(
+            encoding="utf-8"
+        )
+        notes_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "PhoneNotesHelper.java").read_text(
+            encoding="utf-8"
+        )
+        exec_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "DeviceExecutor.java").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("APPS_JSON:", apps_java)
+        self.assertIn("findMatchingApps", apps_java)
+        self.assertNotIn("androidx.", apps_java)
+        self.assertNotIn("new Comparator", apps_java)
+        self.assertEqual(apps_java.count("{"), apps_java.count("}"))
+        self.assertEqual(apps_java.count("("), apps_java.count(")"))
+        self.assertIn('case "find_apps":', exec_java)
+        self.assertIn("TARGET_APP_NOT_FOUND:", notes_java)
+        self.assertIn("opened_external:", notes_java)
 
 
 if __name__ == "__main__":

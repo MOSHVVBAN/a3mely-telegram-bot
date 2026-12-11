@@ -167,6 +167,13 @@ public class DeviceExecutor {
                     return openPlayStore(params.optString("package", ""), params.optString("query", ""));
                 case "list_apps":
                     return listInstalledApps();
+                case "find_apps":
+                    return InstalledAppsHelper.findMatchingApps(
+                            ctx,
+                            params.optString("category", ""),
+                            params.optString("query", ""),
+                            params.optInt("limit", 20)
+                    );
                 case "dial":
                     return dialNumber(params.optString("phone", ""));
                 case "intent_action":
@@ -209,7 +216,9 @@ public class DeviceExecutor {
                             params.optString("title", ""),
                             params.optString("content", ""),
                             params.optBoolean("append", false),
-                            params.optBoolean("show_on_screen", false)
+                            params.optBoolean("show_on_screen", false),
+                            params.optString("target_package", ""),
+                            params.optString("target_app", "")
                     );
                 case "list_notes":
                     return PhoneNotesHelper.listNotes(ctx);
@@ -221,7 +230,9 @@ public class DeviceExecutor {
                             params.optString("query", ""),
                             params.optString("title", ""),
                             params.optString("content", ""),
-                            params.optBoolean("prefer_external", false)
+                            params.optBoolean("prefer_external", false),
+                            params.optString("target_package", ""),
+                            params.optString("target_app", "")
                     );
                 case "delete_note":
                     return PhoneNotesHelper.deleteNote(ctx, params.optString("query", ""));
@@ -809,7 +820,7 @@ public class DeviceExecutor {
         int count = 0;
         for (ResolveInfo ri : pm.queryIntentActivities(mainIntent, 0)) {
             CharSequence lbl = ri.loadLabel(pm);
-            if (lbl != null && count < 40) {
+            if (lbl != null && count < 120) {
                 sb.append("• ").append(lbl).append(" (").append(ri.activityInfo.packageName).append(")\n");
                 count++;
             }
