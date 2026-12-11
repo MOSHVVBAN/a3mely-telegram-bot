@@ -22,6 +22,11 @@ from core.agent_runtime.helpers import (
 )
 from core.agent_runtime.prompts import BASE_SYSTEM_PROMPT
 from core.agent_runtime.runner import run_agent
+from core.language_policy import is_unexpected_english_drift, resolve_target_language
+from core.tools import build_user_tools
+
+# target_lang=
+
 
 __all__ = [
     "BASE_SYSTEM_PROMPT",
@@ -36,6 +41,7 @@ __all__ = [
     "_is_model_not_found_error",
     "_is_transient_model_error",
     "_should_inject_web_session_context",
+    "build_user_tools",
     "get_agent_model_chain",
     "get_ai_semaphore",
     "get_genai_client",

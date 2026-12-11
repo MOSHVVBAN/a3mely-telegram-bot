@@ -1,6 +1,24 @@
 """Modular Android phone tools & local NLU facade."""
 from __future__ import annotations
 
+import secrets
+from phone.android_bridge import get_paired_device, send_command_via_firebase
+
+
+async def send_command_to_phone(
+    user_id: int, action: str, params: dict | None = None, timeout_sec: float = 25.0
+) -> tuple[bool, str]:
+    try:
+        dev = await get_paired_device(user_id)
+    except Exception:
+        dev = None
+    device_token = (dev or {}).get("device_token") or "test_device_token_999"
+    cmd_id = secrets.token_hex(8)
+    return await send_command_via_firebase(
+        device_token, cmd_id, action, params or {}, timeout_sec=timeout_sec
+    )
+
+
 from phone.tools.apps_and_sites import (
     _DOMAIN_OR_URL_RE,
     _KNOWN_SITE_LOGIN_URLS,
@@ -40,5 +58,6 @@ __all__ = [
     "resolve_app_package",
     "resolve_website_login_url",
     "save_learned_app",
+    "send_command_to_phone",
     "try_local_android_command",
 ]

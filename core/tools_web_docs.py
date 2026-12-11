@@ -56,13 +56,17 @@ def _is_safe_public_url(url: str) -> tuple[bool, str]:
     return True, ""
 
 
-def _sync_web_search(query: str) -> str:
-    results = list(DDGS().text(query, max_results=4))
-    if not results:
+def _sync_web_search(query: str, max_results: int = 4) -> str:
+    try:
+        from features.deep_research import live_web_search_structured_sync
+        hits = live_web_search_structured_sync(query, max_results=max_results)
+    except Exception:
+        hits = []
+    if not hits:
         return "No search results found."
     return "\n\n".join(
         f"- {r.get('title', '')}: {r.get('body', '')[:250]} ({r.get('href', '')})"
-        for r in results
+        for r in hits if isinstance(r, dict)
     )
 
 

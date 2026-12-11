@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import re
 
-from phone.android_bridge import get_paired_device, send_command_to_phone
+from phone.android_bridge import get_paired_device
+from phone.android_tools import send_command_to_phone
 from phone.tools.apps_and_sites import (
     _find_saved_contact_phone,
     resolve_app_package,

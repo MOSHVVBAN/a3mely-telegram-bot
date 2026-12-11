@@ -76,6 +76,7 @@ from knowledge.episodic_consolidation import (
     record_daily_episode,
     register_episodic_consolidation_job,
 )
+from knowledge.custom_personas import init_custom_personas_tables
 from knowledge.feedback_trainer import init_feedback_trainer_table
 from knowledge.semantic_memory_graph import init_semantic_memory_tables
 from core.critic_loop import init_critic_loop_tables
@@ -581,6 +582,7 @@ async def main() -> None:
     await init_speculative_cache_tables()
     await init_semantic_memory_tables()
     await init_episodic_memory_tables()
+    await init_custom_personas_tables()
     await init_goal_agent_tables()
     await init_vision_screen_tables()
     await seed_starter_knowledge()

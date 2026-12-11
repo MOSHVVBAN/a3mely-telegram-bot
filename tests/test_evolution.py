@@ -6525,6 +6525,230 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["assistant_reply"], teacher_reply)
         self.assertIn("shadow_mismatch", str(row["system_hint"]))
 
+    async def test_semantic_memory_1hop_graph_custom_personas_and_realtime_capture(self):
+        """Test #68: Semantic Memory Graph tz bugfix + 1-hop edge traversal + Smart Profile auto-sync +
+        Custom Personas (ChatGPT Custom GPTs style) + real-time behavioral/project rule capture."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from core.tool_router import detect_tool_domains
+        from features.smart_profile import init_smart_profile_table, upsert_smart_profile
+        from knowledge.custom_personas import (
+            activate_persona,
+            build_active_persona_context,
+            build_custom_persona_agent_tools,
+            capture_realtime_persona_signals,
+            create_or_update_custom_persona,
+            init_custom_personas_tables,
+        )
+        from knowledge.episodic_consolidation import get_user_persona_rules, init_episodic_memory_tables
+        from knowledge.semantic_memory_graph import (
+            build_semantic_proactive_context,
+            ingest_semantic_memory_event,
+            init_semantic_memory_tables,
+            query_semantic_memory_graph,
+        )
+
+        await init_smart_profile_table()
+        await init_semantic_memory_tables()
+        await init_episodic_memory_tables()
+        await init_custom_personas_tables()
+
+        uid = 96801
+        tz = ZoneInfo("Africa/Cairo")
+        ref_now = datetime(2026, 12, 11, 14, 0, tzinfo=tz)
+
+        # 1) Regression check: event scheduled TODAY with an explicit HH:MM time MUST NOT raise NameError(tz_use)
+        await ingest_semantic_memory_event(
+            user_id=uid,
+            source_type="chat",
+            title="اجتماع مراجعة الكود",
+            raw_text="عندي ميتنج مراجعة كود النهارده الساعة 18:30 مع عميل Next.js",
+            tz=tz,
+            ref_dt=ref_now,
+        )
+        q_today = await query_semantic_memory_graph(uid, "انا خارج مع صحابي بالليل", tz=tz, ref_dt=ref_now)
+        self.assertTrue(len(q_today["proactive_alerts"]) >= 1, "Today's upcoming timed meeting should trigger cleanly without NameError!")
+
+        # 2) Smart Profile auto-syncs into semantic_memory_graph + 1-hop edge connects project <-> profile
+        await upsert_smart_profile(
+            uid,
+            full_name="Mohamed",
+            role_title="AI & Full-Stack Engineer",
+            skills="Python, Next.js, TypeScript, Android Java",
+            portfolio_url="https://vora-portfolio.vercel.app",
+            bio_summary="Founder of VORA building A3MELY AI OS assistant",
+        )
+        await ingest_semantic_memory_event(
+            user_id=uid,
+            source_type="project",
+            title="مشروع بوابة الدفع VORA Pay",
+            raw_text="شغال على مشروع بوابة دفع جديدة باسم VORA Pay باستخدام FastAPI و PostgreSQL لربطها بمنصة فورا",
+            concepts_override=["projects_portfolio", "career_skills"],
+            tz=tz,
+            ref_dt=ref_now,
+        )
+        sem_ctx = await build_semantic_proactive_context(uid, "إيه أفضل طريقة أربط بيها VORA Pay ببورتفوليو فورا؟", tz=tz, ref_dt=ref_now)
+        self.assertIn("VORA Pay", sem_ctx)
+        self.assertIn("vora-portfolio.vercel.app", sem_ctx)
+
+        # 3) Real-time preference + project signal capture works immediately without waiting for 03:30 AM
+        cap = await capture_realtime_persona_signals(
+            uid,
+            "خلي ردودك دايما مختصرة ومباشرة بدون مقدمات طويلة، ومشروعي الجديد اسمه A3MELY Cloud Agent بـ Python",
+            tz=tz,
+        )
+        self.assertEqual(cap["rules_saved"], 1)
+        self.assertEqual(cap["projects_indexed"], 1)
+        rules = await get_user_persona_rules(uid, active_only=True)
+        self.assertTrue(any("مختصرة ومباشرة" in r["rule_text"] for r in rules))
+
+        # 4) Custom Personas (built-in activation + custom creation + unified prompt injection + tool routing)
+        p_dev = await activate_persona(uid, "مهندس برمجيات")
+        self.assertIsNotNone(p_dev)
+        self.assertEqual(p_dev["slug"], "senior_dev")
+
+        await create_or_update_custom_persona(
+            user_id=uid,
+            name="مستشار VORA التنفيذي",
+            role_description="مستشار منتجات AI وأعمال لمنصة VORA",
+            instructions="اربط كل توصية بخارطة طريق VORA وركّز على سرعة الإطلاق وتقليل التكلفة لصفر.",
+            tone="تنفيذي واضح وحاسم",
+            linked_projects="A3MELY, VORA Portfolio",
+            activate=True,
+        )
+        prompt_block = await build_active_persona_context(uid)
+        self.assertIn("مستشار VORA التنفيذي", prompt_block)
+        self.assertIn("A3MELY, VORA Portfolio", prompt_block)
+        self.assertIn("مختصرة ومباشرة", prompt_block)
+
+        marked = []
+        p_tools = build_custom_persona_agent_tools(uid, tz, lambda n, **kw: marked.append(n))
+        manage_fn = p_tools[0]
+        list_out = await manage_fn(action="list")
+        self.assertIn("مستشار VORA التنفيذي", list_out)
+        reset_out = await manage_fn(action="reset")
+        self.assertIn("OK:", reset_out)
+        self.assertIn("profile_meta", detect_tool_domains("فعّل شخصية مهندس برمجيات"))
+
+    async def test_live_deep_research_and_self_healing_article_dom(self):
+        """Test #69: Self-Healing DOM article + JSON-LD extraction (cache -> redesign -> auto-heal),
+        parallel multi-source Live Deep Research dossier, `_sync_web_search(max_results=...)`, and tool routing."""
+        from zoneinfo import ZoneInfo
+
+        import core.self_healing_dom as shd
+        from core.tool_router import detect_tool_domains
+        from core.tools_web_docs import _sync_web_search
+        from features.deep_research import run_deep_research, smart_read_webpage_sync
+        from knowledge.semantic_memory_graph import init_semantic_memory_tables
+
+        await shd.init_self_healing_dom_table()
+        await init_semantic_memory_tables()
+
+        # 1) JSON-LD + Self-Healing Article DOM extraction (auto-heals custom site layout & caches at $0)
+        custom_v1_html = """
+        <html><head>
+          <meta property="og:title" content="RTX 5070 Egypt Market Analysis" />
+          <meta property="article:published_time" content="2026-12-01" />
+          <script type="application/ld+json">{"@type":"Product","name":"RTX 5070 12GB","offers":{"price":"34500","priceCurrency":"EGP"}}</script>
+        </head><body>
+          <div class="custom-research-box">
+            <h1 class="art-head">RTX 5070 Market Price Analysis in Egypt 2026</h1>
+            <div class="art-body">The RTX 5070 12GB launched in Egypt around 34,500 EGP across major Cairo hardware retailers with strong 1440p rasterization and DLSS 4 performance benchmarks.</div>
+          </div>
+        </body></html>
+        """
+        llm_calls = []
+
+        def _fake_llm_article(domain: str, page_kind: str, skeleton: str) -> dict[str, str]:
+            llm_calls.append((domain, page_kind))
+            if "art-body-v2" in skeleton:
+                return {"item_selector": ".art-body-v2", "title_selector": ".art-head-v2", "price_selector": ".p-v2"}
+            return {"item_selector": ".art-body", "title_selector": ".art-head"}
+
+        shd._LAST_REPAIR_ATTEMPT.clear()
+        with patch.object(shd, "_discover_selectors_with_llm", side_effect=_fake_llm_article):
+            ext1 = shd.extract_article_self_healing_sync(custom_v1_html, "https://techbench.example/rtx-5070")
+            self.assertEqual(ext1["extraction_source"], "self_healed_llm")
+            self.assertEqual(ext1["price"], "34500")
+            self.assertEqual(ext1["currency"], "EGP")
+            self.assertIn("34,500 EGP", ext1["main_text"])
+            self.assertEqual(len(llm_calls), 1)
+
+            # Second read hits SQLite cache at $0 (NO extra LLM call)
+            ext2 = shd.extract_article_self_healing_sync(custom_v1_html, "https://techbench.example/rtx-5070-2")
+            self.assertEqual(ext2["extraction_source"], "cached_dom")
+            self.assertEqual(len(llm_calls), 1)
+
+            # Site redesigns HTML classes -> Self-Healing DOM auto-detects miss & re-heals ONCE!
+            custom_v2_html = """
+            <html><body>
+              <div class="redesign-shell">
+                <h2 class="art-head-v2">RTX 5070 Updated December Price</h2>
+                <span class="p-v2">32900 EGP</span>
+                <div class="art-body-v2">Updated December 2026 retail tracking shows RTX 5070 prices dropped to 32,900 EGP in Egyptian electronics stores after wider stock availability.</div>
+              </div>
+            </body></html>
+            """
+            ext3 = shd.extract_article_self_healing_sync(custom_v2_html, "https://techbench.example/rtx-5070-3")
+            self.assertEqual(ext3["extraction_source"], "self_healed_llm")
+            self.assertIn("32,900 EGP", ext3["main_text"])
+            self.assertEqual(ext3["price"], "32900")
+            self.assertEqual(len(llm_calls), 2)
+
+        # 2) Backward-compatible `_sync_web_search(query, max_results=...)` works cleanly (fixes freelance_radar call)
+        fake_search_hits = [
+            {"title": "Egypt GPU Store RTX 5070", "href": "https://store1.example/rtx5070", "body": "RTX 5070 price 32900 EGP in Cairo"},
+            {"title": "Global Benchmark Review", "href": "https://bench2.example/rtx5070-review", "body": "MSRP $549 with DLSS 4 frame generation"},
+        ]
+        with patch("features.deep_research.live_web_search_structured_sync", return_value=fake_search_hits):
+            s_out = _sync_web_search("RTX 5070 price", max_results=6)
+            self.assertIn("store1.example/rtx5070", s_out)
+            self.assertIn("bench2.example/rtx5070-review", s_out)
+
+        # 3) Parallel Live Deep Research reads multiple pages & builds verified cited dossier
+        def _fake_smart_read(url: str, max_chars: int = 3200, include_price: bool = True):
+            if "store1.example" in url:
+                return {
+                    "ok": True,
+                    "blocked": False,
+                    "url": url,
+                    "domain": "store1.example",
+                    "title": "RTX 5070 Egypt Price Tracker",
+                    "published_date": "2026-12-10",
+                    "price": "32900 EGP",
+                    "main_text": "Current street price in Egypt is 32,900 EGP with 3-year local warranty.",
+                }
+            return {
+                "ok": True,
+                "blocked": False,
+                "url": url,
+                "domain": "bench2.example",
+                "title": "RTX 5070 Global Review & Benchmark",
+                "published_date": "2026-12-08",
+                "price": "549 USD",
+                "main_text": "Official US MSRP is $549 with 12GB GDDR7 and 25% faster ray tracing than RTX 4070.",
+            }
+
+        with patch("features.deep_research.live_web_search_structured_sync", return_value=fake_search_hits), patch(
+            "features.deep_research.smart_read_webpage_sync", side_effect=_fake_smart_read
+        ):
+            dr = await run_deep_research(
+                user_id=96901,
+                topic="مقارنة أسعار RTX 5070 في مصر وأمريكا",
+                focus="market_prices",
+                max_sources=4,
+                tz=ZoneInfo("Africa/Cairo"),
+            )
+
+        self.assertTrue(dr["ok"])
+        self.assertEqual(dr["sources_count"], 2)
+        self.assertIn("32900 EGP", dr["dossier"])
+        self.assertIn("549 USD", dr["dossier"])
+        self.assertIn("https://store1.example/rtx5070", dr["dossier"])
+        self.assertIn("https://bench2.example/rtx5070-review", dr["dossier"])
+        self.assertIn("web", detect_tool_domains("اعملي بحث عميق وقارن أسعار السوق"))
+
 
 if __name__ == "__main__":
     unittest.main()

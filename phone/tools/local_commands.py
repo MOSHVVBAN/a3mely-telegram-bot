@@ -5,7 +5,8 @@ import re
 
 from core.db import record_local_brain_hit
 from knowledge.text_utils import normalize_text
-from phone.android_bridge import get_paired_device, send_command_to_phone
+from phone.android_bridge import get_paired_device
+from phone.android_tools import send_command_to_phone
 from phone.intent_filters import (
     extract_whatsapp_phone_from_chat_cmd,
     has_explicit_app_cue,

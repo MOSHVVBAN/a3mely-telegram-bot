@@ -56,6 +56,25 @@ _CONCEPT_CLUSTERS: dict[str, tuple[str, ...]] = {
     "finance_shopping": (
         "سعر", "خصم", "اشتري", "فاتوره", "ميزانيه", "فلوس", "مصاريف", "منتج", "price", "buy", "budget", "invoice",
     ),
+    "projects_portfolio": (
+        "بورتفوليو", "معرض الاعمال", "تطبيق", "موقع", "نظام", "بوت", "كود", "برمجه", "برمجيات", "مشروعي", "مشاريعي",
+        "شركتي", "ستارت اب", "منتج", "فورا", "اعملي", "جيت هاب", "اندرويد", "ويب", "بايثون", "ذكاء اصطناعي",
+        "portfolio", "project", "projects", "github", "vercel", "deploy", "backend", "frontend", "fullstack",
+        "nextjs", "react", "python", "fastapi", "flutter", "android", "java", "typescript", "ai", "vora", "a3mely", "saas",
+    ),
+    "career_skills": (
+        "خبره", "خبراتي", "مهاره", "مهاراتي", "تخصص", "مجالي", "وظيفه", "وظائف", "فريلانس", "مستقل", "خمسات", "فايفر",
+        "سيره ذاتيه", "سي في", "راتب", "تسعير", "عملاء", "بروبوزال", "تقديم",
+        "skills", "experience", "resume", "cv", "career", "freelance", "upwork", "fiverr", "mostaql", "linkedin", "role",
+    ),
+    "personal_identity": (
+        "اسمي", "جامعتي", "كليتي", "تخصصي", "ساكن", "هدفي", "خطتي", "اسلوبي", "طريقتي", "تفضيلاتي", "بفضل", "برفض", "بحب",
+        "profile", "persona", "about me", "university", "faculty", "style", "preference", "habit",
+    ),
+    "research_knowledge": (
+        "بحث", "مقال", "دراسه", "مقارنه", "تقرير", "احصائيه", "سوق", "تحليل", "ترند", "مراجعه", "مصادر",
+        "research", "article", "paper", "benchmark", "comparison", "market", "analysis", "report", "trends",
+    ),
 }
 
 # Pairs of active user context concept -> stored high-stakes concept that warrant proactive warning
@@ -274,9 +293,11 @@ def extract_event_date_and_time(text: str, ref_dt: datetime | None = None) -> tu
 
 
 def _infer_importance(source_type: str, concepts: list[str], event_date: str) -> int:
-    if any(c in ("academic_exam", "work_deadline", "health_meds", "travel_trip") for c in concepts):
+    if source_type in ("profile", "persona_rule", "project"):
         return 3
-    if event_date or source_type in ("pdf", "photo", "doc", "link", "exam_clue"):
+    if any(c in ("academic_exam", "work_deadline", "health_meds", "travel_trip", "projects_portfolio", "personal_identity") for c in concepts):
+        return 3
+    if event_date or source_type in ("pdf", "photo", "doc", "link", "exam_clue", "research"):
         return 2
     return 1
 
@@ -311,7 +332,7 @@ async def ingest_semantic_memory_event(
         return None
 
     summary_txt = f"{clean_u[:360]}"
-    if clean_a and source_type in ("photo", "pdf", "doc", "link"):
+    if clean_a and source_type in ("photo", "pdf", "doc", "link", "research", "profile"):
         summary_txt = f"{clean_u[:180]} | {clean_a[:360]}".strip(" |")
     elif clean_a and ev_date:
         summary_txt = f"{clean_u[:220]} | {clean_a[:220]}".strip(" |")
@@ -498,7 +519,7 @@ async def query_semantic_memory_graph(
                     is_past_event = True
                 elif days_away == 0 and ev_time_str and ":" in ev_time_str:
                     eh, em = ev_time_str.split(":", 1)
-                    ev_dt = datetime(ev_d.year, ev_d.month, ev_d.day, int(eh), int(em), tzinfo=tz_use)
+                    ev_dt = datetime(ev_d.year, ev_d.month, ev_d.day, int(eh), int(em), tzinfo=now_dt.tzinfo)
                     if ev_dt <= now_dt:
                         is_past_event = True
             except (ValueError, TypeError):
@@ -547,8 +568,82 @@ async def query_semantic_memory_graph(
 
     scored_memories.sort(key=lambda x: x[0], reverse=True)
     proactive_alerts.sort(key=lambda x: (x["days_away"], -x["score"]))
+
+    top_memories = [m for _, m in scored_memories[:limit]]
+
+    # 1-hop associative graph expansion across `semantic_memory_edges`
+    # Connects related projects, skills, persona rules, PDFs, or past work even when exact words differ!
+    if top_memories:
+        seed_ids = [int(m["id"]) for m in top_memories[:3]]
+        seen_ids = {int(m["id"]) for m in top_memories} | {int(a["id"]) for a in proactive_alerts}
+        placeholders = ",".join("?" for _ in seed_ids)
+        try:
+            edge_rows = await (
+                await db.execute(
+                    f"""
+                    SELECT src_node_id, dst_node_id, relation_type, weight
+                    FROM semantic_memory_edges
+                    WHERE user_id = ?
+                      AND (src_node_id IN ({placeholders}) OR dst_node_id IN ({placeholders}))
+                    ORDER BY weight DESC, id DESC
+                    LIMIT 12
+                    """,
+                    (user_id, *seed_ids, *seed_ids),
+                )
+            ).fetchall()
+            neighbor_weights: dict[int, tuple[float, str]] = {}
+            for er in edge_rows:
+                s_id, d_id = int(er["src_node_id"]), int(er["dst_node_id"])
+                other_id = d_id if s_id in seed_ids else s_id
+                if other_id in seen_ids:
+                    continue
+                rel = str(er["relation_type"] or "related_topic")
+                w = float(er["weight"] or 0.5)
+                if other_id not in neighbor_weights or w > neighbor_weights[other_id][0]:
+                    neighbor_weights[other_id] = (w, rel)
+            if neighbor_weights:
+                n_ids = list(neighbor_weights.keys())[:4]
+                n_ph = ",".join("?" for _ in n_ids)
+                n_rows = await (
+                    await db.execute(
+                        f"""
+                        SELECT id, source_type, title, summary, topics_json, event_date, event_time, importance
+                        FROM semantic_memory_nodes
+                        WHERE user_id = ? AND id IN ({n_ph})
+                        """,
+                        (user_id, *n_ids),
+                    )
+                ).fetchall()
+                linked_items: list[dict[str, Any]] = []
+                for nr in n_rows:
+                    nid = int(nr["id"])
+                    w, rel = neighbor_weights.get(nid, (0.5, "related_topic"))
+                    try:
+                        n_topics = json.loads(nr["topics_json"] or "[]")
+                    except Exception:
+                        n_topics = []
+                    linked_items.append(
+                        {
+                            "id": nid,
+                            "source_type": str(nr["source_type"]),
+                            "title": str(nr["title"]),
+                            "summary": str(nr["summary"]),
+                            "topics": n_topics,
+                            "event_date": str(nr["event_date"] or ""),
+                            "event_time": str(nr["event_time"] or ""),
+                            "is_past": False,
+                            "via_graph_edge": rel,
+                            "score": round(w, 4),
+                        }
+                    )
+                linked_items.sort(key=lambda x: x["score"], reverse=True)
+                # Append up to 2 high-signal 1-hop neighbors without overflowing limit+2
+                top_memories.extend(linked_items[:2])
+        except Exception:
+            logging.debug("1-hop semantic graph expansion skipped", exc_info=True)
+
     return {
-        "memories": [m for _, m in scored_memories[:limit]],
+        "memories": top_memories,
         "proactive_alerts": proactive_alerts[:3],
     }
 
@@ -587,8 +682,9 @@ async def build_semantic_proactive_context(
             continue
         dt_part = f" | date={mem['event_date']}" if mem.get("event_date") else ""
         tm_part = f" {mem['event_time']}" if mem.get("event_time") else ""
+        edge_tag = f" | linked:{mem['via_graph_edge']}" if mem.get("via_graph_edge") else ""
         past_tag = " | ALREADY_PASSED_ENDED (DO NOT treat as upcoming or wish luck!)" if mem.get("is_past") else ""
-        lines.append(f"- [{mem['source_type']}{dt_part}{tm_part}{past_tag}] {mem['title']}: {mem['summary'][:200]}")
+        lines.append(f"- [{mem['source_type']}{dt_part}{tm_part}{edge_tag}{past_tag}] {mem['title']}: {mem['summary'][:220]}")
     return "\n".join(lines)
 
 

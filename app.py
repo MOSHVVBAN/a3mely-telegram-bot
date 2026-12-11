@@ -37,6 +37,7 @@ from core.speculative_cache import init_speculative_cache_tables
 from core.student_model import init_student_model_tables
 from core.web_session_memory import init_web_session_memory_tables
 from knowledge.episodic_consolidation import init_episodic_memory_tables, register_episodic_consolidation_job
+from knowledge.custom_personas import init_custom_personas_tables
 from knowledge.semantic_memory_graph import init_semantic_memory_tables
 from knowledge.distillation import (
     init_regression_flywheel_tables,
@@ -121,6 +122,7 @@ async def _run_bot() -> None:
     await init_speculative_cache_tables()
     await init_semantic_memory_tables()
     await init_episodic_memory_tables()
+    await init_custom_personas_tables()
     await init_goal_agent_tables()
     await init_vision_screen_tables()
     asyncio.create_task(ensure_azkar_cached())

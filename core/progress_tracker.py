@@ -12,6 +12,8 @@ from aiogram import Bot
 _TOOL_PROGRESS_LABELS: dict[str, str] = {
     "web_search": "البحث على الإنترنت",
     "read_webpage": "قراءة محتوى الصفحة",
+    "deep_research_web": "إجراء بحث عميق وقراءة المصادر الحية",
+    "manage_custom_personas": "تفعيل وإدارة الشخصية المخصصة",
     "browse_website_via_phone": "فتح وتصفح الموقع من موبايلك",
     "compare_product_prices_egypt": "مقارنة الأسعار في المتاجر المصرية",
     "monitor_webpage_or_price": "تفعيل مراقبة السعر/الصفحة",

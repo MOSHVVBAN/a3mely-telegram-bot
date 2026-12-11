@@ -90,6 +90,31 @@ async def upsert_smart_profile(
         ),
     )
     await db.commit()
+    try:
+        from knowledge.semantic_memory_graph import ingest_semantic_memory_event
+
+        prof_summary = " | ".join(
+            part
+            for part in (
+                f"الاسم: {merged['full_name']}" if merged["full_name"] else "",
+                f"المجال: {merged['role_title']}" if merged["role_title"] else "",
+                f"المهارات: {merged['skills']}" if merged["skills"] else "",
+                f"البورتفوليو: {merged['portfolio_url']}" if merged["portfolio_url"] else "",
+                f"النبذة: {merged['bio_summary']}" if merged["bio_summary"] else "",
+            )
+            if part
+        )
+        if prof_summary:
+            await ingest_semantic_memory_event(
+                user_id=user_id,
+                source_type="profile",
+                title="ملف المستخدم ومهاراته ومشاريعه",
+                raw_text=prof_summary,
+                ref="smart_profile",
+                concepts_override=["personal_identity", "career_skills", "projects_portfolio"],
+            )
+    except Exception:
+        pass
     asyncio.create_task(backup_db_snapshot())
     return merged
 

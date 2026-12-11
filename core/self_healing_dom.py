@@ -522,7 +522,11 @@ def _default_llm_discover_selectors_sync(
         else (
             "extract the main product price (and optional title) on this store page"
             if page_kind == "price"
-            else "extract main readable content blocks"
+            else (
+                "extract the main article/research/documentation container (`item_selector` for the primary content block, `title_selector` for headline, optional `price_selector` if product/market page, and `snippet_selector` for key summary/paragraphs)"
+                if page_kind == "article"
+                else "extract main readable content blocks"
+            )
         )
     )
     prompt = (
@@ -800,3 +804,248 @@ def is_web_reader_output_sparse_or_failed(output_text: str, find_text: str = "")
     if find_text.strip() and not has_links:
         return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# Structured Metadata (JSON-LD / OpenGraph) & Self-Healing Article Extractor
+# ---------------------------------------------------------------------------
+
+_DEFAULT_ARTICLE_SELECTORS: tuple[str, ...] = (
+    "article",
+    "main",
+    "[role='main']",
+    ".article-body",
+    ".article-content",
+    ".post-content",
+    ".entry-content",
+    ".story-body",
+    "#mw-content-text",
+    ".markdown-body",
+)
+
+
+def extract_structured_metadata_sync(html_text: str) -> dict[str, str]:
+    """Extract zero-cost JSON-LD & OpenGraph metadata (title, description, author, date, price, currency)."""
+    meta: dict[str, str] = {
+        "title": "",
+        "description": "",
+        "author": "",
+        "published_date": "",
+        "price": "",
+        "currency": "",
+        "article_body": "",
+    }
+    raw = str(html_text or "")[:250_000]
+    if not raw.strip():
+        return meta
+
+    # 1) JSON-LD blocks (Product, Article, NewsArticle, BlogPosting, etc.)
+    for m_ld in re.finditer(
+        r"<script[^>]+type=[\"']application/ld\+json[\"'][^>]*>([\s\S]*?)</script>",
+        raw,
+        flags=re.IGNORECASE,
+    ):
+        blob = m_ld.group(1).strip()
+        if not blob or len(blob) > 80_000:
+            continue
+        try:
+            data = json.loads(blob)
+        except Exception:
+            continue
+        nodes: list[dict[str, Any]] = []
+        if isinstance(data, dict):
+            if isinstance(data.get("@graph"), list):
+                nodes.extend(x for x in data["@graph"] if isinstance(x, dict))
+            nodes.append(data)
+        elif isinstance(data, list):
+            nodes.extend(x for x in data if isinstance(x, dict))
+        for nd in nodes:
+            if not meta["title"] and isinstance(nd.get("headline") or nd.get("name"), str):
+                meta["title"] = str(nd.get("headline") or nd.get("name")).strip()[:200]
+            if not meta["description"] and isinstance(nd.get("description"), str):
+                meta["description"] = str(nd.get("description")).strip()[:400]
+            if not meta["published_date"] and isinstance(nd.get("datePublished") or nd.get("dateModified"), str):
+                meta["published_date"] = str(nd.get("datePublished") or nd.get("dateModified")).strip()[:40]
+            if not meta["author"]:
+                auth = nd.get("author")
+                if isinstance(auth, dict) and isinstance(auth.get("name"), str):
+                    meta["author"] = auth["name"].strip()[:100]
+                elif isinstance(auth, list) and auth and isinstance(auth[0], dict):
+                    meta["author"] = str(auth[0].get("name") or "").strip()[:100]
+                elif isinstance(auth, str):
+                    meta["author"] = auth.strip()[:100]
+            if not meta["article_body"] and isinstance(nd.get("articleBody"), str):
+                meta["article_body"] = re.sub(r"\s+", " ", nd["articleBody"]).strip()[:3600]
+            offers = nd.get("offers")
+            if isinstance(offers, list) and offers:
+                offers = offers[0]
+            if isinstance(offers, dict) and not meta["price"]:
+                p_val = offers.get("price") or offers.get("lowPrice")
+                if p_val is not None and str(p_val).strip():
+                    meta["price"] = str(p_val).strip()[:40]
+                    meta["currency"] = str(offers.get("priceCurrency") or "").strip()[:12]
+
+    # 2) OpenGraph / standard <meta> fallbacks
+    def _find_meta(prop_names: tuple[str, ...]) -> str:
+        for pn in prop_names:
+            m1 = re.search(
+                rf"<meta[^>]+(?:property|name)=[\"']{re.escape(pn)}[\"'][^>]+content=[\"']([^\"']+)[\"']",
+                raw,
+                flags=re.IGNORECASE,
+            )
+            if m1:
+                return m1.group(1).strip()
+            m2 = re.search(
+                rf"<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+(?:property|name)=[\"']{re.escape(pn)}[\"']",
+                raw,
+                flags=re.IGNORECASE,
+            )
+            if m2:
+                return m2.group(1).strip()
+        return ""
+
+    if not meta["title"]:
+        meta["title"] = _find_meta(("og:title", "twitter:title"))[:200]
+    if not meta["description"]:
+        meta["description"] = _find_meta(("og:description", "description", "twitter:description"))[:400]
+    if not meta["published_date"]:
+        meta["published_date"] = _find_meta(("article:published_time", "publishdate", "date"))[:40]
+    if not meta["price"]:
+        meta["price"] = _find_meta(("product:price:amount", "og:price:amount"))[:40]
+    if not meta["currency"]:
+        meta["currency"] = _find_meta(("product:price:currency", "og:price:currency"))[:12]
+
+    return meta
+
+
+def extract_article_with_pattern(
+    html_or_soup: Any,
+    pattern: dict[str, Any],
+    max_chars: int = 3800,
+) -> dict[str, str]:
+    """Apply cached `article` CSS/XPath selectors locally at $0 cost to extract clean main content."""
+    dom = _parse_dom(html_or_soup)
+    item_sel = str(pattern.get("item_selector") or "").strip()
+    title_sel = str(pattern.get("title_selector") or "").strip()
+    snip_sel = str(pattern.get("snippet_selector") or "").strip()
+    price_sel = str(pattern.get("price_selector") or "").strip()
+    xpath_hint = str(pattern.get("xpath_hint") or "").strip()
+
+    title = ""
+    if title_sel:
+        t_els = _safe_select(dom, title_sel)
+        if t_els:
+            title = t_els[0].get_text(" ", strip=True)[:200]
+
+    body_parts: list[str] = []
+    for sel in (item_sel, xpath_hint, snip_sel):
+        if not sel:
+            continue
+        els = _safe_select(dom, sel)
+        if els:
+            for el in els[:8]:
+                txt = el.get_text("\n", strip=True)
+                if len(txt) >= 25:
+                    body_parts.append(txt)
+            if body_parts:
+                break
+
+    price = extract_price_with_pattern(dom, {"price_selector": price_sel}) if price_sel else ""
+    main_text = "\n\n".join(body_parts)
+    main_text = re.sub(r"\n{3,}", "\n\n", main_text).strip()[:max_chars]
+    return {"title": title, "main_text": main_text, "price": price}
+
+
+def extract_article_self_healing_sync(
+    html_text: str,
+    url: str,
+    max_chars: int = 3800,
+    force_repair: bool = False,
+) -> dict[str, str]:
+    """Extract clean article/research/product main content using JSON-LD + SQLite cached selectors ($0);
+    auto-heals ONCE via LLM if a custom site layout misses semantic landmarks & cached selectors."""
+    dom_name = normalize_domain(url)
+    meta = extract_structured_metadata_sync(html_text)
+    if not dom_name or len((html_text or "").strip()) < 60:
+        return {**meta, "main_text": meta.get("article_body") or meta.get("description") or ""}
+
+    parsed_dom = _parse_dom(html_text)
+    best_title = meta.get("title") or ""
+    if not best_title:
+        t_els = _safe_select(parsed_dom, "h1") or _safe_select(parsed_dom, "title")
+        if t_els:
+            best_title = t_els[0].get_text(" ", strip=True)[:200]
+
+    # 1) Try cached SQLite `article` pattern at $0 cost
+    cached = None if force_repair else get_cached_dom_pattern_sync(dom_name, "article")
+    cached_just_broke = False
+    if cached:
+        ext = extract_article_with_pattern(parsed_dom, cached, max_chars=max_chars)
+        if len(ext.get("main_text", "")) >= 120:
+            _bump_pattern_telemetry_sync(dom_name, "article", succeeded=True)
+            _LAST_REPAIR_ATTEMPT.pop((dom_name, "article"), None)
+            return {
+                **meta,
+                "title": ext["title"] or best_title,
+                "price": ext["price"] or meta.get("price", ""),
+                "main_text": ext["main_text"],
+                "extraction_source": "cached_dom",
+            }
+        _bump_pattern_telemetry_sync(dom_name, "article", succeeded=False)
+        cached_just_broke = int(cached.get("fail_count") or 0) == 0
+        logging.info("SelfHealingDOM: cached article selector missed on %s; repairing automatically.", dom_name)
+
+    # 2) Try JSON-LD articleBody or standard semantic landmarks at $0 cost (unless a cached pattern just broke or force_repair)
+    if not force_repair and not cached_just_broke:
+        if len(meta.get("article_body", "")) >= 180:
+            return {
+                **meta,
+                "title": best_title,
+                "main_text": meta["article_body"][:max_chars],
+                "extraction_source": "json_ld",
+            }
+        for sel in _DEFAULT_ARTICLE_SELECTORS:
+            els = _safe_select(parsed_dom, sel)
+            if els:
+                txt = "\n\n".join(e.get_text("\n", strip=True) for e in els[:4] if len(e.get_text(" ", strip=True)) >= 40)
+                txt = re.sub(r"\n{3,}", "\n\n", txt).strip()
+                if len(txt) >= 160:
+                    return {
+                        **meta,
+                        "title": best_title,
+                        "main_text": txt[:max_chars],
+                        "extraction_source": f"semantic:{sel}",
+                    }
+
+    # 3) 1-shot LLM selector discovery on custom/redesigned sites
+    now_ts = time.time()
+    key = (dom_name, "article")
+    can_repair = force_repair or cached_just_broke or (now_ts - _LAST_REPAIR_ATTEMPT.get(key, 0.0)) >= _REPAIR_COOLDOWN_SEC
+    if can_repair:
+        _LAST_REPAIR_ATTEMPT[key] = now_ts
+        skeleton = compact_html_skeleton(html_text)
+        new_pattern = _discover_selectors_with_llm(dom_name, "article", skeleton)
+        if new_pattern:
+            healed = extract_article_with_pattern(parsed_dom, new_pattern, max_chars=max_chars)
+            if len(healed.get("main_text", "")) >= 80:
+                save_dom_pattern_sync(dom_name, "article", new_pattern, reset_fail=True)
+                _LAST_REPAIR_ATTEMPT.pop(key, None)
+                logging.info("SelfHealingDOM: discovered & cached article selectors for %s.", dom_name)
+                return {
+                    **meta,
+                    "title": healed["title"] or best_title,
+                    "price": healed["price"] or meta.get("price", ""),
+                    "main_text": healed["main_text"],
+                    "extraction_source": "self_healed_llm",
+                }
+
+    # 4) Fallback to clean full-document text
+    fallback_txt = parsed_dom.get_text("\n", strip=True) if hasattr(parsed_dom, "get_text") else ""
+    fallback_txt = re.sub(r"\n{3,}", "\n\n", fallback_txt).strip()[:max_chars]
+    return {
+        **meta,
+        "title": best_title,
+        "main_text": fallback_txt or meta.get("description", ""),
+        "extraction_source": "fallback_text",
+    }
+

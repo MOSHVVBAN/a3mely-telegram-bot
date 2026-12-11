@@ -21,6 +21,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "manage_phone_notes",
         "recall_semantic_memory",
         "manage_persona_rules",
+        "manage_custom_personas",
         "manage_synthesized_skills",
     },
     "finance": {
@@ -28,6 +29,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "get_expense_report",
         "compare_product_prices_egypt",
         "monitor_webpage_or_price",
+        "deep_research_web",
     },
     "alarms": {
         "create_reminder",
@@ -67,6 +69,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
     "web": {
         "web_search",
         "read_webpage",
+        "deep_research_web",
         "browse_website_via_phone",
         "evaluate_job_opportunity",
         "list_applied_jobs",
@@ -115,6 +118,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "save_my_smart_profile",
         "get_smart_profile_summary",
         "manage_persona_rules",
+        "manage_custom_personas",
         "manage_synthesized_skills",
         "escalate_request_to_team",
     },
@@ -167,7 +171,8 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "نبذه", "النبذه", "وصف", "الوصف", "مكتوب", "مكتوبه", "المكتوب", "المكتوبه", "مهارات", "مهاراتي", "اقرا",
         "جدول يومي", "كل يوم ادخل", "رادار", "تلقائي", "من غير ما ترجعلي", "بدون ما ترجعلي", "ميرجعليش", "اول ما يتوفر", "اول ما ينزل", "فرص قويه",
         "هدف", "اهداف", "الاهداف", "اهدافي", "مهام", "المهام", "مهامي", "راقبلي", "لو ملقتش", "لو لقيت", "ملقتش", "ملقيتش",
-        "ملخص السوق", "تقييم صاحبه", "كارت الموافق", "search", "web", "site", "url", "login", "sign in", "logout",
+        "ملخص السوق", "تقييم صاحبه", "كارت الموافق", "بحث عميق", "ابحث بعمق", "قارن", "مقارنه", "دراسه", "تحليل السوق", "اسعار السوق", "احدث", "مصادر",
+        "search", "web", "site", "url", "login", "sign in", "logout", "deep research", "research", "compare", "comparison", "market", "article", "latest", "summary",
         "portfolio", "dashboard", "orders", "inbox", "messages", "earnings", "seller", "about", "bio", "description", "skills", "projects",
         "mostaql", "khamsat", "fiverr", "upwork", "wuzzuf", "freelancer", "kafiil", "nafezly", "bahr", "indeed", "bayt", "linkedin", "apply", "applied", "proposal", "job", "gig", "gigs", "autopilot", "goals",
     ),
@@ -201,8 +206,9 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "ملفي", "بروفايل", "شخصي", "عن نفسي", "عني", "بياناتي", "معلوماتي", "جامعتي", "كليتي",
         "انا مين", "تعرف", "بحب", "شغال", "بشتغل",
         "قواعدي", "قواعد شخصيتي", "اسلوبي", "تفضيلاتي", "عادات", "ذاكرتي", "لخص يومي", "احلام البوت",
+        "شخصيه", "الشخصيه", "شخصيات", "برسونالتي", "وضع", "مود", "فعل شخصيه", "مستشار", "مدرب", "باحث", "مهندس برمجيات", "الوضع العادي",
         "design", "logo", "photoshop", "background", "profile", "video", "about me", "who am i", "university",
-        "persona", "rules", "preferences", "consolidate",
+        "persona", "personas", "custom gpt", "mode", "rules", "preferences", "consolidate",
     ),
 }
 

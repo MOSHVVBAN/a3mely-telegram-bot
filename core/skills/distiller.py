@@ -68,7 +68,7 @@ def is_skill_worthy_trace(
     if not user_query or len(user_query.strip()) < 14:
         return False
     # Never distill ad-hoc single-URL navigation prompts (e.g. "ادخل هنا https://...") into blind raw-text replay skills
-    if "http://" in user_query.lower() or "https://" in user_query.lower():
+    if ("http://" in user_query.lower() or "https://" in user_query.lower()) and len(tool_calls) < 2:
         return False
     if not final_reply or len(final_reply.strip()) < 25:
         return False

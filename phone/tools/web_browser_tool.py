@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 
-from phone.android_bridge import send_command_to_phone
+from phone.android_tools import send_command_to_phone
 from phone.tools.apps_and_sites import _SOCIAL_ANTI_BAN_DOMAINS, resolve_website_login_url
 
 
