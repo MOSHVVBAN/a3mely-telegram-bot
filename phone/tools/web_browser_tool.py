@@ -138,13 +138,18 @@ def build_web_browser_tool(user_id: int, _mark, bot=None, chat_id: int = 0) -> l
                 sid, _, portal_text, portal_kb = build_secure_login_portal_message(user_id, site_label, ttl_sec=180)
                 await bot.send_message(chat_id=chat_id, text=portal_text, reply_markup=portal_kb)
                 start_background_secure_login_consumer(bot, user_id, chat_id, sid, site_label, safe_read_url)
-                return f"🔐 تم إرسال رابط بوابة الدخول الآمن الخاصة بـ {site_label} للمستخدم في الشات (صالح لمدة 3 دقائق لمرة واحدة فقط)."
+                return (
+                    f"PORTAL_BUTTON_ALREADY_SENT: تم إرسال زر بوابة الدخول الآمن المشفّر لـ {site_label} للمستخدم في الشات الآن. "
+                    "رد بجملة قصيرة بلّغه يكتب بياناته في الزر اللي فوق وأنت هتدخل بنفسك وتكمل تلقائياً. "
+                    "ممنوع تماماً تكتب أي رابط URL في ردك!"
+                )
         else:
             safe_read_url = sanitize_and_repair_url(resolve_website_homepage_url(url), user_id=user_id)
             from features.browser_agent import read_with_saved_web_session
+            from features.playwright_navigator import is_js_spa_empty_shell
 
             saved_out = await read_with_saved_web_session(user_id, safe_read_url)
-            if saved_out:
+            if saved_out and not is_js_spa_empty_shell(saved_out):
                 record_browsed_output(user_id, safe_read_url, saved_out)
                 return f"[تمت القراءة عبر جلستك المسجّلة 🔐]\n\n{saved_out}"
         ok_ph, msg = await send_command_to_phone(user_id, action, {"url": safe_read_url}, timeout_sec=20.0)
@@ -166,6 +171,12 @@ def build_web_browser_tool(user_id: int, _mark, bot=None, chat_id: int = 0) -> l
         if action == "web_read":
             from core.web_hygiene import looks_like_captcha_output
             from features.login_diagnostics import is_login_redirect_or_auth_wall
+            from features.playwright_navigator import is_js_spa_empty_shell, read_and_navigate_with_playwright
+
+            if not msg or is_js_spa_empty_shell(msg):
+                pw_out = await read_and_navigate_with_playwright(safe_read_url, user_id=user_id, find_text=find_text)
+                if pw_out and not is_js_spa_empty_shell(pw_out):
+                    msg = f"[تمت القراءة عبر المتصفح التفاعلي (JS) 🌐]\n\n{pw_out}"
 
             if msg and looks_like_captcha_output(msg):
                 from features.web_hitl_handoff import trigger_human_handoff

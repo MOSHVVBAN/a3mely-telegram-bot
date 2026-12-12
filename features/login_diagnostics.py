@@ -225,19 +225,38 @@ def _extract_matching_line(visible_text: str, needle: str) -> str:
 
 
 def is_login_redirect_or_auth_wall(requested_url: str, returned_content: str) -> bool:
-    """Detect when a cookie-less page fetch got redirected to login or blocked by an auth wall."""
+    """Detect when a cookie-less page fetch got redirected to login or blocked by a real auth wall
+    (NOT merely a public storefront/page that has a 'تسجيل الدخول' / 'Sign in' button in its header!)."""
     low = (returned_content or "").lower()
     if not low.strip():
         return True
     req_low = (requested_url or "").lower()
-    # Look at reported final URL line if present
     first_lines = low.splitlines()[:8]
     url_line = next((ln for ln in first_lines if ln.startswith("url:")), "")
     if any(tok in url_line for tok in ("/login", "/signin", "/sign-in", "/join", "/auth")) and "/login" not in req_low:
         return True
     if any(h in low for h in ("just a moment...", "verify you are human", "press & hold", "access to this page has been denied", "px-captcha")):
         return True
-    # Short page that explicitly asks to sign in
-    if len(low) < 1600 and any(tok in low for tok in ("sign in to", "log in to", "تسجيل الدخول", "sign in", "continue with google")):
+
+    # Inspect actual body TEXT (excluding BUTTONS:/LINKS: nav menus!) for a genuine login wall
+    body_match = re.search(r"(?:^|\n)text:\s*(.*?)(?:\n(?:form_fields|buttons|links):|\Z)", low, re.S)
+    body_only = (body_match.group(1) if body_match else low).strip()
+    has_pwd_field = "(password)" in low or 'type="password"' in low or "type='password'" in low
+    explicit_wall_phrases = (
+        "sign in to your account",
+        "log in to your account",
+        "sign in to continue",
+        "log in to continue",
+        "please sign in",
+        "please log in",
+        "أدخل كلمة المرور",
+        "يرجى تسجيل الدخول",
+        "يجب تسجيل الدخول",
+        "سجل الدخول للمتابعة",
+        "تسجيل الدخول إلى حسابك",
+    )
+    if len(body_only) < 900 and any(tok in body_only for tok in explicit_wall_phrases):
+        return True
+    if has_pwd_field and len(body_only) < 1200:
         return True
     return False

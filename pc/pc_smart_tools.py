@@ -72,21 +72,32 @@ def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark, bot=None, chat_id: i
         return ph_msg
 
     async def browse_or_open_website_smart(
-        url: str,
+        url: str = "",
         mode: str = "open",
         device: str = "auto",
         find_text: str = "",
+        click_text: str = "",
     ) -> str:
-        """Open, verify (CAPTCHA HITL), OR read ANY website from the best connected device (PC or Phone)!
+        """Open, verify (CAPTCHA HITL), read, OR click/navigate inside ANY website/SPA from the best connected device!
         - mode='open': opens the URL visibly in the user's real browser on PC (preferred) or Phone in 1-2s.
         - mode='hitl': opens the site on PC/Phone for 2-second human CAPTCHA/verification + sends a 1-tap auto-resume button!
-        - mode='read': reads page content from PC or Phone using the user's real IP, auto-launching HITL on CAPTCHA.
+        - mode='read': reads full rendered page content (automatically runs real JS browser on React/Vite/Vercel SPAs!).
+        - `click_text`: pass an Arabic/English button, tab, or section name (e.g. 'لوحة التحكم', 'المنتجات', 'تسجيل الدخول', 'Admin')
+          to autonomously click/navigate inside the website/SPA and return the new page! Leave `url` empty to continue on the active website.
         - device='auto' | 'pc' | 'phone'."""
         from core.web_session_memory import record_browsed_output, sanitize_and_repair_url, score_links_against_query
         from features.job_apply_engine import evaluate_project_for_user, format_evaluation_for_agent, is_job_listing_url
+        from features.playwright_navigator import is_js_spa_empty_shell, read_and_navigate_with_playwright
         from phone.tools.apps_and_sites import resolve_website_homepage_url
 
         m = (mode or "open").strip().lower()
+        if click_text.strip() and m == "open":
+            m = "read"
+        raw_target = resolve_website_homepage_url(url) if (url or "").strip() else ""
+        clean_url = sanitize_and_repair_url(raw_target, user_id=user_id)
+        if not clean_url:
+            return "⚠️ حدد رابط أو اسم الموقع اللي عايزني أفتحه أو أقرأه."
+
         if m == "login" and bot is not None and chat_id:
             from features.browser_agent import (
                 build_secure_login_portal_message,
@@ -94,14 +105,17 @@ def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark, bot=None, chat_id: i
                 start_background_secure_login_consumer,
             )
 
-            site_label, resolved_url = resolve_login_target(url)
+            site_label, resolved_url = resolve_login_target(clean_url)
             sid, _, portal_text, portal_kb = build_secure_login_portal_message(user_id, site_label, ttl_sec=180)
             await bot.send_message(chat_id=chat_id, text=portal_text, reply_markup=portal_kb)
             start_background_secure_login_consumer(bot, user_id, chat_id, sid, site_label, resolved_url)
-            return f"🔐 تم إرسال رابط بوابة الدخول الآمن الخاصة بـ {site_label} في الشات (صالح 3 دقائق لمرة واحدة فقط)."
+            return (
+                f"PORTAL_BUTTON_ALREADY_SENT: تم إرسال زر بوابة الدخول الآمن المشفّر لـ {site_label} في الشات الآن. "
+                "رد بجملة قصيرة بلّغ المستخدم يكتب بياناته في الزر اللي فوق وأنت هتدخل بنفسك وتكمل تلقائياً. "
+                "ممنوع تماماً تكتب أي رابط URL في ردك!"
+            )
 
-        clean_url = sanitize_and_repair_url(resolve_website_homepage_url(url), user_id=user_id)
-        _mark("browse_or_open_website_smart", mode=m, device=device, url=clean_url[:90])
+        _mark("browse_or_open_website_smart", mode=m, device=device, url=clean_url[:90], click_text=click_text[:40])
 
         if m in ("hitl", "verify", "captcha"):
             from features.web_hitl_handoff import trigger_human_handoff
@@ -113,10 +127,10 @@ def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark, bot=None, chat_id: i
         task_type = "web_open" if m == "open" else "web_read"
         decision = await choose_best_device(user_id, task_type, preferred=device, hint=clean_url)
         chosen = decision["chosen"]
-        if chosen == "none":
-            return "⚠️ مفيش كمبيوتر أو موبايل مربوط حالياً — اربط اللاب من /pc أو الموبايل من /phone."
 
         if m == "open":
+            if chosen == "none":
+                return "⚠️ مفيش كمبيوتر أو موبايل مربوط حالياً — اربط اللاب من /pc أو الموبايل من /phone."
             if chosen == "pc":
                 ok, msg, _ = await send_command_to_pc(user_id, "web_open", {"url": clean_url}, timeout_sec=15.0)
                 if ok or not decision["phone_online"]:
@@ -133,66 +147,21 @@ def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark, bot=None, chat_id: i
             _, pc_msg, _ = await send_command_to_pc(user_id, "web_open", {"url": clean_url}, timeout_sec=15.0)
             return f"💻 الموبايل غير متاح حالياً ففتحته على الكمبيوتر:\n{pc_msg}"
 
-        # mode in ('read', 'read_visual') with saved session check + auth-wall visual PC / Secure Portal fallback
-        from features.browser_agent import read_with_saved_web_session
-        from features.login_diagnostics import is_login_redirect_or_auth_wall
-        from pc.pc_web_auth_helper import handle_auth_wall_read
+        from pc.pc_web_auth_helper import execute_smart_web_read
 
-        if m == "read_visual":
-            return await handle_auth_wall_read(
-                bot, user_id, chat_id, clean_url, pc_online=bool(decision["pc_online"]), find_text=find_text
-            )
-
-        saved_out = await read_with_saved_web_session(user_id, clean_url)
-        if saved_out:
-            record_browsed_output(user_id, clean_url, saved_out)
-            return f"[تمت القراءة عبر جلستك المسجّلة 🔐]\n\n{saved_out}"
-
-        content, used_label, raw_err = "", "", ""
-        if chosen == "pc":
-            ok, msg, data = await send_command_to_pc(user_id, "web_read", {"url": clean_url}, timeout_sec=18.0)
-            if ok and data.get("content"):
-                content, used_label = str(data["content"]), "💻 عبر الكمبيوتر"
-            elif decision["phone_online"]:
-                ok_ph, ph_msg = await send_command_to_phone(user_id, "web_read", {"url": clean_url}, timeout_sec=18.0)
-                content, used_label, raw_err = (ph_msg, "📱 عبر الموبايل", "") if (ok_ph and ph_msg) else ("", "", msg)
-            else:
-                raw_err = msg
-        else:
-            ok_ph, ph_msg = await send_command_to_phone(user_id, "web_read", {"url": clean_url}, timeout_sec=18.0)
-            if ok_ph and ph_msg:
-                content, used_label = ph_msg, "📱 عبر الموبايل"
-            elif decision["pc_online"]:
-                ok, msg, data = await send_command_to_pc(user_id, "web_read", {"url": clean_url}, timeout_sec=18.0)
-                content, used_label, raw_err = (str(data["content"]), "💻 عبر الكمبيوتر", "") if (ok and data.get("content")) else ("", "", ph_msg)
-            else:
-                raw_err = ph_msg
-
-        from core.web_hygiene import looks_like_captcha_output
-        from features.web_hitl_handoff import trigger_human_handoff
-
-        if content and looks_like_captcha_output(content):
-            return await trigger_human_handoff(
-                bot, user_id, chat_id, clean_url, action_kind="read", find_text=find_text, preferred_device=device
-            )
-
-        if not content or is_login_redirect_or_auth_wall(clean_url, content):
-            if content or decision["pc_online"] or (bot is not None and chat_id):
-                return await handle_auth_wall_read(
-                    bot, user_id, chat_id, clean_url, pc_online=bool(decision["pc_online"]), find_text=find_text
-                )
-            return raw_err or "⚠️ تعذر قراءة الصفحة حالياً."
-
-        found_links = record_browsed_output(user_id, clean_url, content)
-        prefixes: list[str] = [f"[تمت القراءة {used_label}]"]
-        if is_job_listing_url(clean_url):
-            ev = await evaluate_project_for_user(user_id, clean_url, content)
-            prefixes.append(format_evaluation_for_agent(ev))
-        if find_text.strip() and found_links:
-            top = score_links_against_query(found_links, find_text.strip(), limit=8)
-            if top:
-                prefixes.append("MATCHED_LINKS:\n" + "\n".join(f"- {t} -> {u}" for t, u in top))
-        return "\n\n".join(prefixes) + "\n\n" + content
+        return await execute_smart_web_read(
+            bot,
+            user_id,
+            chat_id,
+            clean_url,
+            decision,
+            mode=m,
+            device=device,
+            find_text=find_text,
+            click_text=click_text,
+            send_pc_fn=send_command_to_pc,
+            send_phone_fn=send_command_to_phone,
+        )
 
     async def manage_pc_alarms_and_timers(
         action: str = "set_alarm",

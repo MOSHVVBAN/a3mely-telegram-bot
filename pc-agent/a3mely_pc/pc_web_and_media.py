@@ -245,12 +245,22 @@ def read_webpage_from_pc(url: str, max_chars: int = 7000) -> tuple[bool, str, di
     raw_html, final_url = fetch_webpage_html(url)
     structured = extract_structured_webpage(raw_html, final_url, max_chars=max_chars)
     is_captcha = detect_blocking_challenge_html(raw_html)
+    low_html = (raw_html or "").lower()
+    body_match = re.search(r"TEXT:\s*(.*?)(?:\n(?:FORM_FIELDS|BUTTONS|LINKS):|\Z)", structured, re.S)
+    body_len = len((body_match.group(1) if body_match else "").strip())
+    needs_js = (
+        not is_captcha
+        and body_len < 60
+        and any(m in low_html for m in ('id="root"', "id='root'", 'id="app"', 'id="__next"', 'type="module"', "<script"))
+    )
     if is_captcha:
         structured = "CAPTCHA_CHALLENGE_DETECTED\n\n" + structured
+    elif needs_js:
+        structured = "JS_SPA_REQUIRES_BROWSER\n\n" + structured
     return (
         True,
         "تم رصد تحقق أمني على الصفحة 🛡️" if is_captcha else "تمت قراءة الصفحة من الكمبيوتر بنجاح 🌐",
-        {"url": final_url, "content": structured, "captcha_detected": is_captcha},
+        {"url": final_url, "content": structured, "captcha_detected": is_captcha, "needs_js": needs_js},
     )
 
 

@@ -109,24 +109,25 @@ async def _run_playwright_login(
                     if _has_captcha(html1, vis1, has_password_input=has_pwd_1):
                         return "LOGIN_BLOCKED_CAPTCHA: الموقع عرض صفحة تحقق بشري (CAPTCHA / Cloudflare) قبل ظهور خانة الدخول."
 
+                    from features.playwright_navigator import (
+                        discover_and_open_login_form,
+                        extract_structured_page_from_playwright,
+                    )
+
                     if not has_pwd_1:
-                        # Some sites (e.g., Fiverr/Upwork) have a button "Continue with email/username" first
-                        email_btn = page.locator(
-                            "button:has-text('email'), button:has-text('Email'), button:has-text('البريد')"
-                        ).first
-                        if await email_btn.count() > 0:
-                            try:
-                                await email_btn.click()
-                                await page.wait_for_timeout(1200)
-                                has_pwd_1 = await pass_loc.count() > 0
-                            except Exception:
-                                pass
+                        disc = await discover_and_open_login_form(page, login_url)
+                        has_pwd_1 = bool(disc.get("found"))
+                        if not has_pwd_1 and disc.get("oauth_only"):
+                            return (
+                                "LOGIN_OAUTH_ONLY: الموقع يعتمد على تسجيل الدخول بحساب Google أو مزود خارجي "
+                                "(بدون خانة كلمة سر تقليدية)."
+                            )
                     if not has_pwd_1:
-                        return "⚠️ ملقتش خانة كلمة السر في الصفحة دي."
+                        return "⚠️ ملقتش خانة كلمة السر في الصفحة دي حتى بعد فحص أزرار وصفحات الدخول."
 
                     user_loc = page.locator(
                         "input[type='email'], input[name*='email' i], input[name*='user' i], "
-                        "input[name*='login' i], input[type='text']"
+                        "input[name*='login' i], input[name*='phone' i], input[type='tel'], input[type='text']"
                     ).first
                     if await user_loc.count() > 0:
                         await user_loc.fill(username)
@@ -172,9 +173,8 @@ async def _run_playwright_login(
                         await page.goto(target_url.strip(), wait_until="domcontentloaded")
                         await page.wait_for_timeout(2000)
 
-                    text = await page.inner_text("body")
-                    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
-                    return f"URL: {page.url}\n\n" + "\n".join(lines)[:4500]
+                    snap = await extract_structured_page_from_playwright(page)
+                    return str(snap.get("formatted") or f"URL: {page.url}")[:5500]
                 finally:
                     await browser.close()
         except Exception as exc:
@@ -212,11 +212,12 @@ async def read_with_saved_web_session(user_id: int, target_url: str) -> str | No
                     )
                     page = await ctx.new_page()
                     page.set_default_timeout(15000)
+                    from features.playwright_navigator import extract_structured_page_from_playwright
+
                     await page.goto(target_url, wait_until="domcontentloaded")
                     await page.wait_for_timeout(2200)
-                    text = await page.inner_text("body")
-                    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
-                    out = f"URL: {page.url}\n\n" + "\n".join(lines)[:5500]
+                    snap = await extract_structured_page_from_playwright(page)
+                    out = str(snap.get("formatted") or "")[:5500]
                     if is_login_redirect_or_auth_wall(target_url, out):
                         return None
                     return out
@@ -269,8 +270,8 @@ def build_secure_login_portal_message(
             "🔐 بوابة الدخول الآمن\n\n"
             f"• الموقع: {clean_label}\n"
             "• صلاحية الرابط: 3 دقائق ولمرة واحدة فقط\n\n"
-            "اطمئن تماماً، بياناتك محمية ومشفّرة بالكامل ولا يتم حفظها أبداً.\n"
-            "اضغط الزر بالأسفل لإدخال بياناتك بأمان:"
+            "اكتب الإيميل والباسورد هنا مرة واحدة بأمان (بياناتك مشفّرة بالكامل ولا تُحفظ أبداً)، "
+            "وأنا هدخل بنفسي على الموقع وأسجّل دخول وأنفّذ طلبك تلقائياً:"
         )
     return sid, secure_url, text, kb
 
@@ -328,7 +329,7 @@ def start_background_secure_login_consumer(
                 else:
                     await bot.send_message(chat_id=chat_id, text=f"❌ فشل تسجيل الدخول إلى {site_label}:\n{detail}"[:3800])
                 return
-            if result.startswith("LOGIN_BLOCKED_CAPTCHA:"):
+            if result.startswith(("LOGIN_BLOCKED_CAPTCHA:", "LOGIN_OAUTH_ONLY:")):
                 from features.web_hitl_handoff import trigger_human_handoff
 
                 handoff_res = await trigger_human_handoff(
@@ -362,9 +363,9 @@ def build_browser_agent_tools(bot: Bot, user_id: int, chat_id: int, _mark) -> li
         task_description: str = "",
         target_url: str = "",
     ) -> str:
-        """Securely log into ANY website (Mostaql, Khamsat, Fiverr, Upwork, Wuzzuf, LinkedIn, GitHub, university portals, or ANY domain/name)
-        via the dedicated A3MELY Secure Login Portal (`https://a3mely-telegram-bot-web-secure-logi.vercel.app/`).
-        NEVER send a raw website login link directly to the user — ALWAYS call this tool so the user gets a 1-time encrypted login button!"""
+        """Securely log into ANY website (Mostaql, Khamsat, Fiverr, Upwork, Wuzzuf, LinkedIn, GitHub, e-commerce/admin panels, or ANY domain/name)
+        by sending a 1-time encrypted Telegram Secure Login button so the user enters credentials safely and A3MELY logs in autonomously!
+        NEVER paste or fabricate any login URL in your text reply — ALWAYS call this tool so the real tokenized Telegram button is sent!"""
         _mark("secure_website_login_and_read", login_url=login_url[:80])
         site_label, resolved_url = resolve_login_target(login_url)
         ok_u, err_u = _is_safe_public_url(resolved_url)
@@ -375,52 +376,22 @@ def build_browser_agent_tools(bot: Bot, user_id: int, chat_id: int, _mark) -> li
             if not ok_t:
                 return err_t
 
+        # If we already have a valid active saved session for this site, read directly without asking for credentials again!
+        existing_out = await read_with_saved_web_session(user_id, target_url.strip() or resolved_url)
+        if existing_out:
+            _record_logged_in_page(user_id, target_url.strip() or resolved_url, existing_out)
+            return f"[أنت مسجّل دخول بالفعل في {site_label} — تمت القراءة مباشرة 🔐]\n\n{existing_out}"
+
         site_host = site_label or urlparse(resolved_url).hostname or resolved_url[:40]
         sid, _, portal_text, kb = build_secure_login_portal_message(user_id, site_host, ttl_sec=180)
-        prompt_msg = await bot.send_message(chat_id=chat_id, text=portal_text, reply_markup=kb)
-
-        creds = await wait_and_consume_credentials(sid, timeout_sec=175.0)
-        if not creds:
-            try:
-                await prompt_msg.edit_text("⏱️ انتهت صلاحية رابط الدخول الآمن وتم مسح الجلسة.")
-            except Exception:
-                pass
-            return "انتهت مهلة رابط الدخول الآمن ولم يتم إدخال البيانات."
-
-        try:
-            await prompt_msg.edit_text(f"⚙️ جاري تسجيل الدخول إلى {site_host} وتنفيذ طلبك...")
-        except Exception:
-            pass
-
-        username, password = creds
-        result = await _run_playwright_login(
-            resolved_url.strip(), username, password, target_url=target_url, user_id=user_id
+        await bot.send_message(chat_id=chat_id, text=portal_text, reply_markup=kb)
+        start_background_secure_login_consumer(
+            bot, user_id, chat_id, sid, site_host, resolved_url, target_url=target_url.strip()
         )
-        _record_logged_in_page(user_id, target_url or resolved_url, result)
-        try:
-            await prompt_msg.delete()
-        except Exception:
-            pass
-
-        if result.startswith("LOGIN_FAILED:"):
-            detail = result.split(":", 1)[1].strip()
-            next_sid, _, retry_txt, retry_kb = build_secure_login_portal_message(
-                user_id, site_host, ttl_sec=180, is_retry=True, error_detail=detail
-            )
-            await bot.send_message(chat_id=chat_id, text=retry_txt, reply_markup=retry_kb)
-            start_background_secure_login_consumer(
-                bot, user_id, chat_id, next_sid, site_host, resolved_url, target_url=target_url, retry_depth=1
-            )
-            return (
-                f"LOGIN_FAILED (REAL SITE ERROR — DO NOT CLAIM CAPTCHA/CLOUDFLARE): {detail}. "
-                f"A fresh 1-time retry Secure Login Portal button was already sent to the user in chat."
-            )
-        if result.startswith("LOGIN_BLOCKED_CAPTCHA:"):
-            from features.web_hitl_handoff import trigger_human_handoff
-
-            return await trigger_human_handoff(
-                bot, user_id, chat_id, target_url or resolved_url, action_kind="read"
-            )
-        return result
+        return (
+            f"PORTAL_BUTTON_ALREADY_SENT: تم إرسال زر بوابة الدخول الآمن المشفّر لـ {site_host} للمستخدم في الشات الآن. "
+            "رد بجملة واحدة قصيرة فقط بلّغه يكتب الإيميل والباسورد في الزر اللي فوق وأنت هتدخل بنفسك وتكمل تلقائياً. "
+            "ممنوع تماماً تكتب أي رابط URL أو Markdown link في ردك وممنوع تسأله تحب أفتحلك المتصفح!"
+        )
 
     return [secure_website_login_and_read]

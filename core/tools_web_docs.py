@@ -204,6 +204,12 @@ def build_web_and_doc_tools(
         async with _WEB_SEMAPHORE:
             try:
                 out = await asyncio.to_thread(_sync_read_webpage, url[:500])
+                from features.playwright_navigator import is_js_spa_empty_shell, read_and_navigate_with_playwright
+
+                if is_js_spa_empty_shell(out):
+                    pw_out = await read_and_navigate_with_playwright(url[:500], user_id=user_id)
+                    if pw_out:
+                        out = pw_out
                 record_browsed_output(user_id, url[:500], out)
                 try:
                     from knowledge.semantic_memory_graph import ingest_semantic_memory_event

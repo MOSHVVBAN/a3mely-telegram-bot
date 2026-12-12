@@ -184,3 +184,107 @@ async def handle_auth_wall_read(
         f"استدعِ أداة `secure_website_login_and_read(login_url='{login_url}', target_url='{target_url}')` "
         "لإرسال زر بوابة الدخول الآمن للمستخدم."
     )
+
+
+async def execute_smart_web_read(
+    bot,
+    user_id: int,
+    chat_id: int,
+    clean_url: str,
+    decision: dict,
+    *,
+    mode: str = "read",
+    device: str = "auto",
+    find_text: str = "",
+    click_text: str = "",
+    send_pc_fn=None,
+    send_phone_fn=None,
+) -> str:
+    """Unified smart reader: saved sessions -> click SPA nav -> PC/Phone edge read -> JS Playwright upgrade -> HITL/Auth."""
+    from core.web_hygiene import looks_like_captcha_output
+    from core.web_session_memory import record_browsed_output, score_links_against_query
+    from features.browser_agent import read_with_saved_web_session
+    from features.job_apply_engine import evaluate_project_for_user, format_evaluation_for_agent, is_job_listing_url
+    from features.login_diagnostics import is_login_redirect_or_auth_wall
+    from features.playwright_navigator import is_js_spa_empty_shell, read_and_navigate_with_playwright
+    from features.web_hitl_handoff import trigger_human_handoff
+    from phone.android_bridge import send_command_to_phone
+
+    pc_sender = send_pc_fn or send_command_to_pc
+    phone_sender = send_phone_fn or send_command_to_phone
+
+    if mode == "read_visual":
+        return await handle_auth_wall_read(
+            bot, user_id, chat_id, clean_url, pc_online=bool(decision.get("pc_online")), find_text=find_text
+        )
+
+    content, used_label, raw_err = "", "", ""
+    pw_attempted = False
+    if click_text.strip():
+        pw_attempted = True
+        pw_nav = await read_and_navigate_with_playwright(
+            clean_url, user_id=user_id, click_text=click_text.strip(), find_text=find_text
+        )
+        if pw_nav:
+            content, used_label = pw_nav, "🌐 عبر المتصفح الذكي التفاعلي"
+    else:
+        saved_out = await read_with_saved_web_session(user_id, clean_url)
+        if saved_out and not is_js_spa_empty_shell(saved_out):
+            record_browsed_output(user_id, clean_url, saved_out)
+            return f"[تمت القراءة عبر جلستك المسجّلة 🔐]\n\n{saved_out}"
+
+    chosen = decision.get("chosen", "none")
+    if not content and chosen != "none":
+        if chosen == "pc":
+            ok, msg, data = await pc_sender(user_id, "web_read", {"url": clean_url}, timeout_sec=18.0)
+            pc_txt = str((data or {}).get("content") or "") if ok else ""
+            if pc_txt and not is_js_spa_empty_shell(pc_txt):
+                content, used_label = pc_txt, "💻 عبر الكمبيوتر"
+            elif decision.get("phone_online"):
+                ok_ph, ph_msg = await phone_sender(user_id, "web_read", {"url": clean_url}, timeout_sec=18.0)
+                content, used_label, raw_err = (ph_msg, "📱 عبر الموبايل", "") if (ok_ph and ph_msg) else ("", "", msg)
+            else:
+                raw_err = msg
+        else:
+            ok_ph, ph_msg = await phone_sender(user_id, "web_read", {"url": clean_url}, timeout_sec=18.0)
+            if ok_ph and ph_msg and not is_js_spa_empty_shell(ph_msg):
+                content, used_label = ph_msg, "📱 عبر الموبايل"
+            elif decision.get("pc_online"):
+                ok, msg, data = await pc_sender(user_id, "web_read", {"url": clean_url}, timeout_sec=18.0)
+                pc_txt = str((data or {}).get("content") or "") if ok else ""
+                content, used_label, raw_err = (
+                    (pc_txt, "💻 عبر الكمبيوتر", "") if (pc_txt and not is_js_spa_empty_shell(pc_txt)) else ("", "", ph_msg)
+                )
+            else:
+                raw_err = ph_msg
+
+    if not pw_attempted and (not content or is_js_spa_empty_shell(content)):
+        pw_out = await read_and_navigate_with_playwright(
+            clean_url, user_id=user_id, click_text=click_text.strip(), find_text=find_text
+        )
+        if pw_out and not is_js_spa_empty_shell(pw_out):
+            content, used_label = pw_out, "🌐 عبر المتصفح التفاعلي (JS)"
+
+    if content and looks_like_captcha_output(content):
+        return await trigger_human_handoff(
+            bot, user_id, chat_id, clean_url, action_kind="read", find_text=find_text, preferred_device=device
+        )
+
+    if not content or is_login_redirect_or_auth_wall(clean_url, content):
+        if content or decision.get("pc_online") or (bot is not None and chat_id):
+            return await handle_auth_wall_read(
+                bot, user_id, chat_id, clean_url, pc_online=bool(decision.get("pc_online")), find_text=find_text
+            )
+        return raw_err or "⚠️ تعذر قراءة الصفحة حالياً."
+
+    found_links = record_browsed_output(user_id, clean_url, content)
+    prefixes: list[str] = [f"[تمت القراءة {used_label}]"]
+    if is_job_listing_url(clean_url):
+        ev = await evaluate_project_for_user(user_id, clean_url, content)
+        prefixes.append(format_evaluation_for_agent(ev))
+    if find_text.strip() and found_links:
+        top = score_links_against_query(found_links, find_text.strip(), limit=8)
+        if top:
+            prefixes.append("MATCHED_LINKS:\n" + "\n".join(f"- {t} -> {u}" for t, u in top))
+    return "\n\n".join(prefixes) + "\n\n" + content
+

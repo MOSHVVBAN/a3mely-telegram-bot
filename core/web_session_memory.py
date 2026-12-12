@@ -217,14 +217,21 @@ def _repair_percent_encoding(url: str) -> str:
 
 
 def sanitize_and_repair_url(raw_url: str, user_id: int = 0) -> str:
-    """Resolve truncated/garbled LLM URLs back to exact cached valid URLs or clean percent-encoded URLs."""
+    """Resolve truncated/garbled/relative/empty LLM URLs back to exact cached valid URLs or active last_url."""
     u = (raw_url or "").strip().rstrip(".,;:!)")
+    entry = _prune_if_expired(user_id) if user_id else None
+    last_u = str(entry.get("last_url") or "") if entry else ""
+    if not u and last_u:
+        return last_u
+    if u.startswith("/") and last_u.startswith(("http://", "https://")):
+        lp = urlparse(last_u)
+        if lp.scheme and lp.netloc:
+            u = f"{lp.scheme}://{lp.netloc}{u}"
     if not u.startswith(("http://", "https://")):
         return u
     parsed = urlparse(u)
     host = (parsed.netloc or "").lower()
     id_match = re.search(r"/(\d{4,})\b", parsed.path or "")
-    entry = _prune_if_expired(user_id) if user_id else None
 
     if entry:
         cached_urls = [cu for _, cu in (entry.get("links") or [])]
