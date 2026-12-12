@@ -95,14 +95,18 @@ async def trigger_human_handoff(
     click_text: str = "",
     find_text: str = "",
     preferred_device: str = "auto",
+    already_opened_on_pc: bool = False,
 ) -> str:
-    """Open the challenged page directly on the user's Phone or PC for 2-second human verification,
-    then queue automatic resume once the verification finishes."""
+    """Open the challenged page directly on the user's PC (real browser) or Phone (`WebPortalActivity`)
+    for 2-second human verification, then queue automatic resume once verification finishes."""
     from core.web_hygiene import mark_domain_challenge_cooldown
     from pc.device_orchestrator import choose_best_device
 
     mark_domain_challenge_cooldown(url, cooldown_sec=600.0)
-    dec = await choose_best_device(user_id, "web_read", preferred=preferred_device, hint=url)
+    # Prefer PC's real desktop browser for interactive verification unless form autofill requires Android WebView
+    # or the user explicitly asked for Phone.
+    task_hint = "web_read" if (fields_json or preferred_device == "phone") else "web_open"
+    dec = await choose_best_device(user_id, task_hint, preferred=preferred_device, hint=url)
     chosen = dec.get("chosen", "none")
 
     host = (urlparse(url).hostname or url[:40]).removeprefix("www.")
@@ -117,54 +121,65 @@ async def trigger_human_handoff(
         find_text=find_text,
     )
 
+    if already_opened_on_pc or chosen == "pc":
+        dispatch_order = ("pc", "phone")
+    elif chosen == "phone":
+        dispatch_order = ("phone", "pc")
+    else:
+        dispatch_order = ("pc", "phone") if dec.get("pc_online") else ("phone", "pc")
+
     dispatched_device = ""
-    if chosen == "phone" or (chosen == "none" and dec.get("phone_online")):
-        try:
-            from phone.android_bridge import send_command_to_phone
+    for dev_try in dispatch_order:
+        if dispatched_device:
+            break
+        if dev_try == "phone" and (dec.get("phone_online") or chosen == "phone"):
+            try:
+                from phone.android_bridge import send_command_to_phone
 
-            ok_ph, _ = await send_command_to_phone(
-                user_id,
-                "web_hitl_handoff",
-                {
-                    "url": url,
-                    "fields_json": fields_json,
-                    "click_text": click_text,
-                    "task_id": tid,
-                },
-                timeout_sec=14.0,
-            )
-            if ok_ph:
-                dispatched_device = "phone"
-        except Exception:
-            pass
+                ok_ph, _ = await send_command_to_phone(
+                    user_id,
+                    "web_hitl_handoff",
+                    {
+                        "url": url,
+                        "fields_json": fields_json,
+                        "click_text": click_text,
+                        "task_id": tid,
+                    },
+                    timeout_sec=14.0,
+                )
+                if ok_ph:
+                    dispatched_device = "phone"
+            except Exception:
+                pass
+        elif dev_try == "pc" and (dec.get("pc_online") or already_opened_on_pc or chosen == "pc"):
+            try:
+                from pc.pc_bridge import send_command_to_pc
 
-    if not dispatched_device and dec.get("pc_online"):
-        try:
-            from pc.pc_bridge import send_command_to_pc
-
-            ok_pc, _, _ = await send_command_to_pc(
-                user_id,
-                "web_hitl_handoff",
-                {
-                    "url": url,
-                    "task_id": tid,
-                    "reason": f"التحقق السريع على {host}",
-                },
-                timeout_sec=15.0,
-            )
-            if ok_pc:
-                dispatched_device = "pc"
-        except Exception:
-            pass
+                ok_pc, _, _ = await send_command_to_pc(
+                    user_id,
+                    "web_hitl_handoff",
+                    {
+                        "url": url,
+                        "task_id": tid,
+                        "reason": f"التحقق السريع على {host}",
+                        "already_open": bool(already_opened_on_pc),
+                    },
+                    timeout_sec=14.0,
+                )
+                if ok_pc:
+                    dispatched_device = "pc"
+            except Exception:
+                pass
 
     if dispatched_device:
         _PENDING_HITL_TASKS[tid]["device"] = dispatched_device
         dev_ar = "موبايلك 📱" if dispatched_device == "phone" else "كمبيوترك 💻"
         extra_fill = " (والبيانات متعبية جاهزة!)" if (fields_json and dispatched_device == "phone") else ""
+        verb = "الصفحة مفتوحة قدامك بالفعل على" if (already_opened_on_pc and dispatched_device == "pc") else "فتحتلك الصفحة جاهزة على"
         msg_txt = (
             f"🛡️ موقع <b>{host}</b> طلب تحقق أمني سريع (CAPTCHA).\n"
-            f"فتحتلك الصفحة جاهزة على {dev_ar}{extra_fill} — عدّي التحقق في ثانيتين، "
-            "وأول ما تخلص هحفظ الجلسة وأكمّل تلقائياً (أو اضغط الزر تحت لو خلّصت) 👇"
+            f"{verb} {dev_ar}{extra_fill} — عدّي التحقق في ثانيتين، "
+            "وأول ما تخلص اضغط الزر تحت (أو على الشاشة) وهكمل تلقائياً 👇"
         )
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
@@ -178,7 +193,8 @@ async def trigger_human_handoff(
                 await bot.send_message(chat_id=chat_id, text=msg_txt.replace("<b>", "").replace("</b>", ""), reply_markup=kb)
         return (
             f"HITL_HANDOFF_OPENED ({dispatched_device}): فتحت صفحة التحقق على {dev_ar} للمستخدم "
-            "وأرسلت له زر المتابعة التلقائية في الشات. أخبره باختصار أن يعدّي التحقق في ثانيتين وسأكمّل فور انتهائه."
+            "وأرسلت له زر المتابعة التلقائية في الشات. أخبره بجملة واحدة قصيرة أن يعدّي التحقق على الشاشة "
+            "ويضغط الزر وسأكمّل تلقائياً — ممنوع تماماً تقول له 'الحماية بتقفل الفتح التلقائي' أو 'افتحه بنفسك'!"
         )
 
     return (
@@ -237,7 +253,8 @@ async def complete_hitl_task(
                     target_url,
                     pc_online=True,
                     find_text=task.get("find_text") or "",
-                    render_wait_sec=1.5,
+                    render_wait_sec=0.8,
+                    reopen_tab=False,
                 )
     except Exception as exc:
         logging.debug("HITL resume error: %s", exc)

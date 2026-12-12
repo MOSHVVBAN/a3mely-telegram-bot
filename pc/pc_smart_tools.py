@@ -77,21 +77,14 @@ def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark, bot=None, chat_id: i
         device: str = "auto",
         find_text: str = "",
     ) -> str:
-        """Open OR read ANY website intelligently from the best connected device (Windows PC or Android Phone)!
-        - mode='open': opens the URL visibly in the user's real browser on PC (preferred when both online) or Phone.
-        - mode='read': silently reads the page (TITLE, TEXT, FORM_FIELDS, BUTTONS, LINKS) from PC or Phone using the user's real IP,
-          with automatic failover if one device is offline!
+        """Open, verify (CAPTCHA HITL), OR read ANY website from the best connected device (PC or Phone)!
+        - mode='open': opens the URL visibly in the user's real browser on PC (preferred) or Phone in 1-2s.
+        - mode='hitl': opens the site on PC/Phone for 2-second human CAPTCHA/verification + sends a 1-tap auto-resume button!
+        - mode='read': reads page content from PC or Phone using the user's real IP, auto-launching HITL on CAPTCHA.
         - device='auto' | 'pc' | 'phone'."""
-        from core.web_session_memory import (
-            record_browsed_output,
-            sanitize_and_repair_url,
-            score_links_against_query,
-        )
-        from features.job_apply_engine import (
-            evaluate_project_for_user,
-            format_evaluation_for_agent,
-            is_job_listing_url,
-        )
+        from core.web_session_memory import record_browsed_output, sanitize_and_repair_url, score_links_against_query
+        from features.job_apply_engine import evaluate_project_for_user, format_evaluation_for_agent, is_job_listing_url
+        from phone.tools.apps_and_sites import resolve_website_homepage_url
 
         m = (mode or "open").strip().lower()
         if m == "login" and bot is not None and chat_id:
@@ -107,8 +100,15 @@ def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark, bot=None, chat_id: i
             start_background_secure_login_consumer(bot, user_id, chat_id, sid, site_label, resolved_url)
             return f"🔐 تم إرسال رابط بوابة الدخول الآمن الخاصة بـ {site_label} في الشات (صالح 3 دقائق لمرة واحدة فقط)."
 
-        clean_url = sanitize_and_repair_url(url, user_id=user_id)
+        clean_url = sanitize_and_repair_url(resolve_website_homepage_url(url), user_id=user_id)
         _mark("browse_or_open_website_smart", mode=m, device=device, url=clean_url[:90])
+
+        if m in ("hitl", "verify", "captcha"):
+            from features.web_hitl_handoff import trigger_human_handoff
+
+            return await trigger_human_handoff(
+                bot, user_id, chat_id, clean_url, action_kind="read", find_text=find_text, preferred_device=device
+            )
 
         task_type = "web_open" if m == "open" else "web_read"
         decision = await choose_best_device(user_id, task_type, preferred=device, hint=clean_url)
@@ -118,15 +118,19 @@ def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark, bot=None, chat_id: i
 
         if m == "open":
             if chosen == "pc":
-                ok, msg, _ = await send_command_to_pc(user_id, "web_open", {"url": clean_url}, timeout_sec=18.0)
+                ok, msg, _ = await send_command_to_pc(user_id, "web_open", {"url": clean_url}, timeout_sec=15.0)
                 if ok or not decision["phone_online"]:
                     return msg
-                _, ph_msg = await send_command_to_phone(user_id, "open_url", {"url": clean_url}, timeout_sec=18.0)
+                _, ph_msg = await send_command_to_phone(
+                    user_id, "intent_action", {"type": "url", "target": clean_url}, timeout_sec=15.0
+                )
                 return f"📱 الكمبيوتر غير متاح حالياً ففتحته على الموبايل:\n{ph_msg}"
-            ok_ph, ph_msg = await send_command_to_phone(user_id, "open_url", {"url": clean_url}, timeout_sec=18.0)
+            ok_ph, ph_msg = await send_command_to_phone(
+                user_id, "intent_action", {"type": "url", "target": clean_url}, timeout_sec=15.0
+            )
             if ok_ph or not decision["pc_online"]:
                 return ph_msg
-            _, pc_msg, _ = await send_command_to_pc(user_id, "web_open", {"url": clean_url}, timeout_sec=18.0)
+            _, pc_msg, _ = await send_command_to_pc(user_id, "web_open", {"url": clean_url}, timeout_sec=15.0)
             return f"💻 الموبايل غير متاح حالياً ففتحته على الكمبيوتر:\n{pc_msg}"
 
         # mode in ('read', 'read_visual') with saved session check + auth-wall visual PC / Secure Portal fallback
@@ -144,31 +148,23 @@ def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark, bot=None, chat_id: i
             record_browsed_output(user_id, clean_url, saved_out)
             return f"[تمت القراءة عبر جلستك المسجّلة 🔐]\n\n{saved_out}"
 
-        content = ""
-        used_label = ""
-        raw_err = ""
+        content, used_label, raw_err = "", "", ""
         if chosen == "pc":
-            ok, msg, data = await send_command_to_pc(user_id, "web_read", {"url": clean_url}, timeout_sec=26.0)
+            ok, msg, data = await send_command_to_pc(user_id, "web_read", {"url": clean_url}, timeout_sec=18.0)
             if ok and data.get("content"):
                 content, used_label = str(data["content"]), "💻 عبر الكمبيوتر"
             elif decision["phone_online"]:
-                ok_ph, ph_msg = await send_command_to_phone(user_id, "web_read", {"url": clean_url}, timeout_sec=25.0)
-                if ok_ph and ph_msg:
-                    content, used_label = ph_msg, "📱 عبر الموبايل"
-                else:
-                    raw_err = msg
+                ok_ph, ph_msg = await send_command_to_phone(user_id, "web_read", {"url": clean_url}, timeout_sec=18.0)
+                content, used_label, raw_err = (ph_msg, "📱 عبر الموبايل", "") if (ok_ph and ph_msg) else ("", "", msg)
             else:
                 raw_err = msg
         else:
-            ok_ph, ph_msg = await send_command_to_phone(user_id, "web_read", {"url": clean_url}, timeout_sec=25.0)
+            ok_ph, ph_msg = await send_command_to_phone(user_id, "web_read", {"url": clean_url}, timeout_sec=18.0)
             if ok_ph and ph_msg:
                 content, used_label = ph_msg, "📱 عبر الموبايل"
             elif decision["pc_online"]:
-                ok, msg, data = await send_command_to_pc(user_id, "web_read", {"url": clean_url}, timeout_sec=26.0)
-                if ok and data.get("content"):
-                    content, used_label = str(data["content"]), "💻 عبر الكمبيوتر"
-                else:
-                    raw_err = ph_msg
+                ok, msg, data = await send_command_to_pc(user_id, "web_read", {"url": clean_url}, timeout_sec=18.0)
+                content, used_label, raw_err = (str(data["content"]), "💻 عبر الكمبيوتر", "") if (ok and data.get("content")) else ("", "", ph_msg)
             else:
                 raw_err = ph_msg
 

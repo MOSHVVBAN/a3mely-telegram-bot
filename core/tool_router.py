@@ -224,7 +224,7 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "هدف", "اهداف", "الاهداف", "اهدافي", "مهام", "المهام", "مهامي", "راقبلي", "لو ملقتش", "لو لقيت", "ملقتش", "ملقيتش",
         "ملخص السوق", "تقييم صاحبه", "كارت الموافق", "بحث عميق", "ابحث بعمق", "قارن", "مقارنه", "دراسه", "تحليل السوق", "اسعار السوق", "احدث", "مصادر",
         "عاجل", "الجديد", "التطورات", "بيلعب فين", "انتقل", "انتقال", "نادي", "ماتش", "مباراه", "نتيجه", "الدوري", "بطوله", "رييس", "اصدار", "دولار", "ذهب", "دهب", "بيتكوين", "طقس",
-        "search", "web", "site", "url", "login", "sign in", "logout", "deep research", "research", "compare", "comparison", "market", "article", "latest", "summary", "news", "breaking", "current", "transfer", "match", "score", "release", "ceo", "president", "weather",
+        "search", "web", "site", "url", "login", "sign in", "logout", "captcha", "cloudflare", "كابتشا", "التحقق", "تحقق امني", "deep research", "research", "compare", "comparison", "market", "article", "latest", "summary", "news", "breaking", "current", "transfer", "match", "score", "release", "ceo", "president", "weather",
         "portfolio", "dashboard", "orders", "inbox", "messages", "earnings", "seller", "about", "bio", "description", "skills", "projects",
         "mostaql", "khamsat", "fiverr", "upwork", "wuzzuf", "freelancer", "kafiil", "nafezly", "bahr", "indeed", "bayt", "linkedin", "apply", "applied", "proposal", "job", "gig", "gigs", "autopilot", "goals",
     ),

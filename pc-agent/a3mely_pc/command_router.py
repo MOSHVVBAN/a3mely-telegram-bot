@@ -211,6 +211,7 @@ class PcCommandRouter:
                     safe_u,
                     task_id=str(p.get("task_id") or ""),
                     reason=str(p.get("reason") or ""),
+                    already_open=bool(p.get("already_open", False)),
                     on_popup=self.on_popup,
                     on_done=self.on_hitl_done,
                 )

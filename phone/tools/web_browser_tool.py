@@ -96,8 +96,36 @@ def build_web_browser_tool(user_id: int, _mark, bot=None, chat_id: int = 0) -> l
                 payload.update(job_meta)
             _, result_msg = await execute_action_directly(user_id, "web_interact", payload)
             return result_msg
-        action = "web_login" if mode == "login" else "web_read"
-        if mode == "login":
+        from phone.tools.apps_and_sites import resolve_website_homepage_url
+
+        m_norm = (mode or "read").strip().lower()
+        if m_norm in ("hitl", "verify", "captcha"):
+            from features.web_hitl_handoff import trigger_human_handoff
+
+            safe_hitl_url = sanitize_and_repair_url(resolve_website_homepage_url(url), user_id=user_id)
+            return await trigger_human_handoff(
+                bot, user_id, chat_id, safe_hitl_url, action_kind="read", find_text=find_text
+            )
+        if m_norm == "open":
+            safe_open_url = sanitize_and_repair_url(resolve_website_homepage_url(url), user_id=user_id)
+            ok_ph, ph_msg = await send_command_to_phone(
+                user_id, "intent_action", {"type": "url", "target": safe_open_url}, timeout_sec=15.0
+            )
+            if ok_ph:
+                return ph_msg
+            try:
+                from pc.pc_bridge import get_paired_pc, send_command_to_pc
+
+                pc_dev = await get_paired_pc(user_id)
+                if pc_dev and pc_dev.get("online"):
+                    _, pc_msg, _ = await send_command_to_pc(user_id, "web_open", {"url": safe_open_url}, timeout_sec=15.0)
+                    return pc_msg
+            except Exception:
+                pass
+            return ph_msg
+
+        action = "web_login" if m_norm == "login" else "web_read"
+        if m_norm == "login":
             resolved_login = resolve_website_login_url(url)
             site_label = resolved_login[0] if resolved_login else (url.strip()[:40] or "الموقع")
             safe_read_url = resolved_login[1] if resolved_login else sanitize_and_repair_url(url, user_id=user_id)
@@ -112,14 +140,14 @@ def build_web_browser_tool(user_id: int, _mark, bot=None, chat_id: int = 0) -> l
                 start_background_secure_login_consumer(bot, user_id, chat_id, sid, site_label, safe_read_url)
                 return f"🔐 تم إرسال رابط بوابة الدخول الآمن الخاصة بـ {site_label} للمستخدم في الشات (صالح لمدة 3 دقائق لمرة واحدة فقط)."
         else:
-            safe_read_url = sanitize_and_repair_url(url, user_id=user_id)
+            safe_read_url = sanitize_and_repair_url(resolve_website_homepage_url(url), user_id=user_id)
             from features.browser_agent import read_with_saved_web_session
 
             saved_out = await read_with_saved_web_session(user_id, safe_read_url)
             if saved_out:
                 record_browsed_output(user_id, safe_read_url, saved_out)
                 return f"[تمت القراءة عبر جلستك المسجّلة 🔐]\n\n{saved_out}"
-        ok_ph, msg = await send_command_to_phone(user_id, action, {"url": safe_read_url}, timeout_sec=25.0)
+        ok_ph, msg = await send_command_to_phone(user_id, action, {"url": safe_read_url}, timeout_sec=20.0)
         pc_online_flag = False
         if not ok_ph and action == "web_read":
             try:

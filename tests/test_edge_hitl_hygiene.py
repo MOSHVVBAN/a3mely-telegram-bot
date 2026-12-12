@@ -96,9 +96,9 @@ class TestEdgeHygieneAndHitlHandoff(unittest.IsolatedAsyncioTestCase):
         from a3mely_pc.system_control import FocusModeGuard
         from pc.pc_bridge import LATEST_PC_AGENT_VERSION
 
-        self.assertEqual(PC_AGENT_VERSION, 7)
-        self.assertEqual(PC_AGENT_VERSION_NAME, "1.6")
-        self.assertEqual(LATEST_PC_AGENT_VERSION, 7)
+        self.assertEqual(PC_AGENT_VERSION, 8)
+        self.assertEqual(PC_AGENT_VERSION_NAME, "1.7")
+        self.assertEqual(LATEST_PC_AGENT_VERSION, 8)
 
         # False-positive-free challenge detector
         normal_login = "<html><script src='https://challenges.cloudflare.com/turnstile/v0/api.js'></script><form><input type='password'/></form></html>"
@@ -112,7 +112,7 @@ class TestEdgeHygieneAndHitlHandoff(unittest.IsolatedAsyncioTestCase):
         save_persistent_cookie_jar(jar)
         self.assertTrue(jar_file.is_file())
 
-        # Router `web_hitl_handoff` launches compact persistent-profile window and wires 1-click resume callback
+        # Router `web_hitl_handoff` opens real default browser and wires persistent 3-min 1-click resume popup
         popups: list[tuple] = []
         done_events: list[tuple] = []
         cfg = AgentConfig(workspace_dir=str(Path(self._tmpdir.name) / "ws"))
@@ -124,8 +124,8 @@ class TestEdgeHygieneAndHitlHandoff(unittest.IsolatedAsyncioTestCase):
             on_hitl_done=lambda tid, u: done_events.append((tid, u)),
         )
         with patch(
-            "a3mely_pc.pc_edge_session.open_url_with_persistent_profile",
-            return_value=(True, "opened", {"url": "https://www.fiverr.com/inbox", "profile_dir": "BrowserProfile"}),
+            "a3mely_pc.pc_edge_session.open_url_for_hitl_on_pc",
+            return_value=(True, "opened", {"url": "https://www.fiverr.com/inbox", "browser": "default"}),
         ):
             ok, msg, data = router.execute(
                 "web_hitl_handoff",
@@ -134,6 +134,7 @@ class TestEdgeHygieneAndHitlHandoff(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ok, msg)
         self.assertTrue(data.get("hitl_opened"))
         self.assertEqual(len(popups), 1)
+        self.assertEqual(popups[0][1].get("timeout_ms"), 180_000)
         # Simulate user clicking "تم التحقق — كمّل ✅" on the Windows popup
         popups[0][1]["on_action"]()
         self.assertEqual(done_events, [("h_abc123", "https://www.fiverr.com/inbox")])
@@ -186,7 +187,7 @@ class TestEdgeHygieneAndHitlHandoff(unittest.IsolatedAsyncioTestCase):
         self.assertIn("تم اجتياز التحقق بنجاح", resumed_txt)
         self.assertIn("Omar", resumed_txt)
 
-        # 2. Windows PC HITL handoff -> PC Tray Agent pushes `pc_hitl_done` -> auto-resumes via PC visual reader!
+        # 2. Windows PC HITL handoff -> PC Tray Agent pushes `pc_hitl_done` -> auto-resumes via PC visual reader without reopening tab!
         fake_bot.send_message.reset_mock()
         pc_dec = {"chosen": "pc", "phone_online": False, "pc_online": True}
         with (
@@ -201,16 +202,74 @@ class TestEdgeHygieneAndHitlHandoff(unittest.IsolatedAsyncioTestCase):
         with patch(
             "pc.pc_web_auth_helper.handle_auth_wall_read",
             new=AsyncMock(return_value="[تمت القراءة مباشرة من متصفح الكمبيوتر المسجّل 💻]\n\nعندك دعوة لمشروع Python على Upwork."),
-        ):
+        ) as mock_resume:
             await deliver_pc_inbox_item(
                 fake_bot,
                 812,
                 {"type": "pc_hitl_done", "task_id": tid_pc, "url": "https://www.upwork.com/messages"},
             )
+        mock_resume.assert_awaited_once()
+        self.assertFalse(mock_resume.await_args.kwargs.get("reopen_tab", True))
         fake_bot.send_message.assert_awaited_once()
         self.assertIn("Upwork", fake_bot.send_message.await_args.kwargs["text"])
 
-    def test_android_v53_hitl_java_integrity_and_balanced_braces(self) -> None:
+    async def test_universal_vision_captcha_to_hitl_and_open_hitl_modes(self) -> None:
+        import base64
+        from zoneinfo import ZoneInfo
+        from pc.pc_smart_tools import build_pc_smart_tools
+        from pc.pc_web_auth_helper import handle_auth_wall_read
+        from phone.tools.apps_and_sites import resolve_website_homepage_url
+
+        # 1. Universal Arabic/English site homepage resolution (not /login!)
+        self.assertEqual(resolve_website_homepage_url("فايفر"), "https://www.fiverr.com/")
+        self.assertEqual(resolve_website_homepage_url("اب وورك"), "https://www.upwork.com/")
+        self.assertEqual(resolve_website_homepage_url("https://example.com/shop"), "https://example.com/shop")
+
+        # 2. Vision Co-Pilot seeing CAPTCHA on ANY site automatically launches HITL handoff (already_opened_on_pc=True)
+        fake_bot = MagicMock()
+        fake_bot.send_message = AsyncMock()
+        dummy_b64 = base64.b64encode(b"fakejpg").decode("ascii")
+        pc_dec = {"chosen": "pc", "phone_online": False, "pc_online": True}
+        with (
+            patch(
+                "pc.pc_web_auth_helper.send_command_to_pc",
+                new=AsyncMock(side_effect=[
+                    (True, "opened", {}),
+                    (True, "captured", {"image_b64": dummy_b64, "window_title": "Brave"}),
+                ]),
+            ),
+            patch(
+                "pc.pc_web_auth_helper.run_pc_screen_copilot",
+                new=AsyncMock(return_value={"report": "CAPTCHA_SCREEN_VISIBLE: Press & Hold to confirm you are human"}),
+            ),
+            patch("pc.device_orchestrator.choose_best_device", new=AsyncMock(return_value=pc_dec)),
+            patch("pc.pc_bridge.send_command_to_pc", new=AsyncMock(return_value=(True, "popup", {}))) as mock_hitl_pc,
+        ):
+            out = await handle_auth_wall_read(
+                fake_bot, 815, 815, "https://any-protected-site.com/dashboard", pc_online=True, render_wait_sec=0.0
+            )
+        self.assertIn("HITL_HANDOFF_OPENED (pc)", out)
+        self.assertTrue(mock_hitl_pc.await_args.args[2].get("already_open"))
+
+        # 3. `browse_or_open_website_smart(mode='hitl')` & Android `mode='open'` (`intent_action`, NOT invalid `open_url`)
+        tools = {fn.__name__: fn for fn in build_pc_smart_tools(816, ZoneInfo("Africa/Cairo"), lambda *a, **kw: None, bot=fake_bot, chat_id=816)}
+        smart_web = tools["browse_or_open_website_smart"]
+        ph_only = {"chosen": "phone", "phone_online": True, "pc_online": False}
+        with (
+            patch("pc.pc_smart_tools.choose_best_device", new=AsyncMock(return_value=ph_only)),
+            patch("pc.pc_smart_tools.send_command_to_phone", new=AsyncMock(return_value=(True, "opened"))) as mock_ph_open,
+        ):
+            res_open = await smart_web(url="فايفر", mode="open")
+        self.assertEqual(res_open, "opened")
+        self.assertEqual(mock_ph_open.await_args.args[1], "intent_action")
+        self.assertEqual(mock_ph_open.await_args.args[2]["target"], "https://www.fiverr.com/")
+
+        with patch("features.web_hitl_handoff.trigger_human_handoff", new=AsyncMock(return_value="HITL_HANDOFF_OPENED (pc)")) as mock_th:
+            res_hitl = await smart_web(url="اب وورك", mode="hitl")
+        self.assertIn("HITL_HANDOFF_OPENED", res_hitl)
+        self.assertEqual(mock_th.await_args.args[3], "https://www.upwork.com/")
+
+    def test_android_v54_hitl_java_integrity_and_balanced_braces(self) -> None:
         java_dir = _ROOT / "android-app" / "src" / "ai" / "vora" / "a3mely"
         bg = (java_dir / "BackgroundWebReader.java").read_text(encoding="utf-8")
         portal = (java_dir / "WebPortalActivity.java").read_text(encoding="utf-8")
@@ -223,6 +282,8 @@ class TestEdgeHygieneAndHitlHandoff(unittest.IsolatedAsyncioTestCase):
         self.assertIn("pollHitlResolution", portal)
         self.assertIn("web_hitl_done", portal)
         self.assertIn('case "web_hitl_handoff":', exec_j)
+        self.assertIn('case "open_url":', exec_j)
+        self.assertIn("a3mely_hitl_prompt", exec_j)
         self.assertIn("WebPortalActivity.EXTRA_MODE", bridge)
         self.assertIn("WebPortalActivity.EXTRA_URL", bridge)
 

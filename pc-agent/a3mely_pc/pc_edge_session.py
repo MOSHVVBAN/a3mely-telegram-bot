@@ -144,24 +144,45 @@ def open_url_with_persistent_profile(
     return False, f"⚠️ تعذر فتح المتصفح على الرابط: {url}", {"url": url}
 
 
+def open_url_for_hitl_on_pc(url: str) -> tuple[bool, str, dict[str, Any]]:
+    """Open `url` in the user's REAL default desktop browser first (preserves their real cookies,
+    browsing history, and logged-in sessions — eliminating most CAPTCHAs across ALL websites!),
+    falling back to our persistent Chromium UserDataFolder profile if needed."""
+    try:
+        if webbrowser.open(url, new=2):
+            return (
+                True,
+                f"🌐 تم فتح الصفحة في متصفحك الأساسي على الكمبيوتر:\n{url}",
+                {"url": url, "browser": "default"},
+            )
+    except Exception:
+        pass
+    return open_url_with_persistent_profile(url, app_window=False)
+
+
 def launch_pc_hitl_handoff(
     url: str,
     task_id: str = "",
     reason: str = "",
     *,
+    already_open: bool = False,
     on_popup: Callable[..., None] | None = None,
     on_done: Callable[[str, str], None] | None = None,
 ) -> tuple[bool, str, dict[str, Any]]:
     """Human-in-the-Loop CAPTCHA handoff on Windows:
-    Opens the challenged URL in a compact persistent-profile window and shows a 1-click resume popup."""
-    ok, msg, data = open_url_with_persistent_profile(url, app_window=True)
+    Opens the challenged URL in the user's real desktop browser (unless already open on screen)
+    and shows a persistent 3-minute 1-click resume popup."""
+    if already_open:
+        ok, msg, data = True, f"🛡️ الصفحة مفتوحة بالفعل أمامك على الكمبيوتر:\n{url}", {"url": url, "already_open": True}
+    else:
+        ok, msg, data = open_url_for_hitl_on_pc(url)
     if not ok:
         return False, msg, data
 
     title = "A3MELY — تحقق أمني سريع 🛡️"
     summary = (
         f"{reason or 'الموقع طلب تحقق بشري سريع (CAPTCHA)'}\n"
-        "عدّي التحقق في النافذة اللي اتفتحت قدامك، وبعدها اضغط «تم التحقق — كمّل ✅» وهكمل تلقائياً."
+        "عدّي التحقق في المتصفح اللي اتفتح قدامك، وبعدها اضغط «تم التحقق — كمّل ✅» وهكمل تلقائياً."
     )
     if on_popup:
         try:
@@ -170,10 +191,19 @@ def launch_pc_hitl_handoff(
                 summary,
                 action_label="تم التحقق — كمّل ✅",
                 on_action=(lambda: on_done(task_id, url)) if on_done else None,
+                timeout_ms=180_000,
             )
         except TypeError:
-            on_popup(title, summary)
+            try:
+                on_popup(
+                    title,
+                    summary,
+                    action_label="تم التحقق — كمّل ✅",
+                    on_action=(lambda: on_done(task_id, url)) if on_done else None,
+                )
+            except TypeError:
+                on_popup(title, summary)
 
     data["task_id"] = task_id
     data["hitl_opened"] = True
-    return True, f"🛡️ فتحتلك صفحة التحقق في نافذة جاهزة على الكمبيوتر:\n{url}", data
+    return True, f"🛡️ فتحتلك صفحة التحقق جاهزة في متصفحك على الكمبيوتر:\n{url}", data

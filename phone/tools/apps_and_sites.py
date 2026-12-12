@@ -279,6 +279,26 @@ def resolve_website_login_url(site_query: str) -> tuple[str, str] | None:
     return None
 
 
+def resolve_website_homepage_url(site_query: str) -> str:
+    """Resolve an Arabic/English site name (e.g. 'فايفر', 'مستقل', 'اب وورك') to its clean homepage URL,
+    preserving any explicit full URL or deep path unchanged."""
+    raw = (site_query or "").strip()
+    if not raw:
+        return ""
+    m_url = _DOMAIN_OR_URL_RE.search(raw)
+    if m_url:
+        found = m_url.group(1).rstrip(".,;:!)")
+        return found if found.lower().startswith(("http://", "https://")) else f"https://{found}"
+    resolved = resolve_website_login_url(raw)
+    if resolved:
+        from urllib.parse import urlparse
+
+        p = urlparse(resolved[1])
+        if p.scheme and p.netloc:
+            return f"{p.scheme}://{p.netloc}/"
+    return raw
+
+
 async def _find_saved_contact_phone(user_id: int, person_query: str) -> str | None:
     """Look up a saved phone number for a person name inside the user's personal memories."""
     from core.db import get_memories

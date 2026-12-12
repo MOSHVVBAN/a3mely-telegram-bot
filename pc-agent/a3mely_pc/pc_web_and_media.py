@@ -72,6 +72,8 @@ def fetch_webpage_html(url: str, timeout: float = 12.0) -> tuple[str, str]:
     headers = {"User-Agent": _BROWSER_UA, "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"}
     jar = load_persistent_cookie_jar()
 
+    import urllib.error
+
     for ctx in (_ssl_context("os"), _ssl_context("certifi")):
         if ctx is None:
             continue
@@ -86,6 +88,14 @@ def fetch_webpage_html(url: str, timeout: float = 12.0) -> tuple[str, str]:
                 final_url = resp.geturl() or safe_url
                 save_persistent_cookie_jar(jar)
                 return raw.decode("utf-8", errors="replace"), final_url
+        except urllib.error.HTTPError as http_err:
+            try:
+                err_body = http_err.read(500_000).decode("utf-8", errors="replace")
+            except Exception:
+                err_body = ""
+            if http_err.code in (403, 429, 503) and err_body:
+                return err_body, (http_err.geturl() or safe_url)
+            continue
         except Exception:
             continue
 

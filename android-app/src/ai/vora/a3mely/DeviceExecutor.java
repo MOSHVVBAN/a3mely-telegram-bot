@@ -155,6 +155,8 @@ public class DeviceExecutor {
                             params.optString("click_text", ""),
                             params.optString("task_id", "")
                     );
+                case "open_url":
+                    return runIntentAction("url", params.optString("url", ""), "", "");
                 case "web_logout":
                     BackgroundWebReader.clearAllSessions(ctx);
                     return new ExecResult(true, "تم تسجيل الخروج ومسح جلسات التصفح المحفوظة على موبايلك بالكامل ✅");
@@ -1313,9 +1315,40 @@ public class DeviceExecutor {
                     .putExtra(WebPortalActivity.EXTRA_FIELDS_JSON, fieldsJson == null ? "[]" : fieldsJson)
                     .putExtra(WebPortalActivity.EXTRA_CLICK_TEXT, clickText == null ? "" : clickText)
                     .putExtra(WebPortalActivity.EXTRA_TASK_ID, taskId == null ? "" : taskId)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(i);
-            return new ExecResult(true, "🛡️ فتحتلك شاشة التحقق السريع على موبايلك — عدّي الكابتشا في ثانيتين وسأكمّل تلقائياً!");
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+
+            // Always post a high-priority heads-up notification so Android 10-15 BAL never silently swallows the handoff
+            try {
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    String chId = "a3mely_hitl_prompt";
+                    NotificationChannel ch = new NotificationChannel(
+                            chId, "التحقق الأمني السريع", NotificationManager.IMPORTANCE_HIGH);
+                    nm.createNotificationChannel(ch);
+                    PendingIntent pi = PendingIntent.getActivity(
+                            ctx, 7071, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                    Notification n = new Notification.Builder(ctx, chId)
+                            .setSmallIcon(android.R.drawable.ic_dialog_info)
+                            .setContentTitle("🛡️ اعملي — مطلوب تحقق سريع (CAPTCHA)")
+                            .setContentText("اضغط هنا لفتح الصفحة وإكمال التحقق وسأكمّل تلقائياً")
+                            .setContentIntent(pi)
+                            .setFullScreenIntent(pi, true)
+                            .setAutoCancel(true)
+                            .build();
+                    nm.notify(7071, n);
+                }
+            } catch (Exception ignored) {
+            }
+
+            if (Settings.canDrawOverlays(ctx)) {
+                ctx.startActivity(i);
+            } else {
+                try {
+                    ctx.startActivity(i);
+                } catch (Exception ignored) {
+                }
+            }
+            return new ExecResult(true, "🛡️ فتحتلك شاشة التحقق السريع على موبايلك (وبعتلك إشعار مباشر) — عدّي الكابتشا في ثانيتين وسأكمّل تلقائياً!");
         } catch (Exception e) {
             return new ExecResult(false, "تعذر فتح شاشة التحقق السريع: " + e.getMessage());
         }

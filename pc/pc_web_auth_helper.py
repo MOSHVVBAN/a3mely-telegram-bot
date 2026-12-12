@@ -31,6 +31,44 @@ def _is_login_screen_vision_result(res: dict) -> bool:
     return any(m in low for m in login_wall_markers)
 
 
+def _is_captcha_screen_vision_result(res: dict) -> bool:
+    """Detect whether Vision Co-Pilot reported that the browser is showing a blocking CAPTCHA / WAF screen."""
+    report = str(res.get("report") or "")
+    analysis = res.get("analysis") or {}
+    summary = str(analysis.get("context_summary") or "")
+    extracted = str(analysis.get("extracted_text") or "")
+    combined = f"{report}\n{summary}\n{extracted}"
+    upper = combined.upper()
+    if "CAPTCHA_SCREEN_VISIBLE" in upper or "CAPTCHA_CHALLENGE_DETECTED" in upper:
+        return True
+    low = combined.lower()
+    captcha_markers = (
+        "press & hold",
+        "press and hold",
+        "verify you are human",
+        "human verification",
+        "i'm not a robot",
+        "i am not a robot",
+        "just a moment",
+        "checking your browser",
+        "perimeterx",
+        "cloudflare",
+        "datadome",
+        "recaptcha",
+        "hcaptcha",
+        "turnstile",
+        "captcha",
+        "كابتشا",
+        "تحقق أمني",
+        "تحقق بشري",
+        "التحقق الأمني",
+        "اضغط مع الاستمرار",
+        "لست روبوت",
+        "تحقق أنك إنسان",
+    )
+    return any(m in low for m in captcha_markers)
+
+
 def _resolve_auth_login_url(target_url: str) -> tuple[str, str]:
     """Map an authenticated deep URL (e.g. fiverr.com/inbox) to `(site_label, site_login_url)`."""
     from features.browser_agent import resolve_login_target
@@ -52,17 +90,22 @@ async def handle_auth_wall_read(
     pc_online: bool,
     find_text: str = "",
     render_wait_sec: float = 4.2,
+    reopen_tab: bool = True,
 ) -> str:
-    """When cookie-less `web_read` hits a login wall:
-    1) If the user's PC is online -> open `target_url` in their real logged-in PC browser, wait briefly,
-       capture the screen, and read the actual messages/content directly via Vision Co-Pilot.
-    2) If the PC is offline OR the PC browser is also logged out -> automatically send our dedicated
+    """When cookie-less `web_read` hits a login wall or WAF:
+    1) If the user's PC is online -> open `target_url` in their real logged-in PC browser (unless `reopen_tab=False`
+       when resuming a solved HITL tab!), capture the screen, and read the real content via Vision Co-Pilot.
+    2) If Vision sees a CAPTCHA / Cloudflare / PerimeterX screen -> IMMEDIATELY trigger Interactive HITL Handoff
+       (persistent 3-min PC popup + 1-tap Telegram resume button) instead of giving up!
+    3) If the PC is offline OR the PC browser is logged out -> automatically send our dedicated
        Vercel Secure Login Portal button (`a3mely-telegram-bot-web-secure-logi.vercel.app`) with
        `target_url` queued so the bot reads the page immediately after login!"""
     extra_hint = f" — ابحث وركز تحديداً على: {find_text.strip()}" if find_text.strip() else ""
 
     if pc_online:
-        ok_open, _, _ = await send_command_to_pc(user_id, "web_open", {"url": target_url}, timeout_sec=18.0)
+        ok_open = True
+        if reopen_tab:
+            ok_open, _, _ = await send_command_to_pc(user_id, "web_open", {"url": target_url}, timeout_sec=16.0)
         if ok_open:
             if render_wait_sec > 0:
                 await asyncio.sleep(render_wait_sec)
@@ -70,7 +113,7 @@ async def handle_auth_wall_read(
                 user_id,
                 "capture_screen",
                 {"quality": 74, "max_width": 1600},
-                timeout_sec=25.0,
+                timeout_sec=22.0,
             )
             img_b64 = str((cap_data or {}).get("image_b64") or "")
             win_title = str((cap_data or {}).get("window_title") or "").strip()
@@ -82,10 +125,12 @@ async def handle_auth_wall_read(
                 if raw_img:
                     goal = (
                         f"افحص الصفحة المفتوحة أمامك في المتصفح (الرابط المطلوب: {target_url}{extra_hint}). "
-                        "اقرأ المحتوى الحقيقي الظاهر بدقة (الرسائل الجديدة، أسماء المرسلين، نص آخر رسالة، "
-                        "الإشعارات، الطلبات، أو بيانات الحساب) وبلغ المستخدم بكل التفاصيل الظاهرة بوضوح وبالعربية. "
-                        "فقط إذا كانت الصفحة الظاهرة هي صفحة تسجيل دخول (Sign In / Log In / خانة إيميل وباسورد) "
-                        "وليس الحساب مفتوحاً، اكتب LOGIN_SCREEN_VISIBLE في بداية ردك."
+                        "1) إذا كانت الصفحة الظاهرة عبارة عن تحقق أمني / كابتشا / Press & Hold / Cloudflare / Verify you are human "
+                        "يمنع عرض المحتوى، اكتب CAPTCHA_SCREEN_VISIBLE في بداية ردك فقط وصف الشاشة بجملة واحدة. "
+                        "2) إذا كانت الصفحة الظاهرة هي صفحة تسجيل دخول (Sign In / Log In / خانة إيميل وباسورد) وليس الحساب مفتوحاً، "
+                        "اكتب LOGIN_SCREEN_VISIBLE في بداية ردك. "
+                        "3) غير ذلك، اقرأ المحتوى الحقيقي الظاهر بدقة (الرسائل الجديدة، أسماء المرسلين، نص آخر رسالة، "
+                        "الإشعارات، الطلبات، أو بيانات الحساب) وبلغ المستخدم بكل التفاصيل الظاهرة بوضوح وبالعربية."
                     )
                     res = await run_pc_screen_copilot(
                         bot,
@@ -98,6 +143,19 @@ async def handle_auth_wall_read(
                         send_to_telegram=False,
                     )
                     report = str(res.get("report") or "").strip()
+                    if report and _is_captcha_screen_vision_result(res):
+                        from features.web_hitl_handoff import trigger_human_handoff
+
+                        return await trigger_human_handoff(
+                            bot,
+                            user_id,
+                            chat_id,
+                            target_url,
+                            action_kind="read",
+                            find_text=find_text,
+                            preferred_device="pc",
+                            already_opened_on_pc=True,
+                        )
                     if report and not _is_login_screen_vision_result(res):
                         return f"[تمت القراءة مباشرة من متصفح الكمبيوتر المسجّل 💻]\n\n{report}"
 

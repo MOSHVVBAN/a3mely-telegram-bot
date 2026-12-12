@@ -1,7 +1,7 @@
 # A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
-> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v53.0`**, **PC Agent `v1.6` (`ver=7`)**, **101/101 automated tests**).
+> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v54.0`**, **PC Agent `v1.7` (`ver=8`)**, **102/102 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
 > 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines; `< 400` lines enforced by test for `pc/` & `pc-agent/`). NEVER build 1000-line monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
@@ -15,8 +15,8 @@
 | **Production Runtime** | Private Hugging Face Space `moshvvban/a3mely-bot` (Gradio SDK 6.33.0, Python 3.12, ZeroGPU) |
 | **Git Repository** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` (push: `env -u GITHUB_TOKEN git push origin main`) |
 | **Database & Backup** | Async SQLite (`a3mely.db`, WAL mode) via `core/db.py` -> Private HF Dataset `moshvvban/a3mely-brain-db` |
-| **Android Companion APK** | **`v53.0`** (`versionCode=53`), Pure Java + Android SDK 34 (`minSdk=26`, ZERO AndroidX, Play Protect clean) |
-| **Windows PC Companion** | **`v1.6`** (`version_code=7`, `pc-agent/`), Lightweight Windows Tray Agent (`pystray` + Win32 `ctypes` + WinHTTP, persistent `BrowserProfile` + disk cookie jar + HITL CAPTCHA handoff, single `.exe` with in-place auto-updater, Defender clean) |
+| **Android Companion APK** | **`v54.0`** (`versionCode=54`), Pure Java + Android SDK 34 (`minSdk=26`, ZERO AndroidX, Play Protect clean, BAL-proof HITL notification + `open_url`) |
+| **Windows PC Companion** | **`v1.7`** (`version_code=8`, `pc-agent/`), Lightweight Windows Tray Agent (`pystray` + Win32 `ctypes` + WinHTTP, real-browser HITL handoff + 3-min resume popup + 403/503 challenge reader + persistent `BrowserProfile` & disk cookie jar, single `.exe` with in-place auto-updater, Defender clean) |
 | **Device Relay ($0 Forever)** | Firebase RTDB REST (`phone/firebase_relay.py` + `pc/firebase_relay.py` on `pair_codes/{code}` & `devices/{pc_token}`) — ZERO HF URLs inside binaries |
 | **AI Cascade Stack** | Tier 1: `$0` Local Brain + Voyager Skills -> Tier 2: Student LoRA (`moshvvban/a3mely-qwen2.5-7b-lora`) -> Tier 3: Cloud Gemini + Groq Failover |
 | **Voice STT (Local)** | `faster-whisper` (`base`, `int8`, `ar`) in `voice/local_stt.py` |
@@ -87,7 +87,7 @@
 │   ├── pdf_structurer.py / rich_pdf_maker.py / pdf_editor.py / exam_coach.py / smart_profile.py / memory_migration.py / ...
 │
 ├── phone/                              # Server-side Android bridge & modular phone tools
-│   ├── android_bridge.py               # `LATEST_APK_VERSION = 53`, FastAPI device routes, Firebase dispatch, APK binary verification
+│   ├── android_bridge.py               # `LATEST_APK_VERSION = 54`, FastAPI device routes, Firebase dispatch, APK binary verification
 │   ├── android_tools.py                # Backward-compatible facade over `phone/tools/`
 │   ├── tools/
 │   │   ├── apps_and_sites.py           # App package resolver (`learned_apps`), universal site login URLs, Anti-Ban list
@@ -106,10 +106,10 @@
 │   ├── bot_media_handlers.py           # Photos/docs/voice ingestion + Vision screen LRU cache + semantic indexing
 │   └── ui_views.py / bot_feature_handlers.py / islamic_habit_handlers.py
 │
-├── android-app/                        # Companion APK v53.0 (Pure Java, Android SDK 34, Play Protect clean)
-│   ├── AndroidManifest.xml             # `versionCode="53"`, `versionName="53.0"` (ZERO Accessibility/NotificationListener)
+├── android-app/                        # Companion APK v54.0 (Pure Java, Android SDK 34, Play Protect clean)
+│   ├── AndroidManifest.xml             # `versionCode="54"`, `versionName="54.0"` (ZERO Accessibility/NotificationListener)
 │   └── src/ai/vora/a3mely/
-│       ├── DeviceExecutor.java         # Master command router for ALL Android bridge actions (includes `web_hitl_handoff`, `set_alarm` EXTRA_DAYS, `dismiss_alarm`, `find_apps`)
+│       ├── DeviceExecutor.java         # Master command router for ALL Android bridge actions (includes `open_url`, BAL-proof `web_hitl_handoff`, `set_alarm` EXTRA_DAYS, `dismiss_alarm`, `find_apps`)
 │       ├── InstalledAppsHelper.java    # Universal category/intent/query installed-app discovery across ALL launcher & intent apps
 │       ├── UiMacroExecutor.java        # Tap/Type/Swipe/Back/Wait executor + Floating Visual Tap Beacon overlay fallback
 │       ├── DeviceFilesHelper.java      # Safe canonical local file browser, recursive + MediaStore search, text preview, mkdir/rename/share
@@ -117,41 +117,41 @@
 │       ├── BackgroundTaskRunner.java   # Local conditional delayed/periodic multi-step automation runner (`battery_below`, `charging`, `wifi_connected`)
 │       ├── BackgroundWebReader.java    # Stealth mobile Chrome WebView DOM reader/filler + shared `CAPTCHA_CHECK_JS` + instant `CAPTCHA_CHALLENGE_DETECTED` HITL fast-return
 │       ├── WebPortalActivity.java      # Interactive login/read/autofill/**HITL (`hitl`)** WebView portal with automatic challenge-cleared watcher, persistent `CookieManager.flush()` & `web_hitl_done` Firebase push
-│       ├── BridgeService.java          # `APP_VERSION_CODE = 53`, Firebase REST poller, auto-HITL `WebPortalActivity` handoff & Focus Lock guard
-│       ├── MainActivity.java           # `info.put("ver", 53)`, pairing UI & status dashboard
+│       ├── BridgeService.java          # `APP_VERSION_CODE = 54`, Firebase REST poller, clean single-owner HITL coordination & Focus Lock guard
+│       ├── MainActivity.java           # `info.put("ver", 54)`, pairing UI & status dashboard
 │       └── PhoneNotesHelper.java / NoteViewerActivity.java / FloatingVoiceService.java / VoiceCommandActivity.java / ...
 │
-├── pc/                                 # Server-side Windows PC Companion & Smart Cross-Device Orchestrator (`v1.6`, `LATEST_PC_AGENT_VERSION = 7`)
+├── pc/                                 # Server-side Windows PC Companion & Smart Cross-Device Orchestrator (`v1.7`, `LATEST_PC_AGENT_VERSION = 8`)
 │   ├── crypto.py                       # Zero-dependency Encrypt-then-MAC (nonce + SHA-256 CTR + HMAC-SHA256)
 │   ├── firebase_relay.py               # Encrypted $0 Firebase RTDB relay (`pair_codes/{code}`, `devices/{pc_token}/{info,cmds,results,inbox,drops}`)
 │   ├── pc_bridge.py / pc_sessions.py   # `paired_pcs` (with legacy auto-migration), `pc_pairing_codes`, `pc_copilot_sessions`, 6-digit pairing & Instant Drop
 │   ├── device_orchestrator.py          # Live PC+Phone availability check & `choose_best_device` smart cross-device router + failover
-│   ├── pc_web_auth_helper.py           # NEW (v1.6): Logged-in PC visual browser reader (`web_open` + `capture_screen` + Vision Co-Pilot) & automatic Vercel Secure Login Portal fallback
+│   ├── pc_web_auth_helper.py           # Logged-in PC visual browser reader (`web_open` + `capture_screen` + Vision Co-Pilot), auto CAPTCHA->HITL trigger, `reopen_tab=False` post-CAPTCHA resume & Vercel Secure Login Portal fallback
 │   ├── pc_inbox_sync.py                # Alt+Space Screen Co-Pilot -> `vision_screen_agent`, Smart Clipboard, PC->Telegram Drop, `pc_paired`, `pc_alarm_fired` & `pc_hitl_done` auto-resume
 │   ├── pc_tools.py                     # Core 5 PC tools (`inspect_pc_screen_copilot`, `search_or_fetch_pc_workspace_files`, `control_pc_session_and_power`, `activate_unified_focus_mode`, `send_instant_drop_to_pc`) + re-exports `pc_smart_tools`
-│   ├── pc_smart_tools.py               # 5 smart parity tools (`find_installed_pc_apps`, `launch_or_close_pc_app`, `browse_or_open_website_smart` with saved-session/visual/HITL, `manage_pc_alarms_and_timers`, `control_pc_media_notes_and_study`)
+│   ├── pc_smart_tools.py               # 5 smart parity tools (`find_installed_pc_apps`, `launch_or_close_pc_app`, `browse_or_open_website_smart` with `open`/`read`/`hitl` modes + saved-session/visual/HITL, `manage_pc_alarms_and_timers`, `control_pc_media_notes_and_study`)
 │   └── pc_ui.py                        # Clean zero-jargon `/pc` Control Hub, 1-tap `pc:self_update`, `pc:*` callbacks & Telegram->PC Instant Drop
 │
-├── pc-agent/                           # Lightweight Windows PC Companion v1.6 (`ver=7`, single `.exe`, ZERO keyloggers/hooks, in-place self-updater)
+├── pc-agent/                           # Lightweight Windows PC Companion v1.7 (`ver=8`, single `.exe`, ZERO keyloggers/hooks, in-place self-updater)
 │   ├── main.py / build_windows.spec    # Main-thread pairing + Named Mutex single-instance + Defender-clean PyInstaller spec (`upx=False`, BMP `.ico`, `certifi`, `winsound`, `winreg`)
 │   ├── assets/ / scripts/build_icon.py # Branded A3MELY logo + multi-size BMP Windows `.ico` generator
 │   └── a3mely_pc/
 │       ├── winhttp_client.py / http_client.py / win_net.py  # Native WinHTTP + 6-layer adaptive HTTPS (IPv4, OS/certifi, Schannel `curl.exe`, Cloudflare/Google DoH)
-│       ├── single_instance.py / updater.py / ui_update_dialog.py / ui_dialogs.py / ui_tray.py  # Mutex guard, SHA-256 in-place self-updater, RTL Arabic/English Paste UI
-│       ├── pc_edge_session.py          # NEW (v1.6): Persistent `%APPDATA%\A3MELY\BrowserProfile` (`--user-data-dir`), disk `LWPCookieJar` (`cookies.lwp`), blocking challenge detector & `launch_pc_hitl_handoff` 1-click resume popup
+│       ├── single_instance.py / updater.py / ui_update_dialog.py / ui_dialogs.py / ui_tray.py  # Mutex guard, SHA-256 in-place self-updater, 3-min HITL popup, RTL Arabic/English Paste UI
+│       ├── pc_edge_session.py          # Real-default-browser-first HITL (`open_url_for_hitl_on_pc`, fallback persistent `%APPDATA%\A3MELY\BrowserProfile`), disk `LWPCookieJar`, blocking challenge detector & `launch_pc_hitl_handoff` (`already_open`, 3-min popup)
 │       ├── app_discovery.py            # Start Menu `.lnk`, Registry `Uninstall`, UWP `Get-StartApps` discovery + Arabic/English fuzzy launch & safe close
 │       ├── pc_alarms.py                # Persistent `%APPDATA%\A3MELY\alarms.json` alarms/timers/study scheduler + chime + snooze popup + Telegram push
-│       ├── pc_web_and_media.py         # Default browser open, cookie-persistent `web_read` DOM extractor + CAPTCHA detection, Win32 media/volume keys, open windows, sandboxed `A3mely_Notes`
+│       ├── pc_web_and_media.py         # Default browser open, fast HTTP 403/429/503 challenge-aware cookie-persistent `web_read` DOM extractor, Win32 media/volume keys, open windows, sandboxed `A3mely_Notes`
 │       └── config.py / crypto.py / relay_client.py / screen_capture.py / workspace_rag.py / system_control.py / clipboard_watcher.py / command_router.py
 │
 ├── training/                           # Daily Kaggle QLoRA trainer (`training/kaggle/train_a3mely.py`) & `eval_suite.py`
 ├── .github/workflows/                  # `build_apk.yml`, `build_pc_agent.yml` (Windows `.exe` + `static/pc_agent_meta.json`), `sync-to-huggingface.yml`
-└── tests/                              # `test_evolution.py` (82) + `test_pc_companion.py` (7) + `test_pc_smart_v15.py` (8) + `test_edge_hitl_hygiene.py` (4) = 101 tests
+└── tests/                              # `test_evolution.py` (82) + `test_pc_companion.py` (7) + `test_pc_smart_v15.py` (8) + `test_edge_hitl_hygiene.py` (5) = 102 tests
 ```
 
 ---
 
-## 3. Complete Android Bridge Action Catalog (`DeviceExecutor.java` v53.0)
+## 3. Complete Android Bridge Action Catalog (`DeviceExecutor.java` v54.0)
 
 | Category | Android Action | Java Handler | Python Entrypoint / Tool | Execution Mode |
 |---|---|---|---|---|
@@ -159,16 +159,16 @@
 | **Local Files** | `files_list`, `files_search`, `files_read_info`, `files_manage` (`mkdir`/`rename`/`share`) | `DeviceFilesHelper.java` | `manage_phone_local_files` (`extended_device_tools.py`) | Direct (canonical root guard) |
 | **SMS & Contacts** | `contacts_search`, `sms_read`, `sms_send` | `DeviceSmsContactsHelper.java` | `manage_phone_sms_and_contacts` (`extended_device_tools.py`) | Direct (instant) |
 | **Background Runner** | `bg_task_run`, `bg_task_list`, `bg_task_cancel` | `BackgroundTaskRunner.java` | `manage_phone_background_tasks` (`extended_device_tools.py`) | Direct (bounded steps) |
-| **Web Automation & HITL** | `web_login`, `web_read`, `web_interact`, `web_autofill`, `web_hitl_handoff`, `web_logout` | `BackgroundWebReader.java` / `WebPortalActivity.java` | `browse_website_via_phone` / `web_hitl_handoff.py` | Direct + Self-Healing + HITL Auto-Resume |
+| **Web Automation & HITL** | `open_url`, `web_login`, `web_read`, `web_interact`, `web_autofill`, `web_hitl_handoff` (BAL-proof heads-up notification), `web_logout` | `DeviceExecutor.java` / `BackgroundWebReader.java` / `WebPortalActivity.java` | `browse_website_via_phone` / `web_hitl_handoff.py` | Direct + Self-Healing + HITL Auto-Resume |
 | **Alarms & Notes** | `set_alarm` (`EXTRA_DAYS`), `dismiss_alarm`, `get_alarms`, `set_timer`, `save_note` (`target_package`/`target_app`), `list_notes`, `read_note`, `open_note`, `delete_note` | `DeviceExecutor.java` / `PhoneNotesHelper.java` | `device_tools.py` / `phone_notes.py` | Direct (Real-App-First) |
 | **Apps & Hardware** | `find_apps`, `open_app`, `play_store_open`, `list_apps`, `intent_action`, `dial`, `flashlight`, `ringer`, `find_phone`, `urgent_ring`, `status`, `tts`, `clipboard`, `shake_config`, `locate_phone`, `secretary`, `lock_phone`, `focus_lock`, `focus_unlock`, `take_photo`, `anti_theft` | `DeviceExecutor.java` / `InstalledAppsHelper.java` | `device_tools.py` / `app_discovery.py` / `local_commands.py` | Direct (instant) |
 
-### 3B. Windows PC Companion Action Catalog (`command_router.py` v1.6)
+### 3B. Windows PC Companion Action Catalog (`command_router.py` v1.7)
 
 | Category | PC Action | Windows Handler (`a3mely_pc/`) | Server Tool / Orchestrator |
 |---|---|---|---|
 | **Installed Apps & Windows** | `apps_list`, `apps_search`, `app_launch`, `app_close`, `windows_list` | `app_discovery.py` / `pc_web_and_media.py` | `find_installed_pc_apps`, `launch_or_close_pc_app`, `control_pc_media_notes_and_study` |
-| **Smart Web, Profile & HITL** | `web_open`, `web_read` (persistent cookie jar + CAPTCHA detect), `web_hitl_handoff` (persistent `BrowserProfile` window + 1-click resume) | `pc_web_and_media.py` / `pc_edge_session.py` | `browse_or_open_website_smart`, `pc_web_auth_helper.py`, `web_hitl_handoff.py` |
+| **Smart Web, Profile & HITL** | `web_open`, `web_read` (persistent cookie jar + fast 403/503 CAPTCHA detect), `web_hitl_handoff` (real default browser + `already_open` + 3-min 1-click resume popup) | `pc_web_and_media.py` / `pc_edge_session.py` | `browse_or_open_website_smart`, `pc_web_auth_helper.py`, `web_hitl_handoff.py` |
 | **Alarms, Timers & Study** | `alarm_set`, `timer_set`, `alarm_list`, `alarm_cancel`, `study_session`, `focus_mode` | `pc_alarms.py` / `system_control.py` | `manage_pc_alarms_and_timers`, `control_pc_media_notes_and_study`, `activate_unified_focus_mode` |
 | **Media, Notes & Workspace** | `media_control`, `notes_action`, `files_list`, `files_search`, `files_read`, `files_fetch` | `pc_web_and_media.py` / `workspace_rag.py` | `control_pc_media_notes_and_study`, `search_or_fetch_pc_workspace_files` |
 | **Co-Pilot, Session & Update** | `capture_screen`, `copilot_popup`, `clipboard_*`, `lock`, `sleep`, `shutdown`, `restart`, `cancel_power`, `status`, `self_update` | `screen_capture.py` / `system_control.py` / `updater.py` | `inspect_pc_screen_copilot`, `control_pc_session_and_power`, `/pc` UI |
@@ -210,7 +210,7 @@
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Full syntax compile + 101-test automated suite (SQLite + mocks + Java/XML/PC Defender/Edge Hygiene/HITL/Cross-Device audits)
+# 1. Full syntax compile + 102-test automated suite (SQLite + mocks + Java/XML/PC Defender/Edge Hygiene/HITL/Cross-Device audits)
 python3 -m compileall -q app.py core features phone pc pc-agent handlers voice knowledge training tests && python3 -m unittest tests/test_pc_companion.py tests/test_pc_smart_v15.py tests/test_edge_hitl_hygiene.py tests/test_evolution.py -v
 
 # 2. Push to private GitHub (triggers build_apk.yml if android-app/ changed, build_pc_agent.yml if pc-agent/ changed -> sync-to-huggingface.yml)

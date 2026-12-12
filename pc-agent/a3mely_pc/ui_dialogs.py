@@ -135,6 +135,7 @@ def show_copilot_popup(
     *,
     action_label: str = "",
     on_action: Callable[[], None] | None = None,
+    timeout_ms: int = 18000,
 ) -> None:
     """Display a small unobtrusive bottom-right pop-up with optional Copy or Action button."""
     def _run():
@@ -191,7 +192,8 @@ def show_copilot_popup(
                 btn_bar, text="إغلاق", command=root.destroy, bg="#334155", fg="white",
                 activebackground="#475569", relief="flat", cursor="hand2", padx=12, pady=4,
             ).pack(side="right")
-            root.after(18000, root.destroy)
+            if int(timeout_ms or 0) > 0:
+                root.after(int(timeout_ms), root.destroy)
             root.mainloop()
         except Exception:
             pass
