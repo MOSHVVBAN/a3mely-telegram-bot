@@ -83,8 +83,16 @@ class A3melyPcAgent:
             on_state_changed=self._refresh_ui,
             on_self_update=self._handle_remote_self_update,
             alarm_manager=self.alarm_manager,
+            on_hitl_done=self._on_pc_hitl_done,
         )
         self.hotkey = SafeAltSpaceHotkeyListener(on_trigger=self.trigger_screen_copilot)
+
+    def _on_pc_hitl_done(self, task_id: str, url: str) -> None:
+        if self.cfg.is_paired():
+            self.relay.push_inbox(
+                "pc_hitl_done",
+                {"task_id": task_id, "url": url, "device_name": self.cfg.device_name},
+            )
 
     def _on_pc_alarm_fired(self, item: dict) -> None:
         if self.cfg.is_paired():

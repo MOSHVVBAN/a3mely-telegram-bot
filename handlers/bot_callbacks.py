@@ -583,5 +583,20 @@ async def handle_pc_action_cb(callback: CallbackQuery, bot: Bot) -> None:
     await handle_pc_callback(callback, bot)
 
 
+@callbacks_router.callback_query(F.data.startswith("hitl_done:"))
+async def handle_hitl_done_cb(callback: CallbackQuery, bot: Bot) -> None:
+    from features.web_hitl_handoff import complete_hitl_task
+
+    task_id = (callback.data or "").split(":", 1)[1].strip()
+    await callback.answer("⚙️ جاري استكمال خطوتك بالجلسة المحفوظة...")
+    if callback.message:
+        try:
+            await callback.message.edit_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+    await complete_hitl_task(bot, callback.from_user.id, task_id=task_id)
+
+
+
 
 

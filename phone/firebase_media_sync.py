@@ -148,6 +148,19 @@ async def _deliver_inbox_item(bot: Bot, user_id: int, item: dict) -> None:
         )
         return
 
+    if kind == "web_hitl_done":
+        from features.web_hitl_handoff import complete_hitl_task
+
+        await complete_hitl_task(
+            bot,
+            user_id,
+            task_id=str(item.get("task_id") or ""),
+            resumed_url=str(item.get("url") or ""),
+            extracted_text=str(item.get("extracted_text") or ""),
+            source_device="phone",
+        )
+        return
+
     if kind == "shared_item":
         await _handle_shared_item(bot, user_id, item, raw_img)
         return

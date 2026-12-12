@@ -49,6 +49,7 @@ class PcCommandRouter:
         on_state_changed: Callable[[], None] | None = None,
         on_self_update: Callable[[], tuple[bool, str]] | None = None,
         alarm_manager: PcAlarmManager | None = None,
+        on_hitl_done: Callable[[str, str], None] | None = None,
     ) -> None:
         self.cfg = cfg
         self.focus_guard = focus_guard
@@ -57,6 +58,7 @@ class PcCommandRouter:
         self.on_state_changed = on_state_changed
         self.on_self_update = on_self_update
         self.alarm_manager = alarm_manager
+        self.on_hitl_done = on_hitl_done
 
     def execute(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
         act = (action or "").strip().lower()
@@ -199,6 +201,19 @@ class PcCommandRouter:
 
             if act == "web_open":
                 return open_url_in_pc_browser(str(p.get("url") or ""))
+
+            if act == "web_hitl_handoff":
+                from a3mely_pc.pc_edge_session import launch_pc_hitl_handoff
+                from a3mely_pc.pc_web_and_media import validate_http_url
+
+                safe_u = validate_http_url(str(p.get("url") or ""))
+                return launch_pc_hitl_handoff(
+                    safe_u,
+                    task_id=str(p.get("task_id") or ""),
+                    reason=str(p.get("reason") or ""),
+                    on_popup=self.on_popup,
+                    on_done=self.on_hitl_done,
+                )
 
             if act == "web_read":
                 return read_webpage_from_pc(

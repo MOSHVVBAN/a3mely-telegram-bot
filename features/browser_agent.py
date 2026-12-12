@@ -328,7 +328,17 @@ def start_background_secure_login_consumer(
                 else:
                     await bot.send_message(chat_id=chat_id, text=f"❌ فشل تسجيل الدخول إلى {site_label}:\n{detail}"[:3800])
                 return
-            if result.startswith(("LOGIN_NEEDS_2FA:", "LOGIN_BLOCKED_CAPTCHA:", "⚠️")):
+            if result.startswith("LOGIN_BLOCKED_CAPTCHA:"):
+                from features.web_hitl_handoff import trigger_human_handoff
+
+                handoff_res = await trigger_human_handoff(
+                    bot, user_id, chat_id, target_url or login_url, action_kind="read"
+                )
+                if not handoff_res.startswith("HITL_HANDOFF_OPENED"):
+                    clean_err = result.split(":", 1)[1].strip()
+                    await bot.send_message(chat_id=chat_id, text=f"⚠️ {clean_err}"[:3800])
+                return
+            if result.startswith(("LOGIN_NEEDS_2FA:", "⚠️")):
                 clean_err = result.split(":", 1)[1].strip() if ":" in result and result.startswith("LOGIN_") else result
                 await bot.send_message(chat_id=chat_id, text=f"⚠️ {clean_err}"[:3800])
                 return
@@ -404,6 +414,12 @@ def build_browser_agent_tools(bot: Bot, user_id: int, chat_id: int, _mark) -> li
             return (
                 f"LOGIN_FAILED (REAL SITE ERROR — DO NOT CLAIM CAPTCHA/CLOUDFLARE): {detail}. "
                 f"A fresh 1-time retry Secure Login Portal button was already sent to the user in chat."
+            )
+        if result.startswith("LOGIN_BLOCKED_CAPTCHA:"):
+            from features.web_hitl_handoff import trigger_human_handoff
+
+            return await trigger_human_handoff(
+                bot, user_id, chat_id, target_url or resolved_url, action_kind="read"
             )
         return result
 

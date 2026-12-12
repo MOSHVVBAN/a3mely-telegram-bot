@@ -226,39 +226,57 @@ def _extract_job_candidate(
     return _extract_job_candidates(row, title, body_text, links, kw_terms, limit=1)[0]
 
 
+def _parse_edge_web_read_output(url: str, raw: str) -> tuple[str, str, str, str, list[tuple[str, str]]]:
+    title = url[:80]
+    m_t = re.search(r"^TITLE:\s*(.+)$", raw, flags=re.MULTILINE)
+    if m_t:
+        title = m_t.group(1).strip()[:80]
+    body = raw.split("TEXT:", 1)[1].split("LINKS:", 1)[0].strip() if "TEXT:" in raw else raw[:12_000]
+    parsed_links: list[tuple[str, str]] = []
+    if "LINKS:" in raw:
+        for ln in raw.split("LINKS:", 1)[1].splitlines():
+            m_l = re.search(r"(https?://\S+)", ln)
+            if m_l:
+                u_found = m_l.group(1).rstrip(").,;")
+                t_found = ln.replace(m_l.group(1), "").strip(" -•|[]()")[:120]
+                parsed_links.append((t_found or u_found, u_found))
+    m_p = _PRICE_RE.search(body)
+    p_str = (m_p.group(1) or m_p.group(2) or "").strip() if m_p else ""
+    sig = hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
+    return title, sig, p_str, body[:15_000], parsed_links
+
+
 async def _fetch_page_with_phone_fallback(
     user_id: int, url: str
 ) -> tuple[str, str, str, str, list[tuple[str, str]]]:
-    """Fetch snapshot via cloud HTTP first, falling back to paired phone `web_read` for blocked/JS/login sites."""
+    """Edge-First fetch: prefer the user's own residential IP (online Phone or Windows PC with persistent cookies)
+    to avoid cloud datacenter CAPTCHAs, falling back cleanly to paced cloud HTTP if no edge device is online."""
+    from core.web_hygiene import (
+        enforce_domain_pacing_async,
+        fetch_via_user_edge_first,
+        looks_like_captcha_output,
+        mark_domain_challenge_cooldown,
+    )
+
+    edge_raw, edge_src = await fetch_via_user_edge_first(user_id, url, timeout_sec=16.0)
+    if edge_raw and not looks_like_captcha_output(edge_raw):
+        return _parse_edge_web_read_output(url, edge_raw)
+
     cached_res: tuple[str, str, str, str, list[tuple[str, str]]] | None = None
     try:
+        await enforce_domain_pacing_async(url, min_gap_sec=1.0, jitter_sec=0.5)
         cached_res = await asyncio.to_thread(_fetch_page_snapshot_detailed, url)
-        if len(cached_res[3] or "") >= 45:
+        if len(cached_res[3] or "") >= 45 and not looks_like_captcha_output(cached_res[3] or ""):
             return cached_res
+        if looks_like_captcha_output(cached_res[3] or ""):
+            mark_domain_challenge_cooldown(url, cooldown_sec=600.0)
     except Exception:
         pass
 
-    if await get_paired_device(user_id):
+    if not edge_src and await get_paired_device(user_id):
         ok_ph, ph_raw = await send_command_to_phone(user_id, "web_read", {"url": url}, timeout_sec=16.0)
         if ok_ph and ph_raw:
-            raw = str(ph_raw)
-            title = url[:80]
-            m_t = re.search(r"^TITLE:\s*(.+)$", raw, flags=re.MULTILINE)
-            if m_t:
-                title = m_t.group(1).strip()[:80]
-            body = raw.split("TEXT:", 1)[1].split("LINKS:", 1)[0].strip() if "TEXT:" in raw else raw[:12_000]
-            parsed_links: list[tuple[str, str]] = []
-            if "LINKS:" in raw:
-                for ln in raw.split("LINKS:", 1)[1].splitlines():
-                    m_l = re.search(r"(https?://\S+)", ln)
-                    if m_l:
-                        u_found = m_l.group(1).rstrip(").,;")
-                        t_found = ln.replace(m_l.group(1), "").strip(" -•|[]()")[:120]
-                        parsed_links.append((t_found or u_found, u_found))
-            m_p = _PRICE_RE.search(body)
-            p_str = (m_p.group(1) or m_p.group(2) or "").strip() if m_p else ""
-            sig = hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
-            return title, sig, p_str, body[:15_000], parsed_links
+            return _parse_edge_web_read_output(url, str(ph_raw))
 
     if cached_res is not None:
         return cached_res
@@ -730,13 +748,15 @@ async def _run_watchdog_checks(bot: Bot) -> None:
                     )
         except Exception:
             logging.debug("Watchdog check skipped for #%s", r.get("id"))
-        await asyncio.sleep(0.5)
+        from core.web_hygiene import compute_jittered_delay
+
+        await asyncio.sleep(compute_jittered_delay(0.8, 0.35))
 
 
 def register_watchdog_job(scheduler, bot: Bot) -> None:
     scheduler.add_job(
         _run_watchdog_checks,
-        trigger=IntervalTrigger(minutes=15),
+        trigger=IntervalTrigger(minutes=15, jitter=180),
         args=[bot],
         id="web_price_watchdog",
         replace_existing=True,

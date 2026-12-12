@@ -136,7 +136,15 @@ def build_web_browser_tool(user_id: int, _mark, bot=None, chat_id: int = 0) -> l
             except Exception:
                 pass
         if action == "web_read":
+            from core.web_hygiene import looks_like_captcha_output
             from features.login_diagnostics import is_login_redirect_or_auth_wall
+
+            if msg and looks_like_captcha_output(msg):
+                from features.web_hitl_handoff import trigger_human_handoff
+
+                return await trigger_human_handoff(
+                    bot, user_id, chat_id, safe_read_url, action_kind="read", find_text=find_text
+                )
 
             if msg and is_login_redirect_or_auth_wall(safe_read_url, msg):
                 if not pc_online_flag:

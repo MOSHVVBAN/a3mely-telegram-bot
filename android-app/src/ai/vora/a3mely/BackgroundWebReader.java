@@ -126,6 +126,20 @@ public class BackgroundWebReader {
     }
 
     /**
+     * Shared blocking CAPTCHA / Cloudflare challenge detector used by BackgroundWebReader & WebPortalActivity HITL mode.
+     */
+    public static final String CAPTCHA_CHECK_JS =
+            "(function(){"
+            + "var t = (document.body ? (document.body.innerText || '') : '').trim();"
+            + "var low = t.toLowerCase();"
+            + "var cfText = (low.indexOf('just a moment') >= 0 || low.indexOf('checking your browser') >= 0 || low.indexOf('verify you are human') >= 0 || low.indexOf('press & hold') >= 0 || low.indexOf('press and hold') >= 0 || low.indexOf('attention required') >= 0 || low.indexOf('تحقق أنك إنسان') >= 0);"
+            + "var cfDom = !!(document.querySelector('#challenge-running, .cf-turnstile, iframe[src*=\"challenges.cloudflare.com\"], iframe[src*=\"hcaptcha\"], iframe[src*=\"recaptcha/api2/bframe\"], .px-captcha, #px-captcha'));"
+            + "var hasPwd = !!(document.querySelector('input[type=\"password\"]'));"
+            + "var blocking = cfText || (cfDom && !hasPwd && t.length < 700);"
+            + "return JSON.stringify({blocking: blocking, url: location.href || '', len: t.length, snippet: t.substring(0, 300)});"
+            + "})();";
+
+    /**
      * Shared crash-proof JS form filler used by BOTH silent BackgroundWebReader AND visible WebPortalActivity autofill!
      */
     public static String buildFillAndClickJs(String fieldsJson, String clickText, boolean autoClick) {
@@ -325,24 +339,32 @@ public class BackgroundWebReader {
                 + "var rs = document.readyState || '';"
                 + "var t = (document.body ? (document.body.innerText || '') : '').trim();"
                 + "var low = t.toLowerCase();"
-                + "var isCf = (low.indexOf('just a moment') >= 0 || low.indexOf('checking your browser') >= 0 || low.indexOf('verify you are human') >= 0);"
+                + "var isCf = (low.indexOf('just a moment') >= 0 || low.indexOf('checking your browser') >= 0 || low.indexOf('verify you are human') >= 0 || low.indexOf('press & hold') >= 0 || low.indexOf('تحقق أنك إنسان') >= 0);"
+                + "var cfDom = !!(document.querySelector('#challenge-running, .cf-turnstile, iframe[src*=\"challenges.cloudflare.com\"], iframe[src*=\"hcaptcha\"], .px-captcha'));"
+                + "var hasPwd = !!(document.querySelector('input[type=\"password\"]'));"
+                + "var blockingCf = isCf || (cfDom && !hasPwd && t.length < 700);"
                 + "var hasInputs = document.querySelectorAll('textarea, input:not([type=hidden]), select, [contenteditable=\"true\"], [role=\"textbox\"]').length > 0;"
                 + "var hasText = t.length > 40;"
-                + "return JSON.stringify({rs: rs, cf: isCf, inputs: hasInputs, text: hasText});"
+                + "return JSON.stringify({rs: rs, cf: blockingCf, inputs: hasInputs, text: hasText, url: location.href || '', snippet: t.substring(0, 260)});"
                 + "})();";
 
         webView.evaluateJavascript(checkJs, raw -> {
             if (destroyed.get() || primaryActionFired.get()) return;
             boolean ready = forceNow;
+            boolean isBlockingCf = false;
+            String curUrl = url;
+            String snippet = "";
             try {
                 String decoded = decodeJsString(raw);
                 if (decoded != null && decoded.startsWith("{") && decoded.endsWith("}")) {
                     JSONObject st = new JSONObject(decoded);
                     String rs = st.optString("rs", "");
-                    boolean cf = st.optBoolean("cf", false);
+                    isBlockingCf = st.optBoolean("cf", false);
+                    curUrl = st.optString("url", url);
+                    snippet = st.optString("snippet", "");
                     boolean hasInputs = st.optBoolean("inputs", false);
                     boolean hasText = st.optBoolean("text", false);
-                    if (!cf && ("complete".equals(rs) || "interactive".equals(rs))) {
+                    if (!isBlockingCf && ("complete".equals(rs) || "interactive".equals(rs))) {
                         if (interactMode) {
                             if (hasInputs || (pollAttempts >= 4 && hasText)) {
                                 ready = true;
@@ -354,6 +376,19 @@ public class BackgroundWebReader {
                 }
             } catch (Exception ignored) {
                 if (pollAttempts >= 4) ready = true;
+            }
+
+            // Fast-return for Interactive Human-in-the-Loop (HITL) CAPTCHA handoff instead of timing out!
+            if (isBlockingCf && pollAttempts >= 4) {
+                if (primaryActionFired.compareAndSet(false, true)) {
+                    try {
+                        CookieManager.getInstance().flush();
+                    } catch (Exception ignored) {
+                    }
+                    resultRef.set("CAPTCHA_CHALLENGE_DETECTED\n\nURL: " + curUrl + "\n\nTEXT:\n" + snippet);
+                    latch.countDown();
+                }
+                return;
             }
 
             if (ready) {

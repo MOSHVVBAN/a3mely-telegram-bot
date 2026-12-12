@@ -61,19 +61,30 @@ def open_url_in_pc_browser(url: str) -> tuple[bool, str, dict[str, Any]]:
 
 
 def fetch_webpage_html(url: str, timeout: float = 12.0) -> tuple[str, str]:
-    """Fetch HTML using the PC's real local IP with urllib + Windows Schannel curl.exe fallback."""
+    """Fetch HTML using the PC's real local IP + persistent disk cookie jar with curl.exe Schannel fallback."""
+    from a3mely_pc.pc_edge_session import (
+        get_cookie_jar_path,
+        load_persistent_cookie_jar,
+        save_persistent_cookie_jar,
+    )
+
     safe_url = validate_http_url(url)
     headers = {"User-Agent": _BROWSER_UA, "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"}
+    jar = load_persistent_cookie_jar()
 
     for ctx in (_ssl_context("os"), _ssl_context("certifi")):
         if ctx is None:
             continue
         try:
-            opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx))
+            opener = urllib.request.build_opener(
+                urllib.request.HTTPCookieProcessor(jar),
+                urllib.request.HTTPSHandler(context=ctx),
+            )
             req = urllib.request.Request(safe_url, headers=headers)
             with opener.open(req, timeout=timeout) as resp:
                 raw = resp.read(1_500_000)
                 final_url = resp.geturl() or safe_url
+                save_persistent_cookie_jar(jar)
                 return raw.decode("utf-8", errors="replace"), final_url
         except Exception:
             continue
@@ -81,10 +92,12 @@ def fetch_webpage_html(url: str, timeout: float = 12.0) -> tuple[str, str]:
     curl_exe = find_system_curl()
     if curl_exe:
         try:
+            cookie_file = str(get_cookie_jar_path())
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             res = subprocess.run(
                 [
                     curl_exe, "-sS", "-L", "-4", "--ssl-no-revoke",
+                    "-b", cookie_file, "-c", cookie_file,
                     "--max-time", str(int(timeout)),
                     "-A", _BROWSER_UA,
                     safe_url,
@@ -217,9 +230,18 @@ def extract_structured_webpage(html_text: str, base_url: str, max_chars: int = 7
 
 
 def read_webpage_from_pc(url: str, max_chars: int = 7000) -> tuple[bool, str, dict[str, Any]]:
+    from a3mely_pc.pc_edge_session import detect_blocking_challenge_html
+
     raw_html, final_url = fetch_webpage_html(url)
     structured = extract_structured_webpage(raw_html, final_url, max_chars=max_chars)
-    return True, "تمت قراءة الصفحة من الكمبيوتر بنجاح 🌐", {"url": final_url, "content": structured}
+    is_captcha = detect_blocking_challenge_html(raw_html)
+    if is_captcha:
+        structured = "CAPTCHA_CHALLENGE_DETECTED\n\n" + structured
+    return (
+        True,
+        "تم رصد تحقق أمني على الصفحة 🛡️" if is_captcha else "تمت قراءة الصفحة من الكمبيوتر بنجاح 🌐",
+        {"url": final_url, "content": structured, "captcha_detected": is_captcha},
+    )
 
 
 def control_pc_media(action: str, steps: int = 3) -> tuple[bool, str, dict[str, Any]]:

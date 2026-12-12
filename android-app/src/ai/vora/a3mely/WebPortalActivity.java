@@ -36,9 +36,10 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class WebPortalActivity extends Activity {
     public static final String EXTRA_URL = "portal_url";
-    public static final String EXTRA_MODE = "portal_mode"; // "login", "read", or "autofill"
+    public static final String EXTRA_MODE = "portal_mode"; // "login", "read", "autofill", or "hitl"
     public static final String EXTRA_FIELDS_JSON = "portal_fields_json";
     public static final String EXTRA_CLICK_TEXT = "portal_click_text";
+    public static final String EXTRA_TASK_ID = "portal_task_id";
 
     private static volatile CountDownLatch activeLatch;
     private static final AtomicReference<String> extractedText = new AtomicReference<>("");
@@ -48,10 +49,17 @@ public class WebPortalActivity extends Activity {
     private TextView titleView;
     private boolean autoReadMode = false;
     private boolean autoFillMode = false;
+    private boolean hitlMode = false;
     private String pendingFieldsJson = "[]";
     private String pendingClickText = "";
+    private String hitlTaskId = "";
+    private String initialUrl = "";
     private boolean extractedOnce = false;
     private boolean autofillApplied = false;
+    private boolean hitlPollStarted = false;
+    private boolean hitlCompleted = false;
+    private boolean sawChallengeInHitl = false;
+    private int hitlChecks = 0;
 
     public static void prepareReadSession() {
         extractedText.set("");
@@ -75,12 +83,16 @@ public class WebPortalActivity extends Activity {
 
         String url = getIntent().getStringExtra(EXTRA_URL);
         String mode = getIntent().getStringExtra(EXTRA_MODE);
+        initialUrl = url != null ? url : "";
         autoReadMode = "read".equals(mode);
         autoFillMode = "autofill".equals(mode);
+        hitlMode = "hitl".equals(mode);
         String fJson = getIntent().getStringExtra(EXTRA_FIELDS_JSON);
         String cTxt = getIntent().getStringExtra(EXTRA_CLICK_TEXT);
+        String tId = getIntent().getStringExtra(EXTRA_TASK_ID);
         pendingFieldsJson = (fJson != null && !fJson.trim().isEmpty()) ? fJson : "[]";
         pendingClickText = cTxt != null ? cTxt : "";
+        hitlTaskId = tId != null ? tId : "";
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -96,6 +108,8 @@ public class WebPortalActivity extends Activity {
         titleView = new TextView(this);
         if (autoReadMode) {
             titleView.setText("A3MELY — جاري قراءة الصفحة...");
+        } else if (hitlMode) {
+            titleView.setText("A3MELY — أكمل التحقق السريع وسأكمّل تلقائياً");
         } else if (autoFillMode) {
             titleView.setText("A3MELY — جاري تعبئة بياناتك تلقائياً...");
         } else {
@@ -108,7 +122,7 @@ public class WebPortalActivity extends Activity {
         bar.addView(titleView, tLp);
 
         Button doneBtn = new Button(this);
-        doneBtn.setText(autoReadMode ? "إغلاق" : (autoFillMode ? "تم الإرسال ✓" : "تم التسجيل ✓"));
+        doneBtn.setText(autoReadMode ? "إغلاق" : (hitlMode ? "تم التحقق ✓" : (autoFillMode ? "تم الإرسال ✓" : "تم التسجيل ✓")));
         doneBtn.setAllCaps(false);
         doneBtn.setTextSize(13);
         doneBtn.setTextColor(Color.WHITE);
@@ -139,10 +153,74 @@ public class WebPortalActivity extends Activity {
         if (autoReadMode && !extractedOnce) {
             extractedOnce = true;
             mainHandler.postDelayed(new ExtractRunnable(this), 2200L);
+        } else if (hitlMode && !hitlCompleted) {
+            if (!"[]".equals(pendingFieldsJson) && !autofillApplied) {
+                mainHandler.postDelayed(new AutoFillRunnable(this), 1300L);
+            }
+            if (!hitlPollStarted) {
+                hitlPollStarted = true;
+                mainHandler.postDelayed(new HitlPollRunnable(this), 1600L);
+            }
         } else if (autoFillMode && !autofillApplied) {
             // Delay 1.4s for page JS hydration, then inject all fields automatically (without auto-clicking so user solves any CAPTCHA or confirms)
             mainHandler.postDelayed(new AutoFillRunnable(this), 1400L);
         }
+    }
+
+    void pollHitlResolution() {
+        if (webView == null || hitlCompleted || isFinishing()) return;
+        hitlChecks++;
+        webView.evaluateJavascript(BackgroundWebReader.CAPTCHA_CHECK_JS, raw -> {
+            if (webView == null || hitlCompleted || isFinishing()) return;
+            boolean stillBlocked = false;
+            String curUrl = webView.getUrl() != null ? webView.getUrl() : initialUrl;
+            int bodyLen = 0;
+            try {
+                String decoded = new JSONArray("[" + raw + "]").getString(0);
+                org.json.JSONObject st = new org.json.JSONObject(decoded);
+                stillBlocked = st.optBoolean("blocking", false);
+                curUrl = st.optString("url", curUrl);
+                bodyLen = st.optInt("len", 0);
+            } catch (Exception ignored) {
+            }
+            if (stillBlocked) {
+                sawChallengeInHitl = true;
+            }
+            boolean clearedAfterChallenge = sawChallengeInHitl && !stillBlocked && bodyLen > 120;
+            boolean redirectedCleanly = !stillBlocked && hitlChecks >= 3 && bodyLen > 180
+                    && !curUrl.isEmpty() && !curUrl.equals(initialUrl);
+            if (clearedAfterChallenge || redirectedCleanly) {
+                completeHitlAndNotify();
+            } else if (hitlChecks < 90) {
+                mainHandler.postDelayed(new HitlPollRunnable(this), 1600L);
+            }
+        });
+    }
+
+    void completeHitlAndNotify() {
+        if (hitlCompleted) return;
+        hitlCompleted = true;
+        CookieManager.getInstance().flush();
+        String curUrl = webView != null && webView.getUrl() != null ? webView.getUrl() : initialUrl;
+        if (webView == null) {
+            notifyBotHitlDone(curUrl, "");
+            finishWithResult("");
+            return;
+        }
+        String js = "(function(){ var t = document.body ? document.body.innerText : ''; return t.substring(0, 4200); })();";
+        webView.evaluateJavascript(js, raw -> {
+            String clean = "";
+            if (raw != null && !"null".equals(raw)) {
+                try {
+                    clean = new JSONArray("[" + raw + "]").getString(0);
+                } catch (Exception ignored) {
+                }
+            }
+            String out = "URL: " + curUrl + "\n\nTEXT:\n" + clean.trim();
+            notifyBotHitlDone(curUrl, out);
+            Toast.makeText(this, "تم اجتياز التحقق وحفظ الجلسة — جاري الإكمال تلقائياً ✅", Toast.LENGTH_SHORT).show();
+            finishWithResult(out);
+        });
     }
 
     void runAutoFillInjection() {
@@ -202,6 +280,10 @@ public class WebPortalActivity extends Activity {
 
     void onDoneClicked() {
         CookieManager.getInstance().flush();
+        if (hitlMode) {
+            completeHitlAndNotify();
+            return;
+        }
         if (!autoReadMode && !autoFillMode) {
             String curUrl = webView != null && webView.getUrl() != null ? webView.getUrl() : "";
             notifyBotLoginSuccess(curUrl);
@@ -212,10 +294,56 @@ public class WebPortalActivity extends Activity {
         finishWithResult("");
     }
 
+    private void notifyBotHitlDone(String currentUrl, String extracted) {
+        String token = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString("device_token", "");
+        if (token == null || token.isEmpty()) return;
+        new Thread(new NotifyHandoffRunnable(token, hitlTaskId, currentUrl, extracted)).start();
+    }
+
     private void notifyBotLoginSuccess(String currentUrl) {
         String token = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString("device_token", "");
         if (token == null || token.isEmpty()) return;
         new Thread(new NotifyLoginRunnable(token, currentUrl)).start();
+    }
+
+    private static class NotifyHandoffRunnable implements Runnable {
+        private final String token;
+        private final String taskId;
+        private final String currentUrl;
+        private final String extracted;
+
+        NotifyHandoffRunnable(String token, String taskId, String currentUrl, String extracted) {
+            this.token = token;
+            this.taskId = taskId;
+            this.currentUrl = currentUrl;
+            this.extracted = extracted;
+        }
+
+        @Override
+        public void run() {
+            try {
+                long ts = System.currentTimeMillis();
+                java.net.URL u = new java.net.URL(
+                        MainActivity.SERVER_URL + "/devices/" + token + "/inbox/hitl_" + ts + ".json");
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) u.openConnection();
+                conn.setRequestMethod("PUT");
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                org.json.JSONObject body = new org.json.JSONObject();
+                body.put("type", "web_hitl_done");
+                body.put("task_id", taskId != null ? taskId : "");
+                body.put("url", currentUrl != null ? currentUrl : "");
+                body.put("extracted_text", extracted != null ? extracted : "");
+                body.put("ts", ts / 1000L);
+                try (java.io.OutputStream os = conn.getOutputStream()) {
+                    os.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                conn.getResponseCode();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private static class NotifyLoginRunnable implements Runnable {
@@ -309,6 +437,12 @@ public class WebPortalActivity extends Activity {
         private final WebPortalActivity act;
         AutoFillRunnable(WebPortalActivity act) { this.act = act; }
         @Override public void run() { act.runAutoFillInjection(); }
+    }
+
+    private static class HitlPollRunnable implements Runnable {
+        private final WebPortalActivity act;
+        HitlPollRunnable(WebPortalActivity act) { this.act = act; }
+        @Override public void run() { act.pollHitlResolution(); }
     }
 
     private static class DoneClickListener implements android.view.View.OnClickListener {

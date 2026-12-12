@@ -1277,15 +1277,15 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok_paste)
         self.assertIn("contaminated_marker", reason)
 
-        # 3. Android v52.0 Manifest, Play Protect safety, permanent signing key, Extended Device Bridge & CI audit
-        self.assertEqual(LATEST_APK_VERSION, 52)
+        # 3. Android v53.0 Manifest, Play Protect safety, permanent signing key, Extended Device Bridge & CI audit
+        self.assertEqual(LATEST_APK_VERSION, 53)
         root_dir = Path(__file__).resolve().parent.parent
         manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
         manifest_txt = manifest_path.read_text(encoding="utf-8")
         tree = ET.fromstring(manifest_txt)
         ns = "{http://schemas.android.com/apk/res/android}"
-        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "52")
-        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "52.0")
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "53")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "53.0")
         self.assertIn(".NoteViewerActivity", manifest_txt)
         self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
         self.assertIn("android.intent.action.SEARCH", manifest_txt)
@@ -1314,8 +1314,8 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
         voice_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "VoiceCommandActivity.java").read_text(
             encoding="utf-8"
         )
-        self.assertIn("APP_VERSION_CODE = 52", bridge_java)
-        self.assertIn('info.put("ver", 52)', main_java)
+        self.assertIn("APP_VERSION_CODE = 53", bridge_java)
+        self.assertIn('info.put("ver", 53)', main_java)
         self.assertIn('case "save_note":', exec_java)
         self.assertIn('case "open_note":', exec_java)
         self.assertIn("NOT_INSTALLED:", exec_java)

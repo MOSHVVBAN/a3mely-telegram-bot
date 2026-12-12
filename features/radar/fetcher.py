@@ -96,8 +96,16 @@ def _matches_keywords(project: dict[str, Any], keywords: list[str]) -> bool:
 def _fetch_mostaql_projects_sync(limit: int = 10, keywords: str = "") -> list[dict[str, Any]]:
     """Fetch latest public projects from Mostaql."""
     try:
+        from core.web_hygiene import enforce_domain_pacing_sync, is_domain_in_cooldown, mark_domain_challenge_cooldown
+
         target_url = _resolve_category_or_search_url("mostaql", _MOSTAQL_URL, keywords)
+        if is_domain_in_cooldown(target_url):
+            return []
+        enforce_domain_pacing_sync(target_url, min_gap_sec=0.8, jitter_sec=0.4)
         r = requests.get(target_url, headers=_HEADERS, timeout=10)
+        if r.status_code in (403, 429):
+            mark_domain_challenge_cooldown(target_url, cooldown_sec=480.0)
+            return []
         if not r.ok:
             return []
         soup = BeautifulSoup(r.text, "html.parser")
@@ -151,8 +159,16 @@ def _fetch_mostaql_projects_sync(limit: int = 10, keywords: str = "") -> list[di
 def _fetch_khamsat_requests_sync(limit: int = 10, keywords: str = "") -> list[dict[str, Any]]:
     """Fetch latest public project/service requests from Khamsat Community Requests."""
     try:
+        from core.web_hygiene import enforce_domain_pacing_sync, is_domain_in_cooldown, mark_domain_challenge_cooldown
+
         target_url = _resolve_category_or_search_url("khamsat", _KHAMSAT_URL, keywords)
+        if is_domain_in_cooldown(target_url):
+            return []
+        enforce_domain_pacing_sync(target_url, min_gap_sec=0.8, jitter_sec=0.4)
         r = requests.get(target_url, headers=_HEADERS, timeout=10)
+        if r.status_code in (403, 429):
+            mark_domain_challenge_cooldown(target_url, cooldown_sec=480.0)
+            return []
         if not r.ok:
             return []
         soup = BeautifulSoup(r.text, "html.parser")
@@ -295,7 +311,15 @@ def _fetch_custom_url_listings_sync(url: str, limit: int = 10) -> list[dict[str,
     if not safe:
         return []
     try:
+        from core.web_hygiene import enforce_domain_pacing_sync, is_domain_in_cooldown, mark_domain_challenge_cooldown
+
+        if is_domain_in_cooldown(clean_u):
+            return []
+        enforce_domain_pacing_sync(clean_u, min_gap_sec=0.8, jitter_sec=0.4)
         r = requests.get(clean_u, headers=_HEADERS, timeout=10, allow_redirects=True)
+        if r.status_code in (403, 429):
+            mark_domain_challenge_cooldown(clean_u, cooldown_sec=480.0)
+            return []
         if not r.ok:
             return []
         safe_f, _ = _is_safe_public_url(r.url)

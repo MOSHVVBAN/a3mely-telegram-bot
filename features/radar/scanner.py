@@ -61,15 +61,24 @@ async def run_freelance_radar_scan(
         cache_key = (plat_spec, kw_raw[:60], custom_urls)
 
         import features.freelance_radar as _fr_mod
+        from core.web_hygiene import get_cached_web_response, set_cached_web_response
 
         if cache_key not in feed_cache:
-            feed_cache[cache_key] = await asyncio.to_thread(
-                _fr_mod._fetch_all_platform_feeds_sync,
-                plat_spec,
-                8,
-                kw_raw,
-                custom_urls,
-            )
+            ram_key = f"radar_feed:{plat_spec}:{kw_raw[:60]}:{custom_urls}"
+            cached_batch = get_cached_web_response(ram_key) if target_user_id is None else None
+            if cached_batch is not None:
+                feed_cache[cache_key] = cached_batch
+            else:
+                fetched_batch = await asyncio.to_thread(
+                    _fr_mod._fetch_all_platform_feeds_sync,
+                    plat_spec,
+                    8,
+                    kw_raw,
+                    custom_urls,
+                )
+                feed_cache[cache_key] = fetched_batch
+                if fetched_batch:
+                    set_cached_web_response(ram_key, fetched_batch, ttl_sec=240.0)
         all_projects = feed_cache[cache_key]
         if not all_projects:
             continue
@@ -171,12 +180,17 @@ async def run_freelance_radar_scan(
 
 
 def register_freelance_radar_job(scheduler, bot: Bot) -> None:
-    """Check subscribed platforms & custom URLs every 10 minutes with 8-gate filtering + optional Autopilot."""
+    """Check subscribed platforms & custom URLs every ~10 minutes (with ±2.5m human-like jitter) & 8-gate filtering."""
 
     async def _radar_tick() -> None:
         await run_freelance_radar_scan(bot)
 
-    scheduler.add_job(_radar_tick, trigger=IntervalTrigger(minutes=10), id="mostaql_radar_tick", replace_existing=True)
+    scheduler.add_job(
+        _radar_tick,
+        trigger=IntervalTrigger(minutes=10, jitter=150),
+        id="mostaql_radar_tick",
+        replace_existing=True,
+    )
 
 
 def _detect_platforms_from_text(norm: str, raw: str = "") -> str:

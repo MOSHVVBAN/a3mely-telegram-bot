@@ -312,6 +312,18 @@ async def deliver_pc_inbox_item(bot: Bot, user_id: int, item: dict[str, Any]) ->
         )
         return
 
+    if kind == "pc_hitl_done":
+        from features.web_hitl_handoff import complete_hitl_task
+
+        await complete_hitl_task(
+            bot,
+            user_id,
+            task_id=str(item.get("task_id") or ""),
+            resumed_url=str(item.get("url") or ""),
+            source_device="pc",
+        )
+        return
+
     if kind == "screenshot_snap":
         img_b64 = str(item.get("image_b64") or "")
         if img_b64 and len(img_b64) < 6_000_000:

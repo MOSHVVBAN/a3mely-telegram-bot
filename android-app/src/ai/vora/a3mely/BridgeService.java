@@ -30,7 +30,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 52;
+    private static final int APP_VERSION_CODE = 53;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
@@ -405,14 +405,21 @@ public class BridgeService extends Service {
             } catch (Exception ignored) {}
 
             DeviceExecutor.ExecResult res = executor.execute(action, params);
-            if ("web_read".equals(action) && looksBlockedOrSparseRead(res != null ? res.message : "")) {
+            String resMsg = res != null && res.message != null ? res.message : "";
+            boolean isCaptchaHit = resMsg.contains("CAPTCHA_CHALLENGE_DETECTED");
+            if (("web_read".equals(action) || "web_interact".equals(action))
+                    && (isCaptchaHit || ("web_read".equals(action) && looksBlockedOrSparseRead(resMsg)))) {
                 String targetUrl = params.optString("url", "");
                 if (!targetUrl.isEmpty()) {
                     try {
                         Intent portal = new Intent(this, WebPortalActivity.class);
                         portal.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        portal.putExtra("mode", "read");
-                        portal.putExtra("url", targetUrl);
+                        portal.putExtra(WebPortalActivity.EXTRA_MODE, isCaptchaHit ? "hitl" : "read");
+                        portal.putExtra(WebPortalActivity.EXTRA_URL, targetUrl);
+                        if (isCaptchaHit) {
+                            portal.putExtra(WebPortalActivity.EXTRA_FIELDS_JSON, params.optString("fields_json", "[]"));
+                            portal.putExtra(WebPortalActivity.EXTRA_CLICK_TEXT, params.optString("click_text", ""));
+                        }
                         startActivity(portal);
                     } catch (Exception ignored) {}
                 }

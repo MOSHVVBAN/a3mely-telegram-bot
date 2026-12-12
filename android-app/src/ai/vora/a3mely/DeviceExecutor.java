@@ -148,6 +148,13 @@ public class DeviceExecutor {
                             params.optString("fields_json", "[]"),
                             params.optString("click_text", "")
                     );
+                case "web_hitl_handoff":
+                    return openWebHitlHandoff(
+                            params.optString("url", ""),
+                            params.optString("fields_json", "[]"),
+                            params.optString("click_text", ""),
+                            params.optString("task_id", "")
+                    );
                 case "web_logout":
                     BackgroundWebReader.clearAllSessions(ctx);
                     return new ExecResult(true, "تم تسجيل الخروج ومسح جلسات التصفح المحفوظة على موبايلك بالكامل ✅");
@@ -1292,6 +1299,25 @@ public class DeviceExecutor {
             return new ExecResult(true, "فتحتلك صفحة المشروع على موبايلك وعبيتلك البيانات تلقائياً — اضغط زر الإرسال مباشرة! ✅");
         } catch (Exception e) {
             return new ExecResult(false, "تعذر فتح صفحة التعبئة التلقائية: " + e.getMessage());
+        }
+    }
+
+    private ExecResult openWebHitlHandoff(String url, String fieldsJson, String clickText, String taskId) {
+        if (url == null || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+            return new ExecResult(false, "رابط غير صالح.");
+        }
+        try {
+            Intent i = new Intent(ctx, WebPortalActivity.class)
+                    .putExtra(WebPortalActivity.EXTRA_URL, url)
+                    .putExtra(WebPortalActivity.EXTRA_MODE, "hitl")
+                    .putExtra(WebPortalActivity.EXTRA_FIELDS_JSON, fieldsJson == null ? "[]" : fieldsJson)
+                    .putExtra(WebPortalActivity.EXTRA_CLICK_TEXT, clickText == null ? "" : clickText)
+                    .putExtra(WebPortalActivity.EXTRA_TASK_ID, taskId == null ? "" : taskId)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+            return new ExecResult(true, "🛡️ فتحتلك شاشة التحقق السريع على موبايلك — عدّي الكابتشا في ثانيتين وسأكمّل تلقائياً!");
+        } catch (Exception e) {
+            return new ExecResult(false, "تعذر فتح شاشة التحقق السريع: " + e.getMessage());
         }
     }
 

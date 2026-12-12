@@ -172,6 +172,14 @@ def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark, bot=None, chat_id: i
             else:
                 raw_err = ph_msg
 
+        from core.web_hygiene import looks_like_captcha_output
+        from features.web_hitl_handoff import trigger_human_handoff
+
+        if content and looks_like_captcha_output(content):
+            return await trigger_human_handoff(
+                bot, user_id, chat_id, clean_url, action_kind="read", find_text=find_text, preferred_device=device
+            )
+
         if not content or is_login_redirect_or_auth_wall(clean_url, content):
             if content or decision["pc_online"] or (bot is not None and chat_id):
                 return await handle_auth_wall_read(
