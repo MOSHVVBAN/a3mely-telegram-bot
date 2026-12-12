@@ -44,6 +44,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "dismiss_phone_native_alarm",
         "set_phone_native_timer",
         "read_phone_alarms_and_reminders",
+        "manage_pc_alarms_and_timers",
     },
     "phone_hw": {
         "update_or_install_phone_app",
@@ -64,6 +65,10 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "manage_phone_sms_and_contacts",
         "manage_phone_background_tasks",
         "manage_autonomous_goal",
+        "find_installed_pc_apps",
+        "launch_or_close_pc_app",
+        "manage_pc_alarms_and_timers",
+        "control_pc_media_notes_and_study",
     },
     "phone_security": {
         "take_remote_phone_photo",
@@ -77,6 +82,11 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "control_pc_session_and_power",
         "activate_unified_focus_mode",
         "send_instant_drop_to_pc",
+        "find_installed_pc_apps",
+        "launch_or_close_pc_app",
+        "browse_or_open_website_smart",
+        "manage_pc_alarms_and_timers",
+        "control_pc_media_notes_and_study",
     },
     "google": {
         "schedule_google_meet",
@@ -88,6 +98,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "read_webpage",
         "deep_research_web",
         "browse_website_via_phone",
+        "browse_or_open_website_smart",
         "evaluate_job_opportunity",
         "list_applied_jobs",
         "monitor_webpage_or_price",
@@ -110,6 +121,9 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "stop_pomodoro_timer",
         "manage_user_habits",
         "add_user_habit",
+        "activate_unified_focus_mode",
+        "control_pc_media_notes_and_study",
+        "manage_pc_alarms_and_timers",
     },
     "documents": {
         "generate_excel_or_pdf_file",
@@ -118,6 +132,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "generate_formal_letter_pdf",
         "create_qr_code",
         "find_installed_phone_apps",
+        "find_installed_pc_apps",
     },
     "health_vault": {
         "add_user_medication",
@@ -125,6 +140,8 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "manage_phone_notes",
         "find_installed_phone_apps",
         "set_phone_native_alarm",
+        "manage_pc_alarms_and_timers",
+        "control_pc_media_notes_and_study",
     },
     "islamic": {
         "get_islamic_prayer_times",
@@ -185,8 +202,11 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "شاشه اللاب", "شاشه الكمبيوتر", "ملفات اللاب", "ملفات الكمبيوتر", "ملفات شغلي",
         "اقفل اللاب", "قفل اللاب", "اطفي اللاب", "سليب", "شات داون", "وضع التركيز", "وضع المذاكره",
         "مراقب الحافظه", "حافظه اللاب", "نزله علي اللاب", "ابعته للاب", "لللاب", "للكمبيوتر",
-        "ايرور", "في اس كود", "vscode", "vs code", "laptop", "pc", "windows", "desktop",
-        "shutdown", "sleep", "lock screen", "focus mode", "workspace", "instant drop", "clipboard",
+        "برامج اللاب", "برامج الكمبيوتر", "تطبيقات اللاب", "تطبيقات الكمبيوتر", "النوافذ المفتوحه",
+        "اعلي الصوت", "وطي الصوت", "اكتم الصوت", "وقف الفيديو", "شغل الاغنيه",
+        "ايرور", "في اس كود", "vscode", "vs code", "فوتوشوب", "بريمير", "ستيم", "باي تشارم",
+        "laptop", "pc", "windows", "desktop", "shutdown", "sleep", "lock screen",
+        "focus mode", "workspace", "instant drop", "clipboard", "volume", "mute",
     ),
     "google": (
         "جيميل", "ايميل", "بريد", "رسائل", "جوجل ميت", "ميت", "اجتماع", "ميتنج",
@@ -425,6 +445,7 @@ def filter_tools_for_message(
     if is_chat_proposal_draft_request(user_message):
         allowed_names.difference_update({
             "browse_website_via_phone",
+            "browse_or_open_website_smart",
             "launch_phone_app_or_action",
             "manage_phone_notes",
         })

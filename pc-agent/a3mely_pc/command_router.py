@@ -4,12 +4,26 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from a3mely_pc import PC_AGENT_VERSION
+from a3mely_pc.app_discovery import (
+    close_installed_app,
+    discover_installed_apps,
+    launch_installed_app,
+    search_installed_apps,
+)
 from a3mely_pc.clipboard_watcher import (
     SmartClipboardWatcher,
     get_clipboard_text,
     set_clipboard_text,
 )
 from a3mely_pc.config import AgentConfig, save_config
+from a3mely_pc.pc_alarms import PcAlarmManager
+from a3mely_pc.pc_web_and_media import (
+    control_pc_media,
+    list_open_windows,
+    manage_pc_notes,
+    open_url_in_pc_browser,
+    read_webpage_from_pc,
+)
 from a3mely_pc.screen_capture import capture_screen_b64, get_active_window_title
 from a3mely_pc.system_control import (
     FocusModeGuard,
@@ -31,9 +45,10 @@ class PcCommandRouter:
         cfg: AgentConfig,
         focus_guard: FocusModeGuard,
         clipboard_watcher: SmartClipboardWatcher,
-        on_popup: Callable[[str, str, str], None] | None = None,
+        on_popup: Callable[..., None] | None = None,
         on_state_changed: Callable[[], None] | None = None,
         on_self_update: Callable[[], tuple[bool, str]] | None = None,
+        alarm_manager: PcAlarmManager | None = None,
     ) -> None:
         self.cfg = cfg
         self.focus_guard = focus_guard
@@ -41,6 +56,7 @@ class PcCommandRouter:
         self.on_popup = on_popup
         self.on_state_changed = on_state_changed
         self.on_self_update = on_self_update
+        self.alarm_manager = alarm_manager
 
     def execute(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
         act = (action or "").strip().lower()
@@ -58,6 +74,7 @@ class PcCommandRouter:
                     "focus_active": self.focus_guard.is_active,
                     "focus_until": self.focus_guard.until_ts,
                     "clipboard_watch": bool(self.cfg.clipboard_watch),
+                    "active_alarms": len(self.alarm_manager.list_alarms()) if self.alarm_manager else 0,
                 }
 
             if act == "capture_screen":
@@ -130,6 +147,114 @@ class PcCommandRouter:
                     f"تم تفعيل وضع التركيز على الكمبيوتر لمدة {mins} دقيقة 🎯",
                     {"focus_active": True, "focus_until": until_ts},
                 )
+
+            if act == "study_session":
+                mode = str(p.get("mode") or "start").strip().lower()
+                if mode == "stop":
+                    self.focus_guard.deactivate()
+                    if self.alarm_manager:
+                        self.alarm_manager.cancel_alarm("مذاكرة")
+                    if self.on_state_changed:
+                        self.on_state_changed()
+                    return True, "تم إنهاء جلسة المذاكرة وإيقاف وضع التركيز على الكمبيوتر ✅", {}
+                mins = max(1, min(int(p.get("minutes") or 25), 240))
+                label = str(p.get("label") or f"جلسة مذاكرة ({mins} دقيقة)")[:100]
+                until_ts = self.focus_guard.activate(mins)
+                if self.alarm_manager:
+                    self.alarm_manager.set_timer(mins * 60, label=label, kind="study")
+                open_url = str(p.get("url") or "").strip()
+                if open_url:
+                    try:
+                        open_url_in_pc_browser(open_url)
+                    except Exception:
+                        pass
+                if self.on_state_changed:
+                    self.on_state_changed()
+                return (
+                    True,
+                    f"🎓 بدأت جلسة المذاكرة على الكمبيوتر لمدة {mins} دقيقة مع حظر المواقع المشتتة ومؤقت تلقائي!",
+                    {"focus_until": until_ts, "minutes": mins},
+                )
+
+            if act in ("apps_list", "apps_search"):
+                query = str(p.get("query") or "").strip()
+                force = bool(p.get("force_refresh", False))
+                limit = max(5, min(int(p.get("limit") or 30), 80))
+                apps = (
+                    search_installed_apps(query, limit=limit, force_refresh=force)
+                    if query
+                    else discover_installed_apps(force_refresh=force)[:limit]
+                )
+                return True, f"تم العثور على {len(apps)} تطبيق على الكمبيوتر 💻", {"apps": apps}
+
+            if act == "app_launch":
+                return launch_installed_app(
+                    query=str(p.get("query") or p.get("app_name") or ""),
+                    target_path=str(p.get("target") or ""),
+                    app_id=str(p.get("app_id") or ""),
+                )
+
+            if act == "app_close":
+                return close_installed_app(str(p.get("query") or p.get("app_name") or ""))
+
+            if act == "web_open":
+                return open_url_in_pc_browser(str(p.get("url") or ""))
+
+            if act == "web_read":
+                return read_webpage_from_pc(
+                    str(p.get("url") or ""),
+                    max_chars=int(p.get("max_chars") or 7000),
+                )
+
+            if act == "alarm_set":
+                if not self.alarm_manager:
+                    return False, "خدمة المنبه غير مفعلة على الكمبيوتر.", {}
+                item = self.alarm_manager.set_alarm(
+                    int(p.get("hour", 7)),
+                    int(p.get("minute", 0)),
+                    label=str(p.get("label") or "منبه اعملي"),
+                    repeat_daily=bool(p.get("repeat_daily", False)),
+                )
+                rep = " (يومياً)" if item["repeat_daily"] else ""
+                return True, f"⏰ تم ضبط منبه على الكمبيوتر الساعة {item['time_str']}{rep} — {item['label']}", {"alarm": item}
+
+            if act == "timer_set":
+                if not self.alarm_manager:
+                    return False, "خدمة المؤقت غير مفعلة على الكمبيوتر.", {}
+                secs = int(p.get("seconds") or 0)
+                item = self.alarm_manager.set_timer(secs, label=str(p.get("label") or "مؤقت اعملي"))
+                mins_str = f"{secs // 60} دقيقة" if secs >= 60 and secs % 60 == 0 else f"{secs} ثانية"
+                return True, f"⏱️ تم ضبط مؤقت على الكمبيوتر لمدة {mins_str} — {item['label']}", {"alarm": item}
+
+            if act == "alarm_list":
+                items = self.alarm_manager.list_alarms() if self.alarm_manager else []
+                return True, f"⏰ عدد المنبهات والمؤقتات النشطة على الكمبيوتر: {len(items)}", {"alarms": items}
+
+            if act == "alarm_cancel":
+                if not self.alarm_manager:
+                    return False, "خدمة المنبه غير مفعلة على الكمبيوتر.", {}
+                removed = self.alarm_manager.cancel_alarm(
+                    query_or_id=str(p.get("query") or p.get("id") or ""),
+                    cancel_all=bool(p.get("cancel_all", False)),
+                )
+                if removed:
+                    return True, f"🗑️ تم إلغاء {removed} منبه/مؤقت على الكمبيوتر ✅", {"removed": removed}
+                return False, "ℹ️ ملقتش منبه أو مؤقت مطابق على الكمبيوتر لإلغائه.", {"removed": 0}
+
+            if act == "media_control":
+                return control_pc_media(str(p.get("media_action") or p.get("action") or ""), steps=int(p.get("steps") or 3))
+
+            if act == "notes_action":
+                return manage_pc_notes(
+                    self.cfg.workspace_dir,
+                    action=str(p.get("notes_action") or p.get("mode") or "list"),
+                    title=str(p.get("title") or ""),
+                    content=str(p.get("content") or ""),
+                )
+
+            if act == "windows_list":
+                wins = list_open_windows(limit=int(p.get("limit") or 25))
+                return True, f"🪟 النوافذ المفتوحة حالياً ({len(wins)})", {"windows": wins}
 
             if act == "files_list":
                 data = list_workspace_files(self.cfg.workspace_dir, subpath=str(p.get("subpath") or ""))

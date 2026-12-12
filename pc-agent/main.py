@@ -16,6 +16,7 @@ if str(_ROOT) not in sys.path:
 from a3mely_pc.clipboard_watcher import SmartClipboardWatcher
 from a3mely_pc.command_router import PcCommandRouter
 from a3mely_pc.config import get_config_dir, load_config, save_config
+from a3mely_pc.pc_alarms import PcAlarmManager
 from a3mely_pc.relay_client import FirebasePcRelayClient
 from a3mely_pc.screen_capture import (
     SafeAltSpaceHotkeyListener,
@@ -69,6 +70,10 @@ class A3melyPcAgent:
             is_enabled=lambda: bool(self.cfg.clipboard_watch and self.cfg.is_paired()),
             on_interesting_clip=self._on_clipboard_clip,
         )
+        self.alarm_manager = PcAlarmManager(
+            on_alarm_fired=self._on_pc_alarm_fired,
+            on_popup=show_copilot_popup,
+        )
         self.tray: PcTrayApp | None = None
         self.router = PcCommandRouter(
             self.cfg,
@@ -77,8 +82,21 @@ class A3melyPcAgent:
             on_popup=show_copilot_popup,
             on_state_changed=self._refresh_ui,
             on_self_update=self._handle_remote_self_update,
+            alarm_manager=self.alarm_manager,
         )
         self.hotkey = SafeAltSpaceHotkeyListener(on_trigger=self.trigger_screen_copilot)
+
+    def _on_pc_alarm_fired(self, item: dict) -> None:
+        if self.cfg.is_paired():
+            self.relay.push_inbox(
+                "pc_alarm_fired",
+                {
+                    "kind": str(item.get("kind") or "alarm"),
+                    "label": str(item.get("label") or "منبه اعملي"),
+                    "time_str": str(item.get("time_str") or ""),
+                    "device_name": self.cfg.device_name,
+                },
+            )
 
     def _refresh_ui(self) -> None:
         if self.tray:
@@ -231,6 +249,7 @@ class A3melyPcAgent:
         self._stop.set()
         self.hotkey.stop()
         self.clipboard_watcher.stop()
+        self.alarm_manager.stop()
         self.focus_guard.stop()
         release_single_instance()
 
@@ -251,6 +270,7 @@ class A3melyPcAgent:
 
         self.hotkey.start()
         self.clipboard_watcher.start()
+        self.alarm_manager.start()
         threading.Thread(target=self._poll_loop, name="A3MELY-RelayPoller", daemon=True).start()
         threading.Thread(target=self._background_update_loop, name="A3MELY-Updater", daemon=True).start()
 

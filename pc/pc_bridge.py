@@ -19,7 +19,7 @@ from pc.firebase_relay import (
     send_pc_command_via_firebase,
 )
 
-LATEST_PC_AGENT_VERSION = 5
+LATEST_PC_AGENT_VERSION = 6
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 

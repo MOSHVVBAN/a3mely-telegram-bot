@@ -99,7 +99,24 @@ def build_web_browser_tool(user_id: int, _mark, bot=None, chat_id: int = 0) -> l
             safe_read_url = resolved_login[1] if resolved_login else sanitize_and_repair_url(url, user_id=user_id)
         else:
             safe_read_url = sanitize_and_repair_url(url, user_id=user_id)
-        _, msg = await send_command_to_phone(user_id, action, {"url": safe_read_url}, timeout_sec=25.0)
+        ok_ph, msg = await send_command_to_phone(user_id, action, {"url": safe_read_url}, timeout_sec=25.0)
+        if not ok_ph:
+            try:
+                from pc.pc_bridge import get_paired_pc, send_command_to_pc
+
+                pc_dev = await get_paired_pc(user_id)
+                if pc_dev and pc_dev.get("online"):
+                    pc_act = "web_open" if action == "web_login" else "web_read"
+                    ok_pc, pc_msg, pc_data = await send_command_to_pc(
+                        user_id, pc_act, {"url": safe_read_url}, timeout_sec=25.0
+                    )
+                    if ok_pc:
+                        if action == "web_read" and pc_data.get("content"):
+                            msg = f"[تمت القراءة تلقائياً عبر الكمبيوتر 💻 لعدم توفر الموبايل]\n\n{pc_data['content']}"
+                        else:
+                            return f"💻 الموبايل غير متصل حالياً ففتحت الموقع على الكمبيوتر:\n{pc_msg}"
+            except Exception:
+                pass
         if action == "web_read":
             from core.self_healing_dom import (
                 extract_listings_self_healing_sync,

@@ -293,6 +293,25 @@ async def deliver_pc_inbox_item(bot: Bot, user_id: int, item: dict[str, Any]) ->
         await _handle_instant_drop_from_pc(bot, user_id, item)
         return
 
+    if kind == "pc_alarm_fired":
+        al_kind = str(item.get("kind") or "alarm").strip().lower()
+        lbl = str(item.get("label") or "منبه اعملي").strip()[:120]
+        t_str = str(item.get("time_str") or "").strip()[:20]
+        dev_name = str(item.get("device_name") or "الكمبيوتر").strip()[:60]
+        icon = "🎓" if al_kind == "study" else ("⏱️" if al_kind == "timer" else "⏰")
+        header = (
+            "انتهت جلسة المذاكرة"
+            if al_kind == "study"
+            else ("انتهى المؤقت" if al_kind == "timer" else "منبه الكمبيوتر شغال الآن")
+        )
+        time_part = f" ({t_str})" if t_str else ""
+        await bot.send_message(
+            chat_id=user_id,
+            text=f"{icon} <b>{header}</b> على {dev_name}{time_part}\n📌 {lbl}",
+            parse_mode="HTML",
+        )
+        return
+
     if kind == "screenshot_snap":
         img_b64 = str(item.get("image_b64") or "")
         if img_b64 and len(img_b64) < 6_000_000:

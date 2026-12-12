@@ -1,0 +1,122 @@
+"""Smart Cross-Device Orchestrator: picks the best available device (Windows PC, Android Phone, or BOTH)."""
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from pc.pc_bridge import get_paired_pc
+from phone.android_bridge import get_paired_device
+
+_PC_PREFERRED_APPS = (
+    "vs code", "vscode", "visual studio", "pycharm", "intellij", "android studio",
+    "photoshop", "premiere", "illustrator", "after effects", "blender", "figma",
+    "excel", "word", "powerpoint", "steam", "epic", "obs", "postman", "docker",
+    "terminal", "powershell", "cmd", "notepad", "paint", "vlc", "obsidian", "notion",
+    "في اس كود", "فوتوشوب", "بريمير", "اكسيل", "اكسل", "وورد", "باوربوينت", "ستيم",
+    "باي تشارم", "بوستمان", "نوتباد", "المفكرة", "الرسام", "تيرمينال",
+)
+
+_PHONE_PREFERRED_APPS = (
+    "camera", "flashlight", "torch", "sms", "call", "dialer", "uber", "careem",
+    "talabat", "instapay", "snapchat", "tiktok", "كاميرا", "كشاف", "فلاش", "اتصال",
+    "اوبر", "كريم", "طلبات", "انستاباي", "سناب", "تيك توك",
+)
+
+_AUTH_COOKIE_SITES = (
+    "mostaql.com", "khamsat.com", "fiverr.com", "upwork.com", "freelancer.com",
+    "kafiil.com", "nafezly.com", "bahr.sa", "wuzzuf.net", "linkedin.com",
+)
+
+
+async def get_devices_availability(user_id: int) -> dict[str, Any]:
+    """Fetch live availability of BOTH the user's paired Windows PC and paired Android phone."""
+    pc_dev, ph_dev = await asyncio.gather(
+        get_paired_pc(user_id),
+        get_paired_device(user_id),
+        return_exceptions=True,
+    )
+    pc = pc_dev if isinstance(pc_dev, dict) else None
+    ph = ph_dev if isinstance(ph_dev, dict) else None
+
+    pc_paired = bool(pc and pc.get("device_token") and int(pc.get("last_seen") or 0) > 0)
+    ph_paired = bool(ph and ph.get("device_token") and int(ph.get("last_seen") or 0) > 0)
+    pc_online = bool(pc_paired and pc and pc.get("online"))
+    ph_online = bool(ph_paired and ph and ph.get("online"))
+
+    return {
+        "pc_paired": pc_paired,
+        "pc_online": pc_online,
+        "pc_name": str(pc.get("device_name") or "الكمبيوتر") if pc else "الكمبيوتر",
+        "phone_paired": ph_paired,
+        "phone_online": ph_online,
+        "phone_name": str(ph.get("device_name") or "الموبايل") if ph else "الموبايل",
+    }
+
+
+async def choose_best_device(
+    user_id: int,
+    task_type: str,
+    *,
+    preferred: str = "auto",
+    hint: str = "",
+) -> dict[str, Any]:
+    """Intelligently choose `'pc'`, `'phone'`, `'both'`, or `'none'` based on live availability & task fit."""
+    avail = await get_devices_availability(user_id)
+    pref = (preferred or "auto").strip().lower()
+    task = (task_type or "general").strip().lower()
+    h_low = (hint or "").strip().lower()
+
+    pc_on = avail["pc_online"]
+    ph_on = avail["phone_online"]
+    pc_p = avail["pc_paired"]
+    ph_p = avail["phone_paired"]
+
+    # 1. Explicit user device preference is always respected
+    if pref in ("pc", "laptop", "windows", "computer"):
+        return {**avail, "chosen": "pc" if pc_p else "none", "reason": "explicit_pc"}
+    if pref in ("phone", "mobile", "android"):
+        return {**avail, "chosen": "phone" if ph_p else "none", "reason": "explicit_phone"}
+    if pref == "both":
+        if pc_p and ph_p:
+            return {**avail, "chosen": "both", "reason": "explicit_both"}
+        if pc_p:
+            return {**avail, "chosen": "pc", "reason": "only_pc_paired"}
+        if ph_p:
+            return {**avail, "chosen": "phone", "reason": "only_phone_paired"}
+        return {**avail, "chosen": "none", "reason": "none_paired"}
+
+    # 2. Automatic smart selection
+    if not pc_p and not ph_p:
+        return {**avail, "chosen": "none", "reason": "none_paired"}
+
+    # Single online device -> always use the live online device!
+    if pc_on and not ph_on:
+        return {**avail, "chosen": "pc", "reason": "pc_only_online"}
+    if ph_on and not pc_on:
+        return {**avail, "chosen": "phone", "reason": "phone_only_online"}
+
+    # Both online OR both paired-offline -> pick the smartest device(s) for this specific task
+    both_usable = (pc_on and ph_on) or (not pc_on and not ph_on and pc_p and ph_p)
+    if both_usable:
+        if task in ("study", "focus", "alarm", "timer"):
+            return {**avail, "chosen": "both", "reason": f"best_both_for_{task}"}
+        if task == "web_open":
+            return {**avail, "chosen": "pc", "reason": "pc_bigger_screen_browser"}
+        if task == "web_read":
+            if any(dom in h_low for dom in _AUTH_COOKIE_SITES):
+                return {**avail, "chosen": "phone", "reason": "phone_authenticated_cookies"}
+            return {**avail, "chosen": "pc", "reason": "pc_fast_web_read"}
+        if task == "app_launch":
+            if any(k in h_low for k in _PHONE_PREFERRED_APPS):
+                return {**avail, "chosen": "phone", "reason": "mobile_native_app"}
+            if any(k in h_low for k in _PC_PREFERRED_APPS):
+                return {**avail, "chosen": "pc", "reason": "desktop_native_app"}
+            return {**avail, "chosen": "pc", "reason": "pc_active_default"}
+        if task in ("media", "notes", "windows"):
+            return {**avail, "chosen": "pc", "reason": f"pc_preferred_for_{task}"}
+        return {**avail, "chosen": "pc", "reason": "pc_default"}
+
+    # One paired (currently backgrounded) and the other unpaired
+    if pc_p:
+        return {**avail, "chosen": "pc", "reason": "only_pc_paired"}
+    return {**avail, "chosen": "phone", "reason": "only_phone_paired"}

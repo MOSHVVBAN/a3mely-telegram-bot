@@ -352,10 +352,13 @@ def build_pc_agent_tools(
         )
         return msg
 
+    from pc.pc_smart_tools import build_pc_smart_tools
+
     return [
         inspect_pc_screen_copilot,
         search_or_fetch_pc_workspace_files,
         control_pc_session_and_power,
         activate_unified_focus_mode,
         send_instant_drop_to_pc,
+        *build_pc_smart_tools(user_id, tz, _mark),
     ]

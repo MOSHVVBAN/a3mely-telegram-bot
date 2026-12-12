@@ -21,14 +21,14 @@ PROMPT_MODULE_REGISTRY: dict[str, str] = {
 
 # Maps `core.tool_router` domain names -> modular prompt block keys
 _DOMAIN_TO_PROMPT_MODULES: dict[str, tuple[str, ...]] = {
-    "phone_hw": ("phone",),
+    "phone_hw": ("phone", "pc"),
     "phone_security": ("phone",),
-    "alarms": ("phone",),
+    "alarms": ("phone", "pc"),
     "health_vault": ("phone",),
     "pc_control": ("pc",),
-    "web": ("web_jobs",),
+    "web": ("web_jobs", "pc"),
     "finance": ("web_jobs",),
-    "study": ("study_docs",),
+    "study": ("study_docs", "pc"),
     "documents": ("study_docs",),
     "profile_meta": ("study_docs",),
 }
