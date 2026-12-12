@@ -24,54 +24,11 @@ _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
 async def init_pc_tables() -> None:
-    """Create persistent SQLite tables for paired Windows PCs, pairing codes, and Co-Pilot/Clipboard sessions."""
+    """Create or auto-migrate persistent SQLite tables for paired Windows PCs, pairing codes, and Co-Pilot sessions."""
+    from pc.pc_sessions import ensure_pc_schema
+
     db = await get_db()
-    await db.execute(
-        """
-        CREATE TABLE IF NOT EXISTS paired_pcs (
-            user_id INTEGER PRIMARY KEY,
-            device_token TEXT UNIQUE NOT NULL,
-            session_secret TEXT NOT NULL DEFAULT '',
-            device_name TEXT DEFAULT 'Windows PC',
-            os_name TEXT DEFAULT 'Windows',
-            agent_version INTEGER DEFAULT 0,
-            workspace_dir TEXT DEFAULT '',
-            active_window TEXT DEFAULT '',
-            clipboard_watch INTEGER DEFAULT 0,
-            instant_drop_auto INTEGER DEFAULT 0,
-            focus_until INTEGER DEFAULT 0,
-            last_seen INTEGER DEFAULT 0,
-            paired_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-        """
-    )
-    await db.execute(
-        """
-        CREATE TABLE IF NOT EXISTS pc_pairing_codes (
-            code TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL,
-            expires_at INTEGER NOT NULL
-        )
-        """
-    )
-    await db.execute(
-        """
-        CREATE TABLE IF NOT EXISTS pc_copilot_sessions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            source_type TEXT NOT NULL DEFAULT 'screen',
-            window_title TEXT NOT NULL DEFAULT '',
-            summary TEXT NOT NULL DEFAULT '',
-            suggested_text TEXT NOT NULL DEFAULT '',
-            raw_content TEXT NOT NULL DEFAULT '',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-        """
-    )
-    await db.execute(
-        "CREATE INDEX IF NOT EXISTS idx_pc_copilot_user ON pc_copilot_sessions(user_id, id DESC)"
-    )
-    await db.commit()
+    await ensure_pc_schema(db)
 
 
 def get_available_pc_exe_info() -> dict[str, Any]:
