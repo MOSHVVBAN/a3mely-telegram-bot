@@ -208,6 +208,7 @@ def show_pairing_dialog(
     on_submit: Callable[[str], tuple[bool, str]],
     *,
     on_check_update: Callable[[], None] | None = None,
+    blocking: bool = False,
 ) -> None:
     """Branded Arabic pairing dialog with Arabic/English Ctrl+V paste, 1-click Paste, and live status."""
     global _PAIRING_OPEN
@@ -222,12 +223,12 @@ def show_pairing_dialog(
             import tkinter as tk
 
             root = tk.Tk()
-            root.title("A3MELY | اعملي")
+            root.title(f"A3MELY | اعملي (v{PC_AGENT_VERSION_NAME})")
             apply_window_icon(root)
             root.configure(bg="#0f172a")
             root.resizable(False, False)
 
-            width, height = 440, 375
+            width, height = 440, 415
             sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
             root.geometry(f"{width}x{height}+{max(20, (sw - width) // 2)}+{max(20, (sh - height) // 2)}")
 
@@ -281,21 +282,38 @@ def show_pairing_dialog(
                 root, textvariable=status_var, fg="#94a3b8", bg="#0f172a",
                 font=("Segoe UI", 9, "bold"), wraplength=390, justify="center",
             )
-            busy = {"active": False}
+            busy = {"active": False, "last_err": ""}
+
+            def _copy_err() -> None:
+                if busy["last_err"]:
+                    set_clipboard_text(busy["last_err"])
+                    copy_err_btn.configure(text="تم نسخ تفاصيل الخطأ ✓")
+
+            copy_err_btn = tk.Button(
+                root, text="نسخ تفاصيل الخطأ", command=_copy_err, bg="#1e293b", fg="#fca5a5",
+                activebackground="#334155", font=("Segoe UI", 8), relief="flat", cursor="hand2", padx=10, pady=2,
+            )
 
             def _finish(ok: bool, msg: str) -> None:
                 busy["active"] = False
                 if not root.winfo_exists():
                     return
                 if ok:
+                    copy_err_btn.pack_forget()
                     status_lbl.configure(fg="#4ade80")
                     status_var.set(f"✅ {msg}")
                     submit_btn.configure(text="تم الربط ✓", bg="#16a34a", state="disabled")
-                    root.after(1800, root.destroy)
+                    root.after(1500, root.destroy)
                 else:
+                    busy["last_err"] = msg
                     status_lbl.configure(fg="#f87171")
                     status_var.set(f"❌ {msg}")
                     submit_btn.configure(text="ربط الآن", bg="#0284c7", state="normal")
+                    if "[" in msg:
+                        copy_err_btn.configure(text="نسخ تفاصيل الخطأ")
+                        copy_err_btn.pack(pady=(0, 4))
+                    else:
+                        copy_err_btn.pack_forget()
                     entry.focus_set()
 
             def _submit(_ev=None) -> None:
@@ -308,6 +326,7 @@ def show_pairing_dialog(
                     entry.focus_set()
                     return
                 busy["active"] = True
+                copy_err_btn.pack_forget()
                 submit_btn.configure(text="جاري الربط...", state="disabled")
                 status_lbl.configure(fg="#38bdf8")
                 status_var.set("⏳ جاري التحقق من الكود والربط...")
@@ -331,7 +350,7 @@ def show_pairing_dialog(
                 font=("Segoe UI", 11, "bold"), relief="flat", cursor="hand2", padx=28, pady=7,
             )
             submit_btn.pack(pady=(0, 8))
-            status_lbl.pack(padx=20, pady=(0, 6))
+            status_lbl.pack(padx=16, pady=(0, 4))
 
             if on_check_update:
                 tk.Button(
@@ -351,44 +370,7 @@ def show_pairing_dialog(
             with _PAIRING_LOCK:
                 _PAIRING_OPEN = False
 
-    threading.Thread(target=_run, daemon=True).start()
-
-
-def pick_workspace_folder(cfg: AgentConfig, on_updated: Callable[[], None]) -> None:
-    def _run():
-        try:
-            import tkinter as tk
-            from tkinter import filedialog
-
-            root = tk.Tk()
-            apply_window_icon(root)
-            root.withdraw()
-            chosen = filedialog.askdirectory(title="اختر فولدر مساحة العمل الآمن", initialdir=cfg.workspace_dir)
-            root.destroy()
-            if chosen:
-                cfg.workspace_dir = str(Path(chosen).resolve())
-                save_config(cfg)
-                on_updated()
-        except Exception:
-            pass
-
-    threading.Thread(target=_run, daemon=True).start()
-
-
-def pick_file_to_send_to_telegram(on_file_selected: Callable[[Path], None]) -> None:
-    def _run():
-        try:
-            import tkinter as tk
-            from tkinter import filedialog
-
-            root = tk.Tk()
-            apply_window_icon(root)
-            root.withdraw()
-            chosen = filedialog.askopenfilename(title="اختر ملف لإرساله فوراً لتليجرام")
-            root.destroy()
-            if chosen:
-                on_file_selected(Path(chosen))
-        except Exception:
-            pass
-
-    threading.Thread(target=_run, daemon=True).start()
+    if blocking:
+        _run()
+    else:
+        threading.Thread(target=_run, daemon=True).start()

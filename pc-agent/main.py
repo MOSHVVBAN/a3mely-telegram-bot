@@ -22,6 +22,7 @@ from a3mely_pc.screen_capture import (
     capture_screen_b64,
     get_active_window_title,
 )
+from a3mely_pc.single_instance import ensure_single_instance, release_single_instance
 from a3mely_pc.system_control import FocusModeGuard, save_instant_drop_item
 from a3mely_pc.ui_tray import (
     PcTrayApp,
@@ -231,15 +232,27 @@ class A3melyPcAgent:
         self.hotkey.stop()
         self.clipboard_watcher.stop()
         self.focus_guard.stop()
+        release_single_instance()
 
     def run(self) -> None:
+        ensure_single_instance()
+
+        # When not yet paired, run pairing dialog directly on the main thread first so it ALWAYS
+        # appears cleanly in front — and if the user closes it without pairing, exit with 0 ghost processes!
+        if not self.cfg.is_paired():
+            show_pairing_dialog(
+                self._handle_pair_submit,
+                on_check_update=self._open_update_dialog,
+                blocking=True,
+            )
+            if not self.cfg.is_paired():
+                release_single_instance()
+                return
+
         self.hotkey.start()
         self.clipboard_watcher.start()
         threading.Thread(target=self._poll_loop, name="A3MELY-RelayPoller", daemon=True).start()
         threading.Thread(target=self._background_update_loop, name="A3MELY-Updater", daemon=True).start()
-
-        if not self.cfg.is_paired():
-            self._open_pairing_dialog()
 
         self.tray = PcTrayApp(
             self.cfg,
@@ -258,7 +271,10 @@ class A3melyPcAgent:
             is_focus_active=lambda: self.focus_guard.is_active,
             get_update_label=self._update_menu_label,
         )
-        self.tray.run()
+        try:
+            self.tray.run()
+        finally:
+            release_single_instance()
 
 
 if __name__ == "__main__":

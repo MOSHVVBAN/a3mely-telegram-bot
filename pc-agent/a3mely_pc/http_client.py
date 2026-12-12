@@ -18,6 +18,7 @@ import logging
 import os
 import socket
 import ssl
+import sys
 import threading
 import urllib.error
 import urllib.parse
@@ -27,6 +28,7 @@ from typing import Any, Callable
 
 from a3mely_pc import PC_AGENT_VERSION
 from a3mely_pc.win_net import curl_download_file, curl_json_request, resolve_ipv4_via_doh
+from a3mely_pc.winhttp_client import winhttp_json_request
 
 _USER_AGENT = f"A3MELY-PC/{PC_AGENT_VERSION}"
 _CACHED_CERTIFI_PEM: str | None = None
@@ -184,6 +186,12 @@ def _run_strategy(
     timeout: float,
 ) -> tuple[Any, int, str]:
     fast_t = min(timeout, 6.0)
+    if name == "winhttp_auto":
+        return winhttp_json_request(method, url, body_bytes, min(timeout, 8.0), bypass_proxy=False)
+    if name == "winhttp_direct":
+        return winhttp_json_request(method, url, body_bytes, min(timeout, 8.0), bypass_proxy=True)
+    if name == "winhttp_mitm":
+        return winhttp_json_request(method, url, body_bytes, min(timeout, 8.0), bypass_proxy=False, insecure=True)
     if name == "ipv4_os":
         ctx = _ssl_context("os")
         if not ctx:
@@ -227,6 +235,8 @@ def _run_strategy(
 
 
 _ORDERED_STRATEGIES = (
+    ("winhttp_auto", "winhttp_direct") if sys.platform == "win32" else ()
+) + (
     "ipv4_os",
     "ipv4_certifi",
     "curl_schannel",
@@ -234,6 +244,9 @@ _ORDERED_STRATEGIES = (
     "urllib_proxy",
     "doh_ipv4",
     "curl_doh",
+) + (
+    ("winhttp_mitm",) if sys.platform == "win32" else ()
+) + (
     "curl_mitm",
     "ipv4_mitm",
 )

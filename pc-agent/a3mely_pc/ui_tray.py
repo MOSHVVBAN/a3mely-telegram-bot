@@ -1,20 +1,20 @@
-"""Ultra-lightweight System Tray Icon (`pystray`) for A3MELY PC Companion."""
+"""Ultra-lightweight System Tray Icon (`pystray`) and file pickers for A3MELY PC Companion."""
 from __future__ import annotations
 
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Callable
 
 from PIL import Image, ImageDraw
 import pystray
 
-from a3mely_pc.config import AgentConfig
+from a3mely_pc.config import AgentConfig, save_config
 from a3mely_pc.ui_dialogs import (
+    apply_window_icon,
     asset_path,
-    pick_file_to_send_to_telegram,
-    pick_workspace_folder,
     show_copilot_popup,
     show_pairing_dialog,
     show_update_dialog,
@@ -55,6 +55,46 @@ def open_folder_in_explorer(path: str | Path) -> None:
         subprocess.Popen(["open", str(p)])
     else:
         subprocess.Popen(["xdg-open", str(p)])
+
+
+def pick_workspace_folder(cfg: AgentConfig, on_updated: Callable[[], None]) -> None:
+    def _run():
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+
+            root = tk.Tk()
+            apply_window_icon(root)
+            root.withdraw()
+            chosen = filedialog.askdirectory(title="اختر فولدر مساحة العمل الآمن", initialdir=cfg.workspace_dir)
+            root.destroy()
+            if chosen:
+                cfg.workspace_dir = str(Path(chosen).resolve())
+                save_config(cfg)
+                on_updated()
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def pick_file_to_send_to_telegram(on_file_selected: Callable[[Path], None]) -> None:
+    def _run():
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+
+            root = tk.Tk()
+            apply_window_icon(root)
+            root.withdraw()
+            chosen = filedialog.askopenfilename(title="اختر ملف لإرساله فوراً لتليجرام")
+            root.destroy()
+            if chosen:
+                on_file_selected(Path(chosen))
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, daemon=True).start()
 
 
 class PcTrayApp:
@@ -120,6 +160,10 @@ class PcTrayApp:
     def _quit(self) -> None:
         self._on_quit()
         if self.icon is not None:
+            try:
+                self.icon.visible = False
+            except Exception:
+                pass
             self.icon.stop()
 
     def run(self) -> None:
