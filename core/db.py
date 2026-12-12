@@ -1,5 +1,5 @@
 import aiosqlite
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
@@ -142,6 +142,7 @@ async def init_db() -> None:
 
     migrations = [
         "ALTER TABLE reminders ADD COLUMN cron_expr TEXT DEFAULT NULL",
+        "ALTER TABLE reminders ADD COLUMN fired_at TEXT DEFAULT NULL",
         "ALTER TABLE users ADD COLUMN briefing_pinned INTEGER DEFAULT 0",
         "ALTER TABLE global_usage ADD COLUMN local_hits INTEGER DEFAULT 0",
     ]
@@ -462,10 +463,46 @@ async def get_expenses_summary(user_id: int, days: int = 30) -> dict:
 async def add_reminder(
     user_id: int, chat_id: int, text: str, run_at_iso: str, cron_expr: str | None = None
 ) -> int:
+    from knowledge.text_utils import normalize_text
+
+    clean_text = text.strip()[:400]
+    norm_new = normalize_text(clean_text)
     db = await get_db()
+
+    # Deduplicate accidental identical active reminders (same text + same cron or run_at within 2 min)
+    existing_rows = await (
+        await db.execute(
+            "SELECT id, text, run_at, cron_expr FROM reminders WHERE user_id = ? AND sent = 0",
+            (user_id,),
+        )
+    ).fetchall()
+    for row in existing_rows:
+        if normalize_text(row["text"] or "") != norm_new:
+            continue
+        if (row["cron_expr"] or None) != (cron_expr or None):
+            continue
+        if cron_expr:
+            return int(row["id"])
+        try:
+            dt_old = datetime.fromisoformat(str(row["run_at"]))
+            dt_new = datetime.fromisoformat(str(run_at_iso))
+            if dt_old.tzinfo is None and dt_new.tzinfo is not None:
+                dt_old = dt_old.replace(tzinfo=dt_new.tzinfo)
+            elif dt_new.tzinfo is None and dt_old.tzinfo is not None:
+                dt_new = dt_new.replace(tzinfo=dt_old.tzinfo)
+            if abs((dt_new - dt_old).total_seconds()) <= 120:
+                await db.execute(
+                    "UPDATE reminders SET run_at = ?, chat_id = ? WHERE id = ?",
+                    (run_at_iso, chat_id, int(row["id"])),
+                )
+                await db.commit()
+                return int(row["id"])
+        except Exception:
+            pass
+
     cursor = await db.execute(
         "INSERT INTO reminders (user_id, chat_id, text, run_at, cron_expr) VALUES (?, ?, ?, ?, ?)",
-        (user_id, chat_id, text.strip()[:400], run_at_iso, cron_expr),
+        (user_id, chat_id, clean_text, run_at_iso, cron_expr),
     )
     await db.commit()
     return cursor.lastrowid
@@ -493,7 +530,7 @@ async def get_user_active_reminders(user_id: int) -> list[dict]:
 async def get_reminder_by_id(user_id: int, reminder_id: int) -> dict | None:
     db = await get_db()
     cursor = await db.execute(
-        "SELECT id, user_id, chat_id, text, run_at, cron_expr FROM reminders WHERE id = ? AND user_id = ?",
+        "SELECT id, user_id, chat_id, text, run_at, sent, cron_expr, fired_at FROM reminders WHERE id = ? AND user_id = ?",
         (reminder_id, user_id),
     )
     row = await cursor.fetchone()
@@ -514,3 +551,60 @@ async def mark_reminder_sent(reminder_id: int) -> None:
     db = await get_db()
     await db.execute("UPDATE reminders SET sent = 1 WHERE id = ?", (reminder_id,))
     await db.commit()
+
+
+async def claim_reminder_for_sending(reminder_id: int, fired_at_iso: str) -> bool:
+    """Atomically claim an unsent one-time reminder so duplicate triggers can NEVER fire it twice."""
+    db = await get_db()
+    cursor = await db.execute(
+        "UPDATE reminders SET sent = 1, fired_at = ? WHERE id = ? AND sent = 0",
+        (fired_at_iso, reminder_id),
+    )
+    await db.commit()
+    return cursor.rowcount > 0
+
+
+async def mark_reminder_fired(reminder_id: int, fired_at_iso: str) -> None:
+    """Record the latest fire timestamp for a recurring reminder."""
+    db = await get_db()
+    await db.execute("UPDATE reminders SET fired_at = ? WHERE id = ?", (fired_at_iso, reminder_id))
+    await db.commit()
+
+
+async def get_recent_fired_reminders(
+    user_id: int, within_minutes: int = 20, limit: int = 5
+) -> list[dict]:
+    """Return reminders that actually fired within the last `within_minutes` so follow-ups have full context."""
+    db = await get_db()
+    cursor = await db.execute(
+        """
+        SELECT id, text, run_at, sent, cron_expr, fired_at
+        FROM reminders
+        WHERE user_id = ? AND fired_at IS NOT NULL
+        ORDER BY fired_at DESC, id DESC
+        LIMIT ?
+        """,
+        (user_id, max(1, min(limit * 3, 30))),
+    )
+    rows = [dict(r) for r in await cursor.fetchall()]
+    if not rows:
+        return []
+    now_utc = datetime.now(timezone.utc)
+    cutoff_sec = max(60, int(within_minutes) * 60)
+    recent: list[dict] = []
+    for r in rows:
+        raw_ts = str(r.get("fired_at") or "").strip()
+        if not raw_ts:
+            continue
+        try:
+            dt = datetime.fromisoformat(raw_ts)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            age_sec = (now_utc - dt.astimezone(timezone.utc)).total_seconds()
+            if -60 <= age_sec <= cutoff_sec:
+                recent.append(r)
+                if len(recent) >= limit:
+                    break
+        except Exception:
+            continue
+    return recent

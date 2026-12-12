@@ -8381,9 +8381,99 @@ class TestA3melyEvolution(unittest.IsolatedAsyncioTestCase):
             self.assertIn(fn_name, bot_src)
         self.assertIn('F.data.startswith("apick:")', cb_src)
 
+    # 82. Reminder Deduplication, Atomic Single-Fire, History Visibility & Smart Arabic Cancel (Real Transcript Fix)
+    async def test_reminder_dedup_atomic_fire_history_visibility_and_smart_arabic_cancel(self):
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+
+        from core.agent_runtime.context_sections import build_schedule_and_tasks_sections
+        from core.db import (
+            add_reminder,
+            get_recent_fired_reminders,
+            get_recent_messages,
+            get_user_active_reminders,
+        )
+        from core.local_brain import try_local_brain
+        from core.scheduler import _send_reminder
+        from core.tools_productivity import build_productivity_tools
+        from features.exam_coach import init_exams_table
+        from knowledge.fts_store import init_knowledge_tables
+        from phone.android_bridge import init_device_tables
+
+        await init_knowledge_tables()
+        await init_exams_table()
+        await init_device_tables()
+
+        uid = 990082
+        tz = ZoneInfo("Africa/Cairo")
+        now_dt = datetime.now(tz)
+
+        # 1. Deduplication in add_reminder: creating the same active reminder twice within 2 min reuses the same ID!
+        t1 = (now_dt + timedelta(seconds=25)).isoformat()
+        t2 = (now_dt + timedelta(seconds=40)).isoformat()
+        rid1 = await add_reminder(uid, uid, "أكلم أحمد", t1)
+        rid2 = await add_reminder(uid, uid, "اكلم احمد", t2)
+        self.assertEqual(rid1, rid2, "Identical active reminders within 2 min must deduplicate instead of firing twice!")
+
+        # 2. Imminent active reminder (<30s away) MUST remain visible in AI context (never hidden by round(sec/60) <= 0!)
+        sections = await build_schedule_and_tasks_sections(uid, tz, now_dt)
+        joined_sec = "\n".join(sections)
+        self.assertIn("أكلم أحمد", joined_sec)
+        self.assertIn("<1m", joined_sec)
+
+        # 3. Atomic single-fire + chat history persistence: calling _send_reminder twice fires ONLY ONCE and saves to messages!
+        bot = _FakeBot()
+        await _send_reminder(bot, rid1, uid, "أكلم أحمد", is_recurring=False, user_id=uid)
+        await _send_reminder(bot, rid1, uid, "أكلم أحمد", is_recurring=False, user_id=uid)
+        self.assertEqual(len(bot.sent_messages), 1, "Atomic claim must prevent a one-time reminder from ever firing twice!")
+
+        hist = await get_recent_messages(uid, limit=5)
+        self.assertTrue(
+            any("أكلم أحمد" in str(m.get("content", "")) for m in hist),
+            "Fired reminder must be recorded in chat history so follow-ups like 'الغي التذكير ده' have full context!",
+        )
+        recent = await get_recent_fired_reminders(uid, within_minutes=15, limit=5)
+        self.assertEqual(len(recent), 1)
+        self.assertEqual(recent[0]["text"], "أكلم أحمد")
+
+        # 4. Exact user transcript after 1-time reminder just fired:
+        #    "الغي التذكير ده" & "قصدي تذكير كلم احمد الغيه" -> honest response (NEVER "ماكنش اتسجل أصلاً"!)
+        res_this = await try_local_brain(bot, uid, uid, "الغي التذكير ده", tz)
+        self.assertIsNotNone(res_this)
+        self.assertIn("أكلم أحمد", res_this[0])
+        self.assertIn("لمرة واحدة", res_this[0])
+        self.assertNotIn("ماكنش اتسجل", res_this[0])
+
+        res_named = await try_local_brain(bot, uid, uid, "قصدي تذكير كلم احمد الغيه", tz)
+        self.assertIsNotNone(res_named)
+        self.assertIn("أكلم أحمد", res_named[0])
+        self.assertNotIn("ماكنش اتسجل", res_named[0])
+
+        # 5. Active recurring/upcoming reminder: fuzzy Arabic cancel ("قصدي تذكير كلم احمد الغيه") cancels it immediately!
+        rid_daily = await add_reminder(
+            uid, uid, "أكلم أحمد", (now_dt + timedelta(hours=2)).isoformat(), cron_expr="15:00"
+        )
+        self.assertEqual(len(await get_user_active_reminders(uid)), 1)
+        cancel_active = await try_local_brain(bot, uid, uid, "قصدي تذكير كلم احمد الغيه", tz)
+        self.assertIsNotNone(cancel_active)
+        self.assertIn("ألغيت تذكير «أكلم أحمد»", cancel_active[0])
+        self.assertEqual(len(await get_user_active_reminders(uid)), 0)
+
+        # 6. Tool-level cancel_user_reminder supports fuzzy `query` + `cancel_all` + phone alarm guard stays untouched!
+        await add_reminder(uid, uid, "أكلم أحمد بخصوص المشروع", (now_dt + timedelta(hours=3)).isoformat())
+        prod_tools = {fn.__name__: fn for fn in build_productivity_tools(bot, uid, uid, tz, lambda *_a, **_kw: None)}
+        tool_out = await prod_tools["cancel_user_reminder"](query="كلم احمد")
+        self.assertIn("ألغيت", tool_out)
+        self.assertEqual(len(await get_user_active_reminders(uid)), 0)
+
+        # Phone alarm cancellation MUST NOT be hijacked by chat reminder cancel fast-path
+        alarm_res = await try_local_brain(bot, uid, uid, "الغي منبه الساعة 8", tz)
+        self.assertIsNone(alarm_res)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
 

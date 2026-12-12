@@ -127,6 +127,12 @@ async def try_local_brain(
     # 0a. URL-capable & single-intent local tools ($0 API) — NEVER hijack compound multi-step requests!
     _is_compound_msg = _has_compound_intents(norm)
     if not _is_compound_msg:
+        from core.reminder_cancel import try_local_reminder_cancel_command
+
+        rem_cancel_res = await try_local_reminder_cancel_command(user_id, chat_id, norm, clean_raw)
+        if rem_cancel_res is not None:
+            await record_local_brain_hit(today_str)
+            return rem_cancel_res, None
         for fn_call in (
             try_local_video_download(bot, user_id, chat_id, clean_raw, today_str),
             try_local_qr_command(bot, chat_id, norm, clean_raw, today_str),

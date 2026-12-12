@@ -172,27 +172,46 @@ def build_productivity_tools(bot: Bot, user_id: int, chat_id: int, tz: ZoneInfo,
         return f"OK: Daily chat reminder #{rem_id} scheduled at {cron_expr} — I will message the user in Telegram chat daily: «{text.strip()}»."
 
     async def list_active_reminders() -> str:
-        """List upcoming one-time and daily reminders for the user."""
+        """List upcoming one-time and daily reminders for the user (plus any that just fired moments ago)."""
+        from core.db import get_recent_fired_reminders
+
         _mark("list_active_reminders")
         reminders = await get_user_active_reminders(user_id)
-        if not reminders:
-            return "No active reminders."
-        return "\n".join(
-            f"🔁 #{r['id']} [Daily {r['cron_expr']}]: {r['text']}"
-            if r["cron_expr"]
-            else f"⏰ #{r['id']} [{r['run_at'][:16].replace('T', ' ')}]: {r['text']}"
-            for r in reminders
-        )
+        recent = await get_recent_fired_reminders(user_id, within_minutes=15, limit=3)
+        lines: list[str] = []
+        if reminders:
+            for r in reminders:
+                lines.append(
+                    f"🔁 #{r['id']} [Daily {r['cron_expr']}]: {r['text']}"
+                    if r["cron_expr"]
+                    else f"⏰ #{r['id']} [{r['run_at'][:16].replace('T', ' ')}]: {r['text']}"
+                )
+        else:
+            lines.append("No active upcoming reminders.")
+        if recent:
+            lines.append("Recently fired (already sent moments ago — finished unless listed above):")
+            for r in recent:
+                lines.append(f"• #{r['id']} «{r['text']}» (fired at {str(r.get('fired_at') or '')[:16].replace('T', ' ')})")
+        return "\n".join(lines)
 
-    async def cancel_user_reminder(reminder_id: int) -> str:
-        """Cancel an active TELEGRAM CHAT reminder in SQLite by reminder_id.
+    async def cancel_user_reminder(
+        reminder_id: int = 0,
+        query: str = "",
+        cancel_all: bool = False,
+    ) -> str:
+        """Cancel active TELEGRAM CHAT reminder(s) by numeric `reminder_id`, by Arabic/English text `query` (e.g. 'كلم احمد'), or `cancel_all=True`.
+        Also honestly detects if a one-time reminder JUST fired moments ago so you NEVER falsely claim it 'never existed'!
         NOTE: This does NOT disable/dismiss native Android Clock alarms — for phone Clock alarms ('اقفل كل المنبهات', 'امسح منبه الساعة 8'), ALWAYS call `dismiss_phone_native_alarm`!"""
-        _mark("cancel_user_reminder", reminder_id=reminder_id)
-        ok = await cancel_reminder(user_id, reminder_id)
-        if ok:
-            unschedule_reminder(reminder_id)
-            return f"Telegram chat reminder #{reminder_id} canceled (note: native Android Clock alarms require `dismiss_phone_native_alarm`)."
-        return f"Active Telegram chat reminder #{reminder_id} not found."
+        from core.reminder_cancel import execute_smart_reminder_cancel
+
+        _mark("cancel_user_reminder", reminder_id=reminder_id, query=query, cancel_all=cancel_all)
+        return await execute_smart_reminder_cancel(
+            user_id=user_id,
+            chat_id=chat_id,
+            reminder_id=reminder_id,
+            query=query,
+            cancel_all=cancel_all,
+        )
 
     async def configure_daily_briefing(enabled: bool, hour: int = 9) -> str:
         """Enable/disable or change the hour (0-23) of the daily morning briefing."""

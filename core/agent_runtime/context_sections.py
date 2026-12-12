@@ -85,15 +85,19 @@ async def build_schedule_and_tasks_sections(
                     rdt = datetime.fromisoformat(str(r["run_at"]))
                     if rdt.tzinfo is None:
                         rdt = rdt.replace(tzinfo=tz)
-                    diff_m = int(round((rdt - now_dt).total_seconds() / 60.0))
-                    if diff_m <= 0:
+                    diff_sec = (rdt - now_dt).total_seconds()
+                    if diff_sec <= -60:
                         continue
-                    h_rem, m_rem = divmod(diff_m, 60)
-                    rem_delta = (
-                        f" [remaining from Now: {h_rem}h {m_rem}m]"
-                        if h_rem
-                        else f" [remaining from Now: {m_rem}m]"
-                    )
+                    if diff_sec < 60:
+                        rem_delta = " [remaining from Now: <1m]"
+                    else:
+                        diff_m = int(round(diff_sec / 60.0))
+                        h_rem, m_rem = divmod(diff_m, 60)
+                        rem_delta = (
+                            f" [remaining from Now: {h_rem}h {m_rem}m]"
+                            if h_rem
+                            else f" [remaining from Now: {m_rem}m]"
+                        )
                 except Exception:
                     pass
             rem_lines.append(f"- [#{r['id']}] {r['text']}" + (f" @ {when_str}{rem_delta}" if when_str else ""))
@@ -102,6 +106,23 @@ async def build_schedule_and_tasks_sections(
                 "Active Reminders (STRICTLY upcoming only — may include quizzes, classes, or deadlines):\n"
                 + "\n".join(rem_lines)
             )
+
+    try:
+        from core.db import get_recent_fired_reminders
+
+        recent_fired = await get_recent_fired_reminders(user_id, within_minutes=15, limit=3)
+    except Exception:
+        recent_fired = []
+    if recent_fired:
+        fired_lines = [
+            f"- [#{r['id']}] {r['text']} (fired at {str(r.get('fired_at') or '')[:16].replace('T', ' ')}, "
+            f"{'recurring' if r.get('cron_expr') else 'one-time already finished'})"
+            for r in recent_fired
+        ]
+        sections.append(
+            "Recently Fired Reminders (sent within last 15 min — NEVER claim they 'never existed'!):\n"
+            + "\n".join(fired_lines)
+        )
 
     open_tasks = await get_tasks(user_id, include_done=False)
     if open_tasks:

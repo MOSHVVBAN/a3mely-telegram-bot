@@ -1,7 +1,7 @@
 # A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
-> 1. **Single Source of Truth:** Every path, version, table, Android action, and invariant below reflects the exact live codebase (**APK `v52.0`**, **81/81 automated tests**).
+> 1. **Single Source of Truth:** Every path, version, table, Android action, and invariant below reflects the exact live codebase (**APK `v52.0`**, **82/82 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
 > 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines). NEVER build 1000-line monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
@@ -55,7 +55,7 @@
 │   ├── speculative_cache.py            # 15-min zero-latency pre-warmed radar proposal/DOM cache
 │   ├── tool_router.py / tool_router_context.py  # Zero-API Context-Aware Dynamic Tool Router (history-inherited follow-ups + lean chitchat)
 │   ├── tools.py / tools_productivity.py / tools_web_docs.py   # Agent tool builders
-│   ├── local_brain.py / local_brain_helpers.py / alarm_parser.py / intent_guard.py  # Tier-1 $0 NLU & compound scheduling
+│   ├── local_brain.py / local_brain_helpers.py / alarm_parser.py / reminder_cancel.py / intent_guard.py  # Tier-1 $0 NLU, compound scheduling & smart Arabic cancel
 │   ├── student_model.py                # Tier-2 Qwen2.5-7B LoRA runtime (`off|shadow|hybrid|cascade|primary`)
 │   ├── web_session_memory.py           # Persistent 2-hour SQLite web session/link/snapshot memory
 │   ├── groq_client.py / language_policy.py / message_coalescer.py / progress_tracker.py / scheduler.py / db.py / brain_backup.py
@@ -118,7 +118,7 @@
 │
 ├── training/                           # Daily Kaggle QLoRA trainer (`training/kaggle/train_a3mely.py`) & `eval_suite.py`
 ├── .github/workflows/                  # `build_apk.yml` (persistent keystore in HF dataset) -> `sync-to-huggingface.yml`
-└── tests/test_evolution.py             # Complete 81-test automated suite (SQLite + mocks + Java/XML/CI audits)
+└── tests/test_evolution.py             # Complete 82-test automated suite (SQLite + mocks + Java/XML/CI audits)
 ```
 
 ---
@@ -169,7 +169,7 @@
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Full syntax compile + 81-test automated suite (SQLite + mocks + Java/XML/CI audits)
+# 1. Full syntax compile + 82-test automated suite (SQLite + mocks + Java/XML/CI audits)
 python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v
 
 # 2. Push to private GitHub (triggers build_apk.yml if android-app/ changed -> sync-to-huggingface.yml)

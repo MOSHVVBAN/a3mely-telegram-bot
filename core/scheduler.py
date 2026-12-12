@@ -11,12 +11,15 @@ from apscheduler.triggers.cron import CronTrigger
 
 from phone.android_bridge import get_paired_device, send_command_to_phone
 from core.db import (
+    claim_reminder_for_sending,
     get_expenses_summary,
     get_pending_reminders,
     get_tasks,
     get_user_active_reminders,
     get_users_for_briefing,
+    mark_reminder_fired,
     mark_reminder_sent,
+    save_message,
     update_briefing_settings,
 )
 from features.exam_coach import build_exams_briefing_section
@@ -68,8 +71,13 @@ async def _send_reminder(
 ) -> None:
     """Trigger persona-aware multi-wave nagging alarm + urgent phone ring if important."""
     uid = user_id or chat_id
+    now_iso = datetime.now(get_tz()).isoformat()
     if not is_recurring:
-        await mark_reminder_sent(reminder_id)
+        claimed = await claim_reminder_for_sending(reminder_id, now_iso)
+        if not claimed:
+            return
+    else:
+        await mark_reminder_fired(reminder_id, now_iso)
     if any(kw in text.lower() for kw in _URGENT_KEYWORDS):
         try:
             if await get_paired_device(uid):
@@ -87,6 +95,11 @@ async def _send_reminder(
         text=text,
         is_recurring=is_recurring,
     )
+    try:
+        kind_tag = "تذكير يومي" if is_recurring else "تذكير"
+        await save_message(uid, "model", f"🔔 {kind_tag} (#{reminder_id}): «{text}»")
+    except Exception:
+        pass
 
 
 def schedule_reminder(
