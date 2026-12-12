@@ -9,7 +9,7 @@ from pc.pc_bridge import send_command_to_pc, set_pc_preferences
 from phone.android_bridge import send_command_to_phone
 
 
-def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark) -> list:
+def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark, bot=None, chat_id: int = 0) -> list:
     """Return modular v1.5 AI tools giving Windows PC full parity with mobile + smart cross-device routing."""
 
     async def find_installed_pc_apps(query: str = "", force_refresh: bool = False) -> str:
@@ -94,6 +94,19 @@ def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark) -> list:
         )
 
         m = (mode or "open").strip().lower()
+        if m == "login" and bot is not None and chat_id:
+            from features.browser_agent import (
+                build_secure_login_portal_message,
+                resolve_login_target,
+                start_background_secure_login_consumer,
+            )
+
+            site_label, resolved_url = resolve_login_target(url)
+            sid, _, portal_text, portal_kb = build_secure_login_portal_message(user_id, site_label, ttl_sec=180)
+            await bot.send_message(chat_id=chat_id, text=portal_text, reply_markup=portal_kb)
+            start_background_secure_login_consumer(bot, user_id, chat_id, sid, site_label, resolved_url)
+            return f"🔐 تم إرسال رابط بوابة الدخول الآمن الخاصة بـ {site_label} في الشات (صالح 3 دقائق لمرة واحدة فقط)."
+
         clean_url = sanitize_and_repair_url(url, user_id=user_id)
         _mark("browse_or_open_website_smart", mode=m, device=device, url=clean_url[:90])
 

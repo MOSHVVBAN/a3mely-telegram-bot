@@ -24,12 +24,16 @@ class TestPcSmartV15(unittest.IsolatedAsyncioTestCase):
         self._old_db = os.environ.get("DB_PATH")
         os.environ["DB_PATH"] = str(Path(self._tmpdir.name) / "test_v15.db")
         from core.db import close_db, init_db
+        from knowledge.fts_store import init_knowledge_tables
         from pc.pc_bridge import init_pc_tables
         from phone.android_bridge import init_device_tables
+        from phone.smart_routines import init_routines_table
 
         await close_db()
         await init_db()
+        await init_knowledge_tables()
         await init_device_tables()
+        await init_routines_table()
         await init_pc_tables()
 
     async def asyncTearDown(self) -> None:
@@ -231,6 +235,45 @@ class TestPcSmartV15(unittest.IsolatedAsyncioTestCase):
         m_ph.assert_awaited_once()
         self.assertIn("الكمبيوتر", out)
         self.assertIn("الموبايل", out)
+
+    async def test_website_login_always_uses_dedicated_vercel_secure_portal(self) -> None:
+        from core.local_brain import try_local_brain
+        from features.secure_login_vault import SECURE_LOGIN_WEB_URL
+        from pc.pc_tools import build_pc_agent_tools
+        from phone.tools.web_browser_tool import build_web_browser_tool
+
+        fake_bot = MagicMock()
+        fake_bot.send_message = AsyncMock()
+
+        # 1. Local brain direct login ("سجل دخول في مستقل") returns Vercel Secure Login Portal button (NEVER raw mostaql.com/login!)
+        with patch("features.browser_agent.start_background_secure_login_consumer", return_value=MagicMock()) as mock_bg:
+            res = await try_local_brain(fake_bot, 881, 881, "سجل دخول في مستقل", ZoneInfo("Africa/Cairo"))
+        self.assertIsNotNone(res)
+        txt, kb = res
+        self.assertIn("بوابة الدخول الآمن", txt)
+        self.assertNotIn("mostaql.com/login", txt)
+        btn_url = kb.inline_keyboard[0][0].url
+        self.assertTrue(btn_url.startswith(f"{SECURE_LOGIN_WEB_URL}/#s="))
+        mock_bg.assert_called_once()
+
+        # 2. browse_website_via_phone(mode='login') with bot sends Vercel Secure Login Portal button
+        fake_bot.send_message.reset_mock()
+        web_tools = {fn.__name__: fn for fn in build_web_browser_tool(881, lambda *a, **k: None, bot=fake_bot, chat_id=881)}
+        with patch("features.browser_agent.start_background_secure_login_consumer", return_value=MagicMock()):
+            out_ph = await web_tools["browse_website_via_phone"](url="fiverr", mode="login")
+        self.assertIn("بوابة الدخول الآمن", out_ph)
+        self.assertNotIn("fiverr.com/login", out_ph)
+        sent_kb = fake_bot.send_message.await_args.kwargs["reply_markup"]
+        self.assertTrue(sent_kb.inline_keyboard[0][0].url.startswith(f"{SECURE_LOGIN_WEB_URL}/#s="))
+
+        # 3. browse_or_open_website_smart(mode='login') with bot sends Vercel Secure Login Portal button
+        fake_bot.send_message.reset_mock()
+        pc_tools = {fn.__name__: fn for fn in build_pc_agent_tools(fake_bot, 881, 881, ZoneInfo("Africa/Cairo"), lambda *a, **k: None)}
+        with patch("features.browser_agent.start_background_secure_login_consumer", return_value=MagicMock()):
+            out_pc = await pc_tools["browse_or_open_website_smart"](url="خمسات", mode="login")
+        self.assertIn("بوابة الدخول الآمن", out_pc)
+        sent_kb2 = fake_bot.send_message.await_args.kwargs["reply_markup"]
+        self.assertTrue(sent_kb2.inline_keyboard[0][0].url.startswith(f"{SECURE_LOGIN_WEB_URL}/#s="))
 
 
 if __name__ == "__main__":

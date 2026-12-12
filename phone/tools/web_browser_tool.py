@@ -96,25 +96,32 @@ def build_web_browser_tool(user_id: int, _mark, bot=None, chat_id: int = 0) -> l
         action = "web_login" if mode == "login" else "web_read"
         if mode == "login":
             resolved_login = resolve_website_login_url(url)
+            site_label = resolved_login[0] if resolved_login else (url.strip()[:40] or "الموقع")
             safe_read_url = resolved_login[1] if resolved_login else sanitize_and_repair_url(url, user_id=user_id)
+            if bot is not None and chat_id:
+                from features.browser_agent import (
+                    build_secure_login_portal_message,
+                    start_background_secure_login_consumer,
+                )
+
+                sid, _, portal_text, portal_kb = build_secure_login_portal_message(user_id, site_label, ttl_sec=180)
+                await bot.send_message(chat_id=chat_id, text=portal_text, reply_markup=portal_kb)
+                start_background_secure_login_consumer(bot, user_id, chat_id, sid, site_label, safe_read_url)
+                return f"🔐 تم إرسال رابط بوابة الدخول الآمن الخاصة بـ {site_label} للمستخدم في الشات (صالح لمدة 3 دقائق لمرة واحدة فقط)."
         else:
             safe_read_url = sanitize_and_repair_url(url, user_id=user_id)
         ok_ph, msg = await send_command_to_phone(user_id, action, {"url": safe_read_url}, timeout_sec=25.0)
-        if not ok_ph:
+        if not ok_ph and action == "web_read":
             try:
                 from pc.pc_bridge import get_paired_pc, send_command_to_pc
 
                 pc_dev = await get_paired_pc(user_id)
                 if pc_dev and pc_dev.get("online"):
-                    pc_act = "web_open" if action == "web_login" else "web_read"
-                    ok_pc, pc_msg, pc_data = await send_command_to_pc(
-                        user_id, pc_act, {"url": safe_read_url}, timeout_sec=25.0
+                    ok_pc, _, pc_data = await send_command_to_pc(
+                        user_id, "web_read", {"url": safe_read_url}, timeout_sec=25.0
                     )
-                    if ok_pc:
-                        if action == "web_read" and pc_data.get("content"):
-                            msg = f"[تمت القراءة تلقائياً عبر الكمبيوتر 💻 لعدم توفر الموبايل]\n\n{pc_data['content']}"
-                        else:
-                            return f"💻 الموبايل غير متصل حالياً ففتحت الموقع على الكمبيوتر:\n{pc_msg}"
+                    if ok_pc and pc_data.get("content"):
+                        msg = f"[تمت القراءة تلقائياً عبر الكمبيوتر 💻 لعدم توفر الموبايل]\n\n{pc_data['content']}"
             except Exception:
                 pass
         if action == "web_read":

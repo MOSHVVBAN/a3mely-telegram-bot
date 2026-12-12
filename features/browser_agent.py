@@ -108,18 +108,107 @@ async def _run_playwright_login(login_url: str, username: str, password: str, ta
             return await login_and_read_webpage(login_url, username, password, target_url=target_url)
 
 
+def resolve_login_target(site_or_url: str) -> tuple[str, str]:
+    """Resolve an Arabic/English site name or raw URL to `(site_label, full_login_url)`."""
+    raw = (site_or_url or "").strip()
+    if not raw:
+        return "", ""
+    try:
+        from phone.tools.apps_and_sites import resolve_website_login_url
+
+        resolved = resolve_website_login_url(raw)
+        if resolved:
+            return resolved
+    except Exception:
+        pass
+    if not raw.startswith(("http://", "https://")):
+        raw = "https://" + raw
+    host = urlparse(raw).hostname or raw[:40]
+    return host, raw
+
+
+def build_secure_login_portal_message(user_id: int, site_label: str, ttl_sec: int = 180) -> tuple[str, str, str, InlineKeyboardMarkup]:
+    """Generate a 1-time AES-256-GCM Secure Login Portal link (`a3mely-telegram-bot-web-secure-logi.vercel.app`) + Telegram button."""
+    clean_label = (site_label or "الموقع").strip()[:60]
+    sid, secure_url = create_secure_login_session(user_id, clean_label, ttl_sec=ttl_sec)
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="🔐 افتح صفحة الدخول الآمن", url=secure_url)]]
+    )
+    text = (
+        "🔐 بوابة الدخول الآمن\n\n"
+        f"• الموقع: {clean_label}\n"
+        "• صلاحية الرابط: 3 دقائق ولمرة واحدة فقط\n\n"
+        "اطمئن تماماً، بياناتك محمية ومشفّرة بالكامل ولا يتم حفظها أبداً.\n"
+        "اضغط الزر بالأسفل لإدخال بياناتك بأمان:"
+    )
+    return sid, secure_url, text, kb
+
+
+def _record_logged_in_page(user_id: int, login_url: str, result_text: str) -> None:
+    try:
+        from core.web_session_memory import record_browsed_output
+
+        if result_text and not result_text.startswith("⚠️"):
+            record_browsed_output(user_id, login_url, result_text)
+    except Exception:
+        pass
+
+
+def start_background_secure_login_consumer(
+    bot: Bot,
+    user_id: int,
+    chat_id: int,
+    sid: str,
+    site_label: str,
+    login_url: str,
+    target_url: str = "",
+) -> asyncio.Task:
+    """Await user credentials from the Vercel Secure Login Portal in background, wipe immediately, and log in."""
+
+    async def _worker() -> None:
+        creds = await wait_and_consume_credentials(sid, timeout_sec=175.0)
+        if not creds:
+            return
+        try:
+            await bot.send_message(
+                chat_id=chat_id,
+                text=f"⚙️ استلمت بياناتك بأمان — جاري تسجيل الدخول إلى {site_label}...",
+            )
+        except Exception:
+            pass
+        username, password = creds
+        result = await _run_playwright_login(login_url.strip(), username, password, target_url=target_url)
+        _record_logged_in_page(user_id, target_url or login_url, result)
+        try:
+            if result.startswith("⚠️"):
+                await bot.send_message(chat_id=chat_id, text=result[:3800])
+            else:
+                preview = result[:1400]
+                await bot.send_message(
+                    chat_id=chat_id,
+                    text=(
+                        f"✅ تم تسجيل الدخول إلى {site_label} بنجاح!\n"
+                        f"قولي دلوقتي عايزني أعمل إيه على {site_label}.\n\n{preview}"
+                    )[:3900],
+                )
+        except Exception:
+            pass
+
+    return asyncio.create_task(_worker())
+
+
 def build_browser_agent_tools(bot: Bot, user_id: int, chat_id: int, _mark) -> list:
     async def secure_website_login_and_read(
         login_url: str,
-        task_description: str,
+        task_description: str = "",
         target_url: str = "",
     ) -> str:
-        """Securely log into ANY website (including JS/React/Moodle/portals) WITHOUT asking the user
-        to type their password in Telegram chat! Sends a 1-time AES-256-GCM encrypted link, waits for
-        the user to submit credentials privately, wipes them immediately, logs in via headless Chromium,
-        and returns the page content so you can complete `task_description`."""
-        _mark("secure_website_login_and_read")
-        ok_u, err_u = _is_safe_public_url(login_url)
+        """Securely log into ANY website (Mostaql, Khamsat, Fiverr, Upwork, Wuzzuf, LinkedIn, GitHub, university portals, or ANY domain/name)
+        via the dedicated A3MELY Secure Login Portal (`https://a3mely-telegram-bot-web-secure-logi.vercel.app/`).
+        NEVER send a raw website login link directly to the user — ALWAYS call this tool so the user gets a 1-time encrypted login button!"""
+        _mark("secure_website_login_and_read", login_url=login_url[:80])
+        site_label, resolved_url = resolve_login_target(login_url)
+        ok_u, err_u = _is_safe_public_url(resolved_url)
         if not ok_u:
             return err_u
         if target_url.strip():
@@ -127,22 +216,9 @@ def build_browser_agent_tools(bot: Bot, user_id: int, chat_id: int, _mark) -> li
             if not ok_t:
                 return err_t
 
-        site_host = urlparse(login_url).hostname or login_url[:40]
-        sid, secure_url = create_secure_login_session(user_id, site_host, ttl_sec=180)
-        kb = InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text="🔐 افتح صفحة الدخول الآمن", url=secure_url)]]
-        )
-        prompt_msg = await bot.send_message(
-            chat_id=chat_id,
-            text=(
-                "🔐 بوابة الدخول الآمن\n\n"
-                f"• الموقع: {site_host}\n"
-                "• صلاحية الرابط: 3 دقائق ولمرة واحدة فقط\n\n"
-                "اطمئن تماماً، بياناتك محمية ومشفّرة بالكامل ولا يتم حفظها أبداً.\n"
-                "اضغط الزر بالأسفل لإدخال بياناتك بأمان:"
-            ),
-            reply_markup=kb,
-        )
+        site_host = site_label or urlparse(resolved_url).hostname or resolved_url[:40]
+        sid, _, portal_text, kb = build_secure_login_portal_message(user_id, site_host, ttl_sec=180)
+        prompt_msg = await bot.send_message(chat_id=chat_id, text=portal_text, reply_markup=kb)
 
         creds = await wait_and_consume_credentials(sid, timeout_sec=175.0)
         if not creds:
@@ -158,7 +234,8 @@ def build_browser_agent_tools(bot: Bot, user_id: int, chat_id: int, _mark) -> li
             pass
 
         username, password = creds
-        result = await _run_playwright_login(login_url.strip(), username, password, target_url=target_url)
+        result = await _run_playwright_login(resolved_url.strip(), username, password, target_url=target_url)
+        _record_logged_in_page(user_id, target_url or resolved_url, result)
         try:
             await prompt_msg.delete()
         except Exception:

@@ -360,5 +360,5 @@ def build_pc_agent_tools(
         control_pc_session_and_power,
         activate_unified_focus_mode,
         send_instant_drop_to_pc,
-        *build_pc_smart_tools(user_id, tz, _mark),
+        *build_pc_smart_tools(user_id, tz, _mark, bot=bot, chat_id=chat_id),
     ]

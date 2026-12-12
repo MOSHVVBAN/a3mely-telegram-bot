@@ -105,7 +105,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "compare_product_prices_egypt",
         "manage_scheduled_web_workflow",
         "browse_website_securely",
-        "login_to_website_securely",
+        "secure_website_login_and_read",
         "manage_freelance_radar",
         "manage_autonomous_goal",
     },

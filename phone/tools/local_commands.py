@@ -187,7 +187,7 @@ async def try_local_android_command(user_id: int, norm: str, clean_raw: str, tod
             )
             if ok:
                 login_reply = (
-                    f"🔐 فتحتلك صفحة تسجيل الدخول الخاصة بـ {site_label} مباشرة على موبايلك ({login_url}).\n"
+                    f"🔐 فتحتلك صفحة تسجيل الدخول الخاصة بـ {site_label} مباشرة على موبايلك.\n"
                     f"سجّل دخولك بنفسك بأمان تام (البيانات والجلسة بتفضل محفوظة على موبايلك بس)، وأول ما تخلّص قولي عايزنا نعمل إيه على {site_label} وهكمّل معاك فوراً!"
                 )
                 try:

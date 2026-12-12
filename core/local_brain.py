@@ -1,4 +1,5 @@
 """Zero-API Local Brain orchestrator. Delegates static/Google/shortcut/alarm NLU to `core.local_brain_helpers`."""
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from aiogram import Bot
@@ -299,6 +300,33 @@ async def try_local_brain(
         if norm in ("اربط موبايلي", "ربط الموبايل", "تحكم في الموبايل", "تطبيق الموبايل"):
             await record_local_brain_hit(today_str)
             return "__VIEW_PHONE__", None
+
+        if bot is not None:
+            _login_cues = (
+                "سجل دخول", "تسجيل دخول", "تسجيل الدخول", "سجلني دخول", "سجلني في", "سجلني ف",
+                "ادخل علي حسابي", "ادخل على حسابي", "ادخل حسابي", "login to", "sign in to", "log in to",
+            )
+            _compound_login = ("وبعدها", "وبعدين", "ثم", "وانشئ", "واعمل", "وقدم", "ودور", "وابحث", "وهل", "ازاي", "كيف")
+            if any(k in norm for k in _login_cues) and not any(c in norm for c in _compound_login):
+                from features.browser_agent import (
+                    build_secure_login_portal_message,
+                    start_background_secure_login_consumer,
+                )
+                from phone.tools.apps_and_sites import resolve_website_login_url
+
+                target_site_raw = re.sub(
+                    r"^(?:عايزك\s+)?(?:تدخل\s+|ادخل\s+|افتح\s+|افتحلي\s+|اعمل\s+|اعملنا\s+)?(?:تسجيل\s+(?:ال)?دخول|سجل\s+دخول|سجلني\s+دخول|سجلني|ادخل\s+(?:علي|على|ع)?\s*حسابي|login|log\s+in|sign\s+in)\s*(?:في|ف|علي|على|ع|ب|ل|لـ|to|into|on)?\s*",
+                    "",
+                    clean_raw.strip(),
+                    flags=re.IGNORECASE,
+                ).strip()
+                resolved_login = resolve_website_login_url(target_site_raw or clean_raw)
+                if resolved_login:
+                    site_label, login_url = resolved_login
+                    await record_local_brain_hit(today_str)
+                    sid, _, portal_text, portal_kb = build_secure_login_portal_message(user_id, site_label, ttl_sec=180)
+                    start_background_secure_login_consumer(bot, user_id, chat_id, sid, site_label, login_url)
+                    return portal_text, portal_kb
 
         android_reply = await try_local_android_command(user_id, norm, clean_raw, today_str)
         if android_reply is not None:

@@ -14,8 +14,6 @@ import secrets
 import time
 from typing import Any
 
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
 from phone.firebase_relay import _fb_delete, _fb_get
 
 SECURE_LOGIN_WEB_URL = os.getenv(
@@ -53,6 +51,8 @@ def create_secure_login_session(user_id: int, site_label: str, ttl_sec: int = 18
 
 
 def decrypt_aes256_gcm_payload(key_bytes: bytes, iv_b64: str, ct_b64: str) -> dict:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
     iv = _b64u_decode(iv_b64)
     ct = _b64u_decode(ct_b64)
     plain = AESGCM(key_bytes).decrypt(iv, ct, None)
