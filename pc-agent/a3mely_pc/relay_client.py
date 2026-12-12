@@ -15,7 +15,11 @@ from typing import Any
 from a3mely_pc import PC_AGENT_VERSION
 from a3mely_pc.config import AgentConfig, save_config
 from a3mely_pc.crypto import decrypt_payload, encrypt_payload
-from a3mely_pc.http_client import classify_network_error, http_request_json
+from a3mely_pc.http_client import (
+    classify_network_error,
+    get_last_network_diagnostic,
+    http_request_json,
+)
 
 
 def extract_pairing_code(raw_input: str) -> str:
@@ -64,7 +68,8 @@ class FirebasePcRelayClient:
         data, status_code, err = self._get_status(f"pair_codes/{code}", timeout=14.0)
         if status_code == 0 and err:
             tag = classify_network_error(err)
-            return False, f"تعذر الاتصال بالإنترنت ({tag}) — تأكد من الشبكة وجرب تاني."
+            diag = (get_last_network_diagnostic() or err)[:85]
+            return False, f"تعذر الاتصال ({tag}) — تأكد من الشبكة وجرب تاني\n[{diag}]"
         if status_code in (401, 403):
             return False, "تعذر التحقق من صلاحية الربط — اضغط «تحديث التطبيق» وجرب تاني."
         if not isinstance(data, dict):
