@@ -96,6 +96,11 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
     elif action == "islamic":
         text, kb = await render_islamic_hub_view(uid)
         await callback.message.answer(text, reply_markup=kb)
+    elif action == "pc":
+        from pc.pc_ui import render_pc_hub_view
+
+        text, kb = await render_pc_hub_view(uid)
+        await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
     elif action == "profile":
         text, kb = await render_smart_profile_view(uid)
         await callback.message.answer(text, reply_markup=kb if kb.inline_keyboard else None)
@@ -569,6 +574,14 @@ async def handle_app_picker_cb(callback: CallbackQuery) -> None:
                 await callback.message.answer(res_msg)
             except Exception:
                 pass
+
+
+@callbacks_router.callback_query(F.data.startswith("pc:"))
+async def handle_pc_action_cb(callback: CallbackQuery, bot: Bot) -> None:
+    from pc.pc_ui import handle_pc_callback
+
+    await handle_pc_callback(callback, bot)
+
 
 
 

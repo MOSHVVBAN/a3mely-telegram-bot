@@ -20,6 +20,9 @@ from phone.tools.app_discovery import init_app_preferences_table
 from phone.tools.app_picker_ui import init_pending_app_choices_table
 from phone.update_notifier import init_update_notifier_table, notify_users_of_new_apk_update
 from phone.firebase_media_sync import firebase_inbox_poll_loop
+from pc.pc_bridge import init_pc_tables
+from pc.pc_inbox_sync import pc_firebase_inbox_poll_loop
+from pc.pc_ui import render_pc_hub_view
 from handlers.bot_callbacks import callbacks_router
 from handlers.bot_feature_handlers import feature_router
 from handlers.bot_media_handlers import handle_reply_shortcut, media_router
@@ -279,6 +282,13 @@ async def handle_phone_cmd(message: Message) -> None:
     )
 
 
+@dp.message(Command("pc"))
+async def handle_pc_cmd(message: Message) -> None:
+    await _touch_user(message)
+    text, kb = await render_pc_hub_view(message.from_user.id)
+    await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+
 @dp.message(Command("routines"))
 async def handle_routines_cmd(message: Message) -> None:
     today_str = datetime.now(get_tz()).strftime("%Y-%m-%d")
@@ -517,6 +527,7 @@ async def _register_commands(bot: Bot) -> None:
     commands = [
         BotCommand(command="start", description="القائمة الرئيسية"),
         BotCommand(command="phone", description="ربط والتحكم في الموبايل"),
+        BotCommand(command="pc", description="ربط والتحكم في الكمبيوتر (Windows)"),
         BotCommand(command="habits", description="متابع العادات اليومية (Streak)"),
         BotCommand(command="pomodoro", description="مؤقت المذاكرة والتركيز"),
         BotCommand(command="islamic", description="مواقيت الصلاة والأذكار والقرآن"),
@@ -557,6 +568,7 @@ async def main() -> None:
     await purge_low_quality_traces()
     await init_google_tables()
     await init_device_tables()
+    await init_pc_tables()
     await init_smart_profile_table()
     await init_migrated_memory_table()
     await init_update_notifier_table()
@@ -612,6 +624,7 @@ async def main() -> None:
     await _register_commands(bot)
     asyncio.create_task(notify_users_of_new_apk_update(bot))
     asyncio.create_task(firebase_inbox_poll_loop(bot))
+    asyncio.create_task(pc_firebase_inbox_poll_loop(bot))
 
     webhook_url = os.getenv("WEBHOOK_URL", "").strip().rstrip("/")
     try:

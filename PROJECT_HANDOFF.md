@@ -1,7 +1,7 @@
 # A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
-> 1. **Single Source of Truth:** Every path, version, table, Android action, and invariant below reflects the exact live codebase (**APK `v52.0`**, **82/82 automated tests**).
+> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v52.0`**, **PC Agent `v1.0`**, **87/87 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
 > 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines). NEVER build 1000-line monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
@@ -16,10 +16,11 @@
 | **Git Repository** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` (push: `env -u GITHUB_TOKEN git push origin main`) |
 | **Database & Backup** | Async SQLite (`a3mely.db`, WAL mode) via `core/db.py` -> Private HF Dataset `moshvvban/a3mely-brain-db` |
 | **Android Companion APK** | **`v52.0`** (`versionCode=52`), Pure Java + Android SDK 34 (`minSdk=26`, ZERO AndroidX, Play Protect clean) |
-| **Phone Relay ($0 Forever)** | Firebase RTDB REST (`phone/firebase_relay.py`) — ZERO HF URLs inside APK |
+| **Windows PC Companion** | **`v1.0`** (`pc-agent/`), Lightweight System Tray Agent (`pystray` + Win32 `ctypes`, `<15 MB` single `.exe`, Defender clean) |
+| **Device Relay ($0 Forever)** | Firebase RTDB REST (`phone/firebase_relay.py` + `pc/firebase_relay.py` on `a3mely_relay/pc_<user_id>`) — ZERO HF URLs inside binaries |
 | **AI Cascade Stack** | Tier 1: `$0` Local Brain + Voyager Skills -> Tier 2: Student LoRA (`moshvvban/a3mely-qwen2.5-7b-lora`) -> Tier 3: Cloud Gemini + Groq Failover |
 | **Voice STT (Local)** | `faster-whisper` (`base`, `int8`, `ar`) in `voice/local_stt.py` |
-| **Verify Command** | `python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v` |
+| **Verify Command** | `python3 -m compileall -q app.py core features phone pc pc-agent handlers voice knowledge training tests && python3 -m unittest tests/test_pc_companion.py tests/test_evolution.py -v` |
 
 ---
 
@@ -116,9 +117,21 @@
 │       ├── MainActivity.java           # `info.put("ver", 52)`, pairing UI & status dashboard
 │       └── PhoneNotesHelper.java / NoteViewerActivity.java / FloatingVoiceService.java / VoiceCommandActivity.java / ...
 │
+├── pc/                                 # Server-side Windows PC Companion bridge (`a3mely_relay/pc_<user_id>`)
+│   ├── crypto.py                       # Zero-dependency Encrypt-then-MAC (nonce + SHA-256 CTR + HMAC-SHA256)
+│   ├── firebase_relay.py               # Encrypted $0 Firebase RTDB relay (`pc_<user_id>/{info,cmds,results,inbox,drops}`, `pc_pair_codes`)
+│   ├── pc_bridge.py / pc_sessions.py   # `paired_pcs`, `pc_pairing_codes`, `pc_copilot_sessions`, 6-digit/QR pairing & Instant Drop
+│   ├── pc_inbox_sync.py                # Alt+Space Screen Co-Pilot -> `vision_screen_agent` + Smart Clipboard + PC->Telegram Drop
+│   ├── pc_tools.py                     # 5 Agent tools (`inspect_pc_screen_copilot`, `search_or_fetch_pc_workspace_files`, `control_pc_session_and_power`, `activate_unified_focus_mode`, `send_instant_drop_to_pc`)
+│   └── pc_ui.py                        # `/pc` Control Hub, QR/6-digit UI, `pc:*` callbacks & Telegram->PC Instant Drop
+│
+├── pc-agent/                           # Lightweight Windows System Tray Agent (<15 MB single .exe, ZERO keyloggers/hooks)
+│   ├── main.py / build_windows.spec    # Entrypoint + Defender-clean PyInstaller spec (`upx=False`)
+│   └── a3mely_pc/                      # `config.py`, `crypto.py`, `relay_client.py`, `screen_capture.py` (Win32 `RegisterHotKey` Alt+Space), `workspace_rag.py` (single-folder sandbox), `system_control.py` (Lock/Power/Non-Admin FocusGuard/Drop), `clipboard_watcher.py`, `command_router.py`, `ui_tray.py`
+│
 ├── training/                           # Daily Kaggle QLoRA trainer (`training/kaggle/train_a3mely.py`) & `eval_suite.py`
-├── .github/workflows/                  # `build_apk.yml` (persistent keystore in HF dataset) -> `sync-to-huggingface.yml`
-└── tests/test_evolution.py             # Complete 82-test automated suite (SQLite + mocks + Java/XML/CI audits)
+├── .github/workflows/                  # `build_apk.yml`, `build_pc_agent.yml` (Windows `.exe`), `sync-to-huggingface.yml`
+└── tests/                              # `test_evolution.py` (82 tests) + `test_pc_companion.py` (5 PC Companion & Defender audit tests)
 ```
 
 ---
@@ -139,7 +152,7 @@
 
 ## 4. Database Schema Index (MUST initialize in BOTH `app.py` AND `core/bot.py`)
 
-- **Core & Sessions:** `users`, `messages`, `tasks`, `reminders`, `expenses`, `memories`, `paired_devices`, `learned_apps`, `user_app_preferences`, `phone_installed_apps_cache`, `pending_app_choices`, `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`.
+- **Core & Sessions:** `users`, `messages`, `tasks`, `reminders`, `expenses`, `memories`, `paired_devices`, `paired_pcs`, `pc_pairing_codes`, `pc_copilot_sessions`, `learned_apps`, `user_app_preferences`, `phone_installed_apps_cache`, `pending_app_choices`, `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`.
 - **Memory & Personas:** `user_smart_profiles`, `semantic_memory_nodes`, `semantic_memory_edges`, `user_custom_personas`, `user_persona_rules`, `daily_episode_buffer`, `episodic_consolidation_runs`.
 - **Web, Research & Skills:** `web_session_state`, `web_session_links`, `web_session_read_pages`, `site_dom_patterns`, `synthesized_skills`, `skill_execution_runs`, `speculative_action_cache`, `critic_eval_logs`.
 - **Autonomous Automation & Vision:** `vision_screen_sessions`, `vision_macro_runs`, `autonomous_goals` (with `goal_type`, `plan_json`, `step_state_json`, `phone_actions_json`), `autonomous_goal_runs`, `freelance_radar_subs`, `freelance_radar_items`, `web_watchdogs`, `job_applications`, `user_exam_prefs`.
@@ -169,8 +182,8 @@
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Full syntax compile + 82-test automated suite (SQLite + mocks + Java/XML/CI audits)
-python3 -m compileall -q app.py core features phone handlers voice knowledge training tests && python3 -m unittest tests/test_evolution.py -v
+# 1. Full syntax compile + 87-test automated suite (SQLite + mocks + Java/XML/PC Defender/CI audits)
+python3 -m compileall -q app.py core features phone pc pc-agent handlers voice knowledge training tests && python3 -m unittest tests/test_pc_companion.py tests/test_evolution.py -v
 
 # 2. Push to private GitHub (triggers build_apk.yml if android-app/ changed -> sync-to-huggingface.yml)
 env -u GITHUB_TOKEN git push origin main

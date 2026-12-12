@@ -71,6 +71,13 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "control_phone_screen_or_hardware",
         "configure_phone_shake_or_find_gps",
     },
+    "pc_control": {
+        "inspect_pc_screen_copilot",
+        "search_or_fetch_pc_workspace_files",
+        "control_pc_session_and_power",
+        "activate_unified_focus_mode",
+        "send_instant_drop_to_pc",
+    },
     "google": {
         "schedule_google_meet",
         "send_or_draft_gmail",
@@ -172,6 +179,14 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     "phone_security": (
         "كاميرا", "صورني", "سيلفي", "سرقه", "حمايه", "امان", "لوكيشن", "مكان موبايلي",
         "موقع موبايلي", "ضاع", "مسروق", "camera", "selfie", "photo", "anti", "theft", "gps", "locate",
+    ),
+    "pc_control": (
+        "لاب", "اللاب", "لابتوب", "اللابتوب", "كمبيوتر", "الكمبيوتر", "بي سي", "ويندوز",
+        "شاشه اللاب", "شاشه الكمبيوتر", "ملفات اللاب", "ملفات الكمبيوتر", "ملفات شغلي",
+        "اقفل اللاب", "قفل اللاب", "اطفي اللاب", "سليب", "شات داون", "وضع التركيز", "وضع المذاكره",
+        "مراقب الحافظه", "حافظه اللاب", "نزله علي اللاب", "ابعته للاب", "لللاب", "للكمبيوتر",
+        "ايرور", "في اس كود", "vscode", "vs code", "laptop", "pc", "windows", "desktop",
+        "shutdown", "sleep", "lock screen", "focus mode", "workspace", "instant drop", "clipboard",
     ),
     "google": (
         "جيميل", "ايميل", "بريد", "رسائل", "جوجل ميت", "ميت", "اجتماع", "ميتنج",

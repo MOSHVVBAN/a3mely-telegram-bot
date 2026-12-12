@@ -31,9 +31,10 @@ def main_menu_keyboard(hide_islamic: bool = False) -> InlineKeyboardMarkup:
     rows.append(
         [
             InlineKeyboardButton(text="📱 التحكم في الموبايل", callback_data="menu:phone"),
-            InlineKeyboardButton(text="👤 ملفي الذكي", callback_data="menu:profile"),
+            InlineKeyboardButton(text="💻 الكمبيوتر (PC)", callback_data="menu:pc"),
         ]
     )
+    rows.append([InlineKeyboardButton(text="👤 ملفي الذكي", callback_data="menu:profile")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

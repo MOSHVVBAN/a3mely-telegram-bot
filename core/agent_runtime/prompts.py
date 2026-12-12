@@ -6,6 +6,7 @@ from __future__ import annotations
 from core.agent_runtime.prompt_modules import (
     CORE_SYSTEM_PROMPT,
     FULL_SYSTEM_PROMPT,
+    PC_COMPANION_PROMPT,
     PHONE_AND_ALARMS_PROMPT,
     PROMPT_MODULE_REGISTRY,
     STUDY_AND_DOCS_PROMPT,
@@ -21,6 +22,7 @@ __all__ = [
     "BASE_SYSTEM_PROMPT",
     "CORE_SYSTEM_PROMPT",
     "FULL_SYSTEM_PROMPT",
+    "PC_COMPANION_PROMPT",
     "PHONE_AND_ALARMS_PROMPT",
     "PROMPT_MODULE_REGISTRY",
     "STUDY_AND_DOCS_PROMPT",

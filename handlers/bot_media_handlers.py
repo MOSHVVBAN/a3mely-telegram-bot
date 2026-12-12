@@ -235,8 +235,17 @@ async def handle_photo(message: Message, bot: Bot) -> None:
         await bot.send_chat_action(chat_id=chat_id, action="typing")
         img_bytes = await _download_telegram_file(bot, selected_photo.file_id)
         from features.vision_screen_agent import remember_last_screen_image
+        from pc.pc_tools import remember_last_telegram_media_for_pc
+        from pc.pc_ui import maybe_auto_drop_media_to_pc
 
         remember_last_screen_image(user_id, img_bytes, "image/jpeg")
+        remember_last_telegram_media_for_pc(user_id, filename="telegram_photo.jpg", raw_bytes=img_bytes)
+        dropped_only, drop_msg = await maybe_auto_drop_media_to_pc(
+            user_id, filename="telegram_photo.jpg", raw_bytes=img_bytes, caption=message.caption or ""
+        )
+        if dropped_only:
+            await message.answer(drop_msg)
+            return
         caption = message.caption or ""
         reply, _ = await run_agent(
             bot, user_id, chat_id, user_message=caption, user_first_name=message.from_user.first_name or "",
@@ -278,6 +287,22 @@ async def handle_document(message: Message, bot: Bot) -> None:
     ok_bytes, bytes_err = validate_downloaded_file_bytes(doc_bytes, doc.file_name, mime)
     if not ok_bytes:
         await message.answer(bytes_err)
+        return
+
+    from pc.pc_tools import remember_last_telegram_media_for_pc
+    from pc.pc_ui import maybe_auto_drop_media_to_pc
+
+    remember_last_telegram_media_for_pc(
+        user_id, filename=doc.file_name or "document.bin", raw_bytes=doc_bytes
+    )
+    dropped_only, drop_msg = await maybe_auto_drop_media_to_pc(
+        user_id,
+        filename=doc.file_name or "document.bin",
+        raw_bytes=doc_bytes,
+        caption=message.caption or "",
+    )
+    if dropped_only:
+        await message.answer(drop_msg)
         return
 
     if mime == "application/pdf" and is_compress_request(message.caption or ""):

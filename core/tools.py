@@ -102,6 +102,7 @@ def build_user_tools(
         *__import__("knowledge.episodic_consolidation", fromlist=["*"]).build_persona_rules_agent_tools(user_id, tz, _mark),
         *__import__("knowledge.custom_personas", fromlist=["*"]).build_custom_persona_agent_tools(user_id, tz, _mark),
         *__import__("core.skills", fromlist=["*"]).build_synthesized_skills_agent_tools(user_id, tz, _mark),
+        *__import__("pc.pc_tools", fromlist=["*"]).build_pc_agent_tools(bot, user_id, chat_id, tz, _mark),
     ]
     if include_all_tools:
         return all_tools

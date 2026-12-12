@@ -19,6 +19,8 @@ from phone.tools.app_discovery import init_app_preferences_table
 from phone.tools.app_picker_ui import init_pending_app_choices_table
 from phone.update_notifier import init_update_notifier_table, notify_users_of_new_apk_update
 from phone.firebase_media_sync import firebase_inbox_poll_loop
+from pc.pc_bridge import init_pc_tables
+from pc.pc_inbox_sync import pc_firebase_inbox_poll_loop
 import core.bot as bot_module
 from core.brain_backup import backup_db_snapshot, periodic_backup_loop, restore_db_on_startup
 from core.db import init_db
@@ -73,6 +75,7 @@ from features.vault import init_vault_table
 logging.basicConfig(level=logging.INFO)
 STATE: dict = {"loop": None, "bot": None, "status": "starting..."}
 APK_PATH = Path(__file__).parent / "static" / "a3mely-companion.apk"
+PC_EXE_PATH = Path(__file__).parent / "static" / "A3MELY-PC-Agent.exe"
 
 try:
     import spaces
@@ -92,6 +95,7 @@ async def _run_bot() -> None:
     await init_knowledge_tables()
     await init_google_tables()
     await init_device_tables()
+    await init_pc_tables()
     await init_smart_profile_table()
     await init_migrated_memory_table()
     await init_update_notifier_table()
@@ -155,6 +159,7 @@ async def _run_bot() -> None:
     await bot_module._register_commands(tg_bot)
     asyncio.create_task(notify_users_of_new_apk_update(tg_bot))
     asyncio.create_task(firebase_inbox_poll_loop(tg_bot))
+    asyncio.create_task(pc_firebase_inbox_poll_loop(tg_bot))
     await tg_bot.delete_webhook(drop_pending_updates=False)
     STATE["status"] = "running ✅"
     await bot_module.dp.start_polling(tg_bot, handle_signals=False)
@@ -207,6 +212,17 @@ def download_apk():
             filename="A3MELY-Companion.apk",
         )
     return HTMLResponse("APK is currently building — try again in a moment.", status_code=404)
+
+
+@api.get("/download/a3mely-pc-agent.exe")
+def download_pc_agent():
+    if PC_EXE_PATH.exists():
+        return FileResponse(
+            PC_EXE_PATH,
+            media_type="application/octet-stream",
+            filename="A3MELY-PC-Agent.exe",
+        )
+    return HTMLResponse("Windows PC Agent is currently building — try again in a moment.", status_code=404)
 
 
 @api.get("/oauth/google/callback")

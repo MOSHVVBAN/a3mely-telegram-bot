@@ -7,12 +7,14 @@ from __future__ import annotations
 from typing import Iterable
 
 from core.agent_runtime.prompt_modules.core_rules import CORE_SYSTEM_PROMPT
+from core.agent_runtime.prompt_modules.pc_rules import PC_COMPANION_PROMPT
 from core.agent_runtime.prompt_modules.phone_rules import PHONE_AND_ALARMS_PROMPT
 from core.agent_runtime.prompt_modules.study_docs_rules import STUDY_AND_DOCS_PROMPT
 from core.agent_runtime.prompt_modules.web_and_jobs_rules import WEB_AND_JOBS_PROMPT
 
 PROMPT_MODULE_REGISTRY: dict[str, str] = {
     "phone": PHONE_AND_ALARMS_PROMPT,
+    "pc": PC_COMPANION_PROMPT,
     "web_jobs": WEB_AND_JOBS_PROMPT,
     "study_docs": STUDY_AND_DOCS_PROMPT,
 }
@@ -23,6 +25,7 @@ _DOMAIN_TO_PROMPT_MODULES: dict[str, tuple[str, ...]] = {
     "phone_security": ("phone",),
     "alarms": ("phone",),
     "health_vault": ("phone",),
+    "pc_control": ("pc",),
     "web": ("web_jobs",),
     "finance": ("web_jobs",),
     "study": ("study_docs",),
@@ -35,6 +38,7 @@ FULL_SYSTEM_PROMPT = "\n\n".join(
     (
         CORE_SYSTEM_PROMPT,
         PHONE_AND_ALARMS_PROMPT,
+        PC_COMPANION_PROMPT,
         WEB_AND_JOBS_PROMPT,
         STUDY_AND_DOCS_PROMPT,
     )
@@ -65,7 +69,7 @@ def select_prompt_module_keys(
         _add("web_jobs")
 
     # Preserve deterministic canonical order
-    ordered = tuple(k for k in ("phone", "web_jobs", "study_docs") if k in selected)
+    ordered = tuple(k for k in ("phone", "pc", "web_jobs", "study_docs") if k in selected)
     return ordered
 
 
@@ -90,6 +94,7 @@ def assemble_modular_system_prompt(
 __all__ = [
     "CORE_SYSTEM_PROMPT",
     "FULL_SYSTEM_PROMPT",
+    "PC_COMPANION_PROMPT",
     "PHONE_AND_ALARMS_PROMPT",
     "PROMPT_MODULE_REGISTRY",
     "STUDY_AND_DOCS_PROMPT",
