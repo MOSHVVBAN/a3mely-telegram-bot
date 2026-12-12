@@ -11,7 +11,6 @@ from aiogram import Bot
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
-    FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
 )
@@ -86,29 +85,26 @@ async def render_pc_hub_view(
         foc_lbl = "نشط 🎯" if dev.get("focus_active") else "متوقف"
         code_line = f"\n🔑 كود إعادة الربط: <code>{code}</code>" if code else ""
         text = (
-            "💻 <b>مركز التحكم في الكمبيوتر (A3MELY PC Agent)</b>\n\n"
-            f"🖥️ الجهاز: <b>{html.escape(dev['device_name'])}</b> ({state_icon}){win}{ws}\n"
+            "💻 <b>ربط والتحكم في الكمبيوتر</b>\n\n"
+            f"🖥️ جهازك: <b>{html.escape(dev['device_name'])}</b> ({state_icon}){win}{ws}\n"
             f"📋 مراقب الحافظة: {cw_lbl} | 📥 النقل التلقائي: {drop_lbl}\n"
             f"🎯 وضع التركيز الموحد: {foc_lbl}{code_line}\n\n"
-            "⚡ اضغط <b>Alt + Space</b> على الكمبيوتر في أي وقت لتحليل الشاشة وحل الأخطاء أو ترجمة المحاضرة فوراً!\n"
-            "🛡️ أمان كامل: يعمل بصلاحيات المستخدم العادية فقط بدون أي Keyloggers أو Injections."
+            "⚡ اضغط <b>Alt + Space</b> على الكمبيوتر في أي وقت لتحليل الشاشة أو حل الأخطاء أو ترجمة اللي قدامك فوراً!"
         )
     else:
         text = (
-            "💻 <b>ربط الكمبيوتر (A3MELY Windows Tray Agent)</b>\n\n"
-            "برنامج خفيف جداً يشتغل في الـ System Tray (أقل من 15 ميجا) بصلاحيات عادية آمنة 100%:\n"
-            "• <b>Alt + Space</b>: قراءة الشاشة وحل أخطاء الكود أو ترجمة PDF أو تجهيز ردود العملاء.\n"
-            "• <b>بحث ذكي في فولدر واحد آمن</b> تحدده بنفسك.\n"
-            "• <b>وضع تركيز موحد</b> للكمبيوتر والموبايل + تحكم عن بُعد ونقل ملفات فوري.\n\n"
-            f"🔑 <b>كود الربط السريع (صالح 10 دقائق):</b> <code>{code}</code>\n\n"
-            "1️⃣ حمّل وشغّل <code>A3MELY-PC-Agent.exe</code> من الزرار تحت.\n"
-            "2️⃣ اكتب الكود المكون من 6 أرقام أو امسح/الصق كود الـ QR."
+            "💻 <b>ربط والتحكم في الكمبيوتر</b>\n\n"
+            f"🔑 كود الربط السريع (اضغط للنسخ — صالح 10 دقائق): <code>{code}</code>\n\n"
+            "الخطوات:\n"
+            "1️⃣ حمّل وشغّل تطبيق اعملي للكمبيوتر من الزرار تحت.\n"
+            "2️⃣ اكتب كود الربط المكون من 6 أرقام أو اربط بالـ QR.\n"
+            "3️⃣ بعدها اطلب مني اللي تحتاجه أو اضغط <b>Alt + Space</b> على الكمبيوتر في أي وقت!"
         )
 
     dl_label = (
-        f"📥 تحميل A3MELY PC Agent v{exe_info['version_name']} (.exe)"
+        "📥 تحميل تطبيق اعملي للكمبيوتر"
         if exe_info["is_valid_binary"]
-        else "📥 تحميل / تعليمات تشغيل PC Agent"
+        else "⏳ جاري تجهيز تطبيق الكمبيوتر..."
     )
     rows: list[list[InlineKeyboardButton]] = [[InlineKeyboardButton(text=dl_label, callback_data="pc:download")]]
 
@@ -203,27 +199,16 @@ async def handle_pc_callback(callback: CallbackQuery, bot: Bot) -> None:
     if action == "download":
         exe_info = get_available_pc_exe_info()
         if exe_info["exists"] and exe_info["is_valid_binary"]:
+            from aiogram.types import FSInputFile
+
             await callback.answer("جاري إرسال تطبيق الكمبيوتر 💻")
             await bot.send_document(
                 chat_id=chat_id,
-                document=FSInputFile(exe_info["path"], filename="A3MELY-PC-Agent.exe"),
-                caption=(
-                    f"💻 <b>A3MELY PC Agent v{exe_info['version_name']}</b>\n"
-                    "شغّل الملف مباشرة (بدون تثبيت)، هيظهر في الـ System Tray واكتب كود الربط المكون من 6 أرقام!"
-                ),
-                parse_mode="HTML",
+                document=FSInputFile(exe_info["path"], filename="A3MELY-PC.exe"),
+                caption="💻 شغّل تطبيق اعملي على الكمبيوتر واكتب كود الربط المكون من 6 أرقام!",
             )
         else:
-            await callback.answer("الملف قيد التجهيز على GitHub Actions ⏳", show_alert=True)
-            await bot.send_message(
-                chat_id=chat_id,
-                text=(
-                    "⏳ ملف <code>A3MELY-PC-Agent.exe</code> بيتبني تلقائياً عبر GitHub Actions (Windows).\n"
-                    "لو مستعجل تقدر تشغله مباشرة من فولدر <code>pc-agent/</code> بالأمر:\n"
-                    "<code>pip install -r pc-agent/requirements.txt &amp;&amp; python pc-agent/main.py</code>"
-                ),
-                parse_mode="HTML",
-            )
+            await callback.answer("⏳ جاري تجهيز أحدث نسخة من تطبيق الكمبيوتر، جرب بعد دقيقة!", show_alert=True)
         return
 
     if action == "lock":

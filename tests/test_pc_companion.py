@@ -273,6 +273,14 @@ class TestPcCompanionSuite(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(dev)
         self.assertTrue(dev["device_token"])
 
+        # Clean user-facing UI check: zero technical/security/developer leaks in /pc hub
+        from pc.pc_ui import render_pc_hub_view
+
+        with patch("pc.firebase_relay._fb_put", return_value=True), patch("pc.firebase_relay._fb_get", return_value=None):
+            txt, _ = await render_pc_hub_view(991122)
+        for forbidden_term in ("System Tray", "Keyloggers", "Injections", "GitHub", "pip install", "pc-agent"):
+            self.assertNotIn(forbidden_term, txt)
+
 
 if __name__ == "__main__":
     unittest.main()

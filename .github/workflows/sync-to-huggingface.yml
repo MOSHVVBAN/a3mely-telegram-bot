@@ -5,7 +5,7 @@ on:
     branches:
       - main
   workflow_run:
-    workflows: ["Build A3MELY Android APK"]
+    workflows: ["Build A3MELY Android APK", "Build A3MELY Windows PC Agent"]
     types: [completed]
   workflow_dispatch:
 
@@ -103,6 +103,7 @@ jobs:
                   "deploy_hf.py",
                   "node_modules/**",
                   "android-app/**",
+                  "pc-agent/**",
                   "web-secure-login/**",
                   "training/**",
                   "tests/**",

@@ -84,7 +84,7 @@ async def send_pc_command_via_firebase(
             await asyncio.sleep(0.35)
         return (
             False,
-            "💻 الكمبيوتر غير متصل حالياً — اتأكد إن تطبيق A3MELY شغال في الـ System Tray وجرب تاني.",
+            "💻 الكمبيوتر غير متصل حالياً — اتأكد إن تطبيق اعملي شغال على الكمبيوتر وجرب تاني.",
             {},
         )
     finally:
