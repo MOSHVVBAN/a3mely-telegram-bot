@@ -275,6 +275,128 @@ class TestPcSmartV15(unittest.IsolatedAsyncioTestCase):
         sent_kb2 = fake_bot.send_message.await_args.kwargs["reply_markup"]
         self.assertTrue(sent_kb2.inline_keyboard[0][0].url.startswith(f"{SECURE_LOGIN_WEB_URL}/#s="))
 
+    async def test_honest_login_diagnostics_and_auto_retry_button(self) -> None:
+        from features.browser_agent import start_background_secure_login_consumer
+        from features.login_diagnostics import (
+            diagnose_login_outcome,
+            is_blocking_captcha_interstitial,
+        )
+        from features.secure_login_vault import SECURE_LOGIN_WEB_URL
+
+        # 1. Passive reCAPTCHA / Turnstile script tags on a normal login form MUST NOT trigger false CAPTCHA block
+        fiverr_wrong_pwd_html = (
+            "<html><head><script src='https://www.google.com/recaptcha/api.js'></script>"
+            "<script src='https://challenges.cloudflare.com/turnstile/v0/api.js'></script></head>"
+            "<body><form><input type='email'/><input type='password'/>"
+            "<div role='alert'>Wrong email or password. Please try again.</div></form></body></html>"
+        )
+        self.assertFalse(
+            is_blocking_captcha_interstitial(
+                fiverr_wrong_pwd_html,
+                "Sign in to Fiverr\nWrong email or password. Please try again.",
+                has_password_input=True,
+            )
+        )
+        diag = diagnose_login_outcome(
+            final_url="https://www.fiverr.com/login",
+            login_url="https://www.fiverr.com/login",
+            html_text=fiverr_wrong_pwd_html,
+            visible_text="Sign in to Fiverr\nWrong email or password. Please try again.",
+            error_banners=["Wrong email or password. Please try again."],
+            has_password_input=True,
+        )
+        self.assertEqual(diag["status"], "wrong_credentials")
+        self.assertIn("Wrong email or password", diag["site_message"])
+
+        # 2. Genuine Cloudflare interstitial without password input IS detected as captcha_blocked
+        cf_wall_html = "<html><head><title>Just a moment...</title></head><body>Verify you are human</body></html>"
+        self.assertTrue(is_blocking_captcha_interstitial(cf_wall_html, "Just a moment... Verify you are human", has_password_input=False))
+
+        # 3. On LOGIN_FAILED, background consumer reports the honest site error AND sends a fresh retry Vercel Secure Login Portal button!
+        fake_bot = MagicMock()
+        fake_bot.send_message = AsyncMock()
+        with (
+            patch("features.browser_agent.wait_and_consume_credentials", new=AsyncMock(return_value=("user@test.com", "wrong123"))),
+            patch(
+                "features.browser_agent._run_playwright_login",
+                new=AsyncMock(return_value="LOGIN_FAILED: الإيميل أو كلمة المرور غير صحيحة — الرسالة الظاهرة من الموقع: «Wrong email or password»"),
+            ),
+            patch("features.browser_agent.start_background_secure_login_consumer", wraps=start_background_secure_login_consumer),
+        ):
+            # Prevent infinite recursion by patching nested consumer creation via retry_depth=2 -> spawns depth 3? Instead patch asyncio.create_task on nested call
+            orig_spawn = start_background_secure_login_consumer
+            with patch("features.browser_agent.start_background_secure_login_consumer", return_value=MagicMock()) as mock_respawn:
+                task = orig_spawn(fake_bot, 901, 901, "sid_init", "Fiverr", "https://www.fiverr.com/login", target_url="https://www.fiverr.com/inbox")
+                await task
+        mock_respawn.assert_called_once()
+        # Last Telegram message must contain the honest error AND the retry Secure Login Portal button
+        last_call = fake_bot.send_message.await_args_list[-1].kwargs
+        self.assertIn("Wrong email or password", last_call["text"])
+        self.assertNotIn("Cloudflare", last_call["text"])
+        retry_btn = last_call["reply_markup"].inline_keyboard[0][0]
+        self.assertIn("إعادة المحاولة", retry_btn.text)
+        self.assertTrue(retry_btn.url.startswith(f"{SECURE_LOGIN_WEB_URL}/#s="))
+
+    async def test_auth_wall_reads_logged_in_pc_browser_or_sends_portal(self) -> None:
+        import base64
+        from features.secure_login_vault import SECURE_LOGIN_WEB_URL
+        from pc.pc_tools import build_pc_agent_tools
+
+        fake_bot = MagicMock()
+        fake_bot.send_message = AsyncMock()
+        pc_tools = {fn.__name__: fn for fn in build_pc_agent_tools(fake_bot, 902, 902, ZoneInfo("Africa/Cairo"), lambda *a, **k: None)}
+        browse_smart = pc_tools["browse_or_open_website_smart"]
+
+        fake_jpg_b64 = base64.b64encode(b"\xff\xd8\xff\xe0FAKEJPEG").decode("ascii")
+        pc_only_dec = {"chosen": "pc", "pc_online": True, "phone_online": False}
+
+        # Case A: Fiverr /inbox cookie-less web_read redirects to /login -> PC is online & Brave is logged in -> reads actual messages visually!
+        async def _fake_pc_cmd(uid, action, params, timeout_sec=20.0):
+            if action == "web_read":
+                return True, "ok", {"content": "URL: https://www.fiverr.com/login\n\nTITLE: Sign In to Fiverr\n\nTEXT:\nSign in to your account"}
+            if action == "web_open":
+                return True, "opened", {}
+            if action == "capture_screen":
+                return True, "captured", {"image_b64": fake_jpg_b64, "window_title": "Fiverr Inbox - Brave"}
+            return False, "unknown", {}
+
+        with (
+            patch("pc.pc_smart_tools.choose_best_device", new=AsyncMock(return_value=pc_only_dec)),
+            patch("pc.pc_smart_tools.send_command_to_pc", new=AsyncMock(side_effect=_fake_pc_cmd)),
+            patch("pc.pc_web_auth_helper.send_command_to_pc", new=AsyncMock(side_effect=_fake_pc_cmd)),
+            patch("pc.pc_web_auth_helper.asyncio.sleep", new=AsyncMock()),
+            patch(
+                "pc.pc_web_auth_helper.run_pc_screen_copilot",
+                new=AsyncMock(return_value={"report": "عندك رسالة جديدة من العميل Alex بيسأل عن سعر موقع React.", "analysis": {}}),
+            ),
+        ):
+            out_visual = await browse_smart(url="https://www.fiverr.com/inbox", mode="read")
+        self.assertIn("متصفح الكمبيوتر المسجّل", out_visual)
+        self.assertIn("Alex", out_visual)
+
+        # Case B: PC browser shows LOGIN_SCREEN_VISIBLE -> automatically sends dedicated Vercel Secure Login Portal button!
+        fake_bot.send_message.reset_mock()
+        with (
+            patch("pc.pc_smart_tools.choose_best_device", new=AsyncMock(return_value=pc_only_dec)),
+            patch("pc.pc_smart_tools.send_command_to_pc", new=AsyncMock(side_effect=_fake_pc_cmd)),
+            patch("pc.pc_web_auth_helper.send_command_to_pc", new=AsyncMock(side_effect=_fake_pc_cmd)),
+            patch("pc.pc_web_auth_helper.asyncio.sleep", new=AsyncMock()),
+            patch(
+                "pc.pc_web_auth_helper.run_pc_screen_copilot",
+                new=AsyncMock(return_value={"report": "LOGIN_SCREEN_VISIBLE: الصفحة تعرض تسجيل الدخول.", "analysis": {}}),
+            ),
+            patch("features.browser_agent.start_background_secure_login_consumer", return_value=MagicMock()) as mock_bg,
+        ):
+            out_portal = await browse_smart(url="https://www.fiverr.com/inbox", mode="read")
+        self.assertIn("AUTH_WALL_PORTAL_SENT", out_portal)
+        mock_bg.assert_called_once()
+        # Verify consumer queued target_url='https://www.fiverr.com/inbox' and login_url='https://www.fiverr.com/login'
+        bg_args, bg_kwargs = mock_bg.call_args
+        self.assertEqual(bg_args[5], "https://www.fiverr.com/login")
+        self.assertEqual(bg_kwargs["target_url"], "https://www.fiverr.com/inbox")
+        sent_kb = fake_bot.send_message.await_args.kwargs["reply_markup"]
+        self.assertTrue(sent_kb.inline_keyboard[0][0].url.startswith(f"{SECURE_LOGIN_WEB_URL}/#s="))
+
 
 if __name__ == "__main__":
     unittest.main()

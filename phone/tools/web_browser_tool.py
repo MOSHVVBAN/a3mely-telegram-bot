@@ -56,7 +56,10 @@ def build_web_browser_tool(user_id: int, _mark, bot=None, chat_id: int = 0) -> l
         )
 
         if mode == "logout":
+            from features.login_diagnostics import clear_web_session_cookies
+
             clear_web_session_memory(user_id)
+            clear_web_session_cookies(user_id)
             _, msg = await send_command_to_phone(user_id, "web_logout", {}, timeout_sec=15.0)
             return msg
         if mode == "edit":
@@ -110,13 +113,21 @@ def build_web_browser_tool(user_id: int, _mark, bot=None, chat_id: int = 0) -> l
                 return f"🔐 تم إرسال رابط بوابة الدخول الآمن الخاصة بـ {site_label} للمستخدم في الشات (صالح لمدة 3 دقائق لمرة واحدة فقط)."
         else:
             safe_read_url = sanitize_and_repair_url(url, user_id=user_id)
+            from features.browser_agent import read_with_saved_web_session
+
+            saved_out = await read_with_saved_web_session(user_id, safe_read_url)
+            if saved_out:
+                record_browsed_output(user_id, safe_read_url, saved_out)
+                return f"[تمت القراءة عبر جلستك المسجّلة 🔐]\n\n{saved_out}"
         ok_ph, msg = await send_command_to_phone(user_id, action, {"url": safe_read_url}, timeout_sec=25.0)
+        pc_online_flag = False
         if not ok_ph and action == "web_read":
             try:
                 from pc.pc_bridge import get_paired_pc, send_command_to_pc
 
                 pc_dev = await get_paired_pc(user_id)
-                if pc_dev and pc_dev.get("online"):
+                pc_online_flag = bool(pc_dev and pc_dev.get("online"))
+                if pc_online_flag:
                     ok_pc, _, pc_data = await send_command_to_pc(
                         user_id, "web_read", {"url": safe_read_url}, timeout_sec=25.0
                     )
@@ -125,6 +136,23 @@ def build_web_browser_tool(user_id: int, _mark, bot=None, chat_id: int = 0) -> l
             except Exception:
                 pass
         if action == "web_read":
+            from features.login_diagnostics import is_login_redirect_or_auth_wall
+
+            if msg and is_login_redirect_or_auth_wall(safe_read_url, msg):
+                if not pc_online_flag:
+                    try:
+                        from pc.pc_bridge import get_paired_pc
+
+                        pc_dev = await get_paired_pc(user_id)
+                        pc_online_flag = bool(pc_dev and pc_dev.get("online"))
+                    except Exception:
+                        pc_online_flag = False
+                if pc_online_flag or (bot is not None and chat_id):
+                    from pc.pc_web_auth_helper import handle_auth_wall_read
+
+                    return await handle_auth_wall_read(
+                        bot, user_id, chat_id, safe_read_url, pc_online=pc_online_flag, find_text=find_text
+                    )
             from core.self_healing_dom import (
                 extract_listings_self_healing_sync,
                 extract_price_self_healing_sync,

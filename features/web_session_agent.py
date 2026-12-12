@@ -39,9 +39,10 @@ def _is_safe_public_url(url: str) -> tuple[bool, str]:
         return False, "تعذر التحقق من عنوان الموقع — تأكد إن الرابط مكتوب صح."
 
 
-def _has_captcha(html_text: str) -> bool:
-    low = (html_text or "").lower()
-    return any(h in low for h in _CAPTCHA_HINTS)
+def _has_captcha(html_text: str, visible_text: str = "", has_password_input: bool = False) -> bool:
+    from features.login_diagnostics import is_blocking_captcha_interstitial
+
+    return is_blocking_captcha_interstitial(html_text, visible_text, has_password_input=has_password_input)
 
 
 def _extract_readable_text(html_text: str, max_chars: int = 4500) -> str:
@@ -52,12 +53,24 @@ def _extract_readable_text(html_text: str, max_chars: int = 4500) -> str:
     return "\n".join(lines)[:max_chars]
 
 
+def _extract_html_error_banners(html_text: str) -> list[str]:
+    soup = BeautifulSoup(html_text or "", "html.parser")
+    banners: list[str] = []
+    for el in soup.select("[role='alert'], .alert-danger, .error, .error-message, .invalid-feedback, .form-error"):
+        txt = " ".join(el.get_text(" ").split()).strip()
+        if txt and txt not in banners:
+            banners.append(txt[:200])
+    return banners[:5]
+
+
 def _login_and_read_sync(
     login_url: str,
     username: str,
     password: str,
     target_url: str = "",
 ) -> str:
+    from features.login_diagnostics import diagnose_login_outcome
+
     ok_u, err_u = _is_safe_public_url(login_url)
     if not ok_u:
         return err_u
@@ -70,10 +83,12 @@ def _login_and_read_sync(
         sess = requests.Session()
         sess.headers.update({"User-Agent": _UA})
         r1 = sess.get(login_url.strip(), timeout=18, allow_redirects=True)
-        if _has_captcha(r1.text):
-            return "⚠️ الموقع ده عليه تحقق بشري (CAPTCHA / Cloudflare) ومينفعش البوت يتخطاه."
-
         soup = BeautifulSoup(r1.text, "html.parser")
+        has_pwd_1 = bool(soup.find("input", {"type": "password"}))
+        vis1 = _extract_readable_text(r1.text, max_chars=2500)
+        if _has_captcha(r1.text, vis1, has_password_input=has_pwd_1):
+            return "LOGIN_BLOCKED_CAPTCHA: الموقع عرض صفحة تحقق بشري (CAPTCHA / Cloudflare) قبل تسجيل الدخول."
+
         forms = soup.find_all("form")
         if not forms:
             return "⚠️ ملقتش نموذج تسجيل دخول (Login Form) مباشر في الصفحة دي (ممكن الموقع بيحتاج متصفح JavaScript كامل)."
@@ -112,8 +127,23 @@ def _login_and_read_sync(
             if method == "post"
             else sess.get(post_url, params=form_data, timeout=18, allow_redirects=True)
         )
-        if _has_captcha(r2.text):
-            return "⚠️ الموقع طلب تحقق بشري (CAPTCHA) بعد تسجيل الدخول."
+        soup2 = BeautifulSoup(r2.text, "html.parser")
+        has_pwd_2 = bool(soup2.find("input", {"type": "password"}))
+        vis2 = _extract_readable_text(r2.text, max_chars=3000)
+        diag = diagnose_login_outcome(
+            final_url=r2.url,
+            login_url=login_url,
+            html_text=r2.text,
+            visible_text=vis2,
+            error_banners=_extract_html_error_banners(r2.text),
+            has_password_input=has_pwd_2,
+        )
+        if diag["status"] == "wrong_credentials":
+            return f"LOGIN_FAILED: {diag['reason']} — الرسالة الظاهرة من الموقع: «{diag['site_message']}»"
+        if diag["status"] == "needs_2fa":
+            return f"LOGIN_NEEDS_2FA: {diag['reason']} — «{diag['site_message']}»"
+        if diag["status"] == "captcha_blocked":
+            return f"LOGIN_BLOCKED_CAPTCHA: {diag['reason']} — «{diag['site_message']}»"
 
         final_resp = r2
         if target_url.strip():

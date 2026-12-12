@@ -31,11 +31,49 @@ async def _ensure_chromium_installed() -> bool:
         return False
 
 
-async def _run_playwright_login(login_url: str, username: str, password: str, target_url: str = "") -> str:
+async def _collect_page_error_banners(page) -> list[str]:
+    selectors = (
+        "[role='alert']",
+        "[aria-live='assertive']",
+        "[aria-live='polite']",
+        ".error",
+        ".error-message",
+        ".alert-danger",
+        ".invalid-feedback",
+        ".form-error",
+        "[data-testid*='error' i]",
+        "[class*='error' i]",
+    )
+    found: list[str] = []
+    for sel in selectors:
+        try:
+            locs = page.locator(sel)
+            cnt = min(await locs.count(), 4)
+            for idx in range(cnt):
+                if await locs.nth(idx).is_visible():
+                    txt = " ".join((await locs.nth(idx).inner_text()).split()).strip()
+                    if 2 <= len(txt) <= 220 and txt not in found:
+                        found.append(txt)
+        except Exception:
+            continue
+        if len(found) >= 5:
+            break
+    return found
+
+
+async def _run_playwright_login(
+    login_url: str,
+    username: str,
+    password: str,
+    target_url: str = "",
+    *,
+    user_id: int = 0,
+) -> str:
+    from features.login_diagnostics import diagnose_login_outcome, save_web_session_cookies
+
     try:
         from playwright.async_api import async_playwright
     except Exception:
-        # Graceful fallback to lightweight HTTP cookie session if Playwright is unavailable
         return await login_and_read_webpage(login_url, username, password, target_url=target_url)
 
     async with _BROWSER_SEM:
@@ -62,14 +100,28 @@ async def _run_playwright_login(login_url: str, username: str, password: str, ta
                     page.set_default_timeout(15000)
 
                     await page.goto(login_url, wait_until="domcontentloaded")
-                    await page.wait_for_timeout(1500)
-                    html1 = await page.content()
-                    if _has_captcha(html1):
-                        return "⚠️ الموقع محمي بتحقق بشري (CAPTCHA / Cloudflare) ومينفعش البوت يتخطاه."
+                    await page.wait_for_timeout(1800)
 
-                    # Locate username/email & password inputs on JS/React/SPA pages
                     pass_loc = page.locator("input[type='password']").first
-                    if await pass_loc.count() == 0:
+                    has_pwd_1 = await pass_loc.count() > 0
+                    html1 = await page.content()
+                    vis1 = await page.inner_text("body")
+                    if _has_captcha(html1, vis1, has_password_input=has_pwd_1):
+                        return "LOGIN_BLOCKED_CAPTCHA: الموقع عرض صفحة تحقق بشري (CAPTCHA / Cloudflare) قبل ظهور خانة الدخول."
+
+                    if not has_pwd_1:
+                        # Some sites (e.g., Fiverr/Upwork) have a button "Continue with email/username" first
+                        email_btn = page.locator(
+                            "button:has-text('email'), button:has-text('Email'), button:has-text('البريد')"
+                        ).first
+                        if await email_btn.count() > 0:
+                            try:
+                                await email_btn.click()
+                                await page.wait_for_timeout(1200)
+                                has_pwd_1 = await pass_loc.count() > 0
+                            except Exception:
+                                pass
+                    if not has_pwd_1:
                         return "⚠️ ملقتش خانة كلمة السر في الصفحة دي."
 
                     user_loc = page.locator(
@@ -86,10 +138,32 @@ async def _run_playwright_login(login_url: str, username: str, password: str, ta
                     else:
                         await pass_loc.press("Enter")
 
-                    await page.wait_for_timeout(3500)
+                    await page.wait_for_timeout(3800)
                     html2 = await page.content()
-                    if _has_captcha(html2):
-                        return "⚠️ الموقع طلب تحقق بشري (CAPTCHA) بعد تسجيل الدخول."
+                    vis2 = await page.inner_text("body")
+                    has_pwd_2 = await page.locator("input[type='password']").count() > 0
+                    banners = await _collect_page_error_banners(page)
+                    diag = diagnose_login_outcome(
+                        final_url=page.url,
+                        login_url=login_url,
+                        html_text=html2,
+                        visible_text=vis2,
+                        error_banners=banners,
+                        has_password_input=has_pwd_2,
+                    )
+                    if diag["status"] == "wrong_credentials":
+                        return f"LOGIN_FAILED: {diag['reason']} — الرسالة الظاهرة من الموقع: «{diag['site_message']}»"
+                    if diag["status"] == "needs_2fa":
+                        return f"LOGIN_NEEDS_2FA: {diag['reason']} — «{diag['site_message']}»"
+                    if diag["status"] == "captcha_blocked":
+                        return f"LOGIN_BLOCKED_CAPTCHA: {diag['reason']} — «{diag['site_message']}»"
+
+                    if user_id:
+                        try:
+                            state = await ctx.storage_state()
+                            save_web_session_cookies(user_id, page.url or login_url, state)
+                        except Exception:
+                            pass
 
                     if target_url.strip():
                         ok_t, err_t = _is_safe_public_url(target_url)
@@ -106,6 +180,50 @@ async def _run_playwright_login(login_url: str, username: str, password: str, ta
         except Exception as exc:
             logging.debug("Playwright login failed, falling back to HTTP session: %s", exc)
             return await login_and_read_webpage(login_url, username, password, target_url=target_url)
+
+
+async def read_with_saved_web_session(user_id: int, target_url: str) -> str | None:
+    """Read `target_url` using RAM-only ephemeral session cookies from a recent Secure Login (if available)."""
+    from features.login_diagnostics import get_web_session_cookies, is_login_redirect_or_auth_wall
+
+    state = get_web_session_cookies(user_id, target_url)
+    if not state:
+        return None
+    ok_t, _ = _is_safe_public_url(target_url)
+    if not ok_t:
+        return None
+    try:
+        from playwright.async_api import async_playwright
+    except Exception:
+        return None
+
+    async with _BROWSER_SEM:
+        try:
+            async with async_playwright() as pw:
+                browser = await pw.chromium.launch(
+                    headless=True,
+                    args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+                )
+                try:
+                    ctx = await browser.new_context(
+                        storage_state=state,
+                        viewport={"width": 1280, "height": 800},
+                        locale="ar-EG",
+                    )
+                    page = await ctx.new_page()
+                    page.set_default_timeout(15000)
+                    await page.goto(target_url, wait_until="domcontentloaded")
+                    await page.wait_for_timeout(2200)
+                    text = await page.inner_text("body")
+                    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+                    out = f"URL: {page.url}\n\n" + "\n".join(lines)[:5500]
+                    if is_login_redirect_or_auth_wall(target_url, out):
+                        return None
+                    return out
+                finally:
+                    await browser.close()
+        except Exception:
+            return None
 
 
 def resolve_login_target(site_or_url: str) -> tuple[str, str]:
@@ -127,20 +245,33 @@ def resolve_login_target(site_or_url: str) -> tuple[str, str]:
     return host, raw
 
 
-def build_secure_login_portal_message(user_id: int, site_label: str, ttl_sec: int = 180) -> tuple[str, str, str, InlineKeyboardMarkup]:
+def build_secure_login_portal_message(
+    user_id: int,
+    site_label: str,
+    ttl_sec: int = 180,
+    *,
+    is_retry: bool = False,
+    error_detail: str = "",
+) -> tuple[str, str, str, InlineKeyboardMarkup]:
     """Generate a 1-time AES-256-GCM Secure Login Portal link (`a3mely-telegram-bot-web-secure-logi.vercel.app`) + Telegram button."""
     clean_label = (site_label or "الموقع").strip()[:60]
     sid, secure_url = create_secure_login_session(user_id, clean_label, ttl_sec=ttl_sec)
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="🔐 افتح صفحة الدخول الآمن", url=secure_url)]]
-    )
-    text = (
-        "🔐 بوابة الدخول الآمن\n\n"
-        f"• الموقع: {clean_label}\n"
-        "• صلاحية الرابط: 3 دقائق ولمرة واحدة فقط\n\n"
-        "اطمئن تماماً، بياناتك محمية ومشفّرة بالكامل ولا يتم حفظها أبداً.\n"
-        "اضغط الزر بالأسفل لإدخال بياناتك بأمان:"
-    )
+    btn_label = "🔄 إعادة المحاولة — افتح صفحة الدخول الآمن" if is_retry else "🔐 افتح صفحة الدخول الآمن"
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=btn_label, url=secure_url)]])
+    if is_retry and error_detail:
+        text = (
+            f"❌ فشل تسجيل الدخول إلى {clean_label}\n"
+            f"📌 {error_detail}\n\n"
+            "جهزتلك رابط جديد مشفّر لمرة واحدة عشان تجرّب تاني بأمان (صالح 3 دقائق):"
+        )
+    else:
+        text = (
+            "🔐 بوابة الدخول الآمن\n\n"
+            f"• الموقع: {clean_label}\n"
+            "• صلاحية الرابط: 3 دقائق ولمرة واحدة فقط\n\n"
+            "اطمئن تماماً، بياناتك محمية ومشفّرة بالكامل ولا يتم حفظها أبداً.\n"
+            "اضغط الزر بالأسفل لإدخال بياناتك بأمان:"
+        )
     return sid, secure_url, text, kb
 
 
@@ -148,7 +279,7 @@ def _record_logged_in_page(user_id: int, login_url: str, result_text: str) -> No
     try:
         from core.web_session_memory import record_browsed_output
 
-        if result_text and not result_text.startswith("⚠️"):
+        if result_text and not result_text.startswith(("⚠️", "LOGIN_FAILED:", "LOGIN_NEEDS_2FA:", "LOGIN_BLOCKED_CAPTCHA:")):
             record_browsed_output(user_id, login_url, result_text)
     except Exception:
         pass
@@ -162,6 +293,8 @@ def start_background_secure_login_consumer(
     site_label: str,
     login_url: str,
     target_url: str = "",
+    *,
+    retry_depth: int = 0,
 ) -> asyncio.Task:
     """Await user credentials from the Vercel Secure Login Portal in background, wipe immediately, and log in."""
 
@@ -177,20 +310,36 @@ def start_background_secure_login_consumer(
         except Exception:
             pass
         username, password = creds
-        result = await _run_playwright_login(login_url.strip(), username, password, target_url=target_url)
+        result = await _run_playwright_login(
+            login_url.strip(), username, password, target_url=target_url, user_id=user_id
+        )
         _record_logged_in_page(user_id, target_url or login_url, result)
         try:
-            if result.startswith("⚠️"):
-                await bot.send_message(chat_id=chat_id, text=result[:3800])
-            else:
-                preview = result[:1400]
-                await bot.send_message(
-                    chat_id=chat_id,
-                    text=(
-                        f"✅ تم تسجيل الدخول إلى {site_label} بنجاح!\n"
-                        f"قولي دلوقتي عايزني أعمل إيه على {site_label}.\n\n{preview}"
-                    )[:3900],
-                )
+            if result.startswith("LOGIN_FAILED:"):
+                detail = result.split(":", 1)[1].strip()
+                if retry_depth < 3:
+                    next_sid, _, retry_txt, retry_kb = build_secure_login_portal_message(
+                        user_id, site_label, ttl_sec=180, is_retry=True, error_detail=detail
+                    )
+                    await bot.send_message(chat_id=chat_id, text=retry_txt, reply_markup=retry_kb)
+                    start_background_secure_login_consumer(
+                        bot, user_id, chat_id, next_sid, site_label, login_url, target_url=target_url, retry_depth=retry_depth + 1
+                    )
+                else:
+                    await bot.send_message(chat_id=chat_id, text=f"❌ فشل تسجيل الدخول إلى {site_label}:\n{detail}"[:3800])
+                return
+            if result.startswith(("LOGIN_NEEDS_2FA:", "LOGIN_BLOCKED_CAPTCHA:", "⚠️")):
+                clean_err = result.split(":", 1)[1].strip() if ":" in result and result.startswith("LOGIN_") else result
+                await bot.send_message(chat_id=chat_id, text=f"⚠️ {clean_err}"[:3800])
+                return
+            preview = result[:1400]
+            await bot.send_message(
+                chat_id=chat_id,
+                text=(
+                    f"✅ تم تسجيل الدخول إلى {site_label} بنجاح!\n"
+                    f"قولي دلوقتي عايزني أعمل إيه على {site_label}.\n\n{preview}"
+                )[:3900],
+            )
         except Exception:
             pass
 
@@ -234,12 +383,28 @@ def build_browser_agent_tools(bot: Bot, user_id: int, chat_id: int, _mark) -> li
             pass
 
         username, password = creds
-        result = await _run_playwright_login(resolved_url.strip(), username, password, target_url=target_url)
+        result = await _run_playwright_login(
+            resolved_url.strip(), username, password, target_url=target_url, user_id=user_id
+        )
         _record_logged_in_page(user_id, target_url or resolved_url, result)
         try:
             await prompt_msg.delete()
         except Exception:
             pass
+
+        if result.startswith("LOGIN_FAILED:"):
+            detail = result.split(":", 1)[1].strip()
+            next_sid, _, retry_txt, retry_kb = build_secure_login_portal_message(
+                user_id, site_host, ttl_sec=180, is_retry=True, error_detail=detail
+            )
+            await bot.send_message(chat_id=chat_id, text=retry_txt, reply_markup=retry_kb)
+            start_background_secure_login_consumer(
+                bot, user_id, chat_id, next_sid, site_host, resolved_url, target_url=target_url, retry_depth=1
+            )
+            return (
+                f"LOGIN_FAILED (REAL SITE ERROR — DO NOT CLAIM CAPTCHA/CLOUDFLARE): {detail}. "
+                f"A fresh 1-time retry Secure Login Portal button was already sent to the user in chat."
+            )
         return result
 
     return [secure_website_login_and_read]

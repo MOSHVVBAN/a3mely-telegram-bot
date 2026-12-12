@@ -129,41 +129,59 @@ def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark, bot=None, chat_id: i
             _, pc_msg, _ = await send_command_to_pc(user_id, "web_open", {"url": clean_url}, timeout_sec=18.0)
             return f"💻 الموبايل غير متاح حالياً ففتحته على الكمبيوتر:\n{pc_msg}"
 
-        # mode == 'read' with transparent cross-device failover
+        # mode in ('read', 'read_visual') with saved session check + auth-wall visual PC / Secure Portal fallback
+        from features.browser_agent import read_with_saved_web_session
+        from features.login_diagnostics import is_login_redirect_or_auth_wall
+        from pc.pc_web_auth_helper import handle_auth_wall_read
+
+        if m == "read_visual":
+            return await handle_auth_wall_read(
+                bot, user_id, chat_id, clean_url, pc_online=bool(decision["pc_online"]), find_text=find_text
+            )
+
+        saved_out = await read_with_saved_web_session(user_id, clean_url)
+        if saved_out:
+            record_browsed_output(user_id, clean_url, saved_out)
+            return f"[تمت القراءة عبر جلستك المسجّلة 🔐]\n\n{saved_out}"
+
         content = ""
         used_label = ""
+        raw_err = ""
         if chosen == "pc":
             ok, msg, data = await send_command_to_pc(user_id, "web_read", {"url": clean_url}, timeout_sec=26.0)
             if ok and data.get("content"):
-                content = str(data["content"])
-                used_label = "💻 عبر الكمبيوتر"
+                content, used_label = str(data["content"]), "💻 عبر الكمبيوتر"
             elif decision["phone_online"]:
                 ok_ph, ph_msg = await send_command_to_phone(user_id, "web_read", {"url": clean_url}, timeout_sec=25.0)
-                if ok_ph:
-                    content = ph_msg
-                    used_label = "📱 عبر الموبايل"
+                if ok_ph and ph_msg:
+                    content, used_label = ph_msg, "📱 عبر الموبايل"
                 else:
-                    return msg
+                    raw_err = msg
             else:
-                return msg
+                raw_err = msg
         else:
             ok_ph, ph_msg = await send_command_to_phone(user_id, "web_read", {"url": clean_url}, timeout_sec=25.0)
             if ok_ph and ph_msg:
-                content = ph_msg
-                used_label = "📱 عبر الموبايل"
+                content, used_label = ph_msg, "📱 عبر الموبايل"
             elif decision["pc_online"]:
                 ok, msg, data = await send_command_to_pc(user_id, "web_read", {"url": clean_url}, timeout_sec=26.0)
                 if ok and data.get("content"):
-                    content = str(data["content"])
-                    used_label = "💻 عبر الكمبيوتر"
+                    content, used_label = str(data["content"]), "💻 عبر الكمبيوتر"
                 else:
-                    return ph_msg
+                    raw_err = ph_msg
             else:
-                return ph_msg
+                raw_err = ph_msg
 
-        found_links = record_browsed_output(user_id, clean_url, content) if content else []
+        if not content or is_login_redirect_or_auth_wall(clean_url, content):
+            if content or decision["pc_online"] or (bot is not None and chat_id):
+                return await handle_auth_wall_read(
+                    bot, user_id, chat_id, clean_url, pc_online=bool(decision["pc_online"]), find_text=find_text
+                )
+            return raw_err or "⚠️ تعذر قراءة الصفحة حالياً."
+
+        found_links = record_browsed_output(user_id, clean_url, content)
         prefixes: list[str] = [f"[تمت القراءة {used_label}]"]
-        if is_job_listing_url(clean_url) and content:
+        if is_job_listing_url(clean_url):
             ev = await evaluate_project_for_user(user_id, clean_url, content)
             prefixes.append(format_evaluation_for_agent(ev))
         if find_text.strip() and found_links:
