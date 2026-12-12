@@ -49,6 +49,41 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r pc-agent/requirements.txt pyinstaller
 
+      - name: Prepare Branded Multi-Size Windows Icon
+        shell: pwsh
+        run: |
+          python -c @"
+          from pathlib import Path
+          from PIL import Image, ImageDraw
+
+          assets = Path('pc-agent/assets')
+          logo_p = assets / 'a3mely_logo.png'
+          icon_png = assets / 'a3mely_icon.png'
+          icon_ico = assets / 'a3mely_icon.ico'
+
+          if logo_p.is_file():
+              logo = Image.open(logo_p).convert('RGBA')
+              # Left 35% of transparent a3mely_logo.png holds the blue+teal A3MELY emblem
+              emblem_region = logo.crop((0, 0, int(logo.width * 0.355), logo.height))
+              bbox = emblem_region.getbbox()
+              emblem = emblem_region.crop(bbox) if bbox else emblem_region
+
+              canvas = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
+              draw = ImageDraw.Draw(canvas)
+              draw.rounded_rectangle((8, 8, 248, 248), radius=54, fill=(15, 23, 42, 255))
+              emblem.thumbnail((188, 188), Image.Resampling.LANCZOS)
+              ox = (256 - emblem.width) // 2
+              oy = (256 - emblem.height) // 2
+              canvas.alpha_composite(emblem, (ox, oy))
+              canvas.save(icon_png, format='PNG')
+              canvas.save(
+                  icon_ico,
+                  format='ICO',
+                  sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+              )
+              print('Prepared crisp multi-size A3MELY icon from official transparent logo.')
+          "@
+
       - name: Build Single-File Lightweight Windows Tray Agent (.exe)
         shell: pwsh
         run: |
@@ -89,6 +124,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -- pc-agent/assets/ || true
           git add static/A3MELY-PC-Agent.exe static/pc_agent_meta.json
           if git diff --cached --quiet; then
             echo "No PC Agent binary changes to commit."

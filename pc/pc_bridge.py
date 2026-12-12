@@ -19,7 +19,7 @@ from pc.firebase_relay import (
     send_pc_command_via_firebase,
 )
 
-LATEST_PC_AGENT_VERSION = 1
+LATEST_PC_AGENT_VERSION = 2
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
@@ -64,7 +64,7 @@ def build_pc_qr_payload(code: str) -> str:
 async def create_pc_pairing_code(
     user_id: int, force_new: bool = False, rotate_token: bool = False
 ) -> str:
-    """Return a 6-digit PC pairing code valid for 10 minutes (published to Firebase `pc_pair_codes`)."""
+    """Return a 6-digit PC pairing code valid for 10 minutes (published to Firebase `pair_codes`)."""
     await init_pc_tables()
     now = int(time.time())
     expires = now + 600
@@ -83,7 +83,7 @@ async def create_pc_pairing_code(
             existing_token = str(row["device_token"])
             existing_secret = str(row["session_secret"] or "")
 
-    token = existing_token or secrets.token_urlsafe(32)
+    token = existing_token if (existing_token.startswith("pc_") and len(existing_token) >= 32) else f"pc_{int(user_id)}_{secrets.token_urlsafe(24)}"
     secret = existing_secret or secrets.token_urlsafe(32)
 
     code = ""
@@ -108,7 +108,7 @@ async def create_pc_pairing_code(
         "INSERT INTO pc_pairing_codes (code, user_id, expires_at) VALUES (?, ?, ?)",
         (code, int(user_id), expires),
     )
-    if not existing_token:
+    if token != existing_token:
         await db.execute(
             """
             INSERT INTO paired_pcs (user_id, device_token, session_secret, device_name, last_seen)
@@ -126,7 +126,7 @@ async def create_pc_pairing_code(
         )
     await db.commit()
     await publish_pc_pairing_code(code, int(user_id), token, secret, expires)
-    if not existing_token:
+    if token != existing_token:
         asyncio.create_task(backup_db_snapshot())
     return code
 
@@ -164,7 +164,7 @@ async def get_paired_pc(user_id: int) -> dict[str, Any] | None:
     now = int(time.time())
 
     if (now - last_seen) > 20 and row["device_token"]:
-        fb_info = await fetch_pc_device_info(int(user_id))
+        fb_info = await fetch_pc_device_info(str(row["device_token"]))
         if fb_info and str(fb_info.get("device_token") or "") in ("", str(row["device_token"])):
             dev_name = str(fb_info.get("device_name") or dev_name)[:60]
             os_name = str(fb_info.get("os_name") or os_name)[:40]
@@ -245,10 +245,15 @@ async def set_pc_preferences(
 async def unpair_pc(user_id: int) -> None:
     await init_pc_tables()
     db = await get_db()
+    row = await (
+        await db.execute("SELECT device_token FROM paired_pcs WHERE user_id = ?", (int(user_id),))
+    ).fetchone()
+    tok = str(row["device_token"]) if row and row["device_token"] else ""
     await db.execute("DELETE FROM paired_pcs WHERE user_id = ?", (int(user_id),))
     await db.execute("DELETE FROM pc_pairing_codes WHERE user_id = ?", (int(user_id),))
     await db.commit()
-    await clear_pc_firebase_node(int(user_id))
+    if tok:
+        await clear_pc_firebase_node(tok)
     asyncio.create_task(backup_db_snapshot())
 
 
@@ -263,7 +268,7 @@ async def send_command_to_pc(
     if not dev or not dev.get("device_token"):
         return (
             False,
-            "💻 جهاز الكمبيوتر لسه مش مربوط — ابعت /pc عشان تربطه في ثواني بكود 6 أرقام أو QR.",
+            "💻 جهاز الكمبيوتر لسه مش مربوط — ابعت /pc عشان تربطه في ثواني بكود 6 أرقام.",
             {},
         )
     cmd_id = secrets.token_hex(8)

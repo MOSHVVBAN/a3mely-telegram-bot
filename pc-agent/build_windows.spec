@@ -1,14 +1,20 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller spec for A3MELY Lightweight Windows System Tray Agent (< 15 MB, UPX disabled for Defender safety)
+# PyInstaller spec for A3MELY Lightweight Windows System Tray Agent (UPX disabled for Defender safety)
+
+from PyInstaller.utils.hooks import collect_data_files
 
 block_cipher = None
+
+datas = [
+    ("assets", "assets"),
+] + collect_data_files("certifi")
 
 a = Analysis(
     ["main.py"],
     pathex=["."],
     binaries=[],
-    datas=[],
-    hiddenimports=["pystray._win32", "PIL._tkinter_finder"],
+    datas=datas,
+    hiddenimports=["pystray._win32", "PIL._tkinter_finder", "PIL.ImageTk", "certifi"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -28,6 +34,7 @@ exe = EXE(
     a.datas,
     [],
     name="A3MELY-PC-Agent",
+    icon="assets/a3mely_icon.ico",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

@@ -1,10 +1,13 @@
 """Firebase Realtime Database REST Relay client for A3MELY Windows PC Companion ($0 forever).
 
-Communicates exclusively via `a3mely_relay/pc_<user_id>` — ZERO Hugging Face URLs inside the binary.
+Communicates exclusively via Firebase RTDB:
+    a3mely_relay/pair_codes/<6-digit-code>
+    a3mely_relay/devices/<pc_device_token>/{info,cmds,results,inbox,drops}
 """
 from __future__ import annotations
 
 import logging
+import os
 import platform
 import re
 import secrets
@@ -19,8 +22,10 @@ from a3mely_pc.crypto import decrypt_payload, encrypt_payload
 
 
 def extract_pairing_code(raw_input: str) -> str:
-    """Accept either a plain 6-digit code (`482910`) or QR URI (`a3mely-pc://pair?code=482910`)."""
+    """Extract a 6-digit pairing code from user input (handles Arabic/Hindi numerals and whitespace)."""
     txt = (raw_input or "").strip()
+    arabic_digits = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+    txt = txt.translate(arabic_digits)
     m = re.search(r"code=(\d{6})", txt)
     if m:
         return m.group(1)
@@ -33,6 +38,14 @@ class FirebasePcRelayClient:
         self.cfg = cfg
         self._session = requests.Session()
         self._session.headers.update({"User-Agent": f"A3MELY-PC/{PC_AGENT_VERSION}"})
+        try:
+            import certifi
+
+            ca_bundle = certifi.where()
+            if ca_bundle and os.path.isfile(ca_bundle):
+                self._session.verify = ca_bundle
+        except Exception:
+            pass
 
     @property
     def base_url(self) -> str:
@@ -40,16 +53,21 @@ class FirebasePcRelayClient:
 
     @property
     def node_root(self) -> str:
-        return f"pc_{int(self.cfg.user_id)}"
+        return f"devices/{self.cfg.device_token.strip()}"
 
-    def _get(self, path: str, timeout: float = 8.0) -> Any:
+    def _get_status(self, path: str, timeout: float = 10.0) -> tuple[Any, int, str]:
         try:
             r = self._session.get(f"{self.base_url}/{path}.json", timeout=timeout)
             if r.ok:
-                return r.json()
-        except Exception:
+                return r.json(), r.status_code, ""
+            return None, r.status_code, f"HTTP {r.status_code}"
+        except Exception as exc:
             logging.debug("Firebase GET failed (%s)", path, exc_info=True)
-        return None
+            return None, 0, str(exc)
+
+    def _get(self, path: str, timeout: float = 8.0) -> Any:
+        data, _, _ = self._get_status(path, timeout=timeout)
+        return data
 
     def _put(self, path: str, data: dict[str, Any], timeout: float = 10.0) -> bool:
         try:
@@ -65,29 +83,48 @@ class FirebasePcRelayClient:
         except Exception:
             pass
 
-    def pair_with_code(self, code_or_qr: str) -> tuple[bool, str]:
-        code = extract_pairing_code(code_or_qr)
+    def pair_with_code(self, raw_code: str) -> tuple[bool, str]:
+        code = extract_pairing_code(raw_code)
         if not code:
-            return False, "الكود لازم يكون 6 أرقام أو رابط QR صالح من أمر /pc في تليجرام."
+            return False, "اكتب كود الربط المكوّن من 6 أرقام من تليجرام."
 
-        data = self._get(f"pc_pair_codes/{code}")
+        data, status_code, err = self._get_status(f"pair_codes/{code}", timeout=12.0)
+        if status_code == 0 and err:
+            return False, "تعذر الاتصال بالإنترنت — تأكد من الشبكة وجرب تاني."
+        if status_code in (401, 403):
+            return False, "تعذر التحقق من صلاحية الربط — حدّث تطبيق الكمبيوتر لآخر نسخة."
         if not isinstance(data, dict):
-            return False, "الكود غير صحيح أو منتهي الصلاحية — اطلب كود جديد من /pc في تليجرام."
+            return False, "الكود غير صحيح أو انتهت صلاحيته — اطلب كود جديد من تليجرام."
+
         if int(data.get("expires_at") or 0) < int(time.time()):
-            return False, "انتهت صلاحية الكود (10 دقائق) — اطلب كود جديد من /pc في تليجرام."
+            return False, "انتهت صلاحية الكود — اضغط تحديث في تليجرام وجرب كود جديد."
 
         uid = int(data.get("user_id") or 0)
         token = str(data.get("device_token") or "").strip()
         secret = str(data.get("session_secret") or "").strip()
+        dev_type = str(data.get("device_type") or "").strip().lower()
+        if dev_type and dev_type != "pc" and not token.startswith("pc_"):
+            return False, "هذا الكود خاص بالموبايل — افتح قسم الكمبيوتر في تليجرام."
         if not uid or not token or not secret:
-            return False, "بيانات الربط غير مكتملة."
+            return False, "بيانات الربط غير مكتملة — اطلب كود جديد من تليجرام."
 
         self.cfg.user_id = uid
         self.cfg.device_token = token
         self.cfg.session_secret = secret
         save_config(self.cfg)
-        self._delete(f"pc_pair_codes/{code}")
-        self.send_heartbeat(active_window="", focus_until=0)
+        self._delete(f"pair_codes/{code}")
+
+        hb_ok = self.send_heartbeat(active_window="", focus_until=0)
+        if not hb_ok:
+            return False, "تم قبول الكود لكن تعذر تأكيد الاتصال — تأكد من الإنترنت وجرب تاني."
+
+        self.push_inbox(
+            "pc_paired",
+            {
+                "device_name": self.cfg.device_name[:60],
+                "workspace_dir": self.cfg.workspace_dir[:260],
+            },
+        )
         return True, f"تم ربط جهازك ({self.cfg.device_name}) بحساب تليجرام بنجاح!"
 
     def send_heartbeat(self, *, active_window: str = "", focus_until: int = 0) -> bool:

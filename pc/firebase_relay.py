@@ -1,8 +1,8 @@
 """Firebase Realtime Database Relay ($0) for A3MELY Windows PC Companion.
 
-Uses the exact same Firebase RTDB instance as Android under the isolated namespace:
-    a3mely_relay/pc_<user_id>/...
-    a3mely_relay/pc_pair_codes/<code>
+Uses the exact same Firebase RTDB instance & security rules as Android:
+    a3mely_relay/pair_codes/<6-digit-code>       (with device_type='pc')
+    a3mely_relay/devices/<pc_device_token>/...   (token format: pc_<user_id>_<random>)
 """
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ from pc.crypto import decrypt_payload, encrypt_payload
 from phone.firebase_relay import FIREBASE_RELAY_URL, _fb_delete, _fb_get, _fb_put
 
 
-def pc_node_root(user_id: int) -> str:
-    """Canonical Firebase RTDB node path for a user's Windows PC agent."""
-    return f"pc_{int(user_id)}"
+def pc_node_root(device_token: str) -> str:
+    """Canonical Firebase RTDB node path for a paired PC device token."""
+    return f"devices/{device_token.strip()}"
 
 
 async def publish_pc_pairing_code(
@@ -30,14 +30,17 @@ async def publish_pc_pairing_code(
         "user_id": int(user_id),
         "device_token": device_token,
         "session_secret": session_secret,
-        "node_path": pc_node_root(user_id),
+        "device_type": "pc",
+        "node_path": pc_node_root(device_token),
         "expires_at": int(expires_at),
     }
-    return await asyncio.to_thread(_fb_put, f"pc_pair_codes/{code}", payload)
+    return await asyncio.to_thread(_fb_put, f"pair_codes/{code}", payload)
 
 
-async def fetch_pc_device_info(user_id: int) -> dict[str, Any] | None:
-    data = await asyncio.to_thread(_fb_get, f"{pc_node_root(user_id)}/info")
+async def fetch_pc_device_info(device_token: str) -> dict[str, Any] | None:
+    if not device_token:
+        return None
+    data = await asyncio.to_thread(_fb_get, f"{pc_node_root(device_token)}/info")
     return data if isinstance(data, dict) else None
 
 
@@ -50,12 +53,13 @@ async def send_pc_command_via_firebase(
     params: dict[str, Any] | None = None,
     timeout_sec: float = 28.0,
 ) -> tuple[bool, str, dict[str, Any]]:
-    """Push an authenticated command to `a3mely_relay/pc_<user_id>/cmds/<cmd_id>` and await result."""
-    root = pc_node_root(user_id)
+    """Push an authenticated command to `devices/<pc_device_token>/cmds/<cmd_id>` and await result."""
+    root = pc_node_root(device_token)
     cmd_path = f"{root}/cmds/{cmd_id}"
     res_path = f"{root}/results/{cmd_id}"
     raw_cmd = {
         "cmd_id": cmd_id,
+        "user_id": int(user_id),
         "device_token": device_token,
         "action": action,
         "params": params or {},
@@ -99,10 +103,11 @@ async def push_pc_drop_via_firebase(
     drop_id: str,
     payload: dict[str, Any],
 ) -> bool:
-    """Queue a Cross-Device Instant Drop item (file/photo/link/text) into `pc_<user_id>/drops/<drop_id>`."""
-    root = pc_node_root(user_id)
+    """Queue a Cross-Device Instant Drop item (file/photo/link/text) into `devices/<tok>/drops/<drop_id>`."""
+    root = pc_node_root(device_token)
     body = {
         "drop_id": drop_id,
+        "user_id": int(user_id),
         "device_token": device_token,
         "ts": int(time.time()),
         **payload,
@@ -111,17 +116,23 @@ async def push_pc_drop_via_firebase(
     return await asyncio.to_thread(_fb_put, f"{root}/drops/{drop_id}", envelope)
 
 
-async def fetch_pc_inbox(user_id: int) -> dict[str, Any] | None:
-    data = await asyncio.to_thread(_fb_get, f"{pc_node_root(user_id)}/inbox")
+async def fetch_pc_inbox(device_token: str) -> dict[str, Any] | None:
+    if not device_token:
+        return None
+    data = await asyncio.to_thread(_fb_get, f"{pc_node_root(device_token)}/inbox")
     return data if isinstance(data, dict) else None
 
 
-async def delete_pc_inbox_item(user_id: int, item_key: str) -> None:
-    await asyncio.to_thread(_fb_delete, f"{pc_node_root(user_id)}/inbox/{item_key}")
+async def delete_pc_inbox_item(device_token: str, item_key: str) -> None:
+    if not device_token:
+        return
+    await asyncio.to_thread(_fb_delete, f"{pc_node_root(device_token)}/inbox/{item_key}")
 
 
-async def clear_pc_firebase_node(user_id: int) -> None:
-    await asyncio.to_thread(_fb_delete, pc_node_root(user_id))
+async def clear_pc_firebase_node(device_token: str) -> None:
+    if not device_token:
+        return
+    await asyncio.to_thread(_fb_delete, pc_node_root(device_token))
 
 
 __all__ = [

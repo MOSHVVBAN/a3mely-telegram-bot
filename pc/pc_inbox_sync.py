@@ -242,6 +242,21 @@ async def _handle_instant_drop_from_pc(bot: Bot, user_id: int, item: dict[str, A
 async def deliver_pc_inbox_item(bot: Bot, user_id: int, item: dict[str, Any]) -> None:
     """Process a single decrypted PC inbox event."""
     kind = str(item.get("type") or "").strip().lower()
+    if kind == "pc_paired":
+        dev_name = str(item.get("device_name") or "الكمبيوتر").strip()[:60]
+        ws_dir = str(item.get("workspace_dir") or "").strip()[:260]
+        db = await get_db()
+        await db.execute(
+            "UPDATE paired_pcs SET device_name=?, workspace_dir=?, last_seen=? WHERE user_id=?",
+            (dev_name, ws_dir, int(item.get("ts") or 0) or int(__import__("time").time()), int(user_id)),
+        )
+        await db.commit()
+        await bot.send_message(
+            chat_id=user_id,
+            text=f"💻 تم ربط جهازك ({dev_name}) بنجاح! دلوقتي تقدر تتحكم فيه من هنا أو تضغط Alt + Space على الكمبيوتر في أي وقت 🚀",
+        )
+        return
+
     if kind == "pc_disconnected":
         await unpair_pc(user_id)
         await bot.send_message(
@@ -307,11 +322,11 @@ async def pc_firebase_inbox_poll_loop(bot: Bot, interval_sec: int = 5) -> None:
                 uid = int(row["user_id"])
                 tok = str(row["device_token"])
                 secret = str(row["session_secret"] or "")
-                inbox = await fetch_pc_inbox(uid)
+                inbox = await fetch_pc_inbox(tok)
                 if not isinstance(inbox, dict):
                     continue
                 for item_key, raw_val in list(inbox.items()):
-                    await delete_pc_inbox_item(uid, item_key)
+                    await delete_pc_inbox_item(tok, item_key)
                     item = decrypt_payload(raw_val, secret)
                     if not isinstance(item, dict):
                         continue

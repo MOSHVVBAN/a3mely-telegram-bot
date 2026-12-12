@@ -56,7 +56,13 @@ class AgentConfig:
     auto_copy_copilot: bool = True
 
     def is_paired(self) -> bool:
-        return bool(self.user_id and self.device_token and self.session_secret)
+        return bool(
+            self.user_id
+            and self.device_token
+            and self.device_token.startswith("pc_")
+            and len(self.device_token) >= 24
+            and self.session_secret
+        )
 
     def ensure_defaults(self) -> "AgentConfig":
         if not self.device_name:

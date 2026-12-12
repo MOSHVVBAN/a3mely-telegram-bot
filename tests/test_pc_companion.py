@@ -68,7 +68,8 @@ class TestPcCompanionSuite(unittest.IsolatedAsyncioTestCase):
     async def test_pairing_code_qr_and_firebase_pc_namespace(self) -> None:
         from a3mely_pc.relay_client import extract_pairing_code
         from pc.firebase_relay import pc_node_root
-        from pc.pc_bridge import build_pc_qr_payload, create_pc_pairing_code, get_paired_pc
+        from pc.pc_bridge import create_pc_pairing_code, get_paired_pc
+        from pc.pc_inbox_sync import deliver_pc_inbox_item
 
         published: dict = {}
 
@@ -80,20 +81,38 @@ class TestPcCompanionSuite(unittest.IsolatedAsyncioTestCase):
             code = await create_pc_pairing_code(777123)
 
         self.assertRegex(code, r"^\d{6}$")
-        self.assertEqual(pc_node_root(777123), "pc_777123")
-        self.assertIn(f"pc_pair_codes/{code}", published)
-        pair_doc = published[f"pc_pair_codes/{code}"]
-        self.assertEqual(pair_doc["node_path"], "pc_777123")
+        self.assertIn(f"pair_codes/{code}", published)
+        pair_doc = published[f"pair_codes/{code}"]
+        tok = pair_doc["device_token"]
+        self.assertTrue(tok.startswith("pc_777123_"))
+        self.assertGreaterEqual(len(tok), 32)
+        self.assertEqual(pair_doc["device_type"], "pc")
+        self.assertEqual(pc_node_root(tok), f"devices/{tok}")
+        self.assertEqual(pair_doc["node_path"], f"devices/{tok}")
         self.assertTrue(pair_doc["session_secret"])
 
-        qr_uri = build_pc_qr_payload(code)
-        self.assertEqual(extract_pairing_code(qr_uri), code)
         self.assertEqual(extract_pairing_code(code), code)
+        arabic_code = code.translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
+        self.assertEqual(extract_pairing_code(arabic_code), code)
 
         with patch("pc.firebase_relay._fb_get", return_value=None):
             dev = await get_paired_pc(777123)
         self.assertIsNotNone(dev)
-        self.assertEqual(dev["device_token"], pair_doc["device_token"])
+        self.assertEqual(dev["device_token"], tok)
+
+        # Verify pc_paired inbox event marks device connected & sends Telegram welcome
+        fake_bot = MagicMock()
+        fake_bot.send_message = AsyncMock()
+        await deliver_pc_inbox_item(
+            fake_bot,
+            777123,
+            {"type": "pc_paired", "device_name": "DESKTOP-A3MELY", "workspace_dir": "C:\\Workspace"},
+        )
+        fake_bot.send_message.assert_awaited_once()
+        self.assertIn("DESKTOP-A3MELY", fake_bot.send_message.await_args.kwargs["text"])
+        with patch("pc.firebase_relay._fb_get", return_value=None):
+            dev_after = await get_paired_pc(777123)
+        self.assertGreater(int(dev_after["last_seen"]), 0)
 
     def test_workspace_rag_sandbox_arabic_search_and_docx_extraction(self) -> None:
         from a3mely_pc.workspace_rag import (
@@ -250,9 +269,13 @@ class TestPcCompanionSuite(unittest.IsolatedAsyncioTestCase):
                     400,
                     f"Module {py_file} has {line_count} lines — keep modules small and maintainable!",
                 )
-        # Verify UPX is disabled in PyInstaller spec (prevents Windows Defender false positives)
+        # Verify UPX is disabled & branded icon + certifi are bundled in PyInstaller spec
         spec_txt = (_ROOT / "pc-agent" / "build_windows.spec").read_text(encoding="utf-8")
         self.assertIn("upx=False", spec_txt)
+        self.assertIn("a3mely_icon.ico", spec_txt)
+        self.assertIn("certifi", spec_txt)
+        for asset in ("a3mely_logo.png", "a3mely_icon.png", "a3mely_icon.ico"):
+            self.assertTrue((_ROOT / "pc-agent" / "assets" / asset).is_file(), f"Missing asset {asset}")
 
     async def test_legacy_paired_pcs_schema_auto_migration(self) -> None:
         """Regression: restored DBs with an older `paired_pcs` table lacking `device_token` MUST auto-migrate cleanly."""
@@ -273,13 +296,30 @@ class TestPcCompanionSuite(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(dev)
         self.assertTrue(dev["device_token"])
 
-        # Clean user-facing UI check: zero technical/security/developer leaks in /pc hub
-        from pc.pc_ui import render_pc_hub_view
+        # Clean user-facing UI check: zero technical/security/developer leaks or a3mely-pc:// URIs
+        from pc.pc_ui import handle_pc_callback, render_pc_hub_view
 
         with patch("pc.firebase_relay._fb_put", return_value=True), patch("pc.firebase_relay._fb_get", return_value=None):
-            txt, _ = await render_pc_hub_view(991122)
-        for forbidden_term in ("System Tray", "Keyloggers", "Injections", "GitHub", "pip install", "pc-agent"):
+            txt, kb = await render_pc_hub_view(991122)
+        for forbidden_term in (
+            "System Tray", "Keyloggers", "Injections", "GitHub", "pip install", "pc-agent", "a3mely-pc://", "QR"
+        ):
             self.assertNotIn(forbidden_term, txt)
+        btn_texts = [b.text for row in kb.inline_keyboard for b in row]
+        self.assertFalse(any("QR" in t for t in btn_texts))
+
+        # Re-pair callback must send ONLY the clean 6-digit code (never a3mely-pc:// URI)
+        fake_bot = MagicMock()
+        fake_bot.send_message = AsyncMock()
+        fake_cb = MagicMock()
+        fake_cb.from_user.id = 991122
+        fake_cb.message.chat.id = 991122
+        fake_cb.data = "pc:qr"
+        fake_cb.answer = AsyncMock()
+        with patch("pc.firebase_relay._fb_put", return_value=True):
+            await handle_pc_callback(fake_cb, fake_bot)
+        sent_text = fake_bot.send_message.await_args.kwargs["text"]
+        self.assertNotIn("a3mely-pc://", sent_text)
 
 
 if __name__ == "__main__":

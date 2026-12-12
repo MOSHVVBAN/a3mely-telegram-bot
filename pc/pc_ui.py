@@ -97,7 +97,7 @@ async def render_pc_hub_view(
             f"🔑 كود الربط السريع (اضغط للنسخ — صالح 10 دقائق): <code>{code}</code>\n\n"
             "الخطوات:\n"
             "1️⃣ حمّل وشغّل تطبيق اعملي للكمبيوتر من الزرار تحت.\n"
-            "2️⃣ اكتب كود الربط المكون من 6 أرقام أو اربط بالـ QR.\n"
+            "2️⃣ اكتب كود الربط المكوّن من 6 أرقام واضغط «ربط الآن».\n"
             "3️⃣ بعدها اطلب مني اللي تحتاجه أو اضغط <b>Alt + Space</b> على الكمبيوتر في أي وقت!"
         )
 
@@ -138,17 +138,12 @@ async def render_pc_hub_view(
         )
         rows.append(
             [
-                InlineKeyboardButton(text="🔑 كود / QR إعادة ربط", callback_data="pc:qr"),
+                InlineKeyboardButton(text="🔑 كود إعادة ربط", callback_data="pc:qr"),
                 InlineKeyboardButton(text="🔄 تحديث", callback_data="pc:refresh"),
             ]
         )
     else:
-        rows.append(
-            [
-                InlineKeyboardButton(text="📱 إظهار QR Code للربط", callback_data="pc:qr"),
-                InlineKeyboardButton(text="🔄 تحديث الحالة", callback_data="pc:refresh"),
-            ]
-        )
+        rows.append([InlineKeyboardButton(text="🔄 تحديث الحالة", callback_data="pc:refresh")])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -170,30 +165,13 @@ async def handle_pc_callback(callback: CallbackQuery, bot: Bot) -> None:
         return
 
     if action == "qr":
-        code = await create_pc_pairing_code(uid)
-        uri = build_pc_qr_payload(code)
-        await callback.answer("جهزتلك كود الربط والـ QR 📱")
-        try:
-            import qrcode
-
-            img = qrcode.make(uri)
-            buf = io.BytesIO()
-            img.save(buf, format="PNG")
-            await bot.send_photo(
-                chat_id=chat_id,
-                photo=BufferedInputFile(buf.getvalue(), filename="a3mely-pc-pair-qr.png"),
-                caption=(
-                    f"💻 <b>كود ربط الكمبيوتر:</b> <code>{code}</code>\n"
-                    f"🔗 أو الصق النص ده داخل البرنامج:\n<code>{uri}</code>"
-                ),
-                parse_mode="HTML",
-            )
-        except Exception:
-            await bot.send_message(
-                chat_id=chat_id,
-                text=f"💻 كود ربط الكمبيوتر: <code>{code}</code>\n🔗 رابط الربط: <code>{uri}</code>",
-                parse_mode="HTML",
-            )
+        code = await create_pc_pairing_code(uid, force_new=True)
+        await callback.answer("تم تجهيز كود الربط 🔑")
+        await bot.send_message(
+            chat_id=chat_id,
+            text=f"🔑 كود ربط الكمبيوتر الجديد (اضغط للنسخ — صالح 10 دقائق): <code>{code}</code>",
+            parse_mode="HTML",
+        )
         return
 
     if action == "download":
