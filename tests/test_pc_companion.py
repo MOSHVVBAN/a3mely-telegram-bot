@@ -254,6 +254,25 @@ class TestPcCompanionSuite(unittest.IsolatedAsyncioTestCase):
         spec_txt = (_ROOT / "pc-agent" / "build_windows.spec").read_text(encoding="utf-8")
         self.assertIn("upx=False", spec_txt)
 
+    async def test_legacy_paired_pcs_schema_auto_migration(self) -> None:
+        """Regression: restored DBs with an older `paired_pcs` table lacking `device_token` MUST auto-migrate cleanly."""
+        from core.db import get_db
+        from pc.pc_bridge import create_pc_pairing_code, get_paired_pc, init_pc_tables
+
+        db = await get_db()
+        await db.execute("DROP TABLE IF EXISTS paired_pcs")
+        await db.execute("CREATE TABLE paired_pcs (id INTEGER PRIMARY KEY, user_id INTEGER, pc_name TEXT)")
+        await db.commit()
+
+        await init_pc_tables()
+        with patch("pc.firebase_relay._fb_put", return_value=True):
+            code = await create_pc_pairing_code(991122)
+        self.assertRegex(code, r"^\d{6}$")
+        with patch("pc.firebase_relay._fb_get", return_value=None):
+            dev = await get_paired_pc(991122)
+        self.assertIsNotNone(dev)
+        self.assertTrue(dev["device_token"])
+
 
 if __name__ == "__main__":
     unittest.main()
