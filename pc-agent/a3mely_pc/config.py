@@ -67,7 +67,7 @@ class AgentConfig:
     def ensure_defaults(self) -> "AgentConfig":
         if not self.device_name:
             self.device_name = socket.gethostname()[:50] or f"{platform.system()} PC"
-        if not self.firebase_url:
+        if not self.firebase_url or not str(self.firebase_url).strip().startswith("https://"):
             self.firebase_url = DEFAULT_FIREBASE_RELAY_URL
         if not self.workspace_dir:
             self.workspace_dir = str(default_workspace_dir())
