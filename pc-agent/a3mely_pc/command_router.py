@@ -33,12 +33,14 @@ class PcCommandRouter:
         clipboard_watcher: SmartClipboardWatcher,
         on_popup: Callable[[str, str, str], None] | None = None,
         on_state_changed: Callable[[], None] | None = None,
+        on_self_update: Callable[[], tuple[bool, str]] | None = None,
     ) -> None:
         self.cfg = cfg
         self.focus_guard = focus_guard
         self.clipboard_watcher = clipboard_watcher
         self.on_popup = on_popup
         self.on_state_changed = on_state_changed
+        self.on_self_update = on_self_update
 
     def execute(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
         act = (action or "").strip().lower()
@@ -157,6 +159,12 @@ class PcCommandRouter:
                         include_top_file=True,
                     )
                 return True, "تم تجهيز الملف للإرسال 📤", data
+
+            if act == "self_update":
+                if self.on_self_update:
+                    ok, msg = self.on_self_update()
+                    return ok, msg, {}
+                return False, "التحديث التلقائي غير متاح حالياً.", {}
 
             return False, f"أمر غير مدعوم على الكمبيوتر: {act}", {}
         except ValueError as exc:

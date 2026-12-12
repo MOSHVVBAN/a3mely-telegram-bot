@@ -6,19 +6,16 @@ Communicates exclusively via Firebase RTDB:
 """
 from __future__ import annotations
 
-import logging
-import os
 import platform
 import re
 import secrets
 import time
 from typing import Any
 
-import requests
-
 from a3mely_pc import PC_AGENT_VERSION
 from a3mely_pc.config import AgentConfig, save_config
 from a3mely_pc.crypto import decrypt_payload, encrypt_payload
+from a3mely_pc.http_client import classify_network_error, http_request_json
 
 
 def extract_pairing_code(raw_input: str) -> str:
@@ -36,16 +33,6 @@ def extract_pairing_code(raw_input: str) -> str:
 class FirebasePcRelayClient:
     def __init__(self, cfg: AgentConfig) -> None:
         self.cfg = cfg
-        self._session = requests.Session()
-        self._session.headers.update({"User-Agent": f"A3MELY-PC/{PC_AGENT_VERSION}"})
-        try:
-            import certifi
-
-            ca_bundle = certifi.where()
-            if ca_bundle and os.path.isfile(ca_bundle):
-                self._session.verify = ca_bundle
-        except Exception:
-            pass
 
     @property
     def base_url(self) -> str:
@@ -55,49 +42,36 @@ class FirebasePcRelayClient:
     def node_root(self) -> str:
         return f"devices/{self.cfg.device_token.strip()}"
 
-    def _get_status(self, path: str, timeout: float = 10.0) -> tuple[Any, int, str]:
-        try:
-            r = self._session.get(f"{self.base_url}/{path}.json", timeout=timeout)
-            if r.ok:
-                return r.json(), r.status_code, ""
-            return None, r.status_code, f"HTTP {r.status_code}"
-        except Exception as exc:
-            logging.debug("Firebase GET failed (%s)", path, exc_info=True)
-            return None, 0, str(exc)
+    def _get_status(self, path: str, timeout: float = 12.0) -> tuple[Any, int, str]:
+        return http_request_json("GET", f"{self.base_url}/{path}.json", timeout=timeout)
 
-    def _get(self, path: str, timeout: float = 8.0) -> Any:
+    def _get(self, path: str, timeout: float = 10.0) -> Any:
         data, _, _ = self._get_status(path, timeout=timeout)
         return data
 
-    def _put(self, path: str, data: dict[str, Any], timeout: float = 10.0) -> bool:
-        try:
-            r = self._session.put(f"{self.base_url}/{path}.json", json=data, timeout=timeout)
-            return r.ok
-        except Exception:
-            logging.debug("Firebase PUT failed (%s)", path, exc_info=True)
-        return False
+    def _put(self, path: str, data: dict[str, Any], timeout: float = 12.0) -> bool:
+        _, status, _ = http_request_json("PUT", f"{self.base_url}/{path}.json", json_body=data, timeout=timeout)
+        return 200 <= status < 300
 
-    def _delete(self, path: str, timeout: float = 6.0) -> None:
-        try:
-            self._session.delete(f"{self.base_url}/{path}.json", timeout=timeout)
-        except Exception:
-            pass
+    def _delete(self, path: str, timeout: float = 8.0) -> None:
+        http_request_json("DELETE", f"{self.base_url}/{path}.json", timeout=timeout)
 
     def pair_with_code(self, raw_code: str) -> tuple[bool, str]:
         code = extract_pairing_code(raw_code)
         if not code:
             return False, "اكتب كود الربط المكوّن من 6 أرقام من تليجرام."
 
-        data, status_code, err = self._get_status(f"pair_codes/{code}", timeout=12.0)
+        data, status_code, err = self._get_status(f"pair_codes/{code}", timeout=14.0)
         if status_code == 0 and err:
-            return False, "تعذر الاتصال بالإنترنت — تأكد من الشبكة وجرب تاني."
+            tag = classify_network_error(err)
+            return False, f"تعذر الاتصال بالإنترنت ({tag}) — تأكد من الشبكة وجرب تاني."
         if status_code in (401, 403):
-            return False, "تعذر التحقق من صلاحية الربط — حدّث تطبيق الكمبيوتر لآخر نسخة."
+            return False, "تعذر التحقق من صلاحية الربط — اضغط «تحديث التطبيق» وجرب تاني."
         if not isinstance(data, dict):
-            return False, "الكود غير صحيح أو انتهت صلاحيته — اطلب كود جديد من تليجرام."
+            return False, "الكود غير صحيح أو انتهت صلاحيته — اضغط «تحديث الحالة» في تليجرام وجرب كود جديد."
 
         if int(data.get("expires_at") or 0) < int(time.time()):
-            return False, "انتهت صلاحية الكود — اضغط تحديث في تليجرام وجرب كود جديد."
+            return False, "انتهت صلاحية الكود — اضغط «تحديث الحالة» في تليجرام وجرب كود جديد."
 
         uid = int(data.get("user_id") or 0)
         token = str(data.get("device_token") or "").strip()

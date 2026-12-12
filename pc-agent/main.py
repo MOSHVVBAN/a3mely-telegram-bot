@@ -15,7 +15,7 @@ if str(_ROOT) not in sys.path:
 
 from a3mely_pc.clipboard_watcher import SmartClipboardWatcher
 from a3mely_pc.command_router import PcCommandRouter
-from a3mely_pc.config import load_config, save_config
+from a3mely_pc.config import get_config_dir, load_config, save_config
 from a3mely_pc.relay_client import FirebasePcRelayClient
 from a3mely_pc.screen_capture import (
     SafeAltSpaceHotkeyListener,
@@ -29,9 +29,26 @@ from a3mely_pc.ui_tray import (
     pick_workspace_folder,
     show_copilot_popup,
     show_pairing_dialog,
+    show_update_dialog,
 )
+from a3mely_pc.updater import check_for_update, download_and_apply_update
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+
+def _configure_logging() -> None:
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    try:
+        log_file = get_config_dir() / "agent.log"
+        handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
+    except Exception:
+        pass
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        handlers=handlers,
+    )
+
+
+_configure_logging()
 
 
 class A3melyPcAgent:
@@ -39,6 +56,7 @@ class A3melyPcAgent:
         self.cfg = load_config()
         self.relay = FirebasePcRelayClient(self.cfg)
         self._stop = threading.Event()
+        self._available_update: dict | None = None
 
         self.focus_guard = FocusModeGuard(
             on_distraction=lambda site: show_copilot_popup(
@@ -57,12 +75,69 @@ class A3melyPcAgent:
             self.clipboard_watcher,
             on_popup=show_copilot_popup,
             on_state_changed=self._refresh_ui,
+            on_self_update=self._handle_remote_self_update,
         )
         self.hotkey = SafeAltSpaceHotkeyListener(on_trigger=self.trigger_screen_copilot)
 
     def _refresh_ui(self) -> None:
         if self.tray:
             self.tray.refresh()
+
+    def _update_menu_label(self) -> str:
+        if self._available_update and self._available_update.get("available"):
+            ver = self._available_update.get("latest_name", "")
+            return f"تحديث متاح (v{ver}) — اضغط للتحديث"
+        return "التحقق من التحديثات"
+
+    def _open_update_dialog(self) -> None:
+        show_update_dialog(on_shutdown=self._shutdown_and_exit)
+
+    def _open_pairing_dialog(self) -> None:
+        show_pairing_dialog(self._handle_pair_submit, on_check_update=self._open_update_dialog)
+
+    def _shutdown_and_exit(self) -> None:
+        self.shutdown()
+        if self.tray and self.tray.icon is not None:
+            try:
+                self.tray.icon.stop()
+            except Exception:
+                pass
+
+    def _handle_remote_self_update(self) -> tuple[bool, str]:
+        info = check_for_update()
+        if info.get("error"):
+            return False, str(info["error"])
+        if not info.get("available"):
+            return True, f"تطبيق الكمبيوتر محدّث بالفعل على آخر نسخة (v{info['current_name']}) ✅"
+        threading.Thread(
+            target=lambda: download_and_apply_update(info, on_shutdown=self._shutdown_and_exit),
+            daemon=True,
+        ).start()
+        return True, f"⬆️ جاري تحميل وتثبيت النسخة الجديدة (v{info['latest_name']}) وإعادة تشغيل التطبيق تلقائياً..."
+
+    def _background_update_loop(self) -> None:
+        if self._stop.wait(15.0):
+            return
+        while not self._stop.is_set():
+            try:
+                info = check_for_update()
+                if info.get("available"):
+                    first_seen = not self._available_update or (
+                        self._available_update.get("latest_version") != info.get("latest_version")
+                    )
+                    self._available_update = info
+                    self._refresh_ui()
+                    if first_seen and self.cfg.is_paired():
+                        show_copilot_popup(
+                            "تحديث جديد لتطبيق اعملي",
+                            f"تتوفر نسخة جديدة (v{info['latest_name']}) — يمكنك التحديث بضغطة واحدة بدون حذف التطبيق.",
+                            action_label="تحديث الآن",
+                            on_action=self._open_update_dialog,
+                        )
+            except Exception:
+                pass
+            if self._stop.wait(6 * 3600):
+                break
 
     def _on_clipboard_clip(self, text: str, clip_kind: str) -> None:
         win = get_active_window_title()
@@ -73,7 +148,7 @@ class A3melyPcAgent:
 
     def trigger_screen_copilot(self) -> None:
         if not self.cfg.is_paired():
-            show_pairing_dialog(self._handle_pair_submit)
+            self._open_pairing_dialog()
             return
         try:
             img_b64, win = capture_screen_b64(quality=72, max_width=1600)
@@ -107,7 +182,7 @@ class A3melyPcAgent:
 
     def _send_file_to_telegram(self, path: Path) -> None:
         if not self.cfg.is_paired():
-            show_pairing_dialog(self._handle_pair_submit)
+            self._open_pairing_dialog()
             return
         if not path.is_file() or path.stat().st_size > 3_800_000:
             show_copilot_popup("A3MELY Instant Drop", "حجم الملف أكبر من 3.8 ميجا للنقل المباشر الفوري.")
@@ -161,13 +236,14 @@ class A3melyPcAgent:
         self.hotkey.start()
         self.clipboard_watcher.start()
         threading.Thread(target=self._poll_loop, name="A3MELY-RelayPoller", daemon=True).start()
+        threading.Thread(target=self._background_update_loop, name="A3MELY-Updater", daemon=True).start()
 
         if not self.cfg.is_paired():
-            show_pairing_dialog(self._handle_pair_submit)
+            self._open_pairing_dialog()
 
         self.tray = PcTrayApp(
             self.cfg,
-            on_pair=lambda: show_pairing_dialog(self._handle_pair_submit),
+            on_pair=self._open_pairing_dialog,
             on_copilot_now=self.trigger_screen_copilot,
             on_pick_workspace=lambda: pick_workspace_folder(
                 self.cfg,
@@ -177,8 +253,10 @@ class A3melyPcAgent:
             ),
             on_toggle_clipboard=self._toggle_clipboard,
             on_send_file=lambda: pick_file_to_send_to_telegram(self._send_file_to_telegram),
+            on_update=self._open_update_dialog,
             on_quit=self.shutdown,
             is_focus_active=lambda: self.focus_guard.is_active,
+            get_update_label=self._update_menu_label,
         )
         self.tray.run()
 

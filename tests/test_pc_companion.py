@@ -321,6 +321,29 @@ class TestPcCompanionSuite(unittest.IsolatedAsyncioTestCase):
         sent_text = fake_bot.send_message.await_args.kwargs["text"]
         self.assertNotIn("a3mely-pc://", sent_text)
 
+    def test_resilient_http_client_and_inplace_self_updater(self) -> None:
+        from a3mely_pc import PC_AGENT_VERSION
+        from a3mely_pc.http_client import classify_network_error
+        from a3mely_pc.updater import check_for_update
+
+        self.assertEqual(classify_network_error("SSL: CERTIFICATE_VERIFY_FAILED"), "SSL")
+        self.assertEqual(classify_network_error("timed out"), "Timeout")
+        self.assertEqual(classify_network_error("getaddrinfo failed"), "DNS")
+
+        fake_meta = {
+            "version_code": PC_AGENT_VERSION + 1,
+            "version_name": "9.9",
+            "sha256": "abc123",
+            "size_mb": 20.5,
+        }
+        with patch("a3mely_pc.updater.http_request_json", return_value=(fake_meta, 200, "")):
+            info = check_for_update()
+        self.assertTrue(info["available"])
+        self.assertEqual(info["latest_name"], "9.9")
+
+        icon_script = (_ROOT / "pc-agent" / "scripts" / "build_icon.py").read_text(encoding="utf-8")
+        self.assertIn('bitmap_format="bmp"', icon_script)
+
 
 if __name__ == "__main__":
     unittest.main()

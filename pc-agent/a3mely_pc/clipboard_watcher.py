@@ -20,10 +20,33 @@ _URL_RE = re.compile(r"^https?://\S+$", re.IGNORECASE)
 _CODE_CUES = ("def ", "class ", "import ", "function ", "const ", "SELECT ", "Traceback", "Exception", "{", "};")
 
 
+def _win32_clipboard_apis():
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+    user32.OpenClipboard.restype = ctypes.c_bool
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = ctypes.c_bool
+    user32.EmptyClipboard.argtypes = []
+    user32.EmptyClipboard.restype = ctypes.c_bool
+    user32.GetClipboardData.argtypes = [ctypes.c_uint]
+    user32.GetClipboardData.restype = ctypes.c_void_p
+    user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+    user32.SetClipboardData.restype = ctypes.c_void_p
+    kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalUnlock.restype = ctypes.c_bool
+    kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalFree.restype = ctypes.c_void_p
+    return user32, kernel32
+
+
 def get_clipboard_text() -> str:
     if IS_WINDOWS:
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
+        user32, kernel32 = _win32_clipboard_apis()
         if not user32.OpenClipboard(None):
             return ""
         try:
@@ -52,8 +75,7 @@ def set_clipboard_text(text: str) -> bool:
         return False
     data = (text or "").replace("\r\n", "\n").replace("\n", "\r\n")
     encoded = data.encode("utf-16-le") + b"\x00\x00"
-    user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
+    user32, kernel32 = _win32_clipboard_apis()
     if not user32.OpenClipboard(None):
         return False
     try:

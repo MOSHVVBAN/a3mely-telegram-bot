@@ -1,17 +1,22 @@
 # -*- mode: python ; coding: utf-8 -*-
 # PyInstaller spec for A3MELY Lightweight Windows System Tray Agent (UPX disabled for Defender safety)
 
+from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files
 
 block_cipher = None
+SPEC_DIR = Path(SPECPATH).resolve()
+ICON_PATH = SPEC_DIR / "assets" / "a3mely_icon.ico"
+if not ICON_PATH.is_file():
+    raise FileNotFoundError(f"Missing Windows icon file: {ICON_PATH}")
 
 datas = [
-    ("assets", "assets"),
+    (str(SPEC_DIR / "assets"), "assets"),
 ] + collect_data_files("certifi")
 
 a = Analysis(
     ["main.py"],
-    pathex=["."],
+    pathex=[str(SPEC_DIR)],
     binaries=[],
     datas=datas,
     hiddenimports=["pystray._win32", "PIL._tkinter_finder", "PIL.ImageTk", "certifi"],
@@ -34,7 +39,7 @@ exe = EXE(
     a.datas,
     [],
     name="A3MELY-PC-Agent",
-    icon="assets/a3mely_icon.ico",
+    icon=str(ICON_PATH),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

@@ -17,6 +17,7 @@ from a3mely_pc.ui_dialogs import (
     pick_workspace_folder,
     show_copilot_popup,
     show_pairing_dialog,
+    show_update_dialog,
 )
 
 
@@ -66,8 +67,10 @@ class PcTrayApp:
         on_pick_workspace: Callable[[], None],
         on_toggle_clipboard: Callable[[], None],
         on_send_file: Callable[[], None],
+        on_update: Callable[[], None],
         on_quit: Callable[[], None],
         is_focus_active: Callable[[], bool],
+        get_update_label: Callable[[], str] | None = None,
     ) -> None:
         self.cfg = cfg
         self._on_pair = on_pair
@@ -75,14 +78,17 @@ class PcTrayApp:
         self._on_pick_workspace = on_pick_workspace
         self._on_toggle_clipboard = on_toggle_clipboard
         self._on_send_file = on_send_file
+        self._on_update = on_update
         self._on_quit = on_quit
         self._is_focus_active = is_focus_active
+        self._get_update_label = get_update_label
         self.icon: pystray.Icon | None = None
 
     def _build_menu(self) -> pystray.Menu:
         status_txt = "متصل بتليجرام ✓" if self.cfg.is_paired() else "غير مربوط — اضغط للربط"
         clip_txt = "مراقب الحافظة الذكي: مفعّل" if self.cfg.clipboard_watch else "مراقب الحافظة الذكي: متوقف"
         focus_txt = "وضع التركيز: نشط" if self._is_focus_active() else "وضع التركيز: متوقف"
+        upd_txt = self._get_update_label() if self._get_update_label else "التحقق من التحديثات"
         return pystray.Menu(
             pystray.MenuItem(status_txt, lambda _i, _m: self._on_pair()),
             pystray.Menu.SEPARATOR,
@@ -94,6 +100,7 @@ class PcTrayApp:
             pystray.MenuItem(clip_txt, lambda _i, _m: self._on_toggle_clipboard()),
             pystray.MenuItem(focus_txt, lambda _i, _m: None, enabled=False),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem(upd_txt, lambda _i, _m: self._on_update()),
             pystray.MenuItem("ربط بحساب تليجرام", lambda _i, _m: self._on_pair()),
             pystray.MenuItem("خروج", lambda _i, _m: self._quit()),
         )
@@ -134,4 +141,5 @@ __all__ = [
     "pick_workspace_folder",
     "show_copilot_popup",
     "show_pairing_dialog",
+    "show_update_dialog",
 ]

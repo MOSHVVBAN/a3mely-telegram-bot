@@ -102,11 +102,19 @@ async def render_pc_hub_view(
         )
 
     dl_label = (
-        "📥 تحميل تطبيق اعملي للكمبيوتر"
+        f"📥 تحميل تطبيق اعملي للكمبيوتر (v{exe_info['version_name']})"
         if exe_info["is_valid_binary"]
         else "⏳ جاري تجهيز تطبيق الكمبيوتر..."
     )
-    rows: list[list[InlineKeyboardButton]] = [[InlineKeyboardButton(text=dl_label, callback_data="pc:download")]]
+    rows: list[list[InlineKeyboardButton]] = []
+    if is_connected and int(dev.get("agent_version") or 0) < int(exe_info.get("version_code") or 0):
+        rows.append([
+            InlineKeyboardButton(
+                text=f"⬆️ تحديث تطبيق الكمبيوتر تلقائياً (v{exe_info['version_name']})",
+                callback_data="pc:self_update",
+            )
+        ])
+    rows.append([InlineKeyboardButton(text=dl_label, callback_data="pc:download")])
 
     if is_connected:
         rows.append(
@@ -174,16 +182,23 @@ async def handle_pc_callback(callback: CallbackQuery, bot: Bot) -> None:
         )
         return
 
+    if action == "self_update":
+        await callback.answer("جاري إرسال أمر التحديث التلقائي للكمبيوتر ⬆️")
+        _, msg, _ = await send_command_to_pc(uid, "self_update", {}, timeout_sec=20.0)
+        await bot.send_message(chat_id=chat_id, text=msg)
+        return
+
     if action == "download":
         exe_info = get_available_pc_exe_info()
         if exe_info["exists"] and exe_info["is_valid_binary"]:
             from aiogram.types import FSInputFile
 
+            ver_name = str(exe_info.get("version_name") or "1.2").strip()
             await callback.answer("جاري إرسال تطبيق الكمبيوتر 💻")
             await bot.send_document(
                 chat_id=chat_id,
-                document=FSInputFile(exe_info["path"], filename="A3MELY-PC.exe"),
-                caption="💻 شغّل تطبيق اعملي على الكمبيوتر واكتب كود الربط المكون من 6 أرقام!",
+                document=FSInputFile(exe_info["path"], filename=f"A3MELY-PC-v{ver_name}.exe"),
+                caption="💻 شغّل تطبيق اعملي على الكمبيوتر واكتب كود الربط المكوّن من 6 أرقام!",
             )
         else:
             await callback.answer("⏳ جاري تجهيز أحدث نسخة من تطبيق الكمبيوتر، جرب بعد دقيقة!", show_alert=True)
