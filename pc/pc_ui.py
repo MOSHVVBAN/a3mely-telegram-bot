@@ -193,12 +193,12 @@ async def handle_pc_callback(callback: CallbackQuery, bot: Bot) -> None:
         if exe_info["exists"] and exe_info["is_valid_binary"]:
             from aiogram.types import FSInputFile
 
-            ver_name = str(exe_info.get("version_name") or "1.2").strip()
+            ver_name = str(exe_info.get("version_name") or "1.3").strip()
             await callback.answer("جاري إرسال تطبيق الكمبيوتر 💻")
             await bot.send_document(
                 chat_id=chat_id,
                 document=FSInputFile(exe_info["path"], filename=f"A3MELY-PC-v{ver_name}.exe"),
-                caption="💻 شغّل تطبيق اعملي على الكمبيوتر واكتب كود الربط المكوّن من 6 أرقام!",
+                caption=f"💻 تطبيق اعملي للكمبيوتر (v{ver_name}) — شغّله واكتب أو الصق كود الربط المكوّن من 6 أرقام!",
             )
         else:
             await callback.answer("⏳ جاري تجهيز أحدث نسخة من تطبيق الكمبيوتر، جرب بعد دقيقة!", show_alert=True)
