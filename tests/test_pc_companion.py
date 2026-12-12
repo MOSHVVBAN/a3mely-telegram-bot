@@ -325,10 +325,17 @@ class TestPcCompanionSuite(unittest.IsolatedAsyncioTestCase):
         from a3mely_pc import PC_AGENT_VERSION
         from a3mely_pc.http_client import classify_network_error
         from a3mely_pc.updater import check_for_update
+        from a3mely_pc.win_net import parse_curl_http_output
 
+        self.assertEqual(classify_network_error("WinError 10013 permission denied"), "Firewall")
         self.assertEqual(classify_network_error("SSL: CERTIFICATE_VERIFY_FAILED"), "SSL")
         self.assertEqual(classify_network_error("timed out"), "Timeout")
         self.assertEqual(classify_network_error("getaddrinfo failed"), "DNS")
+
+        parsed, code, err = parse_curl_http_output(b'{"ok": true}\n200')
+        self.assertEqual((parsed, code, err), ({"ok": True}, 200, ""))
+        _, code_err, _ = parse_curl_http_output(b'{"error":"denied"}\n401')
+        self.assertEqual(code_err, 401)
 
         fake_meta = {
             "version_code": PC_AGENT_VERSION + 1,
