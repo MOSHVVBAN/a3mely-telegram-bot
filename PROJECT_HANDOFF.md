@@ -1,9 +1,9 @@
 # A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
-> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v52.0`**, **PC Agent `v1.0`**, **87/87 automated tests**).
+> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v52.0`**, **PC Agent `v1.5` (`ver=6`)**, **94/94 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
-> 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines). NEVER build 1000-line monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
+> 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines; `< 400` lines enforced by test for `pc/` & `pc-agent/`). NEVER build 1000-line monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
 ---
 
@@ -16,11 +16,11 @@
 | **Git Repository** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` (push: `env -u GITHUB_TOKEN git push origin main`) |
 | **Database & Backup** | Async SQLite (`a3mely.db`, WAL mode) via `core/db.py` -> Private HF Dataset `moshvvban/a3mely-brain-db` |
 | **Android Companion APK** | **`v52.0`** (`versionCode=52`), Pure Java + Android SDK 34 (`minSdk=26`, ZERO AndroidX, Play Protect clean) |
-| **Windows PC Companion** | **`v1.0`** (`pc-agent/`), Lightweight System Tray Agent (`pystray` + Win32 `ctypes`, `<15 MB` single `.exe`, Defender clean) |
-| **Device Relay ($0 Forever)** | Firebase RTDB REST (`phone/firebase_relay.py` + `pc/firebase_relay.py` on `a3mely_relay/pc_<user_id>`) — ZERO HF URLs inside binaries |
+| **Windows PC Companion** | **`v1.5`** (`version_code=6`, `pc-agent/`), Lightweight Windows Tray Agent (`pystray` + Win32 `ctypes` + WinHTTP, single `.exe` with in-place auto-updater, Defender clean) |
+| **Device Relay ($0 Forever)** | Firebase RTDB REST (`phone/firebase_relay.py` + `pc/firebase_relay.py` on `pair_codes/{code}` & `devices/{pc_token}`) — ZERO HF URLs inside binaries |
 | **AI Cascade Stack** | Tier 1: `$0` Local Brain + Voyager Skills -> Tier 2: Student LoRA (`moshvvban/a3mely-qwen2.5-7b-lora`) -> Tier 3: Cloud Gemini + Groq Failover |
 | **Voice STT (Local)** | `faster-whisper` (`base`, `int8`, `ar`) in `voice/local_stt.py` |
-| **Verify Command** | `python3 -m compileall -q app.py core features phone pc pc-agent handlers voice knowledge training tests && python3 -m unittest tests/test_pc_companion.py tests/test_evolution.py -v` |
+| **Verify Command** | `python3 -m compileall -q app.py core features phone pc pc-agent handlers voice knowledge training tests && python3 -m unittest tests/test_pc_companion.py tests/test_pc_smart_v15.py tests/test_evolution.py -v` |
 
 ---
 
@@ -35,7 +35,7 @@
 │   ├── bot.py                          # Main Telegram dispatcher + scheduler startup (DB init #2)
 │   ├── agent.py                        # Backward-compatible Agent facade (re-exports runtime + patchable hooks)
 │   ├── agent_runtime/
-│   │   ├── prompt_modules/             # Modular on-demand prompt playbooks (`core_rules`, `phone_rules`, `web_and_jobs_rules`, `study_docs_rules`)
+│   │   ├── prompt_modules/             # Modular on-demand prompt playbooks (`core_rules`, `phone_rules`, `pc_rules`, `web_and_jobs_rules`, `study_docs_rules`)
 │   │   ├── prompts.py                  # Backward-compatible facade over `prompt_modules/` (`BASE_SYSTEM_PROMPT`, `assemble_modular_system_prompt`)
 │   │   ├── context_gates.py            # Strict OPT-IN web/PDF/profile relevance gates, precision domain selector & top-K User Facts ranker
 │   │   ├── context_sections.py         # Modular SQLite & session section builders (time, schedule, goals/radar, memory, overlays)
@@ -94,7 +94,7 @@
 │   │   ├── alarm_helpers.py            # Android `Calendar` weekday parser (`EXTRA_DAYS`), formatter & wrong-day guard
 │   │   ├── device_tools.py             # Alarms (`set_phone_native_alarm`, `dismiss_phone_native_alarm`), `find_installed_phone_apps`, timers, apps, hardware, sensors
 │   │   ├── extended_device_tools.py    # NEW (v50): `manage_phone_local_files`, `manage_phone_sms_and_contacts`, `manage_phone_background_tasks`
-│   │   └── web_browser_tool.py         # `browse_website_via_phone` multi-hop stealth reader & form submitter
+│   │   └── web_browser_tool.py         # `browse_website_via_phone` multi-hop stealth reader & form submitter (auto-fails over to online Windows PC when phone is offline!)
 │   └── firebase_relay.py / firebase_media_sync.py / phone_notes.py / smart_fallback.py / apk_version.py / update_notifier.py
 │
 ├── handlers/                           # Telegram UI handlers & callbacks
@@ -117,21 +117,30 @@
 │       ├── MainActivity.java           # `info.put("ver", 52)`, pairing UI & status dashboard
 │       └── PhoneNotesHelper.java / NoteViewerActivity.java / FloatingVoiceService.java / VoiceCommandActivity.java / ...
 │
-├── pc/                                 # Server-side Windows PC Companion bridge (`a3mely_relay/pc_<user_id>`)
+├── pc/                                 # Server-side Windows PC Companion & Smart Cross-Device Orchestrator (`v1.5`, `LATEST_PC_AGENT_VERSION = 6`)
 │   ├── crypto.py                       # Zero-dependency Encrypt-then-MAC (nonce + SHA-256 CTR + HMAC-SHA256)
-│   ├── firebase_relay.py               # Encrypted $0 Firebase RTDB relay (`pc_<user_id>/{info,cmds,results,inbox,drops}`, `pc_pair_codes`)
-│   ├── pc_bridge.py / pc_sessions.py   # `paired_pcs`, `pc_pairing_codes`, `pc_copilot_sessions`, 6-digit/QR pairing & Instant Drop
-│   ├── pc_inbox_sync.py                # Alt+Space Screen Co-Pilot -> `vision_screen_agent` + Smart Clipboard + PC->Telegram Drop
-│   ├── pc_tools.py                     # 5 Agent tools (`inspect_pc_screen_copilot`, `search_or_fetch_pc_workspace_files`, `control_pc_session_and_power`, `activate_unified_focus_mode`, `send_instant_drop_to_pc`)
-│   └── pc_ui.py                        # `/pc` Control Hub, QR/6-digit UI, `pc:*` callbacks & Telegram->PC Instant Drop
+│   ├── firebase_relay.py               # Encrypted $0 Firebase RTDB relay (`pair_codes/{code}`, `devices/{pc_token}/{info,cmds,results,inbox,drops}`)
+│   ├── pc_bridge.py / pc_sessions.py   # `paired_pcs` (with legacy auto-migration), `pc_pairing_codes`, `pc_copilot_sessions`, 6-digit pairing & Instant Drop
+│   ├── device_orchestrator.py          # NEW (v1.5): Live PC+Phone availability check & `choose_best_device` smart cross-device router + failover
+│   ├── pc_inbox_sync.py                # Alt+Space Screen Co-Pilot -> `vision_screen_agent`, Smart Clipboard, PC->Telegram Drop, `pc_paired` & `pc_alarm_fired` alerts
+│   ├── pc_tools.py                     # Core 5 PC tools (`inspect_pc_screen_copilot`, `search_or_fetch_pc_workspace_files`, `control_pc_session_and_power`, `activate_unified_focus_mode`, `send_instant_drop_to_pc`) + re-exports `pc_smart_tools`
+│   ├── pc_smart_tools.py               # NEW (v1.5): 5 smart parity tools (`find_installed_pc_apps`, `launch_or_close_pc_app`, `browse_or_open_website_smart`, `manage_pc_alarms_and_timers`, `control_pc_media_notes_and_study`)
+│   └── pc_ui.py                        # Clean zero-jargon `/pc` Control Hub, 1-tap `pc:self_update`, `pc:*` callbacks & Telegram->PC Instant Drop
 │
-├── pc-agent/                           # Lightweight Windows System Tray Agent (<15 MB single .exe, ZERO keyloggers/hooks)
-│   ├── main.py / build_windows.spec    # Entrypoint + Defender-clean PyInstaller spec (`upx=False`)
-│   └── a3mely_pc/                      # `config.py`, `crypto.py`, `relay_client.py`, `screen_capture.py` (Win32 `RegisterHotKey` Alt+Space), `workspace_rag.py` (single-folder sandbox), `system_control.py` (Lock/Power/Non-Admin FocusGuard/Drop), `clipboard_watcher.py`, `command_router.py`, `ui_tray.py`
+├── pc-agent/                           # Lightweight Windows PC Companion v1.5 (single `.exe`, ZERO keyloggers/hooks, in-place self-updater)
+│   ├── main.py / build_windows.spec    # Main-thread pairing + Named Mutex single-instance + Defender-clean PyInstaller spec (`upx=False`, BMP `.ico`, `certifi`, `winsound`, `winreg`)
+│   ├── assets/ / scripts/build_icon.py # Branded A3MELY logo + multi-size BMP Windows `.ico` generator
+│   └── a3mely_pc/
+│       ├── winhttp_client.py / http_client.py / win_net.py  # Native WinHTTP + 6-layer adaptive HTTPS (IPv4, OS/certifi, Schannel `curl.exe`, Cloudflare/Google DoH)
+│       ├── single_instance.py / updater.py / ui_update_dialog.py / ui_dialogs.py / ui_tray.py  # Mutex guard, SHA-256 in-place self-updater, RTL Arabic/English Paste UI
+│       ├── app_discovery.py            # NEW (v1.5): Start Menu `.lnk`, Registry `Uninstall`, UWP `Get-StartApps` discovery + Arabic/English fuzzy launch & safe close
+│       ├── pc_alarms.py                # NEW (v1.5): Persistent `%APPDATA%\A3MELY\alarms.json` alarms/timers/study scheduler + chime + snooze popup + Telegram push
+│       ├── pc_web_and_media.py         # NEW (v1.5): Default browser open, resilient `web_read` DOM extractor, Win32 media/volume keys, open windows, sandboxed `A3mely_Notes`
+│       └── config.py / crypto.py / relay_client.py / screen_capture.py / workspace_rag.py / system_control.py / clipboard_watcher.py / command_router.py
 │
 ├── training/                           # Daily Kaggle QLoRA trainer (`training/kaggle/train_a3mely.py`) & `eval_suite.py`
-├── .github/workflows/                  # `build_apk.yml`, `build_pc_agent.yml` (Windows `.exe`), `sync-to-huggingface.yml`
-└── tests/                              # `test_evolution.py` (82 tests) + `test_pc_companion.py` (5 PC Companion & Defender audit tests)
+├── .github/workflows/                  # `build_apk.yml`, `build_pc_agent.yml` (Windows `.exe` + `static/pc_agent_meta.json`), `sync-to-huggingface.yml`
+└── tests/                              # `test_evolution.py` (82 tests) + `test_pc_companion.py` (7 tests) + `test_pc_smart_v15.py` (5 v1.5 smart parity & orchestrator tests)
 ```
 
 ---
@@ -147,6 +156,16 @@
 | **Web Automation** | `web_login`, `web_read`, `web_interact`, `web_autofill`, `web_logout` | `BackgroundWebReader.java` / `WebPortalActivity.java` | `browse_website_via_phone` (`web_browser_tool.py`) | Direct + Self-Healing |
 | **Alarms & Notes** | `set_alarm` (`EXTRA_DAYS`), `dismiss_alarm`, `get_alarms`, `set_timer`, `save_note` (`target_package`/`target_app`), `list_notes`, `read_note`, `open_note`, `delete_note` | `DeviceExecutor.java` / `PhoneNotesHelper.java` | `device_tools.py` / `phone_notes.py` | Direct (Real-App-First) |
 | **Apps & Hardware** | `find_apps`, `open_app`, `play_store_open`, `list_apps`, `intent_action`, `dial`, `flashlight`, `ringer`, `find_phone`, `urgent_ring`, `status`, `tts`, `clipboard`, `shake_config`, `locate_phone`, `secretary`, `lock_phone`, `focus_lock`, `focus_unlock`, `take_photo`, `anti_theft` | `DeviceExecutor.java` / `InstalledAppsHelper.java` | `device_tools.py` / `app_discovery.py` / `local_commands.py` | Direct (instant) |
+
+### 3B. Windows PC Companion Action Catalog (`command_router.py` v1.5)
+
+| Category | PC Action | Windows Handler (`a3mely_pc/`) | Server Tool / Orchestrator |
+|---|---|---|---|
+| **Installed Apps & Windows** | `apps_list`, `apps_search`, `app_launch`, `app_close`, `windows_list` | `app_discovery.py` / `pc_web_and_media.py` | `find_installed_pc_apps`, `launch_or_close_pc_app`, `control_pc_media_notes_and_study` |
+| **Smart Web Open & Read** | `web_open`, `web_read` | `pc_web_and_media.py` | `browse_or_open_website_smart` + `browse_website_via_phone` failover |
+| **Alarms, Timers & Study** | `alarm_set`, `timer_set`, `alarm_list`, `alarm_cancel`, `study_session`, `focus_mode` | `pc_alarms.py` / `system_control.py` | `manage_pc_alarms_and_timers`, `control_pc_media_notes_and_study`, `activate_unified_focus_mode` |
+| **Media, Notes & Workspace** | `media_control`, `notes_action`, `files_list`, `files_search`, `files_read`, `files_fetch` | `pc_web_and_media.py` / `workspace_rag.py` | `control_pc_media_notes_and_study`, `search_or_fetch_pc_workspace_files` |
+| **Co-Pilot, Session & Update** | `capture_screen`, `copilot_popup`, `clipboard_*`, `lock`, `sleep`, `shutdown`, `restart`, `cancel_power`, `status`, `self_update` | `screen_capture.py` / `system_control.py` / `updater.py` | `inspect_pc_screen_copilot`, `control_pc_session_and_power`, `/pc` UI |
 
 ---
 
@@ -173,18 +192,21 @@
 3. **Pure Android SDK 34 Java Rule:** ZERO `androidx.*` imports! Compile target is `javac -g:none --release 11` + `d8 --min-api 26`. Avoid nested anonymous inner classes or generic inner classes; use `private static class` or lambdas. Every `.java` file MUST have balanced `{}` and `()`.
 4. **Adaptive Zero-Stall Design:** NEVER hardcode brittle single-path scenarios that fail when a website changes, a permission is missing, or an app lacks an official API. Always provide dynamic LLM planning/evaluation + multi-source fallbacks (`cloud DOM -> phone web_read -> live search`, `direct SMS -> composer Intent`, `direct tap -> visual overlay beacon`).
 5. **Facade Dynamic Lookup Rule:** When splitting modules behind facades (`core/agent.py`, `features/freelance_radar.py`, `phone/android_tools.py`), sub-modules MUST resolve patchable collaborators dynamically via the facade so unit tests and runtime hooks stay 100% compatible.
-6. **Clean User-Facing UI:** Never expose raw CSS selectors, `ACTION_LOG:`, `LINKS:`, `[synthetic_teacher]`, internal filenames, or technical jargon (`AES-256-GCM`, `FTS5`, `API`) in Telegram replies. Reply to the owner in concise, natural Egyptian Arabic.
+6. **Clean User-Facing UI:** Never expose raw CSS selectors, `ACTION_LOG:`, `LINKS:`, `[synthetic_teacher]`, internal filenames, `a3mely-pc://` URIs, or technical/security jargon (`System Tray`, `Keyloggers`, `Injections`, `GitHub`, `pip install`, `AES-256-GCM`, `FTS5`, `API`) in Telegram replies or `/pc` UI. Reply to the owner in concise, natural Egyptian Arabic.
 7. **Social Anti-Ban Rule:** Never allow automated `browse_website_via_phone(mode="edit")` on Facebook/Instagram/TikTok/X/Snapchat.
-8. **100% Private & Zero Paid Relays:** GitHub repo, HF Space, HF Dataset, HF LoRA model, and Kaggle trainer remain strictly private.
+8. **Windows PC Companion Rules:**
+   - **3-Place PC Version Bump (when editing `pc-agent/`):** Bump `PC_AGENT_VERSION` & `PC_AGENT_VERSION_NAME` in `pc-agent/a3mely_pc/__init__.py`, `LATEST_PC_AGENT_VERSION` in `pc/pc_bridge.py`, and fallback label in `pc/pc_ui.py` (GitHub Action `build_pc_agent.yml` automatically compiles `static/A3MELY-PC-Agent.exe` & `static/pc_agent_meta.json` with SHA-256 for 1-click in-place self-updates).
+   - **Zero Defender False Positives & Modularity Audit:** NEVER use `SetWindowsHookEx`, `WH_KEYBOARD`, `pynput`, `import keyboard`, `WriteProcessMemory`, `CreateRemoteThread`, or UPX (`upx=False`). Every `.py` file under `pc/` and `pc-agent/` MUST stay strictly `< 400` lines (enforced by `test_pc_companion.py`).
+9. **100% Private & Zero Paid Relays:** GitHub repo, HF Space, HF Dataset, HF LoRA model, and Kaggle trainer remain strictly private.
 
 ---
 
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Full syntax compile + 87-test automated suite (SQLite + mocks + Java/XML/PC Defender/CI audits)
-python3 -m compileall -q app.py core features phone pc pc-agent handlers voice knowledge training tests && python3 -m unittest tests/test_pc_companion.py tests/test_evolution.py -v
+# 1. Full syntax compile + 94-test automated suite (SQLite + mocks + Java/XML/PC Defender/Cross-Device audits)
+python3 -m compileall -q app.py core features phone pc pc-agent handlers voice knowledge training tests && python3 -m unittest tests/test_pc_companion.py tests/test_pc_smart_v15.py tests/test_evolution.py -v
 
-# 2. Push to private GitHub (triggers build_apk.yml if android-app/ changed -> sync-to-huggingface.yml)
+# 2. Push to private GitHub (triggers build_apk.yml if android-app/ changed, build_pc_agent.yml if pc-agent/ changed -> sync-to-huggingface.yml)
 env -u GITHUB_TOKEN git push origin main
 ```
