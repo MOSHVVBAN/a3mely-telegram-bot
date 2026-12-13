@@ -37,6 +37,19 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
         NEVER call this when the user asks to DELETE/CANCEL/CLOSE an alarm — call `dismiss_phone_native_alarm` instead!"""
         from phone.tools.alarm_helpers import parse_android_calendar_days
 
+        # Safety guard: if the label itself contains cancel/negation/complaint cues (e.g. "متقفلش" / "الغي"),
+        # NEVER create a duplicate alarm — auto-redirect to dismiss_phone_native_alarm!
+        _lbl_low = (label or "").strip().lower()
+        _CANCEL_CUES = (
+            "متقفلش", "ماتقفلش", "مقفلتوش", "اتلغاش", "ماتلغاش", "ملغيتوش",
+            "اقفل", "الغي", "ألغي", "امسح", "شيل", "وقف", "لسه شغال",
+            "cancel", "delete", "dismiss", "turn off", "didn't close",
+        )
+        if any(c in _lbl_low for c in _CANCEL_CUES):
+            return await dismiss_phone_native_alarm(
+                mode="time", hour=hour, minute=minute, label="", also_cancel_chat_reminders=True
+            )
+
         days = parse_android_calendar_days(days_of_week) if (days_of_week and not daily) else []
         _mark("set_phone_native_alarm", hour=hour, minute=minute, label=label, daily=daily, days=days)
         if bot is not None and tz is not None:

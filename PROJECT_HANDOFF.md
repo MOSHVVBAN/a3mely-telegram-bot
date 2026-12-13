@@ -98,7 +98,7 @@
 │   │   ├── app_picker_ui.py            # 1-tap Telegram Inline App Picker (`pending_app_choices`, `apick:*`) + $0 auto-resume
 │   │   ├── local_commands.py           # `$0` local Android hardware/app/login NLU
 │   │   ├── alarm_helpers.py            # Android `Calendar` weekday parser (`EXTRA_DAYS`), formatter & wrong-day guard
-│   │   ├── device_tools.py             # Alarms (`set_phone_native_alarm`, `dismiss_phone_native_alarm`), `find_installed_phone_apps`, timers, apps, hardware, sensors
+│   │   ├── device_tools.py             # Alarms (`set_phone_native_alarm` with anti-cancel-hijack guard -> auto-redirects to `dismiss_phone_native_alarm`), `find_installed_phone_apps`, timers, apps, hardware, sensors
 │   │   ├── extended_device_tools.py    # `manage_phone_local_files`, `manage_phone_sms_and_contacts`, `manage_phone_background_tasks`
 │   │   └── web_browser_tool.py         # `browse_website_via_phone` multi-hop stealth reader & form submitter (saved sessions + PC visual/failover + HITL CAPTCHA handoff!)
 │   └── firebase_relay.py / firebase_media_sync.py (handles `web_login_done` & `web_hitl_done`) / phone_notes.py / smart_fallback.py / apk_version.py / update_notifier.py
