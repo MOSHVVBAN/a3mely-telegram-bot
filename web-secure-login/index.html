@@ -197,15 +197,20 @@
       expiredBox.style.display = "block";
     }
 
+    let _submitted = false;
     document.getElementById("loginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (!SID_RE.test(sid) || !KEY_RE.test(keyB64)) return;
-      const uVal = document.getElementById("u").value.replace(/[\x00-\x1F\x7F]/g, "").trim();
+      if (_submitted || !SID_RE.test(sid) || !KEY_RE.test(keyB64)) return;
+      const uInput = document.getElementById("u");
+      const uVal = uInput.value.replace(/[\x00-\x1F\x7F]/g, "").trim();
       const pVal = passInput.value.replace(/[\x00-\x1F\x7F]/g, "");
       if (!uVal || !pVal) return;
 
       btn.disabled = true;
-      statusEl.style.color = "#94A3B8";
+      uInput.disabled = true;
+      passInput.disabled = true;
+      togglePass.disabled = true;
+      statusEl.style.color = "#a1a1aa";
       statusEl.textContent = "جاري الإرسال بأمان...";
       try {
         const rawKey = b64uToBytes(keyB64);
@@ -224,15 +229,25 @@
           body: JSON.stringify({ iv: bytesToB64u(iv), ct: bytesToB64u(new Uint8Array(ctBuf)) }),
         });
         if (!resp.ok) throw new Error("Upload failed");
-        document.getElementById("u").value = "";
+        _submitted = true;
+        uInput.value = "";
         passInput.value = "";
         window.history.replaceState(null, "", window.location.pathname);
-        statusEl.style.color = "#1CC8A0";
-        statusEl.innerHTML = '✅ تم بنجاح! <a href="https://t.me/A3mely_bot" target="_blank" rel="noopener noreferrer">ارجع لـ @A3mely_bot على تليجرام</a> وتقدر تقفل الصفحة دلوقتي.';
-      } catch (_) {
+        document.getElementById("loginForm").style.display = "none";
+        const shieldBox = document.querySelector(".shield-box");
+        if (shieldBox) shieldBox.style.display = "none";
+        statusEl.style.color = "#fafafa";
+        statusEl.innerHTML =
+          '<div style="margin-bottom:14px;color:#4ade80;font-weight:700;">تم إرسال بياناتك بنجاح</div>' +
+          '<div style="margin-bottom:16px;color:#a1a1aa;font-size:12.5px;">جاري تسجيل الدخول الآن في تليجرام — يمكنك إغلاق هذه الصفحة.</div>' +
+          '<a class="bot-btn" href="https://t.me/A3mely_bot" target="_blank" rel="noopener noreferrer">الرجوع إلى @A3mely_bot</a>';
+      } catch (err) {
         btn.disabled = false;
-        statusEl.style.color = "#F87171";
-        statusEl.textContent = "⚠️ تعذر الإرسال — تأكد من الاتصال بالإنترنت وجرب تاني.";
+        uInput.disabled = false;
+        passInput.disabled = false;
+        togglePass.disabled = false;
+        statusEl.style.color = "#f87171";
+        statusEl.textContent = "تعذر الإرسال، تأكد من الاتصال وحاول مرة أخرى.";
       }
     });
   </script>
