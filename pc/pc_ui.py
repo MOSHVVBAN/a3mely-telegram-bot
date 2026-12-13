@@ -76,8 +76,17 @@ async def render_pc_hub_view(
     code = await create_pc_pairing_code(user_id, force_new=generate_code) if (generate_code or not is_connected) else ""
     exe_info = get_available_pc_exe_info()
 
+    latest_ver = int(exe_info.get("version_code") or LATEST_PC_AGENT_VERSION)
+    installed_ver = int(dev.get("agent_version") or 0) if is_connected else 0
+    is_up_to_date = is_connected and installed_ver >= latest_ver
+
     if is_connected:
         state_icon = "🟢 متصل الآن" if dev["online"] else "🟡 مربوط (في الخلفية)"
+        ver_line = (
+            f"\n✅ الإصدار: <b>v{exe_info['version_name']}</b> (أحدث إصدار)"
+            if is_up_to_date
+            else f"\n⬆️ يتوفر تحديث جديد: <b>v{exe_info['version_name']}</b>"
+        )
         win = f"\n🪟 النافذة الحالية: {html.escape(dev['active_window'][:70])}" if dev.get("active_window") else ""
         ws = f"\n📂 مساحة العمل الآمنة: <code>{html.escape(dev['workspace_dir'][:90])}</code>" if dev.get("workspace_dir") else ""
         cw_lbl = "مفعّل 🟢" if dev.get("clipboard_watch") else "متوقف ⚪"
@@ -86,7 +95,7 @@ async def render_pc_hub_view(
         code_line = f"\n🔑 كود إعادة الربط: <code>{code}</code>" if code else ""
         text = (
             "💻 <b>ربط والتحكم في الكمبيوتر</b>\n\n"
-            f"🖥️ جهازك: <b>{html.escape(dev['device_name'])}</b> ({state_icon}){win}{ws}\n"
+            f"🖥️ جهازك: <b>{html.escape(dev['device_name'])}</b> ({state_icon}){ver_line}{win}{ws}\n"
             f"📋 مراقب الحافظة: {cw_lbl} | 📥 النقل التلقائي: {drop_lbl}\n"
             f"🎯 وضع التركيز الموحد: {foc_lbl}{code_line}\n\n"
             "⚡ اضغط <b>Alt + Space</b> على الكمبيوتر في أي وقت لتحليل الشاشة أو حل الأخطاء أو ترجمة اللي قدامك فوراً!"
@@ -107,14 +116,15 @@ async def render_pc_hub_view(
         else "⏳ جاري تجهيز تطبيق الكمبيوتر..."
     )
     rows: list[list[InlineKeyboardButton]] = []
-    if is_connected and int(dev.get("agent_version") or 0) < int(exe_info.get("version_code") or 0):
+    if is_connected and not is_up_to_date:
         rows.append([
             InlineKeyboardButton(
                 text=f"⬆️ تحديث تطبيق الكمبيوتر تلقائياً (v{exe_info['version_name']})",
                 callback_data="pc:self_update",
             )
         ])
-    rows.append([InlineKeyboardButton(text=dl_label, callback_data="pc:download")])
+    elif not is_connected:
+        rows.append([InlineKeyboardButton(text=dl_label, callback_data="pc:download")])
 
     if is_connected:
         rows.append(
@@ -139,7 +149,7 @@ async def render_pc_hub_view(
                     callback_data="pc:clip_toggle",
                 ),
                 InlineKeyboardButton(
-                    text="📥 نقل تلقائي: ON" if dev.get("instant_drop_auto") else "📥 نقل تلقائي: OFF",
+                    text="📥 النقل التلقائي: مفعّل 🟢" if dev.get("instant_drop_auto") else "📥 النقل التلقائي: يدوي ⚪",
                     callback_data="pc:drop_toggle",
                 ),
             ]
