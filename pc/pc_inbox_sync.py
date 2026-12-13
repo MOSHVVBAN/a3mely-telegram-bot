@@ -351,6 +351,9 @@ async def pc_firebase_inbox_poll_loop(bot: Bot, interval_sec: int = 5) -> None:
             ).fetchall()
             for row in rows:
                 uid = int(row["user_id"])
+                from pc.pc_update_notifier import maybe_notify_pc_update
+
+                await maybe_notify_pc_update(bot, uid)
                 tok = str(row["device_token"])
                 secret = str(row["session_secret"] or "")
                 inbox = await fetch_pc_inbox(tok)

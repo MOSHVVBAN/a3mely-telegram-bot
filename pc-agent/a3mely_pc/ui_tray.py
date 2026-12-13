@@ -125,25 +125,27 @@ class PcTrayApp:
         self.icon: pystray.Icon | None = None
 
     def _build_menu(self) -> pystray.Menu:
-        status_txt = "متصل بتليجرام ✓" if self.cfg.is_paired() else "غير مربوط — اضغط للربط"
+        paired = self.cfg.is_paired()
+        status_txt = "متصل بتليجرام ✓" if paired else "غير مربوط — اضغط للربط"
         clip_txt = "مراقب الحافظة الذكي: مفعّل" if self.cfg.clipboard_watch else "مراقب الحافظة الذكي: متوقف"
         focus_txt = "وضع التركيز: نشط" if self._is_focus_active() else "وضع التركيز: متوقف"
         upd_txt = self._get_update_label() if self._get_update_label else "التحقق من التحديثات"
-        return pystray.Menu(
-            pystray.MenuItem(status_txt, lambda _i, _m: self._on_pair()),
+        items: list = [
+            pystray.MenuItem(status_txt, lambda _i, _m: self._on_pair(), enabled=not paired),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("تحليل الشاشة الآن", lambda _i, _m: self._on_copilot_now()),
             pystray.MenuItem("إرسال ملف لتليجرام", lambda _i, _m: self._on_send_file()),
             pystray.MenuItem("فتح فولدر التنزيلات", lambda _i, _m: open_folder_in_explorer(self.cfg.drop_dir)),
-            pystray.MenuItem("تغيير فولدر مساحة العمل", lambda _i, _m: self._on_pick_workspace()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(clip_txt, lambda _i, _m: self._on_toggle_clipboard()),
             pystray.MenuItem(focus_txt, lambda _i, _m: None, enabled=False),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(upd_txt, lambda _i, _m: self._on_update()),
-            pystray.MenuItem("ربط بحساب تليجرام", lambda _i, _m: self._on_pair()),
-            pystray.MenuItem("خروج", lambda _i, _m: self._quit()),
-        )
+        ]
+        if not paired:
+            items.append(pystray.MenuItem("ربط بحساب تليجرام", lambda _i, _m: self._on_pair()))
+        items.append(pystray.MenuItem("خروج", lambda _i, _m: self._quit()))
+        return pystray.Menu(*items)
 
     def refresh(self) -> None:
         if self.icon is None:

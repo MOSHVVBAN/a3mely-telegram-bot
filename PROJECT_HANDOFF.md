@@ -1,7 +1,7 @@
 # A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
-> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v54.0`**, **PC Agent `v1.7` (`ver=8`)**, **105/105 automated tests**).
+> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v54.0`**, **PC Agent `v1.8` (`ver=9`)**, **105/105 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
 > 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines; `< 400` lines enforced by test for `pc/` & `pc-agent/`). NEVER build 1000-line monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
@@ -16,7 +16,7 @@
 | **Git Repository** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` (push: `env -u GITHUB_TOKEN git push origin main`) |
 | **Database & Backup** | Async SQLite (`a3mely.db`, WAL mode) via `core/db.py` -> Private HF Dataset `moshvvban/a3mely-brain-db` |
 | **Android Companion APK** | **`v54.0`** (`versionCode=54`), Pure Java + Android SDK 34 (`minSdk=26`, ZERO AndroidX, Play Protect clean, BAL-proof HITL notification + `open_url`) |
-| **Windows PC Companion** | **`v1.7`** (`version_code=8`, `pc-agent/`), Lightweight Windows Tray Agent (`pystray` + Win32 `ctypes` + WinHTTP, real-browser HITL handoff + 3-min resume popup + 403/503 challenge & `JS_SPA_REQUIRES_BROWSER` reader + persistent `BrowserProfile` & disk cookie jar, single `.exe` with in-place auto-updater, Defender clean) |
+| **Windows PC Companion** | **`v1.8`** (`version_code=9`, `pc-agent/`), Lightweight Windows Tray Agent (`pystray` + Win32 `ctypes` + WinHTTP, strict single-instance mutex, auto-fallback hotkey, topmost update dialog, proactive Telegram update alerts, single `.exe` with in-place auto-updater, Defender clean) |
 | **Device Relay ($0 Forever)** | Firebase RTDB REST (`phone/firebase_relay.py` + `pc/firebase_relay.py` on `pair_codes/{code}` & `devices/{pc_token}`) — ZERO HF URLs inside binaries |
 | **AI Cascade Stack** | Tier 1: `$0` Local Brain + Voyager Skills -> Tier 2: Student LoRA (`moshvvban/a3mely-qwen2.5-7b-lora`) -> Tier 3: Cloud Gemini + Groq Failover |
 | **Voice STT (Local)** | `faster-whisper` (`base`, `int8`, `ar`) in `voice/local_stt.py` |
@@ -123,7 +123,7 @@
 │       ├── MainActivity.java           # `info.put("ver", 54)`, pairing UI & status dashboard
 │       └── PhoneNotesHelper.java / NoteViewerActivity.java / FloatingVoiceService.java / VoiceCommandActivity.java / ...
 │
-├── pc/                                 # Server-side Windows PC Companion & Smart Cross-Device Orchestrator (`v1.7`, `LATEST_PC_AGENT_VERSION = 8`)
+├── pc/                                 # Server-side Windows PC Companion & Smart Cross-Device Orchestrator (`v1.8`, `LATEST_PC_AGENT_VERSION = 9`, `pc_update_notifier.py`)
 │   ├── crypto.py                       # Zero-dependency Encrypt-then-MAC (nonce + SHA-256 CTR + HMAC-SHA256)
 │   ├── firebase_relay.py               # Encrypted $0 Firebase RTDB relay (`pair_codes/{code}`, `devices/{pc_token}/{info,cmds,results,inbox,drops}`)
 │   ├── pc_bridge.py / pc_sessions.py   # `paired_pcs` (with legacy auto-migration), `pc_pairing_codes`, `pc_copilot_sessions`, 6-digit pairing & Instant Drop
@@ -134,7 +134,7 @@
 │   ├── pc_smart_tools.py               # 5 smart parity tools (`find_installed_pc_apps`, `launch_or_close_pc_app`, `browse_or_open_website_smart` with `open`/`read`/`hitl` + `click_text` SPA navigation, `manage_pc_alarms_and_timers`, `control_pc_media_notes_and_study`)
 │   └── pc_ui.py                        # Clean zero-jargon `/pc` Control Hub, 1-tap `pc:self_update`, `pc:*` callbacks & Telegram->PC Instant Drop
 │
-├── pc-agent/                           # Lightweight Windows PC Companion v1.7 (`ver=8`, single `.exe`, ZERO keyloggers/hooks, in-place self-updater)
+├── pc-agent/                           # Lightweight Windows PC Companion v1.8 (`ver=9`, single `.exe`, ZERO keyloggers/hooks, in-place self-updater)
 │   ├── main.py / build_windows.spec    # Main-thread pairing + Named Mutex single-instance + Defender-clean PyInstaller spec (`upx=False`, BMP `.ico`, `certifi`, `winsound`, `winreg`)
 │   ├── assets/ / scripts/build_icon.py # Branded A3MELY logo + multi-size BMP Windows `.ico` generator
 │   └── a3mely_pc/

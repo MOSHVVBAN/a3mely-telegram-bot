@@ -91,6 +91,7 @@ class SafeAltSpaceHotkeyListener:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._thread_id: int = 0
+        self.active_shortcut_label: str = "Alt+Space"
 
     def start(self) -> None:
         if not IS_WINDOWS or self._thread is not None:
@@ -113,8 +114,23 @@ class SafeAltSpaceHotkeyListener:
         kernel32 = ctypes.windll.kernel32
         self._thread_id = int(kernel32.GetCurrentThreadId())
 
-        if not user32.RegisterHotKey(None, _HOTKEY_ID, _MOD_ALT | _MOD_NOREPEAT, _VK_SPACE):
-            logging.warning("Alt+Space already in use by another app; tray menu trigger still available.")
+        # Try Alt+Space first; if reserved by Windows/PowerToys, fall back to Ctrl+Alt+Space then Ctrl+Shift+Space
+        _MOD_CONTROL = 0x0002
+        _MOD_SHIFT = 0x0004
+        candidates = [
+            (_MOD_ALT | _MOD_NOREPEAT, "Alt+Space"),
+            (_MOD_CONTROL | _MOD_ALT | _MOD_NOREPEAT, "Ctrl+Alt+Space"),
+            (_MOD_CONTROL | _MOD_SHIFT | _MOD_NOREPEAT, "Ctrl+Shift+Space"),
+        ]
+        registered = False
+        for mods, label in candidates:
+            if user32.RegisterHotKey(None, _HOTKEY_ID, mods, _VK_SPACE):
+                self.active_shortcut_label = label
+                registered = True
+                logging.info("Registered Screen Co-Pilot hotkey: %s", label)
+                break
+        if not registered:
+            logging.warning("All Screen Co-Pilot hotkeys in use; tray menu trigger still available.")
             return
         try:
             msg = wintypes.MSG()

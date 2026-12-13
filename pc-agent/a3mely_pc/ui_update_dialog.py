@@ -34,6 +34,12 @@ def show_update_dialog(
                 apply_icon(root)
             root.configure(bg="#0f172a")
             root.resizable(False, False)
+            try:
+                root.attributes("-topmost", True)
+                root.lift()
+                root.focus_force()
+            except Exception:
+                pass
 
             width, height = 400, 220
             sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()

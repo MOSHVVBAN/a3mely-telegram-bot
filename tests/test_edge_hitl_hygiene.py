@@ -96,7 +96,7 @@ class TestEdgeHygieneAndHitlHandoff(unittest.IsolatedAsyncioTestCase):
         from a3mely_pc.system_control import FocusModeGuard
         from pc.pc_bridge import LATEST_PC_AGENT_VERSION
 
-        self.assertEqual(PC_AGENT_VERSION, 8)
+        self.assertEqual(PC_AGENT_VERSION, 9)
         self.assertEqual(PC_AGENT_VERSION_NAME, "1.7")
         self.assertEqual(LATEST_PC_AGENT_VERSION, 8)
 

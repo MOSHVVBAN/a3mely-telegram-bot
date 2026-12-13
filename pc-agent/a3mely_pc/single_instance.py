@@ -54,18 +54,34 @@ def _kill_stale_instances_windows(my_pid: int) -> None:
         time.sleep(0.25)
 
 
+_ERROR_ALREADY_EXISTS = 183
+
+
 def ensure_single_instance() -> None:
-    """Terminate any older A3MELY PC instances and lock the named single-instance mutex."""
+    """Guarantee strictly ONE A3MELY PC instance runs at a time using a named Windows mutex."""
     global _MUTEX_HANDLE
     my_pid = os.getpid()
+    force_replace = "--replace" in sys.argv
 
     if sys.platform == "win32":
-        _kill_stale_instances_windows(my_pid)
+        if force_replace:
+            _kill_stale_instances_windows(my_pid)
         try:
             kernel32 = ctypes.windll.kernel32
             kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
             kernel32.CreateMutexW.restype = ctypes.c_void_p
-            _MUTEX_HANDLE = kernel32.CreateMutexW(None, True, _MUTEX_NAME)
+            handle = kernel32.CreateMutexW(None, True, _MUTEX_NAME)
+            last_err = int(kernel32.GetLastError())
+            if handle and last_err == _ERROR_ALREADY_EXISTS and not force_replace:
+                # Another instance is already running — exit cleanly without spawning a duplicate tray icon
+                try:
+                    kernel32.CloseHandle(handle)
+                except Exception:
+                    pass
+                sys.exit(0)
+            _MUTEX_HANDLE = handle
+        except SystemExit:
+            raise
         except Exception:
             _MUTEX_HANDLE = None
 
