@@ -97,8 +97,8 @@ class TestEdgeHygieneAndHitlHandoff(unittest.IsolatedAsyncioTestCase):
         from pc.pc_bridge import LATEST_PC_AGENT_VERSION
 
         self.assertEqual(PC_AGENT_VERSION, 9)
-        self.assertEqual(PC_AGENT_VERSION_NAME, "1.7")
-        self.assertEqual(LATEST_PC_AGENT_VERSION, 8)
+        self.assertEqual(PC_AGENT_VERSION_NAME, "1.8")
+        self.assertEqual(LATEST_PC_AGENT_VERSION, 9)
 
         # False-positive-free challenge detector
         normal_login = "<html><script src='https://challenges.cloudflare.com/turnstile/v0/api.js'></script><form><input type='password'/></form></html>"
