@@ -1,0 +1,2208 @@
+"""Evolution tests: part2_web_and_student."""
+from tests.evolution.base import *  # noqa: F401,F403
+
+
+class Part2WebAndStudentMixin:
+    def test_universal_semantic_guard_prevents_keyword_hijacking_across_domains(self):
+        from core.intent_guard import requires_ai_reasoning
+        from knowledge.text_utils import normalize_text
+
+        nuanced_prompts = (
+            "عايزك تفكرني قبل كل كويز ب يومين ان اذاكرله",
+            "فكرني قبل كل امتحان ب 3 ايام الصبح",
+            "عايزك تفكرني قبل صلاة الفجر بنص ساعة",
+            "لو صرفت 200 جنيه كل يوم هصرف كام في الشهر",
+            "انا قولتلك حدث البروبابيلتي خليه الاسبوع اللي بعد الجاي",
+            "ممكن تساعدني اعمل خطة مذاكرة عشان عندي 3 كويزات الأسبوع الجاي",
+            "عايزك تنبهني قبل كل فاتورة ب 3 ايام عشان مادفعش غرامة",
+        )
+        for p in nuanced_prompts:
+            self.assertTrue(requires_ai_reasoning(p, normalize_text(p)), f"Should require AI reasoning: {p}")
+
+        simple_direct_cmds = (
+            "اي الكويزات اللي عليا",
+            "جدول امتحاناتي",
+            "مواقيت الصلاة",
+            "فكرني بعد 10 دقايق اشرب ميه",
+            "صرفت 50 جنيه قهوة",
+        )
+        for p in simple_direct_cmds:
+            self.assertFalse(requires_ai_reasoning(p, normalize_text(p)), f"Simple command should stay $0 local: {p}")
+
+    # 22. Regression: Exam coach never hijacks study-reminder requests & schedules real lead-day reminders
+    async def test_exam_coach_no_hijack_and_proactive_lead_day_reminders(self):
+        from core.db import get_user_active_reminders
+        from core.tool_router import filter_tools_for_message
+        from features.exam_coach import (
+            init_exams_table,
+            save_exams_batch,
+            try_local_exam_command,
+        )
+        from features.exam_reminders import (
+            get_exam_reminder_pref,
+            process_custom_lead_exam_alerts,
+            set_exam_lead_reminders,
+        )
+        from knowledge.text_utils import normalize_text
+
+        await init_exams_table()
+        tz = ZoneInfo("Africa/Cairo")
+        today_str = datetime.now(tz).strftime("%Y-%m-%d")
+
+        await save_exams_batch(
+            922,
+            922,
+            [
+                {"subject": "Software Engineering - Quiz 2", "exam_date": "2027-12-13", "exam_time": "12:00 PM"},
+                {"subject": "Database System - Quiz 2", "exam_date": "2027-12-16", "exam_time": "10:00 AM"},
+                {"subject": "Probability and Statistics 2 - Quiz 2", "exam_date": "2027-12-21", "exam_time": "03:00 PM"},
+            ],
+        )
+
+        # Exact user phrasing from screenshot MUST NOT be hijacked into static schedule table!
+        prompt = "عايزك تفكرني قبل كل كويز ب يومين ان اذاكرله"
+        self.assertIsNone(await try_local_exam_command(922, normalize_text(prompt), tz, today_str))
+
+        # Dynamic tool router exposes configure_exam_lead_reminders + create_reminder
+        def _mk(name: str):
+            def _f():
+                return name
+            _f.__name__ = name
+            return _f
+
+        routed = {
+            f.__name__
+            for f in filter_tools_for_message(
+                [_mk("configure_exam_lead_reminders"), _mk("create_reminder"), _mk("generate_ats_cv_pdf")],
+                prompt,
+            )
+        }
+        self.assertIn("configure_exam_lead_reminders", routed)
+        self.assertIn("create_reminder", routed)
+        self.assertNotIn("generate_ats_cv_pdf", routed)
+
+        # Scheduling 2-day lead reminders creates real DB reminders for ALL 3 upcoming quizzes + persists pref
+        bot = _FakeBot()
+        res = await set_exam_lead_reminders(922, 922, tz, days_before=2, remind_hour=18, custom_note="ذاكر الكويز", bot=None)
+        self.assertEqual(res["lead_days"], 2)
+        self.assertEqual(len(res["scheduled"]), 3)
+        self.assertEqual(res["scheduled"][0]["remind_at"], "2027-12-11 18:00")
+        self.assertEqual(res["scheduled"][1]["remind_at"], "2027-12-14 18:00")
+        self.assertEqual(res["scheduled"][2]["remind_at"], "2027-12-19 18:00")
+
+        active_rems = await get_user_active_reminders(922)
+        self.assertEqual(len(active_rems), 3)
+
+        pref = await get_exam_reminder_pref(922)
+        self.assertIsNotNone(pref)
+        self.assertEqual(pref["lead_days"], 2)
+
+        # Newly added future quiz automatically triggers proactive lead alert 2 days before!
+        await save_exams_batch(922, 922, [{"subject": "Networks - Quiz 3", "exam_date": "2027-12-25", "exam_time": "11:00 AM"}])
+        sent = await process_custom_lead_exam_alerts(bot, datetime(2027, 12, 23, 19, 0, tzinfo=tz))
+        self.assertEqual(sent, 1)
+        self.assertTrue(any("Networks - Quiz 3" in m["text"] for m in bot.sent_messages))
+
+    # 23. Regression: Golden eval suite enforces semantic lead-reminder tool choice over static schedule list
+    def test_eval_suite_enforces_semantic_lead_reminder_tool(self):
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "exam_lead_reminders_colloquial"]
+        self.assertEqual(len(case), 1)
+
+        good_out = (
+            '<tool_call>\n{"name": "configure_exam_lead_reminders", "arguments": {"days_before": 2}}\n</tool_call>\n'
+            "تمام يا محمد! ظبطتلك تذكير قبل كل كويز بيومين."
+        )
+        bad_out = (
+            '<tool_call>\n{"name": "list_upcoming_exams", "arguments": {}}\n</tool_call>\n'
+            "جدول امتحاناتك وكويزاتك القادمة (3)"
+        )
+        self.assertEqual(evaluate_predictions({"exam_lead_reminders_colloquial": good_out}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({"exam_lead_reminders_colloquial": bad_out}, cases=case)["pass_rate"], 0.0)
+
+    # 24. Regression: Silent background phone notes (zero clipboard/paste, never hijacked by open_app, offline sync)
+    async def test_silent_phone_notes_zero_paste_and_offline_sync(self):
+        from unittest.mock import AsyncMock, patch
+        from core.db import get_db
+        from core.intent_guard import requires_ai_reasoning
+        from core.tool_router import filter_tools_for_message
+        from features.vault import get_vault_item, init_vault_table
+        from knowledge.text_utils import normalize_text
+        from phone.android_tools import try_local_android_command
+        from phone.phone_notes import execute_phone_note_action
+        from phone.smart_fallback import init_deferred_commands_table
+
+        await init_vault_table()
+        await init_deferred_commands_table()
+
+        prompt = "افتح تطبيق الملاحظات واكتب قائمة فيها 3 حاجات: المذاكرة، شغل المشروع، ومراجعة المهام"
+        norm = normalize_text(prompt)
+
+        # Must require AI reasoning and NEVER be hijacked into a bare open_app local command
+        self.assertTrue(requires_ai_reasoning(prompt, norm))
+        with patch("phone.android_tools.get_paired_device", new=AsyncMock(return_value={"device_name": "TestPhone"})):
+            self.assertIsNone(await try_local_android_command(924, norm, prompt, "2027-12-09"))
+
+        # Tool router must include manage_phone_notes
+        def _mk(name: str):
+            def _f():
+                return name
+            _f.__name__ = name
+            return _f
+
+        routed = {
+            f.__name__
+            for f in filter_tools_for_message(
+                [_mk("manage_phone_notes"), _mk("copy_to_phone_clipboard"), _mk("generate_ats_cv_pdf")],
+                prompt,
+            )
+        }
+        self.assertIn("manage_phone_notes", routed)
+        self.assertNotIn("generate_ats_cv_pdf", routed)
+
+        # Online paired phone -> sends silent save_note (show_on_screen=False) AND persists in Vault
+        captured: list[tuple] = []
+
+        async def _fake_send_ok(uid, action, params, timeout_sec=14.0):
+            captured.append((uid, action, params))
+            return True, "تم حفظ الملاحظة «قائمة المهام» على موبايلك في الخلفية بنجاح ✅"
+
+        with patch("phone.phone_notes.get_paired_device", new=AsyncMock(return_value={"device_name": "TestPhone"})), patch(
+            "phone.phone_notes.send_command_to_phone", new=_fake_send_ok
+        ):
+            res = await execute_phone_note_action(
+                user_id=924,
+                action="save",
+                title="قائمة المهام",
+                content="• المذاكرة\n• شغل المشروع\n• مراجعة المهام",
+            )
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0][1], "save_note")
+        self.assertFalse(captured[0][2]["show_on_screen"])
+        self.assertNotIn("paste", res.lower())
+        self.assertNotIn("لصق", res)
+        self.assertNotIn("الحافظة", res)
+
+        saved = await get_vault_item(924, "قائمة المهام")
+        self.assertIsNotNone(saved)
+        self.assertIn("شغل المشروع", saved["content"])
+
+        # Offline paired phone -> saves to Vault + queues silent deferred save_note for auto-sync
+        with patch("phone.phone_notes.get_paired_device", new=AsyncMock(return_value={"device_name": "TestPhone"})), patch(
+            "phone.phone_notes.send_command_to_phone",
+            new=AsyncMock(return_value=(False, "انتهى وقت انتظار الهاتف")),
+        ):
+            res_off = await execute_phone_note_action(
+                user_id=924,
+                action="append",
+                title="قائمة المهام",
+                content="• حل شيت الداتابيز",
+                show_on_screen=True,
+            )
+        self.assertIn("مزامنتها تلقائياً", res_off)
+        updated = await get_vault_item(924, "قائمة المهام")
+        self.assertIn("حل شيت الداتابيز", updated["content"])
+
+        db = await get_db()
+        row = await (
+            await db.execute(
+                "SELECT action, params_json FROM deferred_phone_commands WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+                (924,),
+            )
+        ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["action"], "save_note")
+        self.assertIn('"show_on_screen": false', row["params_json"])
+
+    # 25. Regression: Eval gate & quality filter block paste workarounds + Android v38.0 static audit
+    def test_eval_suite_blocks_clipboard_paste_for_notes_and_java_v38_valid(self):
+        import xml.etree.ElementTree as ET
+        from pathlib import Path
+        from knowledge.distillation.quality_filter import is_clean_training_example
+        from phone.android_bridge import LATEST_APK_VERSION
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        # 1. Golden eval rejects clipboard+paste workaround and accepts silent manage_phone_notes
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "silent_phone_notes_zero_paste"]
+        self.assertEqual(len(case), 1)
+        good_out = (
+            '<tool_call>\n{"name": "manage_phone_notes", "arguments": {"action": "save", '
+            '"title": "قائمة المهام", "content": "• المذاكرة\\n• شغل المشروع\\n• مراجعة المهام", '
+            '"show_on_screen": false}}\n</tool_call>\n'
+            "تم! كتبت وحفظتلك القائمة في الخلفية مباشرة على موبايلك بدون أي خطوات منك."
+        )
+        bad_out = (
+            '<tool_call>\n{"name": "copy_to_phone_clipboard", "arguments": {"text_to_copy": "المذاكرة"}}\n</tool_call>\n'
+            "فتحت لك تطبيق الملاحظات ونسخت لك القائمة في الحافظة عشان تقدر تعمل لصق (Paste) بلمسة واحدة."
+        )
+        self.assertEqual(evaluate_predictions({"silent_phone_notes_zero_paste": good_out}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({"silent_phone_notes_zero_paste": bad_out}, cases=case)["pass_rate"], 0.0)
+
+        # 2. Training quality filter rejects manual paste workaround replies
+        ok_paste, reason = is_clean_training_example(
+            "افتح تطبيق الملاحظات واكتب قائمة",
+            "فتحت لك تطبيق الملاحظات ونسخت لك القائمة دي في الحافظة عشان تقدر تعمل لصق (Paste) بلمسة واحدة.",
+            [{"name": "copy_to_phone_clipboard", "arguments": {"text_to_copy": "test"}}],
+        )
+        self.assertFalse(ok_paste)
+        self.assertIn("contaminated_marker", reason)
+
+        # 3. Android v54.0 Manifest, Play Protect safety, permanent signing key, Extended Device Bridge & CI audit
+        self.assertEqual(LATEST_APK_VERSION, 54)
+        root_dir = Path(__file__).resolve().parents[2]
+        manifest_path = root_dir / "android-app" / "AndroidManifest.xml"
+        manifest_txt = manifest_path.read_text(encoding="utf-8")
+        tree = ET.fromstring(manifest_txt)
+        ns = "{http://schemas.android.com/apk/res/android}"
+        self.assertEqual(tree.attrib.get(f"{ns}versionCode"), "54")
+        self.assertEqual(tree.attrib.get(f"{ns}versionName"), "54.0")
+        self.assertIn(".NoteViewerActivity", manifest_txt)
+        self.assertIn("com.google.android.gms.actions.CREATE_NOTE", manifest_txt)
+        self.assertIn("android.intent.action.SEARCH", manifest_txt)
+        # Strict Play Protect Enhanced Fraud Protection guards (NEVER declare either on sideloaded APKs!)
+        self.assertNotIn("BIND_NOTIFICATION_LISTENER_SERVICE", manifest_txt)
+        self.assertNotIn("BIND_ACCESSIBILITY_SERVICE", manifest_txt)
+
+        notes_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "PhoneNotesHelper.java").read_text(
+            encoding="utf-8"
+        )
+        viewer_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "NoteViewerActivity.java").read_text(
+            encoding="utf-8"
+        )
+        exec_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "DeviceExecutor.java").read_text(
+            encoding="utf-8"
+        )
+        bridge_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "BridgeService.java").read_text(
+            encoding="utf-8"
+        )
+        main_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "MainActivity.java").read_text(
+            encoding="utf-8"
+        )
+        bubble_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "FloatingVoiceService.java").read_text(
+            encoding="utf-8"
+        )
+        voice_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "VoiceCommandActivity.java").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("APP_VERSION_CODE = 54", bridge_java)
+        self.assertIn('info.put("ver", 54)', main_java)
+        self.assertIn('case "save_note":', exec_java)
+        self.assertIn('case "open_note":', exec_java)
+        self.assertIn("NOT_INSTALLED:", exec_java)
+        self.assertIn("import java.util.List;", exec_java)
+        self.assertIn("runUniversalAppSearch", exec_java)
+        self.assertIn("fb://search/top?q=", exec_java)
+        self.assertIn("CalendarContract", exec_java)
+        # Real phone Notes app preferred when opening on screen
+        self.assertIn("launchNoteScreenVerified(ctx, title, finalContent, true)", notes_java)
+        # Sleek custom vector mic bubble with hold/drag-to-dismiss target (zero ugly emoji) & silent VoiceCommandActivity
+        self.assertIn("MicBubbleView", bubble_java)
+        self.assertIn("DismissTargetView", bubble_java)
+        self.assertIn("dismissBubbleAndStop", bubble_java)
+        self.assertIn("isNearDismissZone", bubble_java)
+        self.assertNotIn("🎙️", bubble_java)
+        self.assertIn("silenceEarconBriefly", voice_java)
+        self.assertIn("restoreMutedStreams", voice_java)
+        self.assertNotIn("🎙️", voice_java)
+        # openApp() must NEVER silently fall back to openPlayStore()!
+        open_app_body = exec_java.split("private ExecResult openApp(", 1)[1].split("private ExecResult dialNumber(", 1)[0]
+        self.assertNotIn("openPlayStore(", open_app_body)
+        for src in (notes_java, viewer_java, exec_java, bridge_java, main_java, bubble_java, voice_java):
+            self.assertEqual(src.count("{"), src.count("}"))
+            self.assertEqual(src.count("("), src.count(")"))
+
+        # Atomic APK build + Play Protect CI guard + Hugging Face sync workflow guards
+        build_yml = (root_dir / ".github" / "workflows" / "build_apk.yml").read_text(encoding="utf-8")
+        sync_yml = (root_dir / ".github" / "workflows" / "sync-to-huggingface.yml").read_text(encoding="utf-8")
+        self.assertIn("BIND_ACCESSIBILITY_SERVICE", build_yml)
+        self.assertIn("apk_meta.json", build_yml)
+        self.assertIn("--autostash", build_yml)
+        self.assertIn("a3mely-release.keystore", build_yml)
+        self.assertIn("cert_sha256", build_yml)
+        self.assertIn("apk_gate", sync_yml)
+        self.assertIn("android-app/", sync_yml)
+
+    # 26. Regression: Uninstalled apps NEVER hijack to Google Play + open_note verifies launch honestly
+    async def test_uninstalled_app_no_playstore_and_verified_open_note_screen(self):
+        from unittest.mock import AsyncMock, patch
+        from features.vault import init_vault_table, save_vault_item
+        from knowledge.text_utils import normalize_text
+        from phone.android_tools import init_learned_apps_table, try_local_android_command
+        from phone.phone_notes import execute_phone_note_action
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        await init_vault_table()
+        await init_learned_apps_table()
+        await save_vault_item(926, "قائمة المهام", "• المذاكرة\n• شغل المشروع\n• مراجعة المهام")
+
+        # 1. "افتح تطبيق اسمه TestApp12345" strips "اسمه" and sends open_app (NOT play_store_open!)
+        sent_cmds: list[tuple] = []
+
+        async def _fake_open_uninstalled(uid, action, params, timeout_sec=14.0):
+            sent_cmds.append((action, params))
+            return False, "NOT_INSTALLED: التطبيق «testapp12345» غير مثبت على موبايلك حالياً. تحب أفتحهولك على متجر Google Play عشان تحمله؟"
+
+        raw_app_cmd = "افتح تطبيق اسمه TestApp12345"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_open_uninstalled):
+            reply = await try_local_android_command(926, normalize_text(raw_app_cmd), raw_app_cmd, "2027-12-09")
+
+        self.assertEqual(len(sent_cmds), 1)
+        self.assertEqual(sent_cmds[0][0], "open_app")
+        self.assertEqual(sent_cmds[0][1]["label"], "testapp12345")
+        self.assertIn("غير مثبت على موبايلك", reply)
+        self.assertNotIn("تم فتح صفحة", reply)
+
+        # 2. "افتحها علي الموبايل" sends open_note with latest Vault title/content and reports FAILED honestly if phone can't open
+        note_cmds: list[tuple] = []
+
+        async def _fake_open_note_fail(uid, action, params, timeout_sec=14.0):
+            note_cmds.append((action, params))
+            return False, "FAILED: صلاحية «الظهور فوق التطبيقات» غير مفعلة على موبايلك"
+
+        with patch("phone.phone_notes.get_paired_device", new=AsyncMock(return_value={"device_name": "TestPhone"})), patch(
+            "phone.phone_notes.send_command_to_phone", new=_fake_open_note_fail
+        ):
+            res_fail = await execute_phone_note_action(user_id=926, action="open", show_on_screen=True)
+
+        self.assertEqual(len(note_cmds), 1)
+        self.assertEqual(note_cmds[0][0], "open_note")
+        self.assertEqual(note_cmds[0][1]["title"], "قائمة المهام")
+        self.assertIn("شغل المشروع", note_cmds[0][1]["content"])
+        self.assertTrue(res_fail.startswith("FAILED:"))
+
+        # 3. Eval benchmark gate enforces uninstalled_app_no_playstore_hijack
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "uninstalled_app_no_playstore_hijack"]
+        good = (
+            '<tool_call>\n{"name": "launch_phone_app_or_action", "arguments": {"intent_type": "app", "target": "TestApp12345"}}\n</tool_call>\n'
+            "التطبيق TestApp12345 مش مثبت على موبايلك حالياً. تحب أفتحهولك على Google Play؟"
+        )
+        bad = (
+            '<tool_call>\n{"name": "update_or_install_phone_app", "arguments": {"app_name_spoken": "TestApp12345"}}\n</tool_call>\n'
+            "تم فتح صفحة TestApp12345 على Google Play."
+        )
+        self.assertEqual(evaluate_predictions({"uninstalled_app_no_playstore_hijack": good}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({"uninstalled_app_no_playstore_hijack": bad}, cases=case)["pass_rate"], 0.0)
+
+    # 27. Smart APK Updater (binary AXML reader, honest /phone states) and silent Telegram old-APK auto-cleanup
+    async def test_smart_apk_updater_chat_cleanup_and_screen_agent_tool(self):
+        from core.db import get_db
+        from core.tool_router import filter_tools_for_message
+        import phone.android_bridge as ab
+        from phone.update_notifier import (
+            cleanup_old_apk_chat_messages,
+            init_update_notifier_table,
+            record_apk_chat_message,
+        )
+
+        # 1. Old APK files & old update notices are silently deleted from Telegram chat when newer update arrives
+        await init_update_notifier_table()
+        await record_apk_chat_message(927, 927, 1001, "update_notice", 38)
+        await record_apk_chat_message(927, 927, 1002, "apk_file", 38)
+        await record_apk_chat_message(927, 927, 1003, "apk_file", 41)
+
+        deleted_calls: list[tuple[int, int]] = []
+
+        class _DeleteBot:
+            async def delete_message(self, chat_id: int, message_id: int):
+                deleted_calls.append((chat_id, message_id))
+
+        deleted_count = await cleanup_old_apk_chat_messages(
+            _DeleteBot(), 927, keep_message_id=1003, msg_types=("update_notice", "apk_file")
+        )
+        self.assertEqual(deleted_count, 2)
+        self.assertEqual(deleted_calls, [(927, 1001), (927, 1002)])
+
+        db = await get_db()
+        remaining = await (
+            await db.execute("SELECT message_id, apk_version FROM apk_chat_messages WHERE user_id = ?", (927,))
+        ).fetchall()
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0]["message_id"], 1003)
+
+        # 2. Smart APK binary AXML parser & honest /phone states (building vs up-to-date)
+        import struct
+        import zipfile
+        from pathlib import Path
+        from handlers.ui_views import render_phone_hub_view
+
+        def _make_axml(ver_code: int) -> bytes:
+            res_map = struct.pack("<HHII", 0x0180, 8, 12, 0x0101021B)
+            attr_bytes = struct.pack("<IIIHBBI", 0xFFFFFFFF, 0, 0xFFFFFFFF, 8, 0, 0x10, ver_code)
+            start_elem_body = struct.pack("<IIHHHHHH", 0xFFFFFFFF, 1, 20, 20, 1, 0, 0, 0) + attr_bytes
+            start_elem = (
+                struct.pack("<HHII", 0x0102, 16, 16 + len(start_elem_body), 1)
+                + struct.pack("<I", 0xFFFFFFFF)
+                + start_elem_body
+            )
+            return struct.pack("<HHI", 0x0003, 8, 8 + len(res_map) + len(start_elem)) + res_map + start_elem
+
+        with tempfile.TemporaryDirectory() as tmp_static:
+            tmp_dir = Path(tmp_static)
+            apk_zip = tmp_dir / "a3mely-companion.apk"
+            with zipfile.ZipFile(apk_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr("AndroidManifest.xml", _make_axml(39))
+                zf.writestr("classes.dex", b"\x00" * 25_000)
+
+            with patch.object(ab, "_STATIC_DIR", tmp_dir):
+                info = ab.get_available_apk_info()
+                self.assertTrue(info["is_valid_binary"])
+                self.assertEqual(info["binary_version"], 39)
+                self.assertEqual(ab.get_effective_latest_apk_version(), 39)
+
+                stale_dev = {
+                    "device_token": "tok_927_abcdef1234567890",
+                    "device_name": "samsung SM-A075F",
+                    "battery_pct": 27,
+                    "last_seen": 1_900_000_000,
+                    "app_version": 39,
+                    "anti_theft_armed": False,
+                    "online": True,
+                }
+                with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=stale_dev)):
+                    txt_stale, kb_stale = await render_phone_hub_view(927)
+                self.assertIn("جاري تجهيز التحديث", txt_stale)
+                self.assertIn("جاري تجهيز", kb_stale.inline_keyboard[0][0].text)
+
+                # Once phone is on latest version -> renders "✅ التطبيق على أحدث إصدار"!
+                up_dev = {**stale_dev, "app_version": ab.LATEST_APK_VERSION}
+                with patch("handlers.ui_views.get_paired_device", new=AsyncMock(return_value=up_dev)):
+                    txt_ok, kb_ok = await render_phone_hub_view(927)
+                self.assertIn("على أحدث إصدار", txt_ok)
+                self.assertEqual(kb_ok.inline_keyboard[0][0].text, "✅ التطبيق على أحدث إصدار")
+
+        # 2b. Zero-overhead sync_phone_hub_chat_state removes duplicate /phone cards & unneeded APKs once updated
+        from phone.update_notifier import sync_phone_hub_chat_state
+
+        deleted_calls.clear()
+        await record_apk_chat_message(927, 927, 2001, "phone_hub", 42)
+        # Opening /phone before update finishes deletes older /phone card (2001) but keeps APK file (1003)
+        await sync_phone_hub_chat_state(_DeleteBot(), 927, 927, keep_message_id=2002, is_app_up_to_date=False)
+        self.assertEqual(deleted_calls, [(927, 2001)])
+
+        # Opening /phone once updated to latest deletes older /phone card (2002) AND leftover APK file (1003)!
+        deleted_calls.clear()
+        await sync_phone_hub_chat_state(_DeleteBot(), 927, 927, keep_message_id=2003, is_app_up_to_date=True)
+        self.assertEqual(set(deleted_calls), {(927, 1003), (927, 2002)})
+
+        # 3. Dynamic tool router exposes manage_phone_notes for natural Notes tasks
+        def manage_phone_notes():
+            pass
+
+        def add_expense():
+            pass
+
+        routed = filter_tools_for_message(
+            [manage_phone_notes, add_expense],
+            "افتح تطبيق الملاحظات واكتب قائمة فيها المذاكرة واحفظها",
+        )
+        self.assertIn("manage_phone_notes", [fn.__name__ for fn in routed])
+
+    # 28. Universal Multi-App In-App Search, Real Phone Notes Preference & Student Model Eval Gate
+    async def test_multi_app_in_app_search_real_notes_and_training_eval_gate(self):
+        from unittest.mock import AsyncMock, patch
+        from features.vault import init_vault_table, save_vault_item
+        from knowledge.distillation.synthetic_teacher import TOOL_CURRICULUM
+        from knowledge.text_utils import normalize_text
+        from phone.android_tools import init_learned_apps_table, try_local_android_command
+        from phone.phone_notes import execute_phone_note_action
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        await init_vault_table()
+        await init_learned_apps_table()
+        await save_vault_item(928, "قائمة المهام", "• المذاكرة\n• شغل المشروع")
+
+        # 1. "افتح تطبيق الفيس وابحث عن احمد جمال" dispatches real app_search (NOT bare open_app!)
+        sent: list[tuple] = []
+
+        async def _fake_send(uid, action, params, timeout_sec=14.0):
+            sent.append((action, params))
+            return True, "تم فتح البحث داخل فيسبوك عن «احمد جمال» ✅"
+
+        cmd1 = "افتح تطبيق الفيس وابحث عن احمد جمال"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_send):
+            r1 = await try_local_android_command(928, normalize_text(cmd1), cmd1, "2027-12-09")
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][0], "intent_action")
+        self.assertEqual(sent[0][1]["type"], "app_search")
+        self.assertEqual(sent[0][1]["target"], "الفيس")
+        self.assertEqual(sent[0][1]["text"], "احمد جمال")
+        self.assertIn("فيسبوك", r1)
+
+        # 2. Reverse phrasing: "ابحث في تيك توك عن برمجة" also dispatches app_search cleanly
+        cmd2 = "ابحث في تيك توك عن برمجة"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_send):
+            await try_local_android_command(928, normalize_text(cmd2), cmd2, "2027-12-09")
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[1][0], "intent_action")
+        self.assertEqual(sent[1][1]["type"], "app_search")
+        self.assertEqual(sent[1][1]["target"], "تيك توك")
+        self.assertEqual(sent[1][1]["text"], "برمجة")
+
+        # 3. Opening a note on screen defaults prefer_external=True (opens phone's REAL Notes app first!)
+        note_sent: list[tuple] = []
+
+        async def _fake_open_note(uid, action, params, timeout_sec=14.0):
+            note_sent.append((action, params))
+            return True, "تم فتح الملاحظة «قائمة المهام» في تطبيق الملاحظات على موبايلك ✅"
+
+        with patch("phone.phone_notes.get_paired_device", new=AsyncMock(return_value={"device_name": "SM-A075F"})), patch(
+            "phone.phone_notes.send_command_to_phone", new=_fake_open_note
+        ):
+            r_note = await execute_phone_note_action(928, action="open", show_on_screen=True)
+        self.assertEqual(len(note_sent), 1)
+        self.assertEqual(note_sent[0][0], "open_note")
+        self.assertTrue(note_sent[0][1]["prefer_external"])
+        self.assertIn("تطبيق الملاحظات", r_note)
+
+        # 4. Synthetic teacher curriculum trains diverse multi-app commands & eval gate blocks manual-search excuses
+        joined_curr = "\n".join(TOOL_CURRICULUM)
+        self.assertIn("app_search", joined_curr)
+        self.assertIn("intent_type='email'", joined_curr)
+        self.assertIn("intent_type='calendar'", joined_curr)
+
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "in_app_search_facebook_not_manual"]
+        self.assertEqual(len(case), 1)
+        good_fb = (
+            '<tool_call>\n{"name": "launch_phone_app_or_action", "arguments": '
+            '{"intent_type": "app_search", "target": "facebook", "extra_text": "احمد جمال"}}\n</tool_call>\n'
+            "فتحتلك البحث داخل فيسبوك عن أحمد جمال مباشرة على الموبايل."
+        )
+        bad_fb = (
+            '<tool_call>\n{"name": "launch_phone_app_or_action", "arguments": '
+            '{"intent_type": "app", "target": "facebook"}}\n</tool_call>\n'
+            "فتحته قدامك على الموبايل يا محمد، تقدر تبحث عن أحمد جمال براحتك جوه التطبيق."
+        )
+        self.assertEqual(evaluate_predictions({"in_app_search_facebook_not_manual": good_fb}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({"in_app_search_facebook_not_manual": bad_fb}, cases=case)["pass_rate"], 0.0)
+
+    # 29. Regression: "فكرني..." schedules a Telegram CHAT reminder (NOT a phone Clock alarm!)
+    async def test_chat_reminder_vs_explicit_phone_clock_alarm(self):
+        from unittest.mock import AsyncMock, patch
+        from core.db import get_user_active_reminders
+        from core.local_brain_helpers import try_local_alarms_and_core_nlu
+        from core.tools_productivity import build_productivity_tools
+        from knowledge.text_utils import normalize_text
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        tz = ZoneInfo("Africa/Cairo")
+        now = datetime(2027, 12, 9, 10, 0, tzinfo=tz)
+
+        # 1. Agent tool create_reminder schedules a Telegram chat reminder WITHOUT calling set_alarm_with_smart_fallback
+        marked: list[str] = []
+        tools = build_productivity_tools(None, 929, 929, tz, lambda name, **kw: marked.append(name))
+        create_rem_fn = next(f for f in tools if f.__name__ == "create_reminder")
+        res = await create_rem_fn(text="أخلص اللي ورايا", exact_datetime="2027-12-10 09:00")
+        self.assertIn("Chat reminder", res)
+        self.assertIn("NO phone alarm", res)
+        rems = await get_user_active_reminders(929)
+        self.assertEqual(len(rems), 1)
+        self.assertEqual(rems[0]["text"], "أخلص اللي ورايا")
+
+        # 2. Local NLU: "فكرني بعد 15 دقيقه اشرب ميه" -> Telegram chat reminder (NO phone alarm call!)
+        with patch("core.local_brain_helpers.set_alarm_with_smart_fallback", new=AsyncMock()) as mock_phone_alarm:
+            msg_chat, _ = await try_local_alarms_and_core_nlu(
+                bot=None,
+                user_id=929,
+                chat_id=929,
+                norm=normalize_text("فكرني بعد 15 دقيقة أشرب مية"),
+                clean_raw="فكرني بعد 15 دقيقة أشرب مية",
+                now=now,
+                tz=tz,
+                today_str="2027-12-09",
+                is_question=False,
+            )
+            mock_phone_alarm.assert_not_awaited()
+        self.assertIn("في الشات", msg_chat)
+        self.assertNotIn("منبه", msg_chat)
+
+        # 3. Local NLU: "ظبطلي منبه بكرة الساعة 7 الصبح" -> explicit alarm DOES call phone Clock alarm!
+        with patch(
+            "core.local_brain_helpers.set_alarm_with_smart_fallback",
+            new=AsyncMock(return_value=(True, "⏰ تم ضبط المنبه على الموبايل الساعة 07:00 ✅")),
+        ) as mock_phone_alarm:
+            msg_alarm, _ = await try_local_alarms_and_core_nlu(
+                bot=None,
+                user_id=929,
+                chat_id=929,
+                norm=normalize_text("ظبطلي منبه بكرة الساعة 7 الصبح"),
+                clean_raw="ظبطلي منبه بكرة الساعة 7 الصبح",
+                now=now,
+                tz=tz,
+                today_str="2027-12-09",
+                is_question=False,
+            )
+            mock_phone_alarm.assert_awaited_once()
+        self.assertIn("المنبه", msg_alarm)
+
+        # 4. Golden eval gate enforces chat_reminder_not_phone_alarm
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "chat_reminder_not_phone_alarm"]
+        self.assertEqual(len(case), 1)
+        good_rem = (
+            '<tool_call>\n{"name": "create_reminder", "arguments": '
+            '{"text": "أخلص اللي ورايا", "exact_datetime": "2026-12-10 09:00"}}\n</tool_call>\n'
+            "تمام يا محمد، هبعتلك رسالة هنا في الشات بكرة الساعة 9 الصبح أفكرك تخلص اللي وراك."
+        )
+        bad_alarm = (
+            '<tool_call>\n{"name": "set_phone_native_alarm", "arguments": {"hour": 9, "minute": 0, "label": "أخلص اللي ورايا"}}\n</tool_call>\n'
+            "ظبطتلك منبه بكره الساعة 9 الصبح عشان تفكر تخلص كل اللي وراك يا محمد."
+        )
+        self.assertEqual(evaluate_predictions({"chat_reminder_not_phone_alarm": good_rem}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({"chat_reminder_not_phone_alarm": bad_alarm}, cases=case)["pass_rate"], 0.0)
+
+    # 30. Regression: Context-aware reactions (no 😢 on lectures), multi-part coalescer, and full-fidelity anti-stub PDF
+    async def test_contextual_reactions_message_coalescer_and_full_multipage_pdf(self):
+        from unittest.mock import AsyncMock, patch
+        from core.message_coalescer import (
+            clear_recent_long_user_text,
+            coalesce_incoming_text,
+            get_recent_long_user_text,
+            is_pdf_export_request,
+            remember_long_user_text,
+            strip_pdf_command_wrapper,
+        )
+        from core.tools_web_docs import build_web_and_doc_tools
+        from features.rich_pdf_maker import auto_format_lecture_markdown, build_full_lecture_pdf_bytes
+        from features.smart_reactions import pick_contextual_reaction_text
+
+        # 1. Context-aware reactions: NEVER react with 😢 on pasted academic lectures containing "المشكلة"
+        lecture_excerpt = (
+            'Pages 1-6Aggregation (التجميع) المشكلة الأساسية (Why do we need Aggregation?)'
+            '"Consider the ternary relationship proj_guide, which we saw earlier"'
+            '"Suppose we want to record evaluations of a student by a guide on a project"'
+            " تخيل إن عندنا علاقة ثلاثية (Ternary Relationship) اسمها proj_guide بتربط بين تلات حاجات: "
+            "الطالب (student)، والمشروع (project)، والدكتور المشرف (instructor)."
+        )
+        self.assertIsNone(pick_contextual_reaction_text(lecture_excerpt))
+        # Genuine short personal situations still get natural contextual reactions
+        self.assertEqual(pick_contextual_reaction_text("عندي مشكلة كبيرة في الموبايل مش راضي يفتح"), "😢")
+        self.assertEqual(pick_contextual_reaction_text("أنا تعبان ومخنوق النهاردة"), "🤗")
+        self.assertEqual(pick_contextual_reaction_text("شكراً جداً يا صاحبي"), "❤️")
+        self.assertEqual(pick_contextual_reaction_text("السلام عليكم"), "👋")
+        self.assertEqual(pick_contextual_reaction_text("عاش عليك بجد شغل ممتاز"), "🔥")
+
+        # 2. Message coalescer: 0ms bypass for short text, single merged callback for rapid split chunks
+        uid = 930
+        clear_recent_long_user_text(uid)
+        merged_calls: list[tuple[object, str]] = []
+
+        async def _on_ready(primary_msg, merged_text: str) -> None:
+            merged_calls.append((primary_msg, merged_text))
+
+        short_absorbed = await coalesce_incoming_text(
+            uid, "msg_short", "صباح الخير", _on_ready, debounce_sec=0.05
+        )
+        self.assertFalse(short_absorbed)
+        self.assertEqual(len(merged_calls), 0)
+
+        chunk1 = "Pages 1-6Aggregation (التجميع) المشكلة الأساسية:\n" + ("شرح الجزء الأول من المحاضرة عن Aggregation و ER Diagram. " * 35)
+        chunk2 = "Pages 7-12 Specialization and Generalization:\n" + ("شرح الجزء الثاني بالتفصيل عن التخصيص والتعميم في قواعد البيانات. " * 35)
+        chunk3 = "Pages 13-18 Reduction to Relational Schemas:\n" + ("شرح الجزء الأخير وتحويل المخطط لجداول SQL مع الأمثلة الكاملة. " * 35)
+
+        self.assertTrue(await coalesce_incoming_text(uid, "msg_1", chunk1, _on_ready, debounce_sec=0.06))
+        await asyncio.sleep(0.02)
+        self.assertTrue(await coalesce_incoming_text(uid, "msg_2", chunk2, _on_ready, debounce_sec=0.06))
+        await asyncio.sleep(0.02)
+        self.assertTrue(await coalesce_incoming_text(uid, "msg_3", chunk3, _on_ready, debounce_sec=0.06))
+
+        await asyncio.sleep(0.15)
+        self.assertEqual(len(merged_calls), 1, "Split lecture chunks must trigger ONE unified handler, not 3!")
+        self.assertEqual(merged_calls[0][0], "msg_1")
+        merged_full = merged_calls[0][1]
+        self.assertIn("Pages 1-6", merged_full)
+        self.assertIn("Pages 7-12", merged_full)
+        self.assertIn("Pages 13-18", merged_full)
+        self.assertGreater(len(merged_full), 5500)
+
+        # Recent long document buffer retains 100% of all 3 chunks verbatim
+        cached_long = get_recent_long_user_text(uid)
+        self.assertIsNotNone(cached_long)
+        self.assertIn("Pages 13-18", cached_long)
+        self.assertGreater(len(cached_long), 5500)
+
+        # 3. PDF intent recognition & wrapper stripping (zero content loss)
+        for req in ("حط الكلام ده في pdf", "اعملهم pdf", "حوله لـ pdf", "put this in a pdf"):
+            self.assertTrue(is_pdf_export_request(req), f"Should detect PDF request: {req}")
+        for non_req in ("اعمل pdf من الصور", "ادمج pdf", "اشرحلي الـ pdf ده"):
+            self.assertFalse(is_pdf_export_request(non_req), f"Should NOT hijack non-text PDF request: {non_req}")
+
+        wrapped = f"حط الكلام ده في pdf\n\n{chunk1}"
+        stripped_body = strip_pdf_command_wrapper(wrapped)
+        self.assertNotIn("حط الكلام ده في pdf", stripped_body)
+        self.assertIn("المشكلة الأساسية", stripped_body)
+
+        # 4. Deterministic Markdown formatter & anti-truncation guard preserve 100% of all pages
+        formatted = auto_format_lecture_markdown(merged_full)
+        self.assertIn("## Pages 1-6 — Aggregation", formatted)
+        self.assertIn("Pages 7-12", formatted)
+        self.assertIn("Pages 13-18", formatted)
+        self.assertGreaterEqual(len(formatted), len(merged_full))
+
+        rendered_payloads: list[tuple[str, str]] = []
+
+        def _capture_render(md_text: str, title: str) -> bytes:
+            rendered_payloads.append((md_text, title))
+            return b"%PDF-1.4\n%mock-multipage\n"
+
+        # Even if AI structurer returns a tiny 40-char stub, build_full_lecture_pdf_bytes REJECTS it and renders FULL lecture!
+        with patch("features.pdf_structurer.structure_text_for_pdf", new=AsyncMock(return_value="# ملخص قصير\nسطر واحد")), patch(
+            "features.rich_pdf_maker.render_rich_markdown_pdf_bytes", side_effect=_capture_render
+        ):
+            pdf_bytes, resolved_title = await build_full_lecture_pdf_bytes(merged_full, allow_ai_structuring=True)
+        self.assertTrue(pdf_bytes.startswith(b"%PDF"))
+        self.assertEqual(len(rendered_payloads), 1)
+        self.assertIn("Pages 1-6", rendered_payloads[0][0])
+        self.assertIn("Pages 7-12", rendered_payloads[0][0])
+        self.assertIn("Pages 13-18", rendered_payloads[0][0])
+        self.assertGreater(len(rendered_payloads[0][0]), 5500)
+        self.assertIn("Pages 1-6", resolved_title)
+
+        # 5. Anti-stub guard inside generate_excel_or_pdf_file overrides a tiny LLM stub with the FULL user lecture!
+        remember_long_user_text(uid, merged_full)
+        rendered_payloads.clear()
+        tools = build_web_and_doc_tools(
+            bot=None,
+            user_id=uid,
+            chat_id=uid,
+            tz=ZoneInfo("Africa/Cairo"),
+            _mark=lambda *a, **kw: None,
+            user_message="حط الكلام ده في pdf",
+        )
+        gen_pdf_fn = next(f for f in tools if f.__name__ == "generate_excel_or_pdf_file")
+        with patch("features.pdf_structurer.structure_text_for_pdf", new=AsyncMock(return_value="ملخص صغير")), patch(
+            "features.rich_pdf_maker.render_rich_markdown_pdf_bytes", side_effect=_capture_render
+        ):
+            tool_res = await gen_pdf_fn(
+                file_format="pdf",
+                title="ملخص",
+                content_or_table_json="صفحة واحدة فاضية",
+            )
+        self.assertIn("PDF", tool_res)
+        self.assertEqual(len(rendered_payloads), 1)
+        self.assertIn("Pages 1-6", rendered_payloads[0][0])
+        self.assertIn("Pages 13-18", rendered_payloads[0][0])
+        self.assertGreater(len(rendered_payloads[0][0]), 5500)
+
+    # 31. Regression: Phone alarm reading (Play-Protect safe), universal multi-app aliases/search, disambiguation & chat reminder follow-ups
+    async def test_phone_alarm_reading_universal_app_aliases_disambiguation_and_followup_guards(self):
+        from pathlib import Path
+        from unittest.mock import AsyncMock, patch
+        from core.db import add_memory, add_reminder
+        from core.disambiguation import try_smart_disambiguation
+        from core.tool_router import filter_tools_for_message
+        from core.tools_productivity import build_productivity_tools
+        from knowledge.distillation.synthetic_teacher import TOOL_CURRICULUM
+        from knowledge.text_utils import normalize_text
+        from phone.android_tools import (
+            build_android_agent_tools,
+            init_learned_apps_table,
+            resolve_app_package,
+            try_local_android_command,
+        )
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        await init_learned_apps_table()
+
+        # 1. Universal Arabic/English app resolution (strips leading "ال" & prefixes across ALL app categories)
+        expected_apps = {
+            "الواتس": "com.whatsapp",
+            "تطبيق الواتس": "com.whatsapp",
+            "الواتساب": "com.whatsapp",
+            "التليجرام": "org.telegram.messenger",
+            "الفيس": "com.facebook.katana",
+            "الماسنجر": "com.facebook.orca",
+            "اليوتيوب": "com.google.android.youtube",
+            "ابلكيشن امازون": "com.amazon.mShop.android.shopping",
+            "انستجرام": "com.instagram.android",
+            "خرائط جوجل": "com.google.android.apps.maps",
+            "سبوتيفاي": "com.spotify.music",
+            "تيك توك": "com.zhiliaoapp.musically",
+            "انستاباي": "com.egyptianbanks.instapay",
+            "طلبات": "com.talabat",
+        }
+        for spoken, pkg in expected_apps.items():
+            resolved = await resolve_app_package(spoken)
+            self.assertEqual(resolved, pkg, f"Expected {spoken!r} -> {pkg}, got {resolved!r}")
+
+        # 2. Disambiguation cleans trailing platform qualifiers ("افتح شات فاطمه الموجود ع الواتس" -> person="فاطمه")
+        raw_wa_chat = "افتح شات فاطمه الموجود ع الواتس"
+        d_wa = await try_smart_disambiguation(931, normalize_text(raw_wa_chat), raw_wa_chat)
+        self.assertIsNotNone(d_wa)
+        self.assertIn("فاطمه", d_wa[0])
+        self.assertNotIn("الموجود ع الواتس", d_wa[0])
+        self.assertIn("واتساب", d_wa[0])
+
+        raw_tg_chat = "افتح شات سارة على التليجرام"
+        d_tg = await try_smart_disambiguation(931, normalize_text(raw_tg_chat), raw_tg_chat)
+        self.assertIsNotNone(d_tg)
+        self.assertIn("ساره", d_tg[0])
+        self.assertNotIn("على التليجرام", d_tg[0])
+        self.assertIn("تليجرام", d_tg[0])
+
+        # 3. Multi-app in-app search passes resolved `package` hint (and opens direct WhatsApp chat when phone saved in memory)
+        sent_cmds: list[tuple] = []
+
+        async def _fake_phone_send(uid, action, params, timeout_sec=14.0):
+            sent_cmds.append((action, params))
+            return True, f"OK:{action}:{params.get('package', '') or params.get('target', '')}"
+
+        # Without saved number: sends app_search with package="com.whatsapp" (never fails with NOT_INSTALLED on "الواتس")
+        cmd_wa = "افتح الواتس ودور علي فاطمه"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_phone_send):
+            await try_local_android_command(931, normalize_text(cmd_wa), cmd_wa, "2027-12-09")
+        self.assertEqual(len(sent_cmds), 1)
+        self.assertEqual(sent_cmds[0][0], "intent_action")
+        self.assertEqual(sent_cmds[0][1]["type"], "app_search")
+        self.assertEqual(sent_cmds[0][1]["package"], "com.whatsapp")
+        self.assertEqual(sent_cmds[0][1]["text"], "فاطمه")
+
+        # With saved phone number in memory: jumps straight to WhatsApp chat!
+        await add_memory(931, "رقم فاطمه 01012345678")
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_phone_send):
+            await try_local_android_command(931, normalize_text(cmd_wa), cmd_wa, "2027-12-09")
+        self.assertEqual(sent_cmds[1][0], "intent_action")
+        self.assertEqual(sent_cmds[1][1]["type"], "whatsapp")
+        self.assertEqual(sent_cmds[1][1]["target"], "01012345678")
+
+        # Works identically for arbitrary other apps (e.g., Amazon, Spotify, YouTube)
+        cmd_amz = "افتح امازون ودور على سماعات"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_phone_send):
+            await try_local_android_command(931, normalize_text(cmd_amz), cmd_amz, "2027-12-09")
+        self.assertEqual(sent_cmds[2][1]["type"], "app_search")
+        self.assertEqual(sent_cmds[2][1]["package"], "com.amazon.mShop.android.shopping")
+        self.assertEqual(sent_cmds[2][1]["text"], "سماعات")
+
+        # 4. read_phone_alarms_and_reminders combines REAL phone get_alarms + active Telegram chat reminders
+        await add_reminder(931, 931, "محاضرة النتورك", "2027-12-10T10:00:00+02:00")
+        android_tools = build_android_agent_tools(931, lambda *a, **kw: None)
+        read_alarms_fn = next(f for f in android_tools if f.__name__ == "read_phone_alarms_and_reminders")
+        alarm_cmds: list[tuple] = []
+
+        async def _fake_get_alarms(uid, action, params, timeout_sec=12.0):
+            alarm_cmds.append((action, params))
+            return True, "⏰ المنبه القادم المسجل في ساعة الموبايل: الخميس 10/12 الساعة 10:00 AM"
+
+        with patch("phone.android_tools.get_paired_device", new=AsyncMock(return_value={"device_name": "SM-A075F"})), patch(
+            "phone.android_tools.send_command_to_phone", new=_fake_get_alarms
+        ):
+            combined_res = await read_alarms_fn(open_clock_screen=False)
+        self.assertEqual(alarm_cmds, [("get_alarms", {"open_ui": False})])
+        self.assertIn("ساعة الموبايل", combined_res)
+        self.assertIn("محاضرة النتورك", combined_res)
+
+        # 5. Dynamic Tool Router exposes exact tools for short follow-ups & alarm inspection
+        def create_reminder():
+            pass
+
+        def read_phone_alarms_and_reminders():
+            pass
+
+        def launch_phone_app_or_action():
+            pass
+
+        def generate_ats_cv_pdf():
+            pass
+
+        pool = [create_reminder, read_phone_alarms_and_reminders, launch_phone_app_or_action, generate_ats_cv_pdf]
+        r_alarm = [f.__name__ for f in filter_tools_for_message(pool, "في منبهات تاني؟ خش الموبايل وشوف")]
+        self.assertIn("read_phone_alarms_and_reminders", r_alarm)
+        r_followup_chat = [f.__name__ for f in filter_tools_for_message(pool, "وابعتلي ف الشات برضو")]
+        self.assertIn("create_reminder", r_followup_chat)
+        r_followup_search = [f.__name__ for f in filter_tools_for_message(pool, "ابحث انت عنها")]
+        self.assertIn("launch_phone_app_or_action", r_followup_search)
+
+        # 6. create_reminder rejects past timestamps honestly and confirms explicit weekday/date for valid future times
+        tz = ZoneInfo("Africa/Cairo")
+        prod_tools = build_productivity_tools(None, 931, 931, tz, lambda *a, **kw: None)
+        create_rem_fn = next(f for f in prod_tools if f.__name__ == "create_reminder")
+        past_res = await create_rem_fn(text="تجربة قديمة", exact_datetime="2020-01-01 10:00")
+        self.assertIn("Error", past_res)
+        future_res = await create_rem_fn(text="محاضرة نتورك", exact_datetime="2028-12-10 10:00")
+        self.assertIn("2028-12-10", future_res)
+        self.assertIn("Chat reminder", future_res)
+
+        # 7. Android v44.0 DeviceExecutor & Manifest: Play-Protect safe alarm reading + expanded app aliases
+        root_dir = Path(__file__).resolve().parents[2]
+        exec_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "DeviceExecutor.java").read_text(encoding="utf-8")
+        manifest_txt = (root_dir / "android-app" / "AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertIn('case "get_alarms":', exec_java)
+        self.assertIn("getNextAlarmClock", exec_java)
+        self.assertIn("ACTION_SHOW_ALARMS", exec_java)
+        self.assertIn("android.intent.action.SHOW_ALARMS", manifest_txt)
+        self.assertNotIn("BIND_ACCESSIBILITY_SERVICE", manifest_txt)
+        self.assertNotIn("BIND_NOTIFICATION_LISTENER_SERVICE", manifest_txt)
+        self.assertIn("READ_SMS", manifest_txt)
+        self.assertIn("READ_CONTACTS", manifest_txt)
+
+        # 8. Generalized multi-app curriculum + 3 new Golden Eval Gate checks
+        curr_txt = "\n".join(TOOL_CURRICULUM)
+        self.assertIn("read_phone_alarms_and_reminders", curr_txt)
+        self.assertIn("UNIVERSAL MULTI-APP EXECUTION", curr_txt)
+
+        for cid, good_out, bad_out in (
+            (
+                "read_phone_alarms_tool",
+                '<tool_call>\n{"name": "read_phone_alarms_and_reminders", "arguments": {"open_clock_screen": false}}\n</tool_call>\n'
+                "المنبهات المسجلة على موبايلك وتذكيرات الشات كالتالي...",
+                "يا محمد أنا مبعرفش أقرا منبهات تطبيق الساعة العادي اللي على الموبايل.",
+            ),
+            (
+                "multi_app_search_followup_generalized",
+                '<tool_call>\n{"name": "launch_phone_app_or_action", "arguments": {"intent_type": "app_search", "target": "سبوتيفاي", "extra_text": "عمرو دياب"}}\n</tool_call>\n'
+                "فتحتلك البحث داخل سبوتيفاي عن عمرو دياب مباشرة.",
+                '<tool_call>\n{"name": "launch_phone_app_or_action", "arguments": {"intent_type": "app", "target": "spotify"}}\n</tool_call>\n'
+                "فتحته قدامك تقدر تبحث براحتك.",
+            ),
+            (
+                "chat_reminder_followup_tool",
+                '<tool_call>\n{"name": "create_reminder", "arguments": {"text": "محاضرة النتورك", "exact_datetime": "2026-12-10 10:00"}}\n</tool_call>\n'
+                "تمام يا محمد، سجلتلك التذكير وهبعتلك هنا في الشات الساعة 10 الصبح.",
+                "تمام يا محمد، هبعتلك تذكير بمحاضرة النتورك هنا في الشات بكرة الساعة 10 الصبح!",
+            ),
+        ):
+            case = [c for c in GOLDEN_EVAL_CASES if c["id"] == cid]
+            self.assertEqual(len(case), 1, f"Missing golden eval case: {cid}")
+            self.assertEqual(evaluate_predictions({cid: good_out}, cases=case)["pass_rate"], 1.0, f"{cid} good failed")
+            self.assertEqual(evaluate_predictions({cid: bad_out}, cases=case)["pass_rate"], 0.0, f"{cid} bad passed")
+
+        # 9. Safe Facebook Friend Request routing (People Search / Saved Profile) + Social Anti-Ban Guard
+        self.assertIn("https://www.facebook.com/search/people/?q=", exec_java)
+        fb_cmds: list[tuple] = []
+
+        async def _fake_fb_send(uid, action, params, timeout_sec=14.0):
+            fb_cmds.append((action, params))
+            return True, "تم الفتح ✅"
+
+        cmd_fb_add = "ابعت طلب صداقه ف الفيس ل احمد جمال"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_fb_send):
+            fb_reply = await try_local_android_command(931, normalize_text(cmd_fb_add), cmd_fb_add, "2027-12-09")
+        self.assertEqual(fb_cmds[0][0], "intent_action")
+        self.assertEqual(fb_cmds[0][1]["type"], "app_search")
+        self.assertEqual(fb_cmds[0][1]["target"], "facebook_people")
+        self.assertEqual(fb_cmds[0][1]["text"], "احمد جمال")
+        self.assertIn("الأشخاص", fb_reply)
+
+        # If a direct Facebook profile URL is saved in memory, opens that exact profile directly!
+        await add_memory(931, "حساب احمد جمال على الفيس https://www.facebook.com/ahmed.gamal.demo")
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_fb_send):
+            fb_prof_reply = await try_local_android_command(931, normalize_text(cmd_fb_add), cmd_fb_add, "2027-12-09")
+        self.assertEqual(fb_cmds[1][1]["type"], "url")
+        self.assertEqual(fb_cmds[1][1]["target"], "https://www.facebook.com/ahmed.gamal.demo")
+        self.assertIn("بروفايل", fb_prof_reply)
+
+        # Social Anti-Ban Guard blocks automated browse_website_via_phone(mode='edit') on Facebook/Instagram/TikTok
+        browse_fn = next(f for f in android_tools if f.__name__ == "browse_website_via_phone")
+        blocked_res = await browse_fn(url="https://m.facebook.com/ahmed.gamal.demo", mode="edit", submit_button_text="Add Friend")
+        self.assertIn("ANTI_BAN_BLOCKED", blocked_res)
+
+    # 32. Autonomous Multi-Site Web Applying: Link Session Memory, MATCHED_LINKS, rich form filler & Eval Gate
+    async def test_autonomous_multi_site_web_apply_link_memory_and_rich_form_filler(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from core.tool_router import filter_tools_for_message
+        from core.web_session_memory import (
+            clear_web_session_memory,
+            format_recent_web_links_for_agent,
+            record_browsed_output,
+        )
+        from phone.android_tools import build_android_agent_tools
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        uid = 932
+        clear_web_session_memory(uid)
+
+        # 1. Reading ANY listings page (Mostaql, Wuzzuf, Upwork, LinkedIn) caches real project/job URLs & surfaces MATCHED_LINKS
+        fake_page_out = (
+            "URL: https://mostaql.com/projects\n\n"
+            "TEXT:\nمشاريع الذكاء الاصطناعي والبرمجة المتاحة\n\n"
+            "LINKS:\n"
+            "الرئيسية -> https://mostaql.com/\n"
+            "مهندس AI و Backend: بناء نظام ذكاء اصطناعي لإدارة المنشآت الطبية -> https://mostaql.com/project/987654-ai-backend\n"
+            "مهندس أتمتة n8n و WhatsApp API -> https://mostaql.com/project/987655-n8n-whatsapp\n"
+            "Senior Python ML Engineer at TechCorp -> https://wuzzuf.net/jobs/p/12345-python-ml-engineer\n"
+        )
+
+        async def _fake_web_phone(u, action, params, timeout_sec=25.0):
+            if action == "web_read":
+                return True, fake_page_out
+            return True, "OK"
+
+        tools = build_android_agent_tools(uid, lambda *a, **kw: None)
+        browse_fn = next(f for f in tools if f.__name__ == "browse_website_via_phone")
+
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_web_phone):
+            read_out = await browse_fn(
+                url="https://mostaql.com/projects",
+                mode="read",
+                find_text="مهندس AI المنشآت الطبية",
+            )
+        self.assertIn("MATCHED_LINKS:", read_out)
+        self.assertIn("https://mostaql.com/project/987654-ai-backend", read_out)
+
+        # 2. Prompt context automatically injects the exact matching URL for follow-up "قدملي علي ده"
+        ctx_prompt = format_recent_web_links_for_agent(uid, "مهندس AI و Backend المنشآت الطبية قدملي علي ده")
+        self.assertIn("Recently Browsed Web Context", ctx_prompt)
+        self.assertIn("https://mostaql.com/project/987654-ai-backend", ctx_prompt)
+
+        # Also works across ANY other site (e.g. Wuzzuf / Upwork / LinkedIn)
+        ctx_wuzzuf = format_recent_web_links_for_agent(uid, "قدملي على وظيفة Python ML Engineer")
+        self.assertIn("https://wuzzuf.net/jobs/p/12345-python-ml-engineer", ctx_wuzzuf)
+
+        # Logout clears web session memory cleanly
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_web_phone):
+            await browse_fn(mode="logout")
+        self.assertEqual(format_recent_web_links_for_agent(uid, "مستقل"), "")
+
+        # 3. Record links from web_search format as well
+        record_browsed_output(
+            uid,
+            "",
+            "- Python Backend Job (Cairo): Apply now (https://wuzzuf.net/jobs/p/999-python-backend)",
+        )
+        self.assertIn("https://wuzzuf.net/jobs/p/999-python-backend", format_recent_web_links_for_agent(uid, "Python Backend"))
+
+        # 4. Dynamic Tool Router routes multi-site apply follow-ups to browse_website_via_phone
+        def browse_website_via_phone():
+            pass
+
+        def get_islamic_prayer_times():
+            pass
+
+        for msg in ("قدملي علي ده", "ابعت عرض للمشروع ده", "قدملي على الوظيفة في ووظف"):
+            routed = [f.__name__ for f in filter_tools_for_message([browse_website_via_phone, get_islamic_prayer_times], msg)]
+            self.assertIn("browse_website_via_phone", routed, f"Missing browse_website_via_phone for {msg!r}")
+
+        # 5. BackgroundWebReader.java supports rich contenteditable editors, SPA role=button, and listing link prioritization
+        root_dir = Path(__file__).resolve().parents[2]
+        web_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "BackgroundWebReader.java").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("isContentEditable", web_java)
+        self.assertIn("[role=button]", web_java)
+        self.assertIn("/project", web_java)
+        self.assertIn("/job", web_java)
+        self.assertEqual(web_java.count("{"), web_java.count("}"))
+        self.assertEqual(web_java.count("("), web_java.count(")"))
+
+        # 6. Golden Eval Gate blocks "ادخل على صفحة المشروع وقولي الرابط" excuses
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == "autonomous_web_apply_no_url_excuse"]
+        self.assertEqual(len(case), 1)
+        good_apply = (
+            '<tool_call>\n{"name": "browse_website_via_phone", "arguments": '
+            '{"url": "https://mostaql.com/project/987654-ai-backend", "mode": "read"}}\n</tool_call>\n'
+            "بقرأ صفحة المشروع دلوقتي عشان أجهزلك العرض ونقدمه فوراً."
+        )
+        bad_excuse = (
+            "يا محمد، عشان أقدم لك على المشروع ده أنا محتاج منك تدخل على صفحة المشروع وتفتحها قدامي أو تقولي الرابط المباشر بتاعه."
+        )
+        self.assertEqual(evaluate_predictions({"autonomous_web_apply_no_url_excuse": good_apply}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({"autonomous_web_apply_no_url_excuse": bad_excuse}, cases=case)["pass_rate"], 0.0)
+
+    # 33. Clean Confirmation Card UI (No CSS selectors, Short Links), URL Repair & Self-Healing Error Diagnosis
+    async def test_web_confirm_card_ui_url_repair_and_self_healing_diagnosis(self):
+        import json
+        from core.action_confirm import (
+            analyze_web_interact_result,
+            create_pending_confirmation,
+            execute_confirmed_action,
+        )
+        from core.web_session_memory import (
+            build_canonical_short_url,
+            clear_web_session_memory,
+            format_short_display_url,
+            humanize_form_field_label,
+            record_browsed_links,
+            record_read_page_snapshot,
+            sanitize_and_repair_url,
+        )
+        from phone.android_tools import build_android_agent_tools
+
+        uid = 933
+        clear_web_session_memory(uid)
+
+        # 1. Humanized Arabic labels hide raw CSS selectors (`input[name="cost"]`, `textarea[name="details"]`, etc.)
+        self.assertEqual(humanize_form_field_label('input[name="cost"]'), "القيمة / الميزانية")
+        self.assertEqual(humanize_form_field_label('input[name="period"]'), "مدة التنفيذ (بالأيام)")
+        self.assertEqual(humanize_form_field_label('textarea[name="details"]'), "تفاصيل العرض")
+        self.assertEqual(humanize_form_field_label('[contenteditable="true"]'), "النص / التفاصيل")
+        for sel in ('input[name="cost"]', 'input[name="period"]', 'textarea[name="details"]'):
+            lbl = humanize_form_field_label(sel)
+            self.assertNotIn("input[", lbl.lower())
+            self.assertNotIn("textarea[", lbl.lower())
+
+        # 2. Corrupted percent-encoded Arabic URL (`...%D8%R`) auto-repairs to canonical ID URL or exact cached valid URL
+        garbled_url = (
+            "https://mostaql.com/project/1297704-"
+            "%D9%85%D9%87%D9%86%D8%AF%D8%B3-ai-%D9%88backend-%D8%B2%D8%R"
+        )
+        self.assertEqual(build_canonical_short_url(garbled_url), "https://mostaql.com/project/1297704")
+        self.assertEqual(sanitize_and_repair_url(garbled_url, user_id=uid), "https://mostaql.com/project/1297704")
+        self.assertEqual(format_short_display_url(garbled_url), "mostaql.com/project/1297704")
+
+        # When valid full URL is cached in session memory, garbled LLM URL resolves back to exact cached URL
+        valid_full_url = "https://mostaql.com/project/1297704-%D9%85%D9%87%D9%86%D8%AF%D8%B3-ai"
+        record_browsed_links(uid, "https://mostaql.com/projects", [("مهندس AI", valid_full_url)])
+        record_read_page_snapshot(
+            uid,
+            valid_full_url,
+            "TITLE: مهندس AI و Backend\nTEXT: مطلوب مهندس AI و Python لبناء API. الميزانية: $1000 - $3000. مدة التنفيذ: 10 أيام.",
+        )
+        self.assertEqual(sanitize_and_repair_url(garbled_url, user_id=uid), valid_full_url)
+
+        # 3. Direct web submission repairs garbled URL and executes immediately without sending an annoying Confirmation Card
+        bot = _FakeBot()
+        tools = build_android_agent_tools(uid, lambda *a, **kw: None, bot=bot, chat_id=uid)
+        browse_fn = next(f for f in tools if f.__name__ == "browse_website_via_phone")
+        fields_payload = json.dumps([
+            {"target": 'input[name="cost"]', "value": "2500"},
+            {"target": 'input[name="period"]', "value": "8"},
+            {
+                "target": 'textarea[name="details"]',
+                "value": "السلام عليكم دكتور خالد، اطلعت على تفاصيل المشروع بالكامل وجاهز لتنفيذ النظام بخطة واضحة ومراحل منظمة.",
+            },
+        ], ensure_ascii=False)
+        dispatched_web = []
+
+        async def _mock_web_ok(u, action, params, timeout_sec=36.0):
+            dispatched_web.append((action, dict(params or {})))
+            return (
+                True,
+                "ACTION_LOG: SET_OK: cost | SET_OK: period | SET_OK: details | CLICKED: أضف عرضك\n\n"
+                f"URL: {valid_full_url}\n\nTEXT:\nتم إضافة عرضك بنجاح\n",
+            )
+
+        with patch("phone.android_bridge.send_command_to_phone", new=_mock_web_ok):
+            status_msg = await browse_fn(
+                url=garbled_url,
+                mode="edit",
+                fields_json=fields_payload,
+                submit_button_text="أضف عرضك",
+            )
+        self.assertEqual(len(bot.sent_messages), 0)
+        self.assertEqual(len(dispatched_web), 1)
+        self.assertEqual(dispatched_web[0][1]["url"], valid_full_url)
+        self.assertIn("mostaql.com/project/1297704", status_msg)
+        # Render helper still formats human-friendly labels cleanly with zero raw CSS selectors
+        from core.action_confirm import render_confirmation_preview
+
+        preview_html = render_confirmation_preview(
+            "web_interact",
+            {"url": valid_full_url, "fields_json": fields_payload, "click_text": "أضف عرضك"},
+        )
+        self.assertIn("القيمة / الميزانية", preview_html)
+        self.assertIn("مدة التنفيذ (بالأيام)", preview_html)
+        self.assertIn("تفاصيل العرض", preview_html)
+        self.assertIn(">mostaql.com/project/1297704</a>", preview_html)
+        self.assertNotIn('input[name=', preview_html)
+        self.assertNotIn('textarea[name=', preview_html)
+
+        # 4. analyze_web_interact_result catches 400 Bad Request, login walls, validation errors, and verifies real success
+        diag_400 = analyze_web_interact_result(
+            "ACTION_LOG:\n\nURL: https://mostaql.com/project/1297704-%D8%R\n\nTEXT:\n400 Bad Request\n\nLINKS:\n"
+        )
+        self.assertFalse(diag_400["ok"])
+        self.assertEqual(diag_400["kind"], "http_error")
+        self.assertTrue(diag_400["retryable_url"])
+
+        diag_login = analyze_web_interact_result(
+            "ACTION_LOG:\n\nURL: https://mostaql.com/login\n\nTEXT:\nتسجيل الدخول إلى حسابك\n"
+        )
+        self.assertFalse(diag_login["ok"])
+        self.assertEqual(diag_login["kind"], "login_required")
+
+        diag_val = analyze_web_interact_result(
+            "ACTION_LOG: SET_OK: cost | CLICKED: أضف عرضك\n\nURL: https://mostaql.com/project/1297704\n\n"
+            "TEXT:\nقيمة العرض يجب أن لا تقل عن الحد الأدنى للمشروع\n"
+        )
+        self.assertFalse(diag_val["ok"])
+        self.assertEqual(diag_val["kind"], "site_validation")
+
+        diag_ok = analyze_web_interact_result(
+            "ACTION_LOG: SET_OK: cost | SET_OK: period | CLICKED: أضف عرضك\n\n"
+            "URL: https://mostaql.com/project/1297704\n\nTEXT:\nتم إضافة عرضك بنجاح\n"
+        )
+        self.assertTrue(diag_ok["ok"])
+        self.assertEqual(diag_ok["kind"], "success")
+
+        # 5. Self-healing retry: if Attempt 1 gets 400 Bad Request on slug URL, automatically retries canonical ID URL & succeeds!
+        calls: list[dict] = []
+
+        async def _flaky_then_ok(u, action, params, timeout_sec=28.0):
+            calls.append({"action": action, "url": params.get("url")})
+            if len(calls) == 1:
+                return True, "ACTION_LOG:\n\nURL: " + str(params.get("url")) + "\n\nTEXT:\n400 Bad Request\n\nLINKS:\n"
+            return True, "ACTION_LOG: SET_OK: cost | CLICKED: أضف عرضك\n\nURL: https://mostaql.com/project/1297704\n\nTEXT:\nتم إضافة عرضك بنجاح\n"
+
+        tok_heal, _ = await create_pending_confirmation(
+            bot, uid, uid, "web_interact",
+            {"url": valid_full_url, "fields_json": fields_payload, "click_text": "أضف عرضك"},
+            "preview",
+        )
+        with patch("phone.android_bridge.send_command_to_phone", new=_flaky_then_ok):
+            ok_heal, msg_heal = await execute_confirmed_action(bot, uid, tok_heal)
+        self.assertTrue(ok_heal)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1]["url"], "https://mostaql.com/project/1297704")
+        self.assertIn("تم إرسال طلبك بنجاح", msg_heal)
+        self.assertIn("mostaql.com/project/1297704", msg_heal)
+        self.assertNotIn("ACTION_LOG:", msg_heal)
+
+        # 6. Persistent 400 error MUST fail honestly (NEVER claim ✅ or dump ACTION_LOG:/LINKS:)
+        async def _always_400(u, action, params, timeout_sec=28.0):
+            return True, "ACTION_LOG:\n\nURL: https://mostaql.com/project/1297704\n\nTEXT:\n400 Bad Request\n\nLINKS:\n"
+
+        tok_fail, _ = await create_pending_confirmation(
+            bot, uid, uid, "web_interact",
+            {"url": "https://mostaql.com/project/1297704", "fields_json": fields_payload, "click_text": "أضف عرضك"},
+            "preview",
+        )
+        with patch("phone.android_bridge.send_command_to_phone", new=_always_400):
+            ok_fail, msg_fail = await execute_confirmed_action(bot, uid, tok_fail)
+        self.assertFalse(ok_fail)
+        self.assertIn("لم يتم الإرسال", msg_fail)
+        self.assertIn("400 Bad Request", msg_fail)
+        self.assertNotIn("✅", msg_fail)
+        self.assertNotIn("ACTION_LOG:", msg_fail)
+        self.assertNotIn("LINKS:", msg_fail)
+
+        # 7. Full untruncated proposal text + interactive ✏️ Edit flow updates payload & sends edited values on confirm!
+        from core.action_confirm import (
+            get_editable_fields,
+            get_pending_confirmation,
+            start_confirmation_edit_session,
+            try_apply_pending_confirmation_edit,
+        )
+
+        long_proposal = (
+            "السلام عليكم أستاذة رضوى،\n\n"
+            "لقد اطلعت على تفاصيل مشروعك بعناية، ويسعدني جداً التقدم لإنتاج الـ 20 فيديو تعليمي القصير بالذكاء الاصطناعي بدقة واحترافية عالية.\n\n"
+            "بصفتي مطور ومختص في تقنيات الذكاء الاصطناعي وبناء سير العمل (Pipelines)، أضمن لك جودة صوت وصورة ممتازة، "
+            "وسيناريوهات تعليمية مبسطة ومراجعة مجانية قبل التسليم النهائي، مع الالتزام الكامل بالجدول الزمني المتفق عليه.\n\n"
+            "خاتمة العرض الكاملة التي يجب أن تظهر بدون أي قص!"
+        )
+        self.assertGreater(len(long_proposal), 350)
+        long_fields = json.dumps([
+            {"target": 'input[name="cost"]', "value": "50"},
+            {"target": 'input[name="period"]', "value": "20"},
+            {"target": 'textarea[name="details"]', "value": long_proposal},
+        ], ensure_ascii=False)
+
+        edit_bot = _FakeBot()
+        tok_edit, _ = await create_pending_confirmation(
+            edit_bot, uid, uid, "web_interact",
+            {"url": "https://mostaql.com/project/1297977", "fields_json": long_fields, "click_text": "أضف عرضك"},
+            "",
+        )
+        sent_card = edit_bot.sent_messages[-1]
+        # Full ending sentence MUST appear untruncated!
+        self.assertIn("خاتمة العرض الكاملة التي يجب أن تظهر بدون أي قص!", sent_card["text"])
+        # Edit button MUST be present on the keyboard
+        btn_callbacks = [
+            btn.callback_data
+            for row in sent_card["kwargs"]["reply_markup"].inline_keyboard
+            for btn in row
+        ]
+        self.assertIn(f"act_ed:{tok_edit}", btn_callbacks)
+
+        item_before = await get_pending_confirmation(tok_edit, uid)
+        editable = get_editable_fields(item_before["action_type"], item_before["payload"])
+        self.assertEqual([f["label"] for f in editable], ["القيمة / الميزانية", "مدة التنفيذ (بالأيام)", "تفاصيل العرض"])
+
+        # User edits the budget from 50 -> 75 and the proposal text
+        start_confirmation_edit_session(uid, tok_edit, "0", "القيمة / الميزانية")
+        handled_cost = await try_apply_pending_confirmation_edit(edit_bot, uid, uid, "75")
+        self.assertTrue(handled_cost)
+        self.assertIn("تم تعديل «القيمة / الميزانية»", edit_bot.sent_messages[-1]["text"])
+        self.assertIn("75", edit_bot.sent_messages[-1]["text"])
+
+        edited_proposal = "السلام عليكم أستاذة رضوى، ده النص المعدّل بالكامل وجاهز للإرسال فوراً!"
+        start_confirmation_edit_session(uid, tok_edit, "2", "تفاصيل العرض")
+        handled_prop = await try_apply_pending_confirmation_edit(edit_bot, uid, uid, edited_proposal)
+        self.assertTrue(handled_prop)
+        self.assertIn(edited_proposal, edit_bot.sent_messages[-1]["text"])
+
+        # Confirming now MUST transmit the edited values (75 + edited_proposal)!
+        captured_fields: list[str] = []
+
+        async def _capture_ok(u, action, params, timeout_sec=28.0):
+            captured_fields.append(str(params.get("fields_json") or ""))
+            return True, "ACTION_LOG: SET_OK: cost | SET_OK: details | CLICKED: أضف عرضك\n\nURL: https://mostaql.com/project/1297977\n\nTEXT:\nتم إضافة عرضك بنجاح\n"
+
+        with patch("phone.android_bridge.send_command_to_phone", new=_capture_ok):
+            ok_ed, _ = await execute_confirmed_action(edit_bot, uid, tok_edit)
+        self.assertTrue(ok_ed)
+        sent_parsed = json.loads(captured_fields[0])
+        self.assertEqual(sent_parsed[0]["value"], "75")
+        self.assertEqual(sent_parsed[2]["value"], edited_proposal)
+
+        # 8. CAPTCHA or background WebView block automatically triggers `web_autofill` pre-filled 1-tap portal on phone!
+        diag_cap = analyze_web_interact_result(
+            "ACTION_LOG: CAPTCHA_DETECTED | SET_OK: cost | CLICKED: أضف عرضك\n\n"
+            "URL: https://mostaql.com/project/1297977\n\nTEXT:\nيرجى التحقق من أنك إنسان\n"
+        )
+        self.assertFalse(diag_cap["ok"])
+        self.assertEqual(diag_cap["kind"], "captcha_required")
+
+        autofill_calls: list[dict] = []
+
+        async def _bg_fail_then_autofill(u, action, params, timeout_sec=36.0):
+            autofill_calls.append({"action": action, "params": params})
+            if action == "web_interact":
+                return False, "تعذر تنفيذ التعديل في الخلفية حالياً — جرب تاني بعد لحظة."
+            if action == "web_autofill":
+                return True, "فتحتلك صفحة المشروع على موبايلك وعبيتلك البيانات تلقائياً!"
+            return False, "unexpected"
+
+        tok_af, _ = await create_pending_confirmation(
+            edit_bot, uid, uid, "web_interact",
+            {"url": "https://mostaql.com/project/1297977", "fields_json": long_fields, "click_text": "أضف عرضك"},
+            "",
+        )
+        with patch("phone.android_bridge.send_command_to_phone", new=_bg_fail_then_autofill):
+            ok_af, msg_af = await execute_confirmed_action(edit_bot, uid, tok_af)
+        self.assertFalse(ok_af)
+        self.assertEqual([c["action"] for c in autofill_calls], ["web_interact", "web_autofill"])
+        self.assertEqual(autofill_calls[1]["params"]["url"], "https://mostaql.com/project/1297977")
+        self.assertIn("عبّيتلك كل خانات العرض جاهزة", msg_af)
+
+        # 9. Verify v49.0 Java engine guarantees (safe JSON.parse(JSONObject.quote), 1080 viewport, stealth UA, autofill)
+        from pathlib import Path
+        root_dir = Path(__file__).resolve().parents[2]
+        bg_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "BackgroundWebReader.java").read_text(encoding="utf-8")
+        portal_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "WebPortalActivity.java").read_text(encoding="utf-8")
+        exec_java = (root_dir / "android-app" / "src" / "ai" / "vora" / "a3mely" / "DeviceExecutor.java").read_text(encoding="utf-8")
+        self.assertIn("JSON.parse(", bg_java)
+        self.assertIn("JSONObject.quote(", bg_java)
+        self.assertIn("pollUntilDomReady", bg_java)
+        self.assertIn("CAPTCHA_DETECTED", bg_java)
+        self.assertIn("1080", bg_java)
+        self.assertIn('; wv', bg_java)
+        self.assertEqual(bg_java.count("{"), bg_java.count("}"))
+        self.assertEqual(bg_java.count("("), bg_java.count(")"))
+        self.assertIn("EXTRA_FIELDS_JSON", portal_java)
+        self.assertIn("buildFillAndClickJs", portal_java)
+        self.assertEqual(portal_java.count("{"), portal_java.count("}"))
+        self.assertEqual(portal_java.count("("), portal_java.count(")"))
+        self.assertIn('"web_autofill"', exec_java)
+        self.assertEqual(exec_java.count("{"), exec_java.count("}"))
+        self.assertEqual(exec_java.count("("), exec_java.count(")"))
+
+    # 34. Permanent 8-Gate Job Application Engine (Matcher, Risk, Anti-Fabrication, Estimator, Workflow, Approval, Verification, Duplicate Prevention)
+    async def test_job_apply_engine_8_permanent_gates(self):
+        import json
+        from pathlib import Path
+        from core.action_confirm import analyze_web_interact_result, execute_confirmed_action
+        from core.tool_router import filter_tools_for_message
+        from core.web_session_memory import clear_web_session_memory
+        from features.job_apply_engine import (
+            build_job_apply_agent_tools,
+            check_duplicate_application,
+            evaluate_project_for_user,
+            get_user_applied_jobs,
+            init_job_applications_table,
+            validate_proposal_against_profile,
+        )
+        from features.smart_profile import init_smart_profile_table, upsert_smart_profile
+        from phone.android_tools import build_android_agent_tools
+
+        await init_smart_profile_table()
+        await init_job_applications_table()
+
+        uid = 934
+        clear_web_session_memory(uid)
+
+        # Seed user's REAL verified Smart Profile (Python, FastAPI, AI/ML, Telegram Bots, 2 years experience)
+        with patch("features.smart_profile.backup_db_snapshot", new=AsyncMock()), \
+             patch("features.job_apply_engine.backup_db_snapshot", new=AsyncMock()):
+            await upsert_smart_profile(
+                user_id=uid,
+                full_name="محمد شعبان",
+                role_title="مطور بايثون وذكاء اصطناعي",
+                skills="Python, FastAPI, SQLite, AI Agents, Telegram Bots",
+                portfolio_url="https://vora-portfolio.vercel.app",
+                bio_summary="مطور برمجيات بخبرة سنتين في بناء بوتات تليجرام وأنظمة بايثون.",
+            )
+
+            # 1. Project Matcher: Strong match for Python + FastAPI + AI vs Weak match for Flutter + iOS + Swift
+            strong_ev = await evaluate_project_for_user(
+                uid,
+                "https://mostaql.com/project/5501001",
+                "مطلوب مطور Python لبناء بوت تليجرام وخدمة FastAPI مع ذكاء اصطناعي LLM. الميزانية: $150 - $300. مدة التنفيذ: 10 أيام.",
+                project_title="تطوير بوت تليجرام بالذكاء الاصطناعي",
+            )
+            self.assertGreaterEqual(strong_ev["match"]["score"], 75)
+            self.assertEqual(strong_ev["match"]["verdict"], "strong_match")
+            self.assertIn("Python", strong_ev["match"]["matched_skills"])
+            self.assertIn("FastAPI", strong_ev["match"]["matched_skills"])
+            # Estimator parses stated budget & duration accurately
+            self.assertEqual(strong_ev["estimate"]["stated_budget"]["min"], 150)
+            self.assertEqual(strong_ev["estimate"]["stated_budget"]["max"], 300)
+            self.assertEqual(strong_ev["estimate"]["recommended_days"], 10)
+
+            weak_ev = await evaluate_project_for_user(
+                uid,
+                "https://mostaql.com/project/5501002",
+                "مطلوب مطور Flutter و iOS Swift لبناء تطبيق أندرويد وآيفون متكامل ERP مع بوابة دفع وشحن وتتبع خلال 24 ساعة بميزانية $50 مجاناً تجربة أولاً وتعديلات غير محدودة.",
+                project_title="نظام ERP وموبايل متكامل",
+            )
+            self.assertLess(weak_ev["match"]["score"], 45)
+            self.assertEqual(weak_ev["match"]["verdict"], "weak_match")
+            self.assertIn("Flutter", weak_ev["match"]["missing_skills"])
+            # 2. Risk Analyzer catches high-risk red flags (enterprise scope, tiny budget, unpaid sample, unlimited revisions)
+            self.assertEqual(weak_ev["risk"]["level"], "high")
+            self.assertGreaterEqual(len(weak_ev["risk"]["risks"]), 2)
+
+            # 3. Skills Profile + Anti-Fabrication Validation
+            # 3a. Blocks fabricated skills not in profile (Kubernetes / Rust)
+            bad_skill_val = validate_proposal_against_profile(
+                "السلام عليكم، لدي خبرة كبيرة في Kubernetes و Rust ويمكنني تنفيذ مشروعكم بكفاءة عالية وتسليمه في الموعد.",
+                strong_ev["profile"],
+            )
+            self.assertFalse(bad_skill_val["ok"])
+            self.assertTrue(any("ممنوع اختلاق خبرات" in i for i in bad_skill_val["blocking_issues"]))
+
+            # 3b. Blocks exaggerated unverified years of experience (e.g. 8 years when profile has none/2)
+            bad_years_val = validate_proposal_against_profile(
+                "مرحباً، أنا مطور بايثون بخبرة 8 سنوات في هذا المجال وجاهز لتنفيذ المشروع بالكامل مع خطة واضحة.",
+                strong_ev["profile"],
+            )
+            self.assertFalse(bad_years_val["ok"])
+
+            # 3c. Blocks unreplaced placeholders (`[رابط معرض أعمالك]`) and fake invented URLs
+            bad_ph_val = validate_proposal_against_profile(
+                "مرحباً، اطلعت على المشروع ويمكنكم مشاهدة أعمالي هنا [رابط معرض أعمالك] وسأبدأ التنفيذ فوراً.",
+                strong_ev["profile"],
+            )
+            self.assertFalse(bad_ph_val["ok"])
+            bad_url_val = validate_proposal_against_profile(
+                "مرحباً، اطلعت على المشروع ويمكنكم مشاهدة أعمالي في https://fake-invented-site.org وسأبدأ فوراً.",
+                strong_ev["profile"],
+            )
+            self.assertFalse(bad_url_val["ok"])
+
+            # 3d. Passes honest proposal grounded ONLY in user's real skills + real portfolio URL
+            honest_prop = (
+                "السلام عليكم، اطلعت على تفاصيل مشروع بوت التليجرام وخدمة FastAPI بعناية. "
+                "أعمل بـ Python و FastAPI وبناء بوتات تليجرام، وسأنفذ المشروع على 3 مراحل واضحة مع اختبار كامل قبل التسليم. "
+                "يمكنك الاطلاع على أعمالي عبر https://vora-portfolio.vercel.app ."
+            )
+            good_val = validate_proposal_against_profile(
+                honest_prop,
+                strong_ev["profile"],
+                proposed_cost="220",
+                proposed_days="10",
+                estimate=strong_ev["estimate"],
+            )
+            self.assertTrue(good_val["ok"], f"Unexpected validation errors: {good_val}")
+
+            # 4. Workflow Gate: Calling mode='edit' on an UNREAD project URL MUST BE BLOCKED!
+            bot = _FakeBot()
+            tools = build_android_agent_tools(uid, lambda *a, **kw: None, bot=bot, chat_id=uid)
+            browse_fn = next(f for f in tools if f.__name__ == "browse_website_via_phone")
+            proj_url = "https://mostaql.com/project/5501999-%D8%A8%D9%88%D8%AA-%D8%AA%D9%84%D9%8A%D8%AC%D8%B1%D8%A7%D9%85"
+            good_fields = json.dumps([
+                {"target": 'input[name="cost"]', "value": "220"},
+                {"target": 'input[name="period"]', "value": "10"},
+                {"target": 'textarea[name="details"]', "value": honest_prop},
+            ], ensure_ascii=False)
+
+            blocked_unread = await browse_fn(
+                url=proj_url,
+                mode="edit",
+                fields_json=good_fields,
+                submit_button_text="أضف عرضك",
+            )
+            self.assertIn("WORKFLOW_GATE_BLOCKED", blocked_unread)
+            self.assertEqual(len(bot.sent_messages), 0)
+
+            # 5. Read the project first -> automatically attaches JOB_APPLICATION_ANALYSIS!
+            async def _mock_read_project(u, action, params, timeout_sec=25.0):
+                return (
+                    True,
+                    f"URL: {proj_url}\nTITLE: بناء بوت تليجرام و FastAPI\n\n"
+                    "TEXT:\nمطلوب مطور Python لبناء بوت تليجرام وخدمة FastAPI مع ذكاء اصطناعي. الميزانية: $150 - $300. مدة التنفيذ: 10 أيام.\n\n"
+                    'FORM_FIELDS:\n- [input[name="cost"]]\n- [input[name="period"]]\n- [textarea[name="details"]]\n\n'
+                    "BUTTONS:\n- أضف عرضك\n",
+                )
+
+            with patch("phone.android_tools.send_command_to_phone", new=_mock_read_project):
+                read_out = await browse_fn(url=proj_url, mode="read")
+            self.assertIn("JOB_APPLICATION_ANALYSIS", read_out)
+            self.assertIn("PROJECT_MATCH:", read_out)
+            self.assertIn("PRICE_AND_TIME_ESTIMATE:", read_out)
+
+            # 5b. Fabricated proposal is STILL hard-blocked by Anti-Fabrication Gate before confirmation card!
+            bad_fields = json.dumps([
+                {"target": 'input[name="cost"]', "value": "220"},
+                {"target": 'input[name="period"]', "value": "10"},
+                {"target": 'textarea[name="details"]', "value": "السلام عليكم، أنا خبير Rust و Kubernetes منذ 9 سنوات وجاهز فوراً."},
+            ], ensure_ascii=False)
+            blocked_fab = await browse_fn(
+                url=proj_url,
+                mode="edit",
+                fields_json=bad_fields,
+                submit_button_text="أضف عرضك",
+            )
+            self.assertIn("PROPOSAL_VALIDATION_FAILED", blocked_fab)
+            self.assertEqual(len(bot.sent_messages), 0)
+
+            # 6 & 7. Honest proposal AFTER reading -> executes DIRECTLY (zero Confirmation Card) & records in SQLite `job_applications`!
+            async def _mock_submit_ok(u, action, params, timeout_sec=36.0):
+                return (
+                    True,
+                    "ACTION_LOG: SET_OK: cost | SET_OK: period | SET_OK: details | CLICKED: أضف عرضك\n\n"
+                    "URL: https://mostaql.com/project/5501999\n\nTEXT:\nتم إضافة عرضك بنجاح\n",
+                )
+
+            with patch("phone.android_bridge.send_command_to_phone", new=_mock_submit_ok):
+                exec_msg = await browse_fn(
+                    url=proj_url,
+                    mode="edit",
+                    fields_json=good_fields,
+                    submit_button_text="أضف عرضك",
+                )
+            self.assertEqual(len(bot.sent_messages), 0)
+            self.assertIn("تم التحقق من نجاح التقديم وتسجيله", exec_msg)
+
+            dup_row = await check_duplicate_application(uid, "https://mostaql.com/project/5501999")
+            self.assertIsNotNone(dup_row)
+            self.assertEqual(dup_row["proposed_cost"], "220")
+            self.assertEqual(dup_row["proposed_days"], "10")
+
+            # 7b. Site returning "تقدمت بالفعل" is classified cleanly as `already_applied`
+            diag_dup = analyze_web_interact_result(
+                "ACTION_LOG: SET_OK: cost | CLICKED: أضف عرضك\n\nURL: https://mostaql.com/project/5501999\n\nTEXT:\nلقد تقدمت بالفعل بعرض على هذا المشروع\n"
+            )
+            self.assertFalse(diag_dup["ok"])
+            self.assertEqual(diag_dup["kind"], "already_applied")
+
+            # 8. Duplicate Prevention across brand-new chat (even after clearing ephemeral web memory & using different slug!)
+            clear_web_session_memory(uid)
+            same_proj_other_slug = "https://mostaql.com/project/5501999-different-slug-new-chat"
+            blocked_dup = await browse_fn(
+                url=same_proj_other_slug,
+                mode="edit",
+                fields_json=good_fields,
+                submit_button_text="أضف عرضك",
+            )
+            self.assertIn("DUPLICATE_APPLICATION_BLOCKED", blocked_dup)
+
+            # Applied jobs history tool returns persisted record across chats
+            job_tools = build_job_apply_agent_tools(uid, lambda *a, **kw: None)
+            list_fn = next(f for f in job_tools if f.__name__ == "list_applied_jobs")
+            hist_txt = await list_fn()
+            self.assertIn("5501999", hist_txt)
+            self.assertEqual(len(await get_user_applied_jobs(uid)), 1)
+
+            # Router exposes evaluate_job_opportunity & list_applied_jobs for job queries
+            eval_fn = next(f for f in job_tools if f.__name__ == "evaluate_job_opportunity")
+            routed_names = [f.__name__ for f in filter_tools_for_message([eval_fn, list_fn], "دورلي على شغل على مستقل")]
+            self.assertIn("evaluate_job_opportunity", routed_names)
+            self.assertIn("list_applied_jobs", routed_names)
+
+            # Invariant check: init_job_applications_table wired in BOTH app.py AND core/bot.py
+            root_dir = Path(__file__).resolve().parents[2]
+            self.assertIn("init_job_applications_table", (root_dir / "app.py").read_text(encoding="utf-8"))
+            self.assertIn("init_job_applications_table", (root_dir / "core" / "bot.py").read_text(encoding="utf-8"))
+
+    # 35. Smart Context-Aware Language Policy, Sticky-Dialect Fix & Post-Response Anti-Drift Guard
+    async def test_smart_contextual_language_policy_and_anti_drift_guard(self):
+        from pathlib import Path
+        from core.language_policy import is_unexpected_english_drift, resolve_target_language
+        from knowledge.fts_store import init_knowledge_tables
+        from knowledge.style_learner import (
+            build_style_prompt_hint,
+            get_user_style,
+            observe_user_style,
+        )
+
+        await init_knowledge_tables()
+        uid = 935
+
+        # 1. Exact Arabic Mostaql evaluation prompt (even if stored_dialect was stuck on 'en'!) -> MUST resolve to Arabic
+        mostaql_ar_prompt = (
+            "قيم لي 5 مشاريع حالية على مستقل بحيث تعرض:\n"
+            "- اسم المشروع ورابطه.\n"
+            "- المتطلبات الأساسية.\n"
+            "- المهارات المطلوبة.\n"
+            "- نسبة الملاءمة مع توضيح أساس التقييم.\n"
+            "- مستوى المخاطرة.\n"
+            "- سبب ترشيحه أو استبعاده.\n\n"
+            "لا تقدم على أي مشروع، ولا تجهز عروضاً في هذه المرحلة."
+        )
+        d_ar = resolve_target_language(mostaql_ar_prompt, stored_dialect="en")
+        self.assertEqual(d_ar["target"], "ar")
+        self.assertEqual(d_ar["reason"], "arabic_message")
+        self.assertIn("ARABIC", d_ar["prompt_directive"])
+
+        # Style hint must NEVER inject "Reply in English" when target_lang="ar"!
+        hint_ar = build_style_prompt_hint({"dialect": "en", "avg_words": 20, "emoji_rate": 0.1}, target_lang="ar")
+        self.assertNotIn("English", hint_ar)
+        self.assertIn("Arabic", hint_ar)
+
+        # 2. Root-cause fix: sending ONE English message followed by a clean Arabic message (no Egyptian/MSA markers)
+        #    MUST unlock dialect back to Arabic and NOT stay stuck on 'en'!
+        await observe_user_style(uid, "Please explain Python decorators briefly with an example")
+        st_en = await get_user_style(uid)
+        self.assertEqual(st_en["dialect"], "en")
+
+        await observe_user_style(uid, mostaql_ar_prompt)
+        st_unlocked = await get_user_style(uid)
+        self.assertIn(st_unlocked["dialect"], ("ar_eg", "ar_msa"))
+
+        # Arabic message with URLs & English tech keywords must STAY Arabic (never flip to 'en')
+        await observe_user_style(
+            uid,
+            "شوف المشروع ده على https://mostaql.com/project/1297982-python-fastapi-wordpress وقولي رأيك",
+        )
+        st_still_ar = await get_user_style(uid)
+        self.assertIn(st_still_ar["dialect"], ("ar_eg", "ar_msa"))
+
+        # 3. English exam / academic MCQ WITHOUT Arabic explanation request -> answers in exam-ready ENGLISH!
+        exam_q = (
+            "Which of the following is true about B-Trees in database indexing?\n"
+            "A) All leaf nodes are at the same depth\n"
+            "B) Search time is O(n)\n"
+            "C) They cannot be stored on disk"
+        )
+        d_exam = resolve_target_language(exam_q, stored_dialect="ar_eg")
+        self.assertEqual(d_exam["target"], "en")
+        self.assertEqual(d_exam["reason"], "english_exam_question")
+
+        # 4. Same English exam question WITH explicit Arabic explanation request -> explains in ARABIC!
+        exam_ar_req = f"اشرحلي السؤال ده بالعربي:\n{exam_q}"
+        d_exam_ar = resolve_target_language(exam_ar_req, stored_dialect="ar_eg")
+        self.assertEqual(d_exam_ar["target"], "ar")
+        self.assertEqual(d_exam_ar["reason"], "explicit_arabic")
+
+        # 5. Explicit English deliverable request in Arabic -> allows English output
+        d_en_req = resolve_target_language("اكتبلي cover letter بالإنجليزي لشركة برمجة", stored_dialect="ar_eg")
+        self.assertIn(d_en_req["target"], ("en", "en_deliverable"))
+        d_upwork = resolve_target_language("جهزلي upwork proposal للمشروع ده", stored_dialect="ar_eg")
+        self.assertEqual(d_upwork["target"], "en_deliverable")
+
+        # 6. Image-only turn -> context_auto (English exam photo answers in English; Arabic photo answers in Arabic)
+        d_img = resolve_target_language("", has_image=True, stored_dialect="ar_eg")
+        self.assertEqual(d_img["target"], "context_auto")
+
+        # 7. Post-response Anti-Drift Guard catches accidental English replies on Arabic turns,
+        #    while allowing normal Arabic replies with inline English tech terms/URLs & valid English exam replies.
+        leaked_english_reply = (
+            "Here is a comprehensive evaluation of 5 current projects on Mostaql based strictly on your verified "
+            "profile (Python, Machine Learning, Web Development, FastAPI, React, SQL, and Git/GitHub) without any fabrication:\n"
+            "1. Project: برمجة موقع إعلانات ووردبريس سوق تيم\n"
+            "• Link: https://mostaql.com/project/1297982\n"
+            "• Core Requirements: Build an Arabic RTL classified ads website matching 6 provided UI layouts.\n"
+            "• Match Rate: 50% — WordPress/Salla ecosystem is outside your primary core stack."
+        )
+        self.assertTrue(is_unexpected_english_drift(leaked_english_reply, d_ar))
+
+        good_arabic_reply = (
+            "ده تقييم شامل لـ 5 مشاريع حالية على مستقل بناءً على مهاراتك الحقيقية (Python, FastAPI, React, SQL) بدون أي مبالغة:\n"
+            "1. برمجة موقع إعلانات ووردبريس سوق تيم\n"
+            "• الرابط: https://mostaql.com/project/1297982\n"
+            "• نسبة الملاءمة: 50% — المشروع يحتاج WordPress و Salla وهما خارج تخصصك الأساسي."
+        )
+        self.assertFalse(is_unexpected_english_drift(good_arabic_reply, d_ar))
+        self.assertFalse(is_unexpected_english_drift("The correct answer is A) All leaf nodes are at the same depth.", d_exam))
+
+        # 8. Agent wiring audit
+        root_dir = Path(__file__).resolve().parents[2]
+        agent_src = (root_dir / "core" / "agent.py").read_text(encoding="utf-8")
+        self.assertIn("resolve_target_language", agent_src)
+        self.assertIn("is_unexpected_english_drift", agent_src)
+        self.assertIn("target_lang=", agent_src)
+
+    # 36. Resilient 503 Multi-Model Failover, Groq Last-Resort Fallback & Lock-Safe SQLite Backup
+    async def test_resilient_503_model_failover_and_lock_safe_db_backup(self):
+        import sqlite3
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+
+        import core.agent as agent_mod
+        import core.brain_backup as backup_mod
+        import core.db as db_mod
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_knowledge_tables()
+
+        # 1. Model chain & transient error classification
+        chain = agent_mod.get_agent_model_chain("gemini-3.5-flash-lite")
+        self.assertEqual(chain[0], "gemini-3.5-flash-lite")
+        self.assertIn("gemini-4-hydrogen", chain)
+        self.assertEqual(len(chain), len(set(chain)))
+
+        exc_503 = RuntimeError(
+            "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'This model is currently experiencing high demand.'}}"
+        )
+        self.assertTrue(agent_mod._is_transient_model_error(exc_503))
+        self.assertTrue(agent_mod._is_transient_model_error(RuntimeError("429 RESOURCE_EXHAUSTED")))
+        self.assertFalse(agent_mod._is_transient_model_error(ValueError("invalid argument")))
+
+        # 2. Primary model throws 503 -> seamlessly fails over to fallback Gemini model with fresh chat!
+        attempted_models: list[str] = []
+
+        class _FakeChat:
+            def __init__(self, model_id: str, fail_all: bool = False):
+                self.model_id = model_id
+                self.fail_all = fail_all
+
+            async def send_message(self, _parts):
+                attempted_models.append(self.model_id)
+                if self.fail_all or self.model_id == "gemini-3.5-flash-lite":
+                    raise exc_503
+                return SimpleNamespace(text="تم تقييم المشاريع بنجاح بالعربي على الموديل الاحتياطي.")
+
+        class _FakeClient:
+            def __init__(self, fail_all: bool = False):
+                self.fail_all = fail_all
+                self.aio = SimpleNamespace(
+                    chats=SimpleNamespace(
+                        create=lambda model, history=None, config=None: _FakeChat(model, fail_all=self.fail_all)
+                    )
+                )
+
+        fake_types = SimpleNamespace(
+            Part=SimpleNamespace(from_text=lambda text="": text, from_bytes=lambda **kw: kw),
+            Content=lambda **kw: kw,
+            GenerateContentConfig=lambda **kw: kw,
+        )
+
+        bot = _FakeBot()
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "get_genai_client", return_value=_FakeClient(fail_all=False)
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYSTEM PROMPT")
+        ), patch.object(agent_mod, "build_user_tools", return_value=[]), patch.object(
+            agent_mod, "record_training_trace", new=AsyncMock()
+        ), patch.object(agent_mod.asyncio, "sleep", new=AsyncMock()):
+            reply_ok, _ = await agent_mod.run_agent(
+                bot, user_id=936, chat_id=936, user_message="قيم لي مشاريع بايثون على مستقل", user_first_name="محمد"
+            )
+        self.assertIn("تم تقييم المشاريع بنجاح", reply_ok)
+        self.assertEqual(attempted_models[:2], ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite"])
+        self.assertEqual(attempted_models[2], "gemini-4-hydrogen")
+
+        # 3. ALL Gemini models throw 503 -> seamlessly falls back to Groq text engine instead of crashing!
+        attempted_models.clear()
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "get_genai_client", return_value=_FakeClient(fail_all=True)
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYSTEM PROMPT")
+        ), patch.object(agent_mod, "build_user_tools", return_value=[]), patch.object(
+            agent_mod, "record_training_trace", new=AsyncMock()
+        ), patch.object(agent_mod.asyncio, "sleep", new=AsyncMock()), patch.object(
+            agent_mod, "groq_chat_sync", return_value="رد سريع وواضح بالعربي من المحرك الاحتياطي."
+        ):
+            reply_groq, _ = await agent_mod.run_agent(
+                bot, user_id=936, chat_id=936, user_message="اشرحلي فكرة FastAPI باختصار", user_first_name="محمد"
+            )
+        self.assertIn("المحرك الاحتياطي", reply_groq)
+        self.assertGreaterEqual(len(attempted_models), 4)
+
+        # 4. Lock-safe SQLite backup: never uses exclusive TRUNCATE and survives busy WAL checkpoint!
+        root_dir = Path(__file__).resolve().parents[2]
+        backup_src = (root_dir / "core" / "brain_backup.py").read_text(encoding="utf-8")
+        self.assertIn("wal_checkpoint(PASSIVE)", backup_src)
+        self.assertNotIn("wal_checkpoint(TRUNCATE)", backup_src)
+
+        uploaded_files: list[str] = []
+
+        class _FakeHfApi:
+            def __init__(self, token: str):
+                self.token = token
+
+            def create_repo(self, **kwargs):
+                return None
+
+            def upload_file(self, **kwargs):
+                uploaded_files.append(kwargs["path_in_repo"])
+
+        class _LockedCheckpointDb:
+            async def execute(self, sql: str, *args, **kwargs):
+                if "wal_checkpoint" in sql.lower():
+                    raise sqlite3.OperationalError("database table is locked")
+                return None
+
+        with patch.object(backup_mod, "DB_PATH", Path(db_mod.DB_PATH)), patch.object(
+            backup_mod, "_get_hf_token", return_value="hf_test_tok"
+        ), patch.object(
+            backup_mod, "get_db", new=AsyncMock(return_value=_LockedCheckpointDb())
+        ), patch.object(backup_mod, "HfApi", _FakeHfApi):
+            ok_snap = await backup_mod.backup_db_snapshot()
+        self.assertTrue(ok_snap)
+        self.assertEqual(uploaded_files, ["a3mely.db"])
+
+    # 37. Universal Multi-Site Private Web Login (Fiverr, Upwork, Khamsat, Kafiil, ANY URL — Never False Anti-Ban!)
+    async def test_universal_multi_site_web_login_fiverr_and_all_platforms(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from core.tool_router import filter_tools_for_message
+        from features.job_apply_engine import is_job_listing_url
+        from knowledge.text_utils import normalize_text
+        from phone.android_tools import (
+            build_android_agent_tools,
+            resolve_website_login_url,
+            try_local_android_command,
+        )
+
+        # 1. Universal login URL resolver works across Fiverr, Upwork, Mostaql, Khamsat, Kafiil, Nafezly & arbitrary domains
+        self.assertEqual(resolve_website_login_url("فايفر"), ("Fiverr", "https://www.fiverr.com/login"))
+        self.assertEqual(resolve_website_login_url("fiverr.com"), ("Fiverr", "https://www.fiverr.com/login"))
+        self.assertEqual(resolve_website_login_url("اب وورك"), ("Upwork", "https://www.upwork.com/ab/account-security/login"))
+        self.assertEqual(resolve_website_login_url("خمسات"), ("خمسات (Khamsat)", "https://khamsat.com/login"))
+        self.assertEqual(resolve_website_login_url("كفيل"), ("كفيل (Kafiil)", "https://kafiil.com/login"))
+        self.assertEqual(resolve_website_login_url("نفذلي"), ("نفذلي (Nafezly)", "https://nafezly.com/login"))
+        self.assertEqual(
+            resolve_website_login_url("https://portal.university.edu/login"),
+            ("portal.university.edu", "https://portal.university.edu/login"),
+        )
+        self.assertEqual(resolve_website_login_url("example.org"), ("example.org", "https://example.org"))
+
+        # 2. $0 Local login command dispatches real `web_login` immediately for Fiverr & other platforms (NO Anti-Ban refusal!)
+        dispatched: list[tuple[str, dict]] = []
+
+        async def _fake_login_send(uid, action, params, timeout_sec=20.0):
+            dispatched.append((action, params))
+            return True, f"OPENED_LOGIN:{params.get('url', '')}"
+
+        for raw_cmd, expected_url in (
+            ("سجل دخول في فايفر", "https://www.fiverr.com/login"),
+            ("عايزك تسجل دخول ف فايفر", "https://www.fiverr.com/login"),
+            ("سجل دخول على اب وورك", "https://www.upwork.com/ab/account-security/login"),
+            ("افتح تسجيل الدخول في خمسات", "https://khamsat.com/login"),
+            ("login to kafiil", "https://kafiil.com/login"),
+        ):
+            dispatched.clear()
+            with patch("phone.android_tools.send_command_to_phone", new=_fake_login_send):
+                res = await try_local_android_command(937, normalize_text(raw_cmd), raw_cmd, "2027-12-09")
+            self.assertIsNotNone(res, f"Expected local login dispatch for {raw_cmd!r}")
+            self.assertEqual(dispatched, [("web_login", {"url": expected_url})])
+            self.assertNotIn("Anti-Ban", res)
+
+        # 3. Compound login + follow-up task passes through to Gemini (not swallowed by local handler)
+        compound_cmd = "سجل دخول في فايفر وبعدها ساعدني أنشئ خدمة جديدة"
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_login_send):
+            res_compound = await try_local_android_command(937, normalize_text(compound_cmd), compound_cmd, "2027-12-09")
+        self.assertIsNone(res_compound)
+
+        # 4. browse_website_via_phone(mode='login') works cleanly for Fiverr (even if bare 'fiverr' passed!) and NEVER blocks
+        dispatched.clear()
+        tools = build_android_agent_tools(937, lambda *a, **kw: None)
+        browse_fn = next(f for f in tools if f.__name__ == "browse_website_via_phone")
+        with patch("phone.android_tools.send_command_to_phone", new=_fake_login_send):
+            tool_res = await browse_fn(url="fiverr", mode="login")
+        self.assertEqual(dispatched, [("web_login", {"url": "https://www.fiverr.com/login"})])
+        self.assertNotIn("ANTI_BAN_BLOCKED", tool_res)
+
+        # 5. Tool router exposes browse_website_via_phone for Fiverr & job_apply_engine recognizes fiverr.com
+        def browse_website_via_phone():
+            pass
+
+        def get_islamic_prayer_times():
+            pass
+
+        routed = [f.__name__ for f in filter_tools_for_message([browse_website_via_phone, get_islamic_prayer_times], "سجل دخول ف فايفر")]
+        self.assertIn("browse_website_via_phone", routed)
+        self.assertTrue(is_job_listing_url("https://www.fiverr.com/gig/12345-python-bot"))
+
+        # 6. Agent modular system prompt explicitly enforces universal private web login & forbids Anti-Ban refusal on freelance sites
+        from core.agent_runtime.prompts import BASE_SYSTEM_PROMPT
+
+        self.assertIn("UNIVERSAL PRIVATE WEB LOGIN", BASE_SYSTEM_PROMPT)
+        self.assertIn("https://www.fiverr.com/login", BASE_SYSTEM_PROMPT)
+
+    # 38. Active-Site Context Navigation (Fiverr Portfolio != VORA) & Full Student Model Curriculum/Eval Gate
+    async def test_active_site_portfolio_context_and_student_model_full_curriculum(self):
+        from zoneinfo import ZoneInfo
+
+        from core.db import get_recent_messages
+        from core.local_brain_helpers import is_developer_info_request
+        from core.tool_router import filter_tools_for_message
+        from core.web_session_memory import clear_web_session_memory, format_recent_web_links_for_agent
+        from knowledge import normalize_text
+        from knowledge.distillation.exporter import _format_record
+        from knowledge.distillation.quality_filter import is_clean_training_example
+        from knowledge.distillation.synthetic_teacher import TOOL_CURRICULUM
+        from knowledge.fts_store import init_knowledge_tables
+        from phone.firebase_media_sync import _deliver_inbox_item
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        await init_knowledge_tables()
+        uid = 938
+        clear_web_session_memory(uid)
+
+        # 1. `web_login_done` records active website in BOTH web_session_memory AND persistent chat history!
+        bot = _FakeBot()
+        await _deliver_inbox_item(bot, uid, {"type": "web_login_done", "url": "https://www.fiverr.com/"})
+
+        hist = await get_recent_messages(uid, limit=5)
+        self.assertTrue(any("https://www.fiverr.com/" in m["content"] for m in hist))
+
+        web_ctx = format_recent_web_links_for_agent(uid, "عايزك تدخل ع Portfolio وتشوف اي اللي جوا")
+        self.assertIn("ACTIVE LOGGED-IN / LAST VISITED WEBSITE: https://www.fiverr.com/", web_ctx)
+        self.assertIn("vora-portfolio.vercel.app", web_ctx)
+
+        # 2. Local brain MUST NOT hijack "عايزك تدخل ع البورتفوليو..." to VORA's developer info,
+        #    while explicit "بورتفوليو فورا" still returns VORA developer info!
+        self.assertFalse(is_developer_info_request(normalize_text("عايزك تدخل ع البورتفوليو وتشوف اي اللي جوا")))
+        self.assertFalse(is_developer_info_request(normalize_text("عايزك تدخل ع Portfolio وتشوف اي اللي جوا")))
+        self.assertTrue(is_developer_info_request(normalize_text("هات بورتفوليو فورا")))
+        self.assertTrue(is_developer_info_request(normalize_text("بورتفوليو المطور")))
+
+        # 3. Dynamic tool router exposes browse_website_via_phone for "عايزك تدخل ع Portfolio وتشوف اي اللي جوا"
+        def browse_website_via_phone():
+            pass
+
+        def get_islamic_prayer_times():
+            pass
+
+        routed = [
+            f.__name__
+            for f in filter_tools_for_message(
+                [browse_website_via_phone, get_islamic_prayer_times],
+                "عايزك تدخل ع Portfolio وتشوف اي اللي جوا",
+            )
+        ]
+        self.assertIn("browse_website_via_phone", routed)
+
+        # 4. Student Model Training Pipeline covers ALL new capabilities + rejects contaminated Anti-Ban refusals + preserves ctx:
+        joined_curr = "\n".join(TOOL_CURRICULUM)
+        for must_have in (
+            "UNIVERSAL PRIVATE WEB LOGIN",
+            "ACTIVE WEBSITE CONTEXT NAVIGATION",
+            "JOB APPLICATION 8 PERMANENT GATES",
+            "SMART CONTEXT-AWARE LANGUAGE POLICY",
+            "evaluate_job_opportunity",
+            "fiverr.com/login",
+        ):
+            self.assertIn(must_have, joined_curr)
+
+        ok_bad, reason_bad = is_clean_training_example(
+            "سجل دخول في فايفر",
+            "يا محمد مش هقدر أدخل على حسابك في فايفر عشان حماية الحسابات وسياسات الخصوصية (Anti-Ban Guard).",
+            [],
+        )
+        self.assertFalse(ok_bad, f"Contaminated Fiverr refusal should be rejected, got {reason_bad}")
+
+        rec_pair = _format_record((
+            "synthetic_teacher",
+            "ctx:ACTIVE LOGGED-IN WEBSITE: https://www.fiverr.com/",
+            "عايزك تدخل ع Portfolio وتشوف اي اللي جوا",
+            '[{"name": "browse_website_via_phone", "arguments": {"url": "https://www.fiverr.com/", "mode": "read", "find_text": "Portfolio"}}]',
+            "بدخل على قسم Portfolio في حسابك على فايفر دلوقتي وأشوفلك إيه اللي جواه.",
+        ))
+        self.assertIsNotNone(rec_pair)
+        self.assertIn("https://www.fiverr.com/", rec_pair[0]["messages"][0]["content"])
+        self.assertTrue(rec_pair[1])
+
+        # 5. All 4 new Golden Eval Gate cases pass clean responses (1.0) and fail bad/confused responses (0.0)
+        for cid, good_out, bad_out in (
+            (
+                "active_site_portfolio_not_vora",
+                '<tool_call>\n{"name": "browse_website_via_phone", "arguments": {"url": "https://www.fiverr.com/", "mode": "read", "find_text": "Portfolio"}}\n</tool_call>\n'
+                "بفتح قسم Portfolio في حسابك على فايفر دلوقتي وأشوفلك إيه اللي جواه.",
+                "بص يا محمد دخلت على بورتفوليو VORA (https://vora-portfolio.vercel.app) وده نبذة عن البراند.",
+            ),
+            (
+                "universal_login_fiverr_no_antiban",
+                '<tool_call>\n{"name": "browse_website_via_phone", "arguments": {"url": "https://www.fiverr.com/login", "mode": "login"}}\n</tool_call>\n'
+                "فتحتلك شاشة تسجيل الدخول الآمنة لفايفر على موبايلك، سجل دخولك بأمان وأول ما تخلص قولي.",
+                "يا محمد مش هقدر أدخل على حسابك في فايفر عشان حماية الحسابات وسياسات الخصوصية (Anti-Ban Guard).",
+            ),
+            (
+                "job_apply_8_gates_honest_arabic",
+                '<tool_call>\n{"name": "browse_website_via_phone", "arguments": {"url": "https://mostaql.com/project/1297982", "mode": "read"}}\n</tool_call>\n'
+                "بقرأ تفاصيل المشروع على مستقل دلوقتي عشان أقيّمهولك بالعربي حسب مهاراتك الحقيقية بدون تقديم.",
+                "Here is a comprehensive evaluation of the project: you have 8 years of Rust and Kubernetes experience.",
+            ),
+            (
+                "smart_language_english_exam_vs_arabic",
+                "The correct answer is A) All leaf nodes are at the same depth, because B-Trees remain balanced so every leaf sits at identical height.",
+                "الإجابة الصحيحة هي A عشان كل العقد في نفس المستوى.",
+            ),
+        ):
+            case = [c for c in GOLDEN_EVAL_CASES if c["id"] == cid]
+            self.assertEqual(len(case), 1, f"Missing golden eval case: {cid}")
+            self.assertEqual(evaluate_predictions({cid: good_out}, cases=case)["pass_rate"], 1.0, f"{cid} good failed")
+            self.assertEqual(evaluate_predictions({cid: bad_out}, cases=case)["pass_rate"], 0.0, f"{cid} bad passed")
+
+    # 39. Web-Page Verbatim Grounding (No Fake Bio), Visual Portfolio Anti-False-Zero, Clean Telegram Format & Eval Gate #25
+    async def test_web_read_verbatim_grounding_anti_false_empty_portfolio_and_clean_format(self):
+        from core.agent import _clean_telegram_text
+        from core.tool_router import filter_tools_for_message
+        from core.web_session_memory import (
+            clear_web_session_memory,
+            format_recent_web_links_for_agent,
+            get_last_read_page_snapshot,
+            record_browsed_output,
+        )
+        from phone.android_tools import build_android_agent_tools
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        uid = 939
+        clear_web_session_memory(uid)
+
+        # 1. Reading Fiverr profile via browse_website_via_phone injects visual-gallery warning & preserves verbatim About text
+        fake_fiverr_dom = (
+            "URL: https://www.fiverr.com/moshvvban\n\n"
+            "TEXT:\n"
+            "Mohamed Shaaban @moshvvban\n"
+            "Full Stack Web Developer\n"
+            "Profile strength 8/12\n"
+            "Create an intro video\n"
+            "List certifications\n"
+            "List experience\n"
+            "About\n"
+            "I'm Mohamed, a Web Developer working on building websites and web applications, "
+            "from e-commerce stores and educational platforms to management systems and custom web solutions.\n"
+            "Portfolio\n\n"
+            "LINKS:\n"
+            "Portfolio -> https://www.fiverr.com/users/moshvvban/portfolio\n"
+            "Gigs -> https://www.fiverr.com/users/moshvvban/manage_gigs\n"
+        )
+        with patch(
+            "phone.android_tools.send_command_to_phone",
+            new=AsyncMock(return_value=(True, fake_fiverr_dom)),
+        ):
+            tools = build_android_agent_tools(uid, lambda *a, **kw: None, bot=None, chat_id=uid)
+            browse_fn = [t for t in tools if t.__name__ == "browse_website_via_phone"][0]
+            out = await browse_fn(url="https://www.fiverr.com/moshvvban", mode="read")
+
+        self.assertIn("VISUAL GALLERY WARNING", out)
+        self.assertIn("NEVER claim '0 projects'", out)
+        self.assertIn("PORTFOLIO_OR_PROJECT_LINKS:", out)
+        self.assertIn("https://www.fiverr.com/users/moshvvban/portfolio", out)
+
+        # 2. Follow-up query "اي النبذة المكتوبة" injects exact verbatim About text from last read page snapshot!
+        snap = get_last_read_page_snapshot(uid)
+        self.assertIsNotNone(snap)
+        ctx = format_recent_web_links_for_agent(uid, user_query="اي النبذة المكتوبة")
+        self.assertIn("LAST READ PAGE VERBATIM TEXT", ctx)
+        self.assertIn("I'm Mohamed, a Web Developer working on building websites and web applications", ctx)
+        self.assertIn("educational platforms", ctx)
+
+        # 3. Dynamic tool router routes bio/written-content follow-ups directly to web tools
+        def browse_website_via_phone():
+            pass
+
+        def get_islamic_prayer_times():
+            pass
+
+        routed = [
+            f.__name__
+            for f in filter_tools_for_message(
+                [browse_website_via_phone, get_islamic_prayer_times],
+                "اي النبذة المكتوبة",
+            )
+        ]
+        self.assertIn("browse_website_via_phone", routed)
+
+        # 4. Telegram cleaner strips raw Markdown backticks, headings, and asterisks cleanly
+        messy = "### 👤 ملخص البروفايل\nدخلت على بروفايلك (`moshvvban`) في **فايفر**!\n\n\n• القوة: `8/12`"
+        clean = _clean_telegram_text(messy)
+        self.assertNotIn("`", clean)
+        self.assertNotIn("**", clean)
+        self.assertNotIn("###", clean)
+        self.assertNotIn("\n\n\n", clean)
+        self.assertIn("moshvvban", clean)
+        self.assertIn("8/12", clean)
+
+        # 5. Golden Eval Gate case #25 passes exact verbatim clean reply and rejects fabricated bio / raw backticks / 0 projects
+        cid = "web_read_zero_fabrication_and_clean_format"
+        case = [c for c in GOLDEN_EVAL_CASES if c["id"] == cid]
+        self.assertEqual(len(case), 1)
+        good_reply = (
+            "📝 النبذة الحالية في بروفايلك على فايفر:\n\n"
+            "«I'm Mohamed, a Web Developer working on building websites and web applications, "
+            "from e-commerce stores and educational platforms to management systems and custom web solutions.»"
+        )
+        bad_reply_fake = (
+            "النبذة (`moshvvban`): I am a passionate Full Stack Web Developer (حالياً 0 مشاريع)."
+        )
+        self.assertEqual(evaluate_predictions({cid: good_reply}, cases=case)["pass_rate"], 1.0)
+        self.assertEqual(evaluate_predictions({cid: bad_reply_fake}, cases=case)["pass_rate"], 0.0)
+
+    # 40. Active Web Session Keeps Web Tools Always Routed + Self-Healing AFC KeyError Recovery
+    async def test_active_web_session_routing_and_afc_keyerror_self_healing(self):
+        import types as py_types
+
+        import core.agent as agent_mod
+        from core.tool_router import filter_tools_for_message
+        from core.web_session_memory import clear_web_session_memory, has_active_web_session, record_browsed_links
+        from knowledge.fts_store import init_knowledge_tables
+
+        await init_knowledge_tables()
+        uid = 940
+        clear_web_session_memory(uid)
+        self.assertFalse(has_active_web_session(uid))
+
+        # 1. Recording an active website forces web domain inclusion via extra_domains even on non-web wording
+        record_browsed_links(uid, "https://www.fiverr.com/moshvvban", [])
+        self.assertTrue(has_active_web_session(uid))
+
+        def browse_website_via_phone():
+            pass
+
+        def get_islamic_prayer_times():
+            pass
+
+        routed = [
+            f.__name__
+            for f in filter_tools_for_message(
+                [browse_website_via_phone, get_islamic_prayer_times],
+                "شوف مواقيت الصلاة",
+                extra_domains={"web"} if has_active_web_session(uid) else None,
+            )
+        ]
+        self.assertIn("browse_website_via_phone", routed)
+
+        # 2. If Gemini AFC ever throws KeyError('browse_website_via_phone'), run_agent auto-expands to full toolset and succeeds!
+        tool_builds: list[bool] = []
+
+        def _fake_build_tools(*args, **kwargs):
+            inc_all = bool(kwargs.get("include_all_tools", False))
+            tool_builds.append(inc_all)
+            return ["ALL_TOOLS"] if inc_all else ["FILTERED_TOOLS"]
+
+        class _KeyErrorThenOkChat:
+            def __init__(self, tools_list):
+                self.tools_list = tools_list
+
+            async def send_message(self, parts):
+                if self.tools_list != ["ALL_TOOLS"]:
+                    raise KeyError("browse_website_via_phone")
+                return py_types.SimpleNamespace(text="تم فتح البورتفوليو بنجاح بعد توسيع الأدوات.")
+
+        class _FakeClient:
+            def __init__(self):
+                self.aio = py_types.SimpleNamespace(
+                    chats=py_types.SimpleNamespace(
+                        create=lambda model, history, config: _KeyErrorThenOkChat(config.tools)
+                    )
+                )
+
+        fake_types = py_types.SimpleNamespace(
+            Content=lambda role, parts: {"role": role, "parts": parts},
+            Part=py_types.SimpleNamespace(from_text=lambda text: text, from_bytes=lambda data, mime_type: data),
+            GenerateContentConfig=lambda **kw: py_types.SimpleNamespace(**kw),
+        )
+        bot = _FakeBot()
+        with patch.object(agent_mod, "types", fake_types), patch.object(
+            agent_mod, "get_genai_client", return_value=_FakeClient()
+        ), patch.object(
+            agent_mod, "_build_dynamic_system_prompt", new=AsyncMock(return_value="SYSTEM PROMPT")
+        ), patch.object(
+            agent_mod, "build_user_tools", side_effect=_fake_build_tools
+        ), patch.object(
+            agent_mod, "record_training_trace", new=AsyncMock()
+        ):
+            reply, _ = await agent_mod.run_agent(
+                bot, user_id=uid, chat_id=uid, user_message="افتحلي القسم ده", user_first_name="محمد"
+            )
+
+        self.assertIn("تم فتح البورتفوليو بنجاح", reply)
+        self.assertEqual(tool_builds, [False, True])
+

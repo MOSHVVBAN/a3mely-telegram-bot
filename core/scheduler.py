@@ -137,13 +137,77 @@ def unschedule_reminder(reminder_id: int) -> None:
         scheduler.remove_job(job_id)
 
 
+async def _build_proactive_briefing_extras(user_id: int) -> list[str]:
+    """Safely collect active autonomous goals, freelance radar matches, and price watchdogs ($0 SQLite)."""
+    extras: list[str] = []
+    try:
+        from core.db import get_db
+
+        async with get_db() as db:
+            cur = await db.execute(
+                "SELECT title FROM autonomous_goals WHERE user_id = ? AND status = 'active' ORDER BY id DESC LIMIT 4",
+                (user_id,),
+            )
+            goals = [r[0] for r in await cur.fetchall() if r and r[0]]
+            if goals:
+                extras.append(f"\n🎯 أهدافك الذاتية الشغالة ({len(goals)}):")
+                for g in goals:
+                    extras.append(f"  • {str(g)[:90]}")
+
+            cur = await db.execute(
+                "SELECT COUNT(*) FROM web_watchdogs WHERE user_id = ? AND active = 1",
+                (user_id,),
+            )
+            row = await cur.fetchone()
+            wd_count = int(row[0]) if row and row[0] else 0
+            if wd_count:
+                extras.append(f"\n👀 عندك {wd_count} مراقب ويب/أسعار شغال حالياً.")
+
+            cur = await db.execute(
+                "SELECT COUNT(*) FROM freelance_radar_items WHERE user_id = ? AND status IN ('new', 'pending')",
+                (user_id,),
+            )
+            row = await cur.fetchone()
+            fr_count = int(row[0]) if row and row[0] else 0
+            if fr_count:
+                extras.append(f"💼 فيه {fr_count} فرصة فريلانس جديدة مستنياك في الرادار!")
+    except Exception:
+        logging.debug("Optional proactive briefing extras skipped", exc_info=True)
+    return extras
+
+
+async def build_briefing_keyboard(user_id: int) -> InlineKeyboardMarkup | None:
+    """Build 1-tap proactive action buttons for the morning briefing."""
+    rows: list[list[InlineKeyboardButton]] = []
+    try:
+        tasks = await get_tasks(user_id, include_done=False)
+        if tasks:
+            first_t = tasks[0]
+            short_title = str(first_t.get("title", ""))[:24]
+            rows.append([
+                InlineKeyboardButton(
+                    text=f"✅ أنهيت: {short_title}",
+                    callback_data=f"task_done:{first_t['id']}",
+                )
+            ])
+        rows.append([
+            InlineKeyboardButton(text="📋 المهام", callback_data="menu:tasks"),
+            InlineKeyboardButton(text="⏰ التذكيرات", callback_data="menu:reminders"),
+            InlineKeyboardButton(text="💸 المصاريف", callback_data="menu:expenses"),
+        ])
+    except Exception:
+        return None
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+
 async def build_briefing_text(
     user_id: int, first_name: str = "", skip_if_empty: bool = False
 ) -> str | None:
     """Build a zero-AI-token proactive morning summary ($0 API cost)."""
     tasks = await get_tasks(user_id, include_done=False)
     reminders = await get_user_active_reminders(user_id)
-    if skip_if_empty and not tasks and not reminders:
+    proactive_extras = await _build_proactive_briefing_extras(user_id)
+    if skip_if_empty and not tasks and not reminders and not proactive_extras:
         return None
 
     tz = get_tz()
@@ -188,7 +252,10 @@ async def build_briefing_text(
     if bills_sec:
         lines.append(bills_sec)
 
-    lines.append("\nقولي لو حابب نرتب حاجة أو نضيف مهمة جديدة النهاردة! 🚀")
+    if proactive_extras:
+        lines.extend(proactive_extras)
+
+    lines.append("\nاختار إجراء سريع من تحت أو قولي نبدأ بإيه النهاردة! 🚀")
     return "\n".join(lines)
 
 
@@ -199,7 +266,8 @@ async def _run_hourly_briefings(bot: Bot) -> None:
         text = await build_briefing_text(u["user_id"], u.get("first_name", ""), skip_if_empty=True)
         if not text:
             continue
-        await _safe_send_message(bot, chat_id=u["chat_id"], text=text, user_id=u["user_id"])
+        kb = await build_briefing_keyboard(u["user_id"])
+        await _safe_send_message(bot, chat_id=u["chat_id"], text=text, reply_markup=kb, user_id=u["user_id"])
         await asyncio.sleep(0.04)
 
 

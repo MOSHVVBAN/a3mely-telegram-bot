@@ -39,8 +39,11 @@ async def handle_menu_callback(callback: CallbackQuery) -> None:
     elif action == "expenses":
         await callback.message.answer(await render_expenses_view(uid))
     elif action == "briefing":
+        from core.scheduler import build_briefing_keyboard
+
         text = await build_briefing_text(uid, callback.from_user.first_name or "")
-        await callback.message.answer(text or "مفيش مهام حالياً!")
+        kb = await build_briefing_keyboard(uid) if text else None
+        await callback.message.answer(text or "مفيش مهام حالياً!", reply_markup=kb)
     elif action == "google":
         text, kb = await render_google_hub_view(uid)
         await callback.message.answer(text, reply_markup=kb)

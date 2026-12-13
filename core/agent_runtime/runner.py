@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import time as _time
 from zoneinfo import ZoneInfo
 from aiogram import Bot
@@ -25,6 +26,7 @@ from core.agent_runtime.helpers import (
     get_ai_semaphore,
     get_genai_client,
     resolve_agent_reply,
+    select_smart_model_for_turn,
 )
 from core.agent_runtime.groq_fallback import run_groq_tool_fallback
 from core.agent_runtime.model_config import (
@@ -64,26 +66,42 @@ from knowledge.episodic_consolidation import (
 )
 
 
+_REMINDER_INTENT_RE = re.compile(
+    r"(?:فكرني|تفكرني|ذكرني|تذكرني|نبهني|تنبهني|صحيني|تصحيني|ابعتلي\s+اشعار|"
+    r"متنساش\s+تقولي|قولي\s+لما|اضبط\s+تذكير|اعمل\s+تذكير|"
+    r"\b(?:remind\s+me|wake\s+me|ping\s+me|alert\s+me|notify\s+me)\b)",
+    re.IGNORECASE,
+)
+_REMINDER_TIME_RE = re.compile(
+    r"(?:بعد\s+(?:\d+|نص|ربع|تلت|ساع|دقيق|دقايق|شوي)|كمان\s+(?:\d+|نص|ربع|ساع|دقيق|دقايق)|"
+    r"الساع[ةه]\s*\d|بكر[ةه]|النهارد[ةه]\s+(?:بالليل|المغرب|العشا|الضهر|العصر)|"
+    r"الصبح|بالليل|\b(?:in\s+\d+\s*(?:min|minute|minutes|hr|hour|hours)|at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|tomorrow)\b)",
+    re.IGNORECASE,
+)
+_GOAL_WATCH_SUBJECT_RE = re.compile(
+    r"(?:مشاريع|مشروع|شغل|فرص|وظايف|وظائف|سعر|اسعار|تخفيض|عرض|عروض|خبر|اخبار|تحديث|راقبلي|تابعلي|"
+    r"\b(?:job|jobs|project|freelance|price|deal|offer|discount|stock|release)\b)",
+    re.IGNORECASE,
+)
+_GOAL_WATCH_COND_RE = re.compile(
+    r"(?:لو\s+|لما\s+(?:تلاقي|ينزل|يتغير|يقل|يوصل)|اول\s+ما|أول\s+ما|ملقتش|ملقيتش|"
+    r"راقب|تابع|غير\s+كده|بلاش\s+تبعتلي|لو\s+لقيت|"
+    r"\b(?:if\s+you\s+find|when\s+it\s+drops|watch\s+for|monitor|notify\s+me\s+when|alert\s+me\s+if)\b)",
+    re.IGNORECASE,
+)
+
+
 def _detect_explicit_turn_requirements(
     trimmed_msg: str,
     history: list[dict],
     has_media: bool,
 ) -> tuple[bool, bool, bool]:
     """Detect whether the turn explicitly demands a reminder tool, conditional goal watch, or live web fact."""
-    u_low = trimmed_msg.lower()
-    explicit_timed_reminder = (
-        any(k in u_low for k in ("فكرني", "تفكرني", "ذكرني", "تذكرني", "نبهني", "تنبهني", "remind me"))
-        and any(
-            t in u_low
-            for t in (
-                "بعد", "كمان", "دقايق", "دقيقة", "دقيقه", "ساعة", "ساعه", "ساعتين",
-                "الساعة", "الساعه", "بكرة", "بكره", "minutes", "min", "hour", "at ",
-            )
-        )
+    explicit_timed_reminder = bool(
+        _REMINDER_INTENT_RE.search(trimmed_msg) and _REMINDER_TIME_RE.search(trimmed_msg)
     )
-    explicit_goal_watch = (
-        any(k in u_low for k in ("مشاريع", "مشروع", "شغل", "فرص", "وظايف", "وظائف", "راقبلي"))
-        and any(c in u_low for c in ("لو ", "ملقتش", "ملقيتش", "راقبلي", "غير كده", "بلاش تبعتلي", "لو لقيت"))
+    explicit_goal_watch = bool(
+        _GOAL_WATCH_SUBJECT_RE.search(trimmed_msg) and _GOAL_WATCH_COND_RE.search(trimmed_msg)
     )
     needs_live_web_fact = (not has_media) and (
         needs_live_web_grounding(trimmed_msg) or is_factual_followup_question(trimmed_msg, history)
@@ -186,10 +204,10 @@ async def run_agent(
     if routing_mode in ("cascade", "hybrid", "primary") and not is_student_live_serving_enabled():
         routing_mode = "shadow"
 
-    model_name = (
-        os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
-        if media_bytes
-        else os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    model_name = select_smart_model_for_turn(
+        trimmed_msg,
+        is_compound=is_compound,
+        has_media=bool(media_bytes),
     )
 
     sem = get_ai_semaphore()

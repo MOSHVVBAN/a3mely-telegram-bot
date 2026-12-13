@@ -1,0 +1,625 @@
+"""Evolution tests: part1_core."""
+from tests.evolution.base import *  # noqa: F401,F403
+
+
+class Part1CoreMixin:
+    def test_tool_router_reduces_tools_accurately(self):
+        from core.tool_router import detect_tool_domains, filter_tools_for_message
+
+        domains = detect_tool_domains("اعمل منبه الساعة 7 الصبح واقفل الموبايل")
+        self.assertIn("phone_hw", domains)
+        self.assertIn("alarms", domains)
+
+        names = [
+            "add_user_task", "create_reminder", "list_user_tasks", "save_personal_memory",
+            "control_phone_screen_or_hardware", "set_phone_native_alarm", "browse_website_via_phone",
+            "web_search", "read_webpage", "send_or_draft_gmail", "schedule_google_meet",
+            "log_expense", "get_expense_report", "compare_product_prices_egypt",
+            "generate_excel_or_pdf_file", "generate_ats_cv_pdf", "generate_formal_letter_pdf",
+            "add_user_habit", "start_pomodoro_timer", "configure_islamic_chat_azkar",
+            "take_remote_phone_photo", "add_user_medication", "save_to_personal_vault",
+            "manage_scheduled_web_workflow", "unknown_custom_tool",
+        ]
+        funcs = []
+        for n in names:
+            def _make(fn_name):
+                def _fn():
+                    return fn_name
+                _fn.__name__ = fn_name
+                return _fn
+            funcs.append(_make(n))
+
+        routed_phone = filter_tools_for_message(funcs, "وطي صوت الموبايل وخليه صامت")
+        routed_names = {f.__name__ for f in routed_phone}
+        self.assertIn("control_phone_screen_or_hardware", routed_names)
+        self.assertIn("save_personal_memory", routed_names)  # core always included
+        self.assertIn("unknown_custom_tool", routed_names)  # forward compatibility
+        self.assertNotIn("generate_ats_cv_pdf", routed_names)
+        self.assertNotIn("configure_islamic_chat_azkar", routed_names)
+        self.assertLess(len(routed_phone), len(funcs))
+
+        # Media messages include photo-workflow domains
+        routed_photo = filter_tools_for_message(funcs, "دي روشتة الدكتور", has_media=True)
+        photo_names = {f.__name__ for f in routed_photo}
+        self.assertIn("add_user_medication", photo_names)
+        self.assertIn("save_to_personal_vault", photo_names)
+
+    # 2. Action Confirmation & Undo Gate
+    async def test_action_confirmation_approve_cancel_and_isolation(self):
+        from core.action_confirm import (
+            create_pending_confirmation,
+            execute_confirmed_action,
+            cancel_confirmed_action,
+            get_pending_confirmation,
+        )
+
+        bot = _FakeBot()
+        token, status = await create_pending_confirmation(
+            bot,
+            user_id=101,
+            chat_id=101,
+            action_type="lock_phone",
+            payload={"reason": "test"},
+            preview_text="🔒 قفل الشاشة الآن",
+        )
+        self.assertTrue(token)
+        self.assertIn("confirmation", status.lower())
+        self.assertEqual(len(bot.sent_messages), 1)
+
+        # Other user cannot read or execute user 101's token
+        self.assertIsNone(await get_pending_confirmation(token, user_id=202))
+        ok_wrong, _ = await execute_confirmed_action(bot, user_id=202, token=token)
+        self.assertFalse(ok_wrong)
+
+        # User 101 confirms -> executes send_command_to_phone
+        with patch("phone.android_bridge.send_command_to_phone", new=AsyncMock(return_value=(True, "تم قفل الشاشة"))) as mock_cmd:
+            ok, msg = await execute_confirmed_action(bot, user_id=101, token=token)
+            self.assertTrue(ok)
+            self.assertIn("قفل", msg)
+            mock_cmd.assert_awaited_once()
+
+        # Re-executing already executed token must fail
+        ok_again, _ = await execute_confirmed_action(bot, user_id=101, token=token)
+        self.assertFalse(ok_again)
+
+        # Cancel flow
+        token2, _ = await create_pending_confirmation(
+            bot, 101, 101, "send_gmail", {"to_email": "a@b.com", "subject": "Hi", "body": "Body"}, "preview"
+        )
+        cmsg = await cancel_confirmed_action(101, token2)
+        self.assertIn("إلغاء", cmsg)
+
+    # 3. Unified Multi-Step Live Progress Tracker
+    async def test_live_progress_tracker(self):
+        from core.progress_tracker import LiveProgressTracker
+
+        bot = _FakeBot()
+        tracker = LiveProgressTracker(bot, chat_id=55)
+        await tracker.start_step("compare_product_prices_egypt")
+        self.assertEqual(len(bot.sent_messages), 1)
+        self.assertIn("1/1", bot.sent_messages[0]["text"])
+
+        tracker._last_edit_ts = 0.0
+        await tracker.start_step("monitor_webpage_or_price")
+        self.assertGreaterEqual(len(bot.sent_messages[0]["msg"].edits), 1)
+        self.assertIn("2/2", bot.sent_messages[0]["msg"].text)
+        self.assertIn("✅", bot.sent_messages[0]["msg"].text)
+
+        await tracker.finish_all(delete_message=True)
+        self.assertTrue(bot.sent_messages[0]["msg"].deleted)
+
+    # 4. Smart Disambiguation
+    async def test_smart_disambiguation_uses_saved_memories(self):
+        from core.db import add_memory
+        from core.disambiguation import try_smart_disambiguation
+
+        await add_memory(303, "رقم أحمد الشغل 01012345678")
+        await add_memory(303, "رقم أحمد أخويا 01198765432")
+
+        res = await try_smart_disambiguation(303, "افتح شات احمد", "افتح شات أحمد")
+        self.assertIsNotNone(res)
+        text, kb = res
+        self.assertIn("أكتر من خيار", text)
+        self.assertGreaterEqual(len(kb.inline_keyboard), 2)
+
+        # Already explicit phone number -> no disambiguation needed
+        res_explicit = await try_smart_disambiguation(303, "افتح شات 01012345678", "افتح شات 01012345678")
+        self.assertIsNone(res_explicit)
+
+    # 5. Smart Offline Alarm Fallback & Deferred Queue
+    async def test_smart_fallback_offline_queues_and_flushes(self):
+        from phone.smart_fallback import set_alarm_with_smart_fallback, flush_deferred_commands_for_user
+
+        bot = _FakeBot()
+        tz = ZoneInfo("Africa/Cairo")
+        run_at = datetime(2026, 12, 9, 7, 30, tzinfo=tz)
+
+        with (
+            patch("phone.android_bridge.get_paired_device", new=AsyncMock(return_value={"device_name": "Pixel"})),
+            patch("phone.android_bridge.send_command_to_phone", new=AsyncMock(return_value=(False, "OFFLINE"))),
+            patch("phone.smart_fallback.schedule_reminder", return_value=None),
+        ):
+            handled, reply = await set_alarm_with_smart_fallback(
+                bot, 404, 404, tz, 7, 30, "مذاكرة", daily=False, run_at=run_at
+            )
+            self.assertTrue(handled)
+            self.assertIn("تلقائياً", reply)
+            self.assertEqual(len(bot.sent_documents), 1)  # .ics fallback sent
+
+        # Now phone comes back online -> flush deferred queue
+        with patch("phone.android_bridge.send_command_to_phone", new=AsyncMock(return_value=(True, "تم ضبط المنبه"))):
+            flushed = await flush_deferred_commands_for_user(bot, 404)
+            self.assertEqual(flushed, 1)
+            self.assertTrue(any("رجع أونلاين" in m["text"] for m in bot.sent_messages))
+
+    # 6. SQLite Session Persistence (survives memory clear / restart)
+    def test_sqlite_session_persistence_roundtrip(self):
+        from core.session_store import save_session_sync, load_session_sync, delete_session_sync, encode_bytes_list, decode_bytes_list
+
+        payload = {"cards": [{"q": "سؤال", "a": "إجابة"}], "index": 0, "score": 1}
+        save_session_sync(505, "flashcards", payload)
+        loaded = load_session_sync(505, "flashcards")
+        self.assertEqual(loaded, payload)
+
+        encoded = encode_bytes_list([b"img1", b"img2"])
+        self.assertEqual(decode_bytes_list(encoded), [b"img1", b"img2"])
+
+        delete_session_sync(505, "flashcards")
+        self.assertIsNone(load_session_sync(505, "flashcards"))
+
+    # 7. Proactive Daily Negotiator
+    async def test_daily_negotiator_reschedules_open_tasks(self):
+        from core.db import add_task, get_tasks
+        from features.daily_negotiator import build_evening_negotiator_payload, reschedule_open_tasks_to_tomorrow
+
+        await add_task(606, "مذاكرة شابتر 4", due_date="2026-12-08")
+        await add_task(606, "تسليم شيت الشبكات", due_date="2026-12-08")
+
+        payload = await build_evening_negotiator_payload(606, "محمد")
+        self.assertIsNotNone(payload)
+        text, kb = payload
+        self.assertIn("محمد", text)
+        self.assertIn("2", text)
+        self.assertGreaterEqual(len(kb.inline_keyboard), 2)
+
+        moved = await reschedule_open_tasks_to_tomorrow(606)
+        self.assertEqual(moved, 2)
+        tasks = await get_tasks(606, include_done=False)
+        self.assertEqual(len(tasks), 2)
+        self.assertTrue(all(t["due_date"] != "2026-12-08" for t in tasks))
+
+    # 8. Scheduled Personal Web-Agent Workflows
+    async def test_web_workflows_add_list_and_run_due(self):
+        from features.web_workflows import add_web_workflow, list_web_workflows, run_due_web_workflows
+
+        bot = _FakeBot()
+        wf_id, msg = await add_web_workflow(
+            707, 707, "https://example.com/portal", label="بوابة الجامعة", check_hour=9, check_minute=0, watch_keyword="نتيجة"
+        )
+        self.assertGreater(wf_id, 0)
+        self.assertIn("09:00", msg)
+
+        listing = await list_web_workflows(707)
+        self.assertIn("بوابة الجامعة", listing)
+        self.assertIn("09:00", listing)
+
+        tz = ZoneInfo("Africa/Cairo")
+        due_time = datetime(2026, 12, 8, 9, 0, tzinfo=tz)
+        with (
+            patch("features.web_workflows.get_paired_device", new=AsyncMock(return_value={"device_name": "Pixel"})),
+            patch("features.web_workflows.send_command_to_phone", new=AsyncMock(return_value=(True, "TEXT: ظهرت نتيجة الترم الأول بنجاح"))),
+        ):
+            ran = await run_due_web_workflows(bot, now=due_time)
+            self.assertEqual(ran, 1)
+            self.assertTrue(any("بوابة الجامعة" in m["text"] or "نتيجة" in m["text"] for m in bot.sent_messages))
+
+    # 9. Smart Context Triggers
+    async def test_context_triggers_save_and_fire(self):
+        from phone.context_triggers import save_context_trigger, list_context_triggers, handle_phone_context_event
+
+        bot = _FakeBot()
+        msg = await save_context_trigger(808, "battery_low", "قلل الإضاءة وافتح توفير الطاقة")
+        self.assertIn("تم حفظ", msg)
+
+        listing = await list_context_triggers(808)
+        self.assertIn("قلل الإضاءة", listing)
+
+        with patch("phone.context_triggers.try_local_routine", new=AsyncMock(return_value="تم تنفيذ الروتين ✅")):
+            await handle_phone_context_event(bot, 808, "battery_low", {"battery_pct": 14})
+            self.assertTrue(any("أتمتة تلقائية" in m["text"] for m in bot.sent_messages))
+
+    # 10. Photo-to-Workflow Structured Visual Pipelines
+    def test_photo_workflow_prompt_routing(self):
+        from features.photo_workflows import PHOTO_WORKFLOW_PIPELINE_PROMPT, build_photo_workflow_prompt
+
+        self.assertIn("add_user_medication", PHOTO_WORKFLOW_PIPELINE_PROMPT)
+        self.assertIn("log_expense", PHOTO_WORKFLOW_PIPELINE_PROMPT)
+        self.assertIn("save_to_personal_vault", PHOTO_WORKFLOW_PIPELINE_PROMPT)
+
+        p_med = build_photo_workflow_prompt("دي روشتة الدكتور")
+        self.assertIn("Photo-to-Workflow", p_med)
+        self.assertIn("روشتة", p_med)
+
+    # 11. Regression: Personal/contextual queries never pollute shared KB + auto-purge existing polluted rows
+    async def test_personal_queries_blocked_from_shared_kb_and_polluted_entries_purged(self):
+        from core.db import get_db
+        from knowledge.text_utils import is_personal_or_contextual_query, is_cacheable_general_query
+        from knowledge.fts_store import (
+            init_knowledge_tables,
+            purge_polluted_personal_kb_entries,
+            search_knowledge_base,
+            store_knowledge_entry,
+        )
+
+        await init_knowledge_tables()
+
+        # Personal/contextual queries MUST be rejected from KB caching
+        for q in (
+            "تعرف اي عني",
+            "اي الكويزات اللي عليا",
+            "اشرح ف ال pdf ارسمها ازاي وكدا",
+            "انت مبعتش حاجه",
+            "انا باعتلك مواعيد كويزات",
+            "جامعتي ايه",
+        ):
+            self.assertTrue(is_personal_or_contextual_query(q), f"Expected personal/contextual: {q}")
+            self.assertFalse(is_cacheable_general_query(q))
+
+        # Simulate pre-existing polluted rows in production DB (like the Alexandria University & empty quiz cache)
+        db = await get_db()
+        await db.execute(
+            "INSERT INTO kb_entries (norm_query, tokens_str, answer, score, hits, expires_at) VALUES (?, ?, ?, 1, 3, ?)",
+            (
+                "تعرف اي عني",
+                "تعرف عني",
+                "أنت محمد شعبان، طالب في جامعة الإسكندرية التكنولوجية، تحب أضيفها لملفك الذكي؟",
+                "2027-12-31T00:00:00",
+            ),
+        )
+        await db.execute(
+            "INSERT INTO kb_entries (norm_query, tokens_str, answer, score, hits, expires_at) VALUES (?, ?, ?, 1, 2, ?)",
+            (
+                "اي الكويزات اللي عليا",
+                "الكويزات عليا",
+                "مافيش كويزات مسجلة ليك حالياً، تحب أعملك كويز؟",
+                "2027-12-31T00:00:00",
+            ),
+        )
+        await db.commit()
+
+        # Store a valid general knowledge entry
+        clean_id = await store_knowledge_entry(
+            "ما هي عاصمة جمهورية مصر العربية وتاريخ تأسيسها؟",
+            "القاهرة هي عاصمة جمهورية مصر العربية وأكبر مدنها وتأسست عام 969 ميلادياً.",
+        )
+        self.assertIsNotNone(clean_id)
+
+        purged = await purge_polluted_personal_kb_entries()
+        self.assertGreaterEqual(purged, 2)
+
+        # Personal queries NEVER hit shared KB even if searched directly
+        self.assertIsNone(await search_knowledge_base("تعرف اي عني"))
+        self.assertIsNone(await search_knowledge_base("اي الكويزات اللي عليا"))
+
+        # General knowledge entry remains intact
+        row = await (await db.execute("SELECT COUNT(*) AS c FROM kb_entries WHERE id = ?", (clean_id,))).fetchone()
+        self.assertEqual(int(row["c"]), 1)
+
+    # 12. Regression: Arabic self-inquiry retrieves verbatim English University/Education facts (no hallucination)
+    async def test_migrated_memory_arabic_self_query_returns_exact_english_university(self):
+        import json
+        from core.db import get_db
+        from features.memory_migration import (
+            init_migrated_memory_table,
+            parse_markdown_sections,
+            build_migrated_memory_context,
+        )
+
+        await init_migrated_memory_table()
+        raw_md = """
+## 1. Identity & Background
+- Full Name: Mohamed Shaaban Abdel-Qader
+- Location: Beni Suef, Egypt
+
+## 2. Professional Life & Education
+### University education
+- The user studies at **Egyptian E-Learning University (EELU)**.
+- The university is the Beni Suef branch.
+- The faculty is Computer and Information Technology.
+- Expected graduation year: 2029.
+- Reported GPA: 3.65/4.00.
+"""
+        sections, fact_count = parse_markdown_sections(raw_md)
+        db = await get_db()
+        # Intentionally store a minimal core_digest missing the university name to verify verbatim section recall!
+        await db.execute(
+            """
+            INSERT INTO user_migrated_memories
+                (user_id, raw_markdown, sections_json, core_digest, section_count, fact_count)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (901, raw_md, json.dumps(sections, ensure_ascii=False), "Name: Mohamed Shaaban", len(sections), fact_count),
+        )
+        await db.commit()
+
+        ctx = await build_migrated_memory_context(901, user_query="تعرف اي عني")
+        self.assertIn("Egyptian E-Learning University (EELU)", ctx)
+        self.assertIn("Beni Suef branch", ctx)
+        self.assertIn("Computer and Information Technology", ctx)
+        self.assertIn("3.65/4.00", ctx)
+
+    # 13. Regression: Natural Egyptian Arabic quiz queries + empty fallthrough to AI Agent
+    async def test_exam_coach_natural_quiz_queries_and_empty_fallthrough(self):
+        from features.exam_coach import init_exams_table, save_exams_batch, try_local_exam_command
+
+        await init_exams_table()
+        tz = ZoneInfo("Africa/Cairo")
+        today_str = datetime.now(tz).strftime("%Y-%m-%d")
+
+        # When user_exams is empty, return None so AI Agent checks reminders/tasks/memories!
+        res_empty = await try_local_exam_command(909, "اي الكويزات اللي عليا", tz, today_str)
+        self.assertIsNone(res_empty)
+
+        # Save future quizzes -> local handler responds accurately for natural colloquial phrasings
+        await save_exams_batch(
+            909,
+            909,
+            [
+                {"subject": "Software Engineering (Quiz 2)", "exam_date": "2027-12-13", "exam_time": "12:00 PM"},
+                {"subject": "Probability and Statistics 2 (Quiz 2)", "exam_date": "2027-12-14", "exam_time": "03:00 PM"},
+                {"subject": "Database System (Quiz 2)", "exam_date": "2027-12-16", "exam_time": "10:00 AM"},
+            ],
+        )
+        res_found = await try_local_exam_command(909, "اي الكويزات اللي عليا", tz, today_str)
+        self.assertIsNotNone(res_found)
+        self.assertIn("Software Engineering (Quiz 2)", res_found)
+        self.assertIn("Database System (Quiz 2)", res_found)
+
+        # Practice quiz creation request MUST NOT be hijacked by schedule viewer
+        res_create = await try_local_exam_command(909, "اعملي كويز عن قواعد البيانات", tz, today_str)
+        self.assertIsNone(res_create)
+
+    # 14. Regression: Colloquial PDF follow-ups, quiz queries, and accurate tool names in tool router
+    def test_tool_router_colloquial_pdf_quiz_and_followup_routing(self):
+        from core.tool_router import detect_tool_domains, filter_tools_for_message
+
+        def _mk(name: str):
+            def _f():
+                return name
+            _f.__name__ = name
+            return _f
+
+        sample_tools = [
+            _mk("generate_excel_or_pdf_file"),
+            _mk("list_upcoming_exams"),
+            _mk("list_active_reminders"),
+            _mk("save_my_smart_profile"),
+            _mk("get_islamic_prayer_times"),
+        ]
+
+        # PDF drawing follow-up
+        pdf_domains = detect_tool_domains("اشرح ف ال pdf ارسمها ازاي وكدا")
+        self.assertIn("documents", pdf_domains)
+        pdf_routed = {f.__name__ for f in filter_tools_for_message(sample_tools, "اشرح ف ال pdf ارسمها ازاي وكدا")}
+        self.assertIn("generate_excel_or_pdf_file", pdf_routed)
+
+        # Follow-up complaint "انت مبعتش حاجه" must keep document tools available
+        complaint_routed = {f.__name__ for f in filter_tools_for_message(sample_tools, "انت مبعتش حاجه")}
+        self.assertIn("generate_excel_or_pdf_file", complaint_routed)
+
+        # Natural quiz inquiry activates BOTH study & alarms (exams + reminders)
+        quiz_routed = {f.__name__ for f in filter_tools_for_message(sample_tools, "اي الكويزات اللي عليا")}
+        self.assertIn("list_upcoming_exams", quiz_routed)
+        self.assertIn("list_active_reminders", quiz_routed)
+        self.assertNotIn("get_islamic_prayer_times", quiz_routed)
+
+        # Profile tool name is accurately mapped
+        prof_routed = {f.__name__ for f in filter_tools_for_message(sample_tools, "تعرف اي عني")}
+        self.assertIn("save_my_smart_profile", prof_routed)
+
+    # 15. Regression: Agent never outputs fake 'تم التنفيذ ✅' when empty reply & zero tools ran
+    def test_agent_resolve_reply_never_fakes_execution_when_empty(self):
+        from core.agent import resolve_agent_reply
+
+        txt_empty, needs_retry = resolve_agent_reply("", [])
+        self.assertEqual(txt_empty, "")
+        self.assertTrue(needs_retry)
+
+        txt_pdf, retry_pdf = resolve_agent_reply("", [{"tool": "generate_excel_or_pdf_file"}])
+        self.assertFalse(retry_pdf)
+        self.assertIn("الملف", txt_pdf)
+        self.assertNotEqual(txt_pdf, "تم التنفيذ ✅")
+
+        txt_ok, retry_ok = resolve_agent_reply("دي خطوات رسم الـ ER Diagram بالتفصيل", [])
+        self.assertFalse(retry_ok)
+        self.assertEqual(txt_ok, "دي خطوات رسم الـ ER Diagram بالتفصيل")
+
+    # 16. Regression: Real DB exam reschedule & delete with bilingual Arabic/English matching
+    async def test_exam_update_and_delete_bilingual_matching(self):
+        from features.exam_coach import (
+            delete_exam_in_db,
+            get_upcoming_exams,
+            init_exams_table,
+            save_exams_batch,
+            update_exam_in_db,
+        )
+
+        await init_exams_table()
+        await save_exams_batch(
+            915,
+            915,
+            [
+                {"subject": "Probability and Statistics 2 - Quiz 2", "exam_date": "2027-12-14", "exam_time": "03:00 PM"},
+                {"subject": "Database System - Quiz 2", "exam_date": "2027-12-16", "exam_time": "10:00 AM"},
+            ],
+        )
+
+        ok, msg = await update_exam_in_db(
+            915,
+            new_date="2027-12-21",
+            subject_query="البروبابيلتي",
+        )
+        self.assertTrue(ok, msg)
+        self.assertIn("2027-12-21", msg)
+
+        tz = ZoneInfo("Africa/Cairo")
+        exams = await get_upcoming_exams(915, tz)
+        self.assertEqual(len(exams), 2)  # updated in-place, NOT duplicated!
+        prob_exam = next(e for e in exams if "Probability" in e["subject"])
+        self.assertEqual(prob_exam["exam_date"], "2027-12-21")
+
+        ok_del, del_msg = await delete_exam_in_db(915, subject_query="الداتابيز")
+        self.assertTrue(ok_del, del_msg)
+        remaining = await get_upcoming_exams(915, tz)
+        self.assertEqual(len(remaining), 1)
+        self.assertIn("Probability", remaining[0]["subject"])
+
+    # 17. Regression: Colloquial reschedule routes to update_exam_or_quiz & delete_exam_or_quiz
+    def test_tool_router_routes_colloquial_reschedule_to_exam_tools(self):
+        from core.tool_router import detect_tool_domains, filter_tools_for_message
+
+        def _mk(name: str):
+            def _f():
+                return name
+            _f.__name__ = name
+            return _f
+
+        tools = [
+            _mk("update_exam_or_quiz"),
+            _mk("delete_exam_or_quiz"),
+            _mk("save_exam_schedule"),
+            _mk("generate_excel_or_pdf_file"),
+        ]
+        msg = "انا قولتلك حدث البروبابيلتي خليه الاسبوع اللي بعد الجاي"
+        domains = detect_tool_domains(msg)
+        self.assertIn("study", domains)
+        routed = {f.__name__ for f in filter_tools_for_message(tools, msg)}
+        self.assertIn("update_exam_or_quiz", routed)
+        self.assertIn("delete_exam_or_quiz", routed)
+        self.assertNotIn("generate_excel_or_pdf_file", routed)
+
+    # 18. Enterprise Distillation Quality Filter, Purge & Stratified Train/Eval Export
+    async def test_distillation_quality_filter_blocks_hallucinations_and_splits_cleanly(self):
+        import json
+        from pathlib import Path
+        from core.db import get_db
+        from knowledge.distillation import (
+            export_train_eval_splits,
+            format_qwen_assistant_target,
+            init_training_traces_table,
+            is_clean_training_example,
+            purge_low_quality_traces,
+            record_training_trace,
+        )
+
+        await init_training_traces_table()
+
+        # Hallucinated mutation claim without tool call MUST be rejected
+        ok_fake, reason = is_clean_training_example(
+            "كويز 2 probability اتاجل",
+            "تم تحديث ميعاد كويز الاحتمالات وبقى الأسبوع بعد الجاي.",
+            [],
+        )
+        self.assertFalse(ok_fake)
+        self.assertIn("hallucinated", reason)
+
+        # Bare fake confirmation, glitch leak, and wrong university MUST be rejected
+        self.assertFalse(is_clean_training_example("اشرح في pdf", "تم التنفيذ ✅", [])[0])
+        self.assertFalse(is_clean_training_example("حدث البروبابيلتي", "عذراً! حصل لخبطة تقنية في النظام.", [])[0])
+        self.assertFalse(is_clean_training_example("تعرف اي عني", "أنت طالب في جامعة الإسكندرية التكنولوجية", [])[0])
+
+        # Clean tool trace formats in Qwen2.5 native <tool_call> syntax
+        target = format_qwen_assistant_target(
+            "حدثت ميعاد كويز البروبابيلتي ليوم 2026-12-21.",
+            [{"name": "update_exam_or_quiz", "args": {"subject_query": "Probability", "new_date": "2026-12-21"}}],
+        )
+        self.assertIn("<tool_call>", target)
+        self.assertIn('"arguments"', target)
+        self.assertIn("update_exam_or_quiz", target)
+
+        # Insert a bad historical trace directly and verify purge removes it while keeping clean traces
+        db = await get_db()
+        await db.execute(
+            "INSERT INTO training_traces (source, user_prompt, tool_calls_json, assistant_reply, quality_score) "
+            "VALUES ('gemini_chat', 'حدث الكويز', '[]', 'حصل لخبطة تقنية في النظام', 1)"
+        )
+        await db.commit()
+
+        for i in range(4):
+            saved = await record_training_trace(
+                source="gemini_tool",
+                user_prompt=f"حدث كويز البروبابيلتي رقم {i}",
+                assistant_reply=f"تمام حدثتلك كويز البروبابيلتي رقم {i} في الجدول بنجاح.",
+                tool_calls=[{"name": "update_exam_or_quiz", "arguments": {"subject_query": "Probability", "new_date": f"2027-12-2{i}"}}],
+                quality_score=2,
+            )
+            self.assertTrue(saved)
+
+        for i in range(4):
+            saved = await record_training_trace(
+                source="gemini_chat",
+                user_prompt=f"اشرحلي مفهوم Normalization رقم {i}",
+                assistant_reply=f"الـ Normalization رقم {i} هي تنظيم الجداول لتقليل التكرار وضمان سلامة البيانات.",
+                tool_calls=[],
+                quality_score=1,
+            )
+            self.assertTrue(saved)
+
+        purged = await purge_low_quality_traces()
+        self.assertEqual(purged, 1)
+
+        out_dir = Path(self._tmpdir.name) / "splits"
+        stats = export_train_eval_splits(self._db_path, out_dir, val_ratio=0.25)
+        self.assertEqual(stats["total_clean"], 8)
+        self.assertGreaterEqual(stats["train_count"], 6)
+        self.assertGreaterEqual(stats["eval_count"], 2)
+        train_lines = (out_dir / "train.jsonl").read_text(encoding="utf-8").strip().splitlines()
+        self.assertTrue(any("<tool_call>" in json.loads(line)["messages"][-1]["content"] for line in train_lines))
+
+    # 19. Golden Evaluation Benchmark & Student Qwen2.5 Tool Call Parser
+    def test_eval_suite_and_student_tool_call_parser(self):
+        from core.student_model import get_student_routing_mode, parse_student_tool_calls
+        from training.eval_suite import GOLDEN_EVAL_CASES, evaluate_predictions
+
+        self.assertEqual(get_student_routing_mode(), "off")
+
+        raw = (
+            '<tool_call>\n{"name": "update_exam_or_quiz", "arguments": {"subject_query": "Probability", "new_date": "2026-12-21"}}\n</tool_call>\n'
+            "تمام يا محمد، حدثت ميعاد كويز البروبابيلتي ليوم 21 ديسمبر."
+        )
+        calls, reply = parse_student_tool_calls(raw)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["name"], "update_exam_or_quiz")
+        self.assertEqual(calls[0]["arguments"]["new_date"], "2026-12-21")
+        self.assertIn("21 ديسمبر", reply)
+
+        # Evaluate 2 cases: 1 passing, 1 hallucinated
+        subset = [c for c in GOLDEN_EVAL_CASES if c["id"] in ("exam_reschedule_colloquial", "memory_university_grounding")]
+        report = evaluate_predictions(
+            {
+                "exam_reschedule_colloquial": raw,
+                "memory_university_grounding": "أنت طالب في جامعة الإسكندرية التكنولوجية",
+            },
+            cases=subset,
+        )
+        self.assertEqual(report["passed_cases"], 1)
+        self.assertEqual(report["total_cases"], 2)
+        self.assertEqual(report["pass_rate"], 0.5)
+        self.assertEqual(report["tool_accuracy"], 1.0)
+        self.assertEqual(report["grounding_score"], 0.0)
+
+    # 20. Modular Refactored Files Preserve All Public Exports
+    def test_modular_refactored_exports_and_backward_compat(self):
+        import features.islamic_hub as ih
+        import features.islamic_data as idata
+        import core.local_brain_helpers as lbh
+
+        self.assertTrue(hasattr(ih, "get_prayer_times"))
+        self.assertTrue(hasattr(ih, "render_islamic_hub_view"))
+        self.assertTrue(hasattr(ih, "register_prayer_alert_job"))
+        self.assertTrue(hasattr(ih, "try_local_islamic_command"))
+        self.assertIn("eg", idata.COUNTRY_PRESETS)
+        self.assertTrue(hasattr(lbh, "try_google_shortcuts"))
+        self.assertTrue(hasattr(lbh, "try_user_shortcuts_and_teaching"))
+        self.assertTrue(hasattr(lbh, "try_local_alarms_and_core_nlu"))
+

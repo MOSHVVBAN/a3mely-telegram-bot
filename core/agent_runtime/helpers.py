@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from google import genai
 
 from core.agent_runtime.model_config import (
@@ -23,8 +24,41 @@ _EMPTY_EXECUTION_FALLBACK_MSG = (
 
 _DEFAULT_GEMINI_FALLBACK_MODELS = (
     "gemini-4-hydrogen",
+    "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
 )
+
+_COMPLEX_REASONING_RE = re.compile(
+    r"(?:خط[ةه]\s|قارن|مقارن[ةه]|حلل|تحليل|استراتيجي|صمم|برمج[ةه]|كود|مشكلة\s+في|"
+    r"اشرح\s+بالتفصيل|جدول\s+مذاكر|تقرير\s+شامل|بحث\s+معمق|بالتفصيل|خطو[ةه]\s+بخطو[ةه]|"
+    r"\b(?:plan|compare|analyze|analysis|debug|architect|strategy|step\s+by\s+step|deep\s+dive|refactor|pros\s+and\s+cons)\b)",
+    re.IGNORECASE,
+)
+
+
+def select_smart_model_for_turn(
+    user_message: str,
+    *,
+    is_compound: bool = False,
+    has_media: bool = False,
+) -> str:
+    """Route simple turns to fast flash-lite and complex/compound reasoning turns to the stronger model."""
+    if has_media:
+        return os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
+
+    default_fast = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    if os.getenv("GEMINI_SMART_ROUTING", "1").strip().lower() in ("0", "false", "off"):
+        return default_fast
+
+    msg = (user_message or "").strip()
+    is_complex = bool(
+        is_compound
+        or len(msg) >= 220
+        or _COMPLEX_REASONING_RE.search(msg)
+    )
+    if is_complex:
+        return os.getenv("GEMINI_COMPLEX_MODEL", "gemini-4-hydrogen")
+    return default_fast
 
 
 def get_agent_model_chain(primary_model: str) -> list[str]:
