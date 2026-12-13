@@ -312,16 +312,20 @@ def download_file_resilient(
                     with opener.open(req, timeout=timeout) as resp:
                         total = int(resp.headers.get("Content-Length") or 0)
                         downloaded = 0
+                        last_ui_ts = 0.0
                         tmp = dest_path.with_suffix(dest_path.suffix + ".part")
                         with tmp.open("wb") as out:
                             while True:
-                                chunk = resp.read(65536)
+                                chunk = resp.read(524288)
                                 if not chunk:
                                     break
                                 out.write(chunk)
                                 downloaded += len(chunk)
                                 if on_progress:
-                                    on_progress(downloaded, total)
+                                    now_ts = time.monotonic()
+                                    if now_ts - last_ui_ts >= 0.15 or (total and downloaded >= total):
+                                        last_ui_ts = now_ts
+                                        on_progress(downloaded, total)
                         os.replace(tmp, dest_path)
                         return True, ""
                 except Exception as exc:

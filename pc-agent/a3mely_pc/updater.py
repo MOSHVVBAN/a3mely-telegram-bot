@@ -80,7 +80,7 @@ def _launch_windows_swap_script(current_exe: Path, new_exe: Path, pid: int) -> N
         ")\r\n"
         "timeout /t 1 /nobreak >nul\r\n"
         f"move /Y \"{new_str}\" \"{cur_str}\" >nul\r\n"
-        f"start \"\" \"{cur_str}\"\r\n"
+        f"start \"\" \"{cur_str}\" --replace\r\n"
         "del \"%~f0\" >nul 2>&1\r\n"
     )
     script_path.write_text(script_body, encoding="utf-8")
@@ -117,7 +117,7 @@ def download_and_apply_update(
     ok, dl_err = download_file_resilient(
         UPDATE_DOWNLOAD_URLS,
         staged_exe,
-        timeout=90.0,
+        timeout=180.0,
         on_progress=on_progress,
     )
     if not ok or not staged_exe.is_file():
