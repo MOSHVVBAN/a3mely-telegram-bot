@@ -32,7 +32,7 @@
 ├── PROJECT_HANDOFF.md                  # THIS FILE — master path & invariant map
 │
 ├── core/                               # Bot dispatcher, Agent runtime, routing, safety gates, skills, DOM healing
-│   ├── bot.py                          # Main Telegram dispatcher + scheduler startup (DB init #2)
+│   ├── bot.py                          # Main Telegram dispatcher, clean AI-first `/start` & minimal `/` menu (`/start`, `/phone`, `/pc`) + scheduler startup (DB init #2)
 │   ├── agent.py                        # Backward-compatible Agent facade (re-exports runtime + patchable hooks)
 │   ├── agent_runtime/
 │   │   ├── prompt_modules/             # Modular on-demand prompt playbooks (`core_rules`, `phone_rules`, `pc_rules`, `web_and_jobs_rules`, `study_docs_rules`)
@@ -132,14 +132,14 @@
 │   ├── pc_inbox_sync.py                # Alt+Space Screen Co-Pilot -> `vision_screen_agent`, Smart Clipboard, PC->Telegram Drop, `pc_paired`, `pc_alarm_fired` & `pc_hitl_done` auto-resume
 │   ├── pc_tools.py                     # Core 5 PC tools (`inspect_pc_screen_copilot`, `search_or_fetch_pc_workspace_files`, `control_pc_session_and_power`, `activate_unified_focus_mode`, `send_instant_drop_to_pc`) + re-exports `pc_smart_tools`
 │   ├── pc_smart_tools.py               # 5 smart parity tools (`find_installed_pc_apps`, `launch_or_close_pc_app`, `browse_or_open_website_smart` with `open`/`read`/`hitl` + `click_text` SPA navigation, `manage_pc_alarms_and_timers`, `control_pc_media_notes_and_study`)
-│   └── pc_ui.py                        # Clean zero-jargon `/pc` Control Hub, 1-tap `pc:self_update`, `pc:*` callbacks & Telegram->PC Instant Drop
+│   └── pc_ui.py                        # Clean AI-first `/pc` Control Hub (smart hide download when online & up-to-date, show download when offline, 1-tap `pc:self_update`, minimal buttons)
 │
 ├── pc-agent/                           # Lightweight Windows PC Companion v1.8 (`ver=9`, single `.exe`, ZERO keyloggers/hooks, in-place self-updater)
 │   ├── main.py / build_windows.spec    # Main-thread pairing + Named Mutex single-instance + Defender-clean PyInstaller spec (`upx=False`, BMP `.ico`, `certifi`, `winsound`, `winreg`)
 │   ├── assets/ / scripts/build_icon.py # Branded A3MELY logo + multi-size BMP Windows `.ico` generator
 │   └── a3mely_pc/
 │       ├── winhttp_client.py / http_client.py / win_net.py  # Native WinHTTP + 6-layer adaptive HTTPS (IPv4, OS/certifi, Schannel `curl.exe`, Cloudflare/Google DoH)
-│       ├── single_instance.py / updater.py / ui_update_dialog.py / ui_dialogs.py / ui_tray.py  # Mutex guard, SHA-256 in-place self-updater, 3-min HITL popup, RTL Arabic/English Paste UI
+│       ├── single_instance.py / updater.py / ui_update_dialog.py / ui_dialogs.py / ui_tray.py  # Strict `ERROR_ALREADY_EXISTS` mutex guard, fast 512KB SHA-256 in-place self-updater (`--replace`), topmost update dialog, clean paired tray menu
 │       ├── pc_edge_session.py          # Real-default-browser-first HITL (`open_url_for_hitl_on_pc`, fallback persistent `%APPDATA%\A3MELY\BrowserProfile`), disk `LWPCookieJar`, blocking challenge detector & `launch_pc_hitl_handoff` (`already_open`, 3-min popup)
 │       ├── app_discovery.py            # Start Menu `.lnk`, Registry `Uninstall`, UWP `Get-StartApps` discovery + Arabic/English fuzzy launch & safe close
 │       ├── pc_alarms.py                # Persistent `%APPDATA%\A3MELY\alarms.json` alarms/timers/study scheduler + chime + snooze popup + Telegram push
