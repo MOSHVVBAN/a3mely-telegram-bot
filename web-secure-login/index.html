@@ -13,76 +13,76 @@
     * { box-sizing: border-box; font-family: 'Cairo', system-ui, -apple-system, sans-serif; }
     body {
       margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-      background: #09090b; color: #fafafa; padding: 24px 16px;
+      background: #121822; color: #F1F5F9; padding: 24px 16px;
       -webkit-font-smoothing: antialiased;
     }
     .card {
-      width: 100%; max-width: 396px; background: #111113;
-      border: 1px solid #27272a; border-radius: 10px;
+      width: 100%; max-width: 400px; background: #19212E;
+      border: 1px solid #283344; border-top: 3px solid #0A84FF; border-radius: 10px;
       padding: 28px 24px 22px 24px;
     }
     .logo-wrap { display: flex; justify-content: center; margin-bottom: 6px; }
-    .logo-wrap img { width: 158px; height: auto; display: block; user-select: none; }
+    .logo-wrap img { width: 168px; height: auto; display: block; user-select: none; }
     .sub {
-      text-align: center; color: #71717a; font-size: 12.5px; font-weight: 600;
+      text-align: center; color: #8B9BB4; font-size: 12.5px; font-weight: 600;
       margin-bottom: 18px; direction: ltr; letter-spacing: 0.2px;
     }
     .site-pill {
-      display: none; text-align: center; background: #18181b;
-      color: #d4d4d8; border: 1px solid #27272a;
+      display: none; text-align: center; background: #131A25;
+      color: #60A5FA; border: 1px solid #283344;
       border-radius: 6px; padding: 4px 10px; font-size: 12px; font-weight: 600;
       margin: 0 auto 16px auto; width: fit-content; direction: ltr;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     .shield-box {
-      background: #18181b; border: 1px solid #27272a;
+      background: #131A25; border: 1px solid #283344;
       border-radius: 8px; padding: 10px 12px; margin-bottom: 20px;
       display: flex; gap: 9px; align-items: flex-start;
-      font-size: 12px; color: #a1a1aa; line-height: 1.65;
+      font-size: 12px; color: #94A3B8; line-height: 1.65;
     }
-    .shield-icon { flex-shrink: 0; margin-top: 3px; color: #71717a; }
+    .shield-icon { flex-shrink: 0; margin-top: 3px; color: #1CC8A0; }
     .field { margin-bottom: 14px; }
-    label { display: block; font-size: 12.5px; color: #d4d4d8; margin-bottom: 5px; font-weight: 600; }
+    label { display: block; font-size: 12.5px; color: #CBD5E1; margin-bottom: 5px; font-weight: 600; }
     .input-wrap { position: relative; }
     input {
-      width: 100%; padding: 10px 12px; border-radius: 7px; border: 1px solid #27272a;
-      background: #09090b; color: #fafafa; font-size: 14px; outline: none;
+      width: 100%; padding: 10px 12px; border-radius: 7px; border: 1px solid #2C394E;
+      background: #121822; color: #F8FAFC; font-size: 14px; outline: none;
       direction: ltr; text-align: left; transition: border-color 0.15s;
     }
-    input::placeholder { color: #52525b; }
-    input:focus { border-color: #a1a1aa; }
+    input::placeholder { color: #56657D; }
+    input:focus { border-color: #0A84FF; }
     .toggle-pass {
       position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
-      background: none; border: none; color: #71717a; cursor: pointer; font-size: 12px;
+      background: none; border: none; color: #8B9BB4; cursor: pointer; font-size: 12px;
       padding: 4px 6px; width: auto; font-weight: 600;
     }
-    .toggle-pass:hover { color: #d4d4d8; }
+    .toggle-pass:hover { color: #F1F5F9; }
     .submit-btn, .bot-btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-      width: 100%; padding: 10px 16px; border: 1px solid #fafafa; border-radius: 7px;
-      background: #fafafa; color: #09090b; font-size: 13.5px; font-weight: 700; cursor: pointer;
+      width: 100%; padding: 11px 16px; border: none; border-radius: 7px;
+      background: #0A84FF; color: #FFFFFF; font-size: 13.5px; font-weight: 700; cursor: pointer;
       text-decoration: none; text-align: center; transition: background 0.15s, opacity 0.15s; margin-top: 6px;
     }
-    .submit-btn:hover:not(:disabled), .bot-btn:hover { background: #e4e4e7; border-color: #e4e4e7; }
+    .submit-btn:hover:not(:disabled), .bot-btn:hover { background: #0070E0; }
     .submit-btn:disabled { opacity: 0.45; cursor: not-allowed; }
     #status { margin-top: 14px; text-align: center; font-size: 13px; font-weight: 600; line-height: 1.6; }
-    #status a { color: #fafafa; text-decoration: underline; font-weight: 700; }
+    #status a { color: #FFFFFF; text-decoration: none; font-weight: 700; }
     .expired-box {
       display: none; text-align: center; padding: 6px 4px 4px 4px;
-      color: #a1a1aa; font-size: 13.5px; line-height: 1.8;
+      color: #94A3B8; font-size: 13.5px; line-height: 1.8;
     }
-    .expired-box p { margin: 0 0 16px 0; color: #a1a1aa; }
-    .expired-box strong { color: #fafafa; }
-    .footer { text-align: center; margin-top: 22px; padding-top: 16px; border-top: 1px solid #1f1f23; }
-    .powered { display: inline-block; color: #a1a1aa; font-size: 12px; font-weight: 600; text-decoration: none; direction: ltr; }
-    .powered:hover { color: #fafafa; }
-    .handle { color: #52525b; font-size: 11px; margin: 1px 0 10px 0; direction: ltr; }
+    .expired-box p { margin: 0 0 16px 0; color: #94A3B8; }
+    .expired-box strong { color: #F1F5F9; }
+    .footer { text-align: center; margin-top: 22px; padding-top: 16px; border-top: 1px solid #242E3F; }
+    .powered { display: inline-block; color: #CBD5E1; font-size: 12px; font-weight: 600; text-decoration: none; direction: ltr; }
+    .powered:hover { color: #1CC8A0; }
+    .handle { color: #64748B; font-size: 11px; margin: 1px 0 10px 0; direction: ltr; }
     .socials { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; direction: ltr; }
     .social-pill {
       display: inline-block; font-size: 11.5px; font-weight: 500;
-      color: #71717a; text-decoration: none; transition: color 0.15s;
+      color: #8B9BB4; text-decoration: none; transition: color 0.15s;
     }
-    .social-pill:hover { color: #e4e4e7; }
+    .social-pill:hover { color: #F1F5F9; }
   </style>
 </head>
 <body>

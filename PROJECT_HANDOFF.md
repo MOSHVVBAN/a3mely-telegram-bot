@@ -147,7 +147,7 @@
 │       └── config.py / crypto.py / relay_client.py / screen_capture.py / workspace_rag.py / system_control.py / clipboard_watcher.py / command_router.py
 │
 ├── training/                           # Daily Kaggle QLoRA trainer (`training/kaggle/train_a3mely.py`) & `eval_suite.py`
-├── web-secure-login/                   # Minimalist monochrome Vercel Secure Login Portal (`index.html`, zero glassmorphism/AI-slop, auto-locks & hides form on submit, AES-256-GCM)
+├── web-secure-login/                   # Clean A3MELY-branded Vercel Secure Login Portal (`index.html`, navy/blue/teal brand palette, flat non-AI UI, auto-locks & hides form on submit, AES-256-GCM)
 ├── .github/workflows/                  # `build_apk.yml`, `build_pc_agent.yml` (Windows `.exe` + `static/pc_agent_meta.json`), `sync-to-huggingface.yml`
 └── tests/                              # `test_evolution.py` (facade over `tests/evolution/{base,part1..4}`, 82) + `test_pc_companion.py` (7) + `test_pc_smart_v15.py` (8) + `test_edge_hitl_hygiene.py` (5) + `test_spa_autonomous_nav.py` (3) = 105 tests
 ```
