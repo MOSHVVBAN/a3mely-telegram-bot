@@ -1,4 +1,5 @@
 """RAM-safe Playwright Chromium Browser Agent with SSRF guard, CAPTCHA detection, and Zero-Knowledge Login."""
+import time
 import asyncio
 import logging
 from urllib.parse import urlparse
@@ -300,7 +301,26 @@ def start_background_secure_login_consumer(
     """Await user credentials from the Vercel Secure Login Portal in background, wipe immediately, and log in."""
 
     async def _worker() -> None:
-        creds = await wait_and_consume_credentials(sid, timeout_sec=175.0)
+        from features.pending_login_store import delete_pending_secure_login, save_pending_secure_login
+        from features.secure_login_vault import _PENDING_SESSIONS, _b64u_encode
+
+        meta = _PENDING_SESSIONS.get(sid)
+        if meta and isinstance(meta.get("key"), (bytes, bytearray)):
+            await save_pending_secure_login(
+                sid=sid,
+                user_id=user_id,
+                chat_id=chat_id,
+                site_label=site_label,
+                login_url=login_url,
+                target_url=target_url,
+                key_b64=_b64u_encode(bytes(meta["key"])),
+                expires_at=float(meta.get("expires") or (time.time() + 180)),
+                retry_depth=retry_depth,
+            )
+        try:
+            creds = await wait_and_consume_credentials(sid, timeout_sec=175.0)
+        finally:
+            await delete_pending_secure_login(sid)
         if not creds:
             return
         try:
@@ -395,3 +415,36 @@ def build_browser_agent_tools(bot: Bot, user_id: int, chat_id: int, _mark) -> li
         )
 
     return [secure_website_login_and_read]
+
+
+async def resume_pending_secure_logins(bot: Bot) -> int:
+    """Restore any unexpired Secure Login Portal sessions after a server restart."""
+    from features.pending_login_store import load_active_pending_secure_logins
+    from features.secure_login_vault import _PENDING_SESSIONS, _b64u_decode
+
+    rows = await load_active_pending_secure_logins()
+    resumed = 0
+    for r in rows:
+        try:
+            sid = str(r["sid"])
+            _PENDING_SESSIONS[sid] = {
+                "key": _b64u_decode(str(r["key_b64"])),
+                "expires": float(r["expires_at"]),
+                "user_id": int(r["user_id"]),
+            }
+            start_background_secure_login_consumer(
+                bot,
+                int(r["user_id"]),
+                int(r["chat_id"]),
+                sid,
+                str(r["site_label"]),
+                str(r["login_url"]),
+                target_url=str(r.get("target_url") or ""),
+                retry_depth=int(r.get("retry_depth") or 0),
+            )
+            resumed += 1
+        except Exception:
+            logging.debug("Failed resuming pending secure login %s", r.get("sid"), exc_info=True)
+    if resumed:
+        logging.info("Resumed %d pending secure login session(s) after restart.", resumed)
+    return resumed

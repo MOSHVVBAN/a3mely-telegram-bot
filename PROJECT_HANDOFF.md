@@ -74,7 +74,7 @@
 │   ├── playwright_navigator.py         # Universal JS/SPA Playwright Chromium reader, `is_js_spa_empty_shell`, `click_text` in-page SPA navigator (Arabic/English synonyms + route probing) & automatic login-form / OAuth-only discovery
 │   ├── login_diagnostics.py            # False-positive-free CAPTCHA vs credential-error classifier, body-only auth-wall detector (ignores navbar login buttons) & RAM-only ephemeral web cookie store
 │   ├── web_hitl_handoff.py             # Interactive Human-in-the-Loop (HITL) CAPTCHA/OAuth handoff & auto-resume coordinator across Android (`web_hitl_done`), Windows (`pc_hitl_done`) & Telegram (`hitl_done:*`)
-│   ├── browser_agent.py                # Non-blocking tokenized Vercel Secure Login Portal (`PORTAL_BUTTON_ALREADY_SENT`, saved-session check first, SPA login discovery, structured DOM, auto-retry on real errors, HITL on CAPTCHA/OAuth)
+│   ├── browser_agent.py                # Non-blocking tokenized Vercel Secure Login Portal (`PORTAL_BUTTON_ALREADY_SENT`, restart-resilient via `pending_login_store.py`, saved-session check first, SPA login discovery, auto-retry, HITL on CAPTCHA/OAuth)
 │   ├── vision_screen_agent.py          # Gemini Vision UI screen analyzer (0..1000 coords, 1-tap buttons, `analyze_mobile_screen_ui`, `execute_mobile_ui_macro`)
 │   ├── vision_macro_engine.py          # Adaptive cross-app Tap & Type Macro planner, variable chaining & zero-stall self-recovery (`vision_macro_runs`)
 │   ├── goal_agent.py                   # Backward-compatible facade over `features/goals/` (`store_and_parser`, `crud`, `runner_and_tools`)
@@ -180,7 +180,7 @@
 
 ## 4. Database Schema Index (MUST initialize in BOTH `app.py` AND `core/bot.py`)
 
-- **Core & Sessions:** `users`, `messages`, `tasks`, `reminders`, `expenses`, `memories`, `paired_devices`, `paired_pcs`, `pc_pairing_codes`, `pc_copilot_sessions`, `learned_apps`, `user_app_preferences`, `phone_installed_apps_cache`, `pending_app_choices`, `pending_action_confirmations`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`.
+- **Core & Sessions:** `users`, `messages`, `tasks`, `reminders`, `expenses`, `memories`, `paired_devices`, `paired_pcs`, `pc_pairing_codes`, `pc_copilot_sessions`, `learned_apps`, `user_app_preferences`, `phone_installed_apps_cache`, `pending_app_choices`, `pending_action_confirmations`, `pending_secure_logins`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`.
 - **Memory & Personas:** `user_smart_profiles`, `semantic_memory_nodes`, `semantic_memory_edges`, `user_custom_personas`, `user_persona_rules`, `daily_episode_buffer`, `episodic_consolidation_runs`.
 - **Web, Research & Skills:** `web_session_state`, `web_session_links`, `web_session_read_pages`, `site_dom_patterns`, `synthesized_skills`, `skill_execution_runs`, `speculative_action_cache`, `critic_eval_logs`.
 - **Autonomous Automation & Vision:** `vision_screen_sessions`, `vision_macro_runs`, `autonomous_goals` (with `goal_type`, `plan_json`, `step_state_json`, `phone_actions_json`), `autonomous_goal_runs`, `freelance_radar_subs`, `freelance_radar_items`, `web_watchdogs`, `job_applications`, `user_exam_prefs`.

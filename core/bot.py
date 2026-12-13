@@ -603,6 +603,11 @@ async def main() -> None:
     scheduler.start()
     register_watchdog_job(scheduler, bot)
     await load_pending_reminders(bot)
+    from features.pending_login_store import init_pending_secure_logins_table
+    from features.browser_agent import resume_pending_secure_logins
+
+    await init_pending_secure_logins_table()
+    await resume_pending_secure_logins(bot)
     await restore_active_pomodoro_sessions(bot, get_tz())
     await restore_azkar_interval_jobs(scheduler, bot)
     register_prayer_alert_job(scheduler, bot)

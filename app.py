@@ -144,6 +144,11 @@ async def _run_bot() -> None:
     scheduler.start()
     register_watchdog_job(scheduler, tg_bot)
     await load_pending_reminders(tg_bot)
+    from features.pending_login_store import init_pending_secure_logins_table
+    from features.browser_agent import resume_pending_secure_logins
+
+    await init_pending_secure_logins_table()
+    await resume_pending_secure_logins(tg_bot)
     await restore_active_pomodoro_sessions(tg_bot, get_tz())
     await restore_azkar_interval_jobs(scheduler, tg_bot)
     register_prayer_alert_job(scheduler, tg_bot)
