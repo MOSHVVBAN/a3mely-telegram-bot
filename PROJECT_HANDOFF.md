@@ -1,7 +1,7 @@
 # A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
-> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v54.0`**, **PC Agent `v1.7` (`ver=8`)**, **102/102 automated tests**).
+> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v54.0`**, **PC Agent `v1.7` (`ver=8`)**, **105/105 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
 > 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines; `< 400` lines enforced by test for `pc/` & `pc-agent/`). NEVER build 1000-line monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
@@ -16,11 +16,11 @@
 | **Git Repository** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` (push: `env -u GITHUB_TOKEN git push origin main`) |
 | **Database & Backup** | Async SQLite (`a3mely.db`, WAL mode) via `core/db.py` -> Private HF Dataset `moshvvban/a3mely-brain-db` |
 | **Android Companion APK** | **`v54.0`** (`versionCode=54`), Pure Java + Android SDK 34 (`minSdk=26`, ZERO AndroidX, Play Protect clean, BAL-proof HITL notification + `open_url`) |
-| **Windows PC Companion** | **`v1.7`** (`version_code=8`, `pc-agent/`), Lightweight Windows Tray Agent (`pystray` + Win32 `ctypes` + WinHTTP, real-browser HITL handoff + 3-min resume popup + 403/503 challenge reader + persistent `BrowserProfile` & disk cookie jar, single `.exe` with in-place auto-updater, Defender clean) |
+| **Windows PC Companion** | **`v1.7`** (`version_code=8`, `pc-agent/`), Lightweight Windows Tray Agent (`pystray` + Win32 `ctypes` + WinHTTP, real-browser HITL handoff + 3-min resume popup + 403/503 challenge & `JS_SPA_REQUIRES_BROWSER` reader + persistent `BrowserProfile` & disk cookie jar, single `.exe` with in-place auto-updater, Defender clean) |
 | **Device Relay ($0 Forever)** | Firebase RTDB REST (`phone/firebase_relay.py` + `pc/firebase_relay.py` on `pair_codes/{code}` & `devices/{pc_token}`) — ZERO HF URLs inside binaries |
 | **AI Cascade Stack** | Tier 1: `$0` Local Brain + Voyager Skills -> Tier 2: Student LoRA (`moshvvban/a3mely-qwen2.5-7b-lora`) -> Tier 3: Cloud Gemini + Groq Failover |
 | **Voice STT (Local)** | `faster-whisper` (`base`, `int8`, `ar`) in `voice/local_stt.py` |
-| **Verify Command** | `python3 -m compileall -q app.py core features phone pc pc-agent handlers voice knowledge training tests && python3 -m unittest tests/test_pc_companion.py tests/test_pc_smart_v15.py tests/test_edge_hitl_hygiene.py tests/test_evolution.py -v` |
+| **Verify Command** | `python3 -m compileall -q app.py core features phone pc pc-agent handlers voice knowledge training tests && python3 -m unittest tests/test_spa_autonomous_nav.py tests/test_pc_companion.py tests/test_pc_smart_v15.py tests/test_edge_hitl_hygiene.py tests/test_evolution.py -v` |
 
 ---
 
@@ -54,12 +54,12 @@
 │   ├── critic_loop.py                  # Silent Tree-of-Thoughts Critic (`>= 8/10`) for proposals, formal emails & negotiations
 │   ├── self_healing_dom.py             # Self-healing CSS/XPath + JSON-LD/OpenGraph extractor (`site_dom_patterns`)
 │   ├── speculative_cache.py            # 15-min zero-latency pre-warmed radar proposal/DOM cache
-│   ├── tool_router.py / tool_router_context.py  # Zero-API Context-Aware Dynamic Tool Router (history-inherited follow-ups + lean chitchat)
-│   ├── tools.py / tools_productivity.py / tools_web_docs.py   # Agent tool builders
+│   ├── tool_router.py / tool_router_context.py  # Zero-API Context-Aware Dynamic Tool Router (history-inherited follow-ups, SPA/dashboard/products nav & lean chitchat)
+│   ├── tools.py / tools_productivity.py / tools_web_docs.py   # Agent tool builders (`read_webpage` auto-upgrades empty JS/SPA shells to Playwright!)
 │   ├── local_brain.py / local_brain_helpers.py / alarm_parser.py / reminder_cancel.py / intent_guard.py  # Tier-1 $0 NLU, compound scheduling & smart Arabic cancel
 │   ├── student_model.py                # Tier-2 Qwen2.5-7B LoRA runtime (`off|shadow|hybrid|cascade|primary`)
-│   ├── web_session_memory.py           # Persistent 2-hour SQLite web session/link/snapshot memory
-│   ├── web_hygiene.py                  # NEW (v53/v1.6): Edge-First execution (user Phone/PC residential IP first), human-like pacing/jitter, challenge cooldowns & RAM TTL response cache
+│   ├── web_session_memory.py           # Persistent 2-hour SQLite web session/link/snapshot memory (auto-resolves empty & relative follow-up URLs from active `last_url`)
+│   ├── web_hygiene.py                  # Edge-First execution (user Phone/PC residential IP first), human-like pacing/jitter, challenge cooldowns & RAM TTL response cache
 │   └── groq_client.py / language_policy.py / message_coalescer.py / progress_tracker.py / scheduler.py / db.py / brain_backup.py
 │
 ├── knowledge/                          # Long-term memory, custom personas, episodic dreams & LoRA distillation
@@ -70,9 +70,10 @@
 │   └── distillation/                   # `regression_flywheel.py`, `hard_negative_miner.py`, `exporter.py`, `owner_train_commands.py`
 │
 ├── features/                           # High-level autonomous & productivity capabilities
-│   ├── login_diagnostics.py            # NEW (v1.6): False-positive-free CAPTCHA vs real credential-error classifier, auth-wall redirect detector & RAM-only ephemeral web cookie store
-│   ├── web_hitl_handoff.py             # NEW (v53/v1.6): Interactive Human-in-the-Loop (HITL) CAPTCHA handoff & auto-resume coordinator across Android (`web_hitl_done`), Windows (`pc_hitl_done`) & Telegram (`hitl_done:*`)
-│   ├── browser_agent.py                # Dedicated Vercel Secure Login Portal (`a3mely-telegram-bot-web-secure-logi.vercel.app`) + auto-retry button on real credential errors + Edge HITL fallback on CAPTCHA
+│   ├── playwright_navigator.py         # Universal JS/SPA Playwright Chromium reader, `is_js_spa_empty_shell`, `click_text` in-page SPA navigator (Arabic/English synonyms + route probing) & automatic login-form / OAuth-only discovery
+│   ├── login_diagnostics.py            # False-positive-free CAPTCHA vs credential-error classifier, body-only auth-wall detector (ignores navbar login buttons) & RAM-only ephemeral web cookie store
+│   ├── web_hitl_handoff.py             # Interactive Human-in-the-Loop (HITL) CAPTCHA/OAuth handoff & auto-resume coordinator across Android (`web_hitl_done`), Windows (`pc_hitl_done`) & Telegram (`hitl_done:*`)
+│   ├── browser_agent.py                # Non-blocking tokenized Vercel Secure Login Portal (`PORTAL_BUTTON_ALREADY_SENT`, saved-session check first, SPA login discovery, structured DOM, auto-retry on real errors, HITL on CAPTCHA/OAuth)
 │   ├── vision_screen_agent.py          # Gemini Vision UI screen analyzer (0..1000 coords, 1-tap buttons, `analyze_mobile_screen_ui`, `execute_mobile_ui_macro`)
 │   ├── vision_macro_engine.py          # Adaptive cross-app Tap & Type Macro planner, variable chaining & zero-stall self-recovery (`vision_macro_runs`)
 │   ├── goal_agent.py                   # Persistent Autonomous Goals engine (freelance + universal web-to-phone/device goals)
@@ -126,10 +127,10 @@
 │   ├── firebase_relay.py               # Encrypted $0 Firebase RTDB relay (`pair_codes/{code}`, `devices/{pc_token}/{info,cmds,results,inbox,drops}`)
 │   ├── pc_bridge.py / pc_sessions.py   # `paired_pcs` (with legacy auto-migration), `pc_pairing_codes`, `pc_copilot_sessions`, 6-digit pairing & Instant Drop
 │   ├── device_orchestrator.py          # Live PC+Phone availability check & `choose_best_device` smart cross-device router + failover
-│   ├── pc_web_auth_helper.py           # Logged-in PC visual browser reader (`web_open` + `capture_screen` + Vision Co-Pilot), auto CAPTCHA->HITL trigger, `reopen_tab=False` post-CAPTCHA resume & Vercel Secure Login Portal fallback
+│   ├── pc_web_auth_helper.py           # Unified `execute_smart_web_read` (saved session -> `click_text` SPA nav -> PC/Phone edge -> Playwright JS upgrade), logged-in PC visual reader, auto CAPTCHA->HITL & Vercel Secure Portal fallback
 │   ├── pc_inbox_sync.py                # Alt+Space Screen Co-Pilot -> `vision_screen_agent`, Smart Clipboard, PC->Telegram Drop, `pc_paired`, `pc_alarm_fired` & `pc_hitl_done` auto-resume
 │   ├── pc_tools.py                     # Core 5 PC tools (`inspect_pc_screen_copilot`, `search_or_fetch_pc_workspace_files`, `control_pc_session_and_power`, `activate_unified_focus_mode`, `send_instant_drop_to_pc`) + re-exports `pc_smart_tools`
-│   ├── pc_smart_tools.py               # 5 smart parity tools (`find_installed_pc_apps`, `launch_or_close_pc_app`, `browse_or_open_website_smart` with `open`/`read`/`hitl` modes + saved-session/visual/HITL, `manage_pc_alarms_and_timers`, `control_pc_media_notes_and_study`)
+│   ├── pc_smart_tools.py               # 5 smart parity tools (`find_installed_pc_apps`, `launch_or_close_pc_app`, `browse_or_open_website_smart` with `open`/`read`/`hitl` + `click_text` SPA navigation, `manage_pc_alarms_and_timers`, `control_pc_media_notes_and_study`)
 │   └── pc_ui.py                        # Clean zero-jargon `/pc` Control Hub, 1-tap `pc:self_update`, `pc:*` callbacks & Telegram->PC Instant Drop
 │
 ├── pc-agent/                           # Lightweight Windows PC Companion v1.7 (`ver=8`, single `.exe`, ZERO keyloggers/hooks, in-place self-updater)
@@ -141,12 +142,12 @@
 │       ├── pc_edge_session.py          # Real-default-browser-first HITL (`open_url_for_hitl_on_pc`, fallback persistent `%APPDATA%\A3MELY\BrowserProfile`), disk `LWPCookieJar`, blocking challenge detector & `launch_pc_hitl_handoff` (`already_open`, 3-min popup)
 │       ├── app_discovery.py            # Start Menu `.lnk`, Registry `Uninstall`, UWP `Get-StartApps` discovery + Arabic/English fuzzy launch & safe close
 │       ├── pc_alarms.py                # Persistent `%APPDATA%\A3MELY\alarms.json` alarms/timers/study scheduler + chime + snooze popup + Telegram push
-│       ├── pc_web_and_media.py         # Default browser open, fast HTTP 403/429/503 challenge-aware cookie-persistent `web_read` DOM extractor, Win32 media/volume keys, open windows, sandboxed `A3mely_Notes`
+│       ├── pc_web_and_media.py         # Default browser open, fast HTTP 403/429/503 & `JS_SPA_REQUIRES_BROWSER` cookie-persistent `web_read` DOM extractor, Win32 media/volume keys, open windows, sandboxed `A3mely_Notes`
 │       └── config.py / crypto.py / relay_client.py / screen_capture.py / workspace_rag.py / system_control.py / clipboard_watcher.py / command_router.py
 │
 ├── training/                           # Daily Kaggle QLoRA trainer (`training/kaggle/train_a3mely.py`) & `eval_suite.py`
 ├── .github/workflows/                  # `build_apk.yml`, `build_pc_agent.yml` (Windows `.exe` + `static/pc_agent_meta.json`), `sync-to-huggingface.yml`
-└── tests/                              # `test_evolution.py` (82) + `test_pc_companion.py` (7) + `test_pc_smart_v15.py` (8) + `test_edge_hitl_hygiene.py` (5) = 102 tests
+└── tests/                              # `test_evolution.py` (82) + `test_pc_companion.py` (7) + `test_pc_smart_v15.py` (8) + `test_edge_hitl_hygiene.py` (5) + `test_spa_autonomous_nav.py` (3) = 105 tests
 ```
 
 ---
@@ -204,14 +205,15 @@
    - **3-Place PC Version Bump (when editing `pc-agent/`):** Bump `PC_AGENT_VERSION` & `PC_AGENT_VERSION_NAME` in `pc-agent/a3mely_pc/__init__.py`, `LATEST_PC_AGENT_VERSION` in `pc/pc_bridge.py`, and fallback label in `pc/pc_ui.py` (GitHub Action `build_pc_agent.yml` automatically compiles `static/A3MELY-PC-Agent.exe` & `static/pc_agent_meta.json` with SHA-256 for 1-click in-place self-updates).
    - **Zero Defender False Positives & Modularity Audit:** NEVER use `SetWindowsHookEx`, `WH_KEYBOARD`, `pynput`, `import keyboard`, `WriteProcessMemory`, `CreateRemoteThread`, or UPX (`upx=False`). Every `.py` file under `pc/` and `pc-agent/` MUST stay strictly `< 400` lines (enforced by `test_pc_companion.py`).
 9. **100% Private & Zero Paid Relays:** GitHub repo, HF Space, HF Dataset, HF LoRA model, and Kaggle trainer remain strictly private.
+10. **Zero Bare Login Portal Links in Prompts/Chat:** NEVER put the raw Vercel Secure Login Portal URL (`a3mely-telegram-bot-web-secure-logi.vercel.app`) inside LLM system prompts — the LLM must ALWAYS invoke `secure_website_login_and_read(...)` (or `mode='login'`) so the server sends a real 1-time AES-256-GCM `#s=...&k=...` Telegram inline button non-blockingly (`PORTAL_BUTTON_ALREADY_SENT`).
 
 ---
 
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Full syntax compile + 102-test automated suite (SQLite + mocks + Java/XML/PC Defender/Edge Hygiene/HITL/Cross-Device audits)
-python3 -m compileall -q app.py core features phone pc pc-agent handlers voice knowledge training tests && python3 -m unittest tests/test_pc_companion.py tests/test_pc_smart_v15.py tests/test_edge_hitl_hygiene.py tests/test_evolution.py -v
+# 1. Full syntax compile + 105-test automated suite (SQLite + mocks + SPA/Playwright + Java/XML/PC Defender/Edge Hygiene/HITL/Cross-Device audits)
+python3 -m compileall -q app.py core features phone pc pc-agent handlers voice knowledge training tests && python3 -m unittest tests/test_spa_autonomous_nav.py tests/test_pc_companion.py tests/test_pc_smart_v15.py tests/test_edge_hitl_hygiene.py tests/test_evolution.py -v
 
 # 2. Push to private GitHub (triggers build_apk.yml if android-app/ changed, build_pc_agent.yml if pc-agent/ changed -> sync-to-huggingface.yml)
 env -u GITHUB_TOKEN git push origin main
