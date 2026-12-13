@@ -150,14 +150,12 @@ async def handle_start(message: Message) -> None:
     await _touch_user(message)
     acknowledge_all_chat_nags(message.chat.id)
     user = message.from_user
-    hide_isl = await is_islamic_hub_hidden(user.id)
     await message.answer(
         f"أهلاً يا {user.first_name or 'صديقي'}! 👋\n"
         "معاك <b>A3MELY | اعملي</b> ✨\n\n"
-        "هتلاقي هنا أدوات كتير تساعدك في يومك، من تنظيم المهام والمذاكرة لحد التحكم في موبايلك والتعامل مع الملفات.\n\n"
-        "جرّب بنفسك واكتشف كل اللي موجود! 🚀",
+        "كلمني طبيعي بالكتابة أو الفويس، أو ابعتلي أي صورة أو ملف — وهنفذلك اللي محتاجه فوراً (مهام، تذكيرات، مذاكرة، بحث، أو تحكم في موبايلك والكمبيوتر).\n\n"
+        "قولي نبدأ بإيه النهاردة؟ 🚀",
         parse_mode="HTML",
-        reply_markup=main_menu_keyboard(hide_islamic=hide_isl),
     )
 
 
