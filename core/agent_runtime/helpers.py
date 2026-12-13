@@ -28,10 +28,10 @@ _DEFAULT_GEMINI_FALLBACK_MODELS = (
     "gemini-3.1-flash-lite",
 )
 
-_COMPLEX_REASONING_RE = re.compile(
-    r"(?:خط[ةه]\s|قارن|مقارن[ةه]|حلل|تحليل|استراتيجي|صمم|برمج[ةه]|كود|مشكلة\s+في|"
-    r"اشرح\s+بالتفصيل|جدول\s+مذاكر|تقرير\s+شامل|بحث\s+معمق|بالتفصيل|خطو[ةه]\s+بخطو[ةه]|"
-    r"\b(?:plan|compare|analyze|analysis|debug|architect|strategy|step\s+by\s+step|deep\s+dive|refactor|pros\s+and\s+cons)\b)",
+_CASUAL_CHITCHAT_RE = re.compile(
+    r"^(?:ازيك|إزيك|عامل\s+ايه|عامل\s+إيه|اخبارك|أخبارك|السلام\s+عليكم|اهلا|أهلا|مرحبا|"
+    r"صباح\s+الخير|مساء\s+الخير|شكرا|شكراً|تسلم|تمام|ماشي|حاضر|اوك|أوك|باي|تصبح\s+على\s+خير|"
+    r"hi|hello|hey|thanks|thank\s+you|ok|okay|bye|good\s+morning|good\s+night)[\s!?.؟،]*$",
     re.IGNORECASE,
 )
 
@@ -42,7 +42,8 @@ def select_smart_model_for_turn(
     is_compound: bool = False,
     has_media: bool = False,
 ) -> str:
-    """Route simple turns to fast flash-lite and complex/compound reasoning turns to the stronger model."""
+    """Use the strong model (`gemini-4-hydrogen`) for all real commands/tool turns so it executes right the FIRST time;
+    keep `flash-lite` strictly for trivial casual chitchat."""
     if has_media:
         return os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
 
@@ -51,14 +52,9 @@ def select_smart_model_for_turn(
         return default_fast
 
     msg = (user_message or "").strip()
-    is_complex = bool(
-        is_compound
-        or len(msg) >= 220
-        or _COMPLEX_REASONING_RE.search(msg)
-    )
-    if is_complex:
-        return os.getenv("GEMINI_COMPLEX_MODEL", "gemini-4-hydrogen")
-    return default_fast
+    if not msg or (not is_compound and len(msg) <= 40 and _CASUAL_CHITCHAT_RE.match(msg)):
+        return default_fast
+    return os.getenv("GEMINI_COMPLEX_MODEL", "gemini-4-hydrogen")
 
 
 def get_agent_model_chain(primary_model: str) -> list[str]:

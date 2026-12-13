@@ -40,7 +40,7 @@
 │   │   ├── context_gates.py            # Strict OPT-IN web/PDF/profile relevance gates, precision domain selector & top-K User Facts ranker
 │   │   ├── context_sections.py         # Modular SQLite & session section builders (time, schedule, goals/radar, memory, overlays)
 │   │   ├── context_builder.py          # Slim dynamic prompt orchestrator combining `prompt_modules/` + `context_gates` + `context_sections`
-│   │   ├── helpers.py                  # Gemini client, Smart Complexity Router (`select_smart_model_for_turn`), model fallback chain, Telegram sanitizer
+│   │   ├── helpers.py                  # Gemini client, Smart Model Router (`select_smart_model_for_turn`: `gemini-4-hydrogen` for all real commands/tool turns, `flash-lite` only for casual chitchat), model fallback chain, Telegram sanitizer
 │   │   ├── model_config.py             # Gemini 4 vs 3.x config (`ThinkingConfig`, safe `max_output_tokens`, starvation detector, DB-preserving Groq fallback)
 │   │   ├── groq_fallback.py            # Tool-capable multi-round Groq fallback executor (OpenAI schema bridge + safe async tool execution)
 │   │   ├── post_processors.py          # Post-generation grounding, anti-claim, intent-coherence, language drift & Critic guards
