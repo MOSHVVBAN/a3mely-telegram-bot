@@ -117,13 +117,20 @@ async def render_pc_hub_view(
     )
     rows: list[list[InlineKeyboardButton]] = []
     if is_connected and not is_up_to_date:
-        rows.append([
-            InlineKeyboardButton(
-                text=f"⬆️ تحديث تطبيق الكمبيوتر تلقائياً (v{exe_info['version_name']})",
-                callback_data="pc:self_update",
-            )
-        ])
-    elif not is_connected:
+        if dev.get("online"):
+            rows.append([
+                InlineKeyboardButton(
+                    text=f"⬆️ تحديث تلقائي (v{exe_info['version_name']})",
+                    callback_data="pc:self_update",
+                ),
+                InlineKeyboardButton(
+                    text=f"📥 تحميل (v{exe_info['version_name']})",
+                    callback_data="pc:download",
+                ),
+            ])
+        else:
+            rows.append([InlineKeyboardButton(text=dl_label, callback_data="pc:download")])
+    elif not is_connected or not dev.get("online"):
         rows.append([InlineKeyboardButton(text=dl_label, callback_data="pc:download")])
 
     if is_connected:
