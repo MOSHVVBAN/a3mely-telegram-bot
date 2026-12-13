@@ -523,13 +523,9 @@ async def _process_text_message(message: Message, bot: Bot, user_text: str) -> N
 
 async def _register_commands(bot: Bot) -> None:
     commands = [
-        BotCommand(command="start", description="القائمة الرئيسية"),
+        BotCommand(command="start", description="ابدأ المحادثة مع اعملي"),
         BotCommand(command="phone", description="ربط والتحكم في الموبايل"),
-        BotCommand(command="pc", description="ربط والتحكم في الكمبيوتر (Windows)"),
-        BotCommand(command="habits", description="متابع العادات اليومية (Streak)"),
-        BotCommand(command="pomodoro", description="مؤقت المذاكرة والتركيز"),
-        BotCommand(command="islamic", description="مواقيت الصلاة والأذكار والقرآن"),
-        BotCommand(command="briefing", description="ملخص يومك (مهام ومصاريف)"),
+        BotCommand(command="pc", description="ربط والتحكم في الكمبيوتر"),
     ]
     await bot.set_my_commands(commands)
 

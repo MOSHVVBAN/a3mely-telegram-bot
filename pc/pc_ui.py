@@ -136,33 +136,6 @@ async def render_pc_hub_view(
     if is_connected:
         rows.append(
             [
-                InlineKeyboardButton(text="👁️ شوف وحلل الشاشة", callback_data="pc:copilot"),
-                InlineKeyboardButton(text="📸 لقطة سريعة", callback_data="pc:snap"),
-            ]
-        )
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text="🔓 إيقاف التركيز" if dev.get("focus_active") else "🎯 تركيز موحد (30د)",
-                    callback_data="pc:focus_off" if dev.get("focus_active") else "pc:focus_on",
-                ),
-                InlineKeyboardButton(text="🔒 قفل الشاشة", callback_data="pc:lock"),
-            ]
-        )
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text="📋 إيقاف الحافظة" if dev.get("clipboard_watch") else "📋 تفعيل مراقب الحافظة",
-                    callback_data="pc:clip_toggle",
-                ),
-                InlineKeyboardButton(
-                    text="📥 النقل التلقائي: مفعّل 🟢" if dev.get("instant_drop_auto") else "📥 النقل التلقائي: يدوي ⚪",
-                    callback_data="pc:drop_toggle",
-                ),
-            ]
-        )
-        rows.append(
-            [
                 InlineKeyboardButton(text="🔑 كود إعادة ربط", callback_data="pc:qr"),
                 InlineKeyboardButton(text="🔄 تحديث", callback_data="pc:refresh"),
             ]
