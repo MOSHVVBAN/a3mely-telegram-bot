@@ -40,27 +40,28 @@
 │   │   ├── context_gates.py            # Strict OPT-IN web/PDF/profile relevance gates, precision domain selector & top-K User Facts ranker
 │   │   ├── context_sections.py         # Modular SQLite & session section builders (time, schedule, goals/radar, memory, overlays)
 │   │   ├── context_builder.py          # Slim dynamic prompt orchestrator combining `prompt_modules/` + `context_gates` + `context_sections`
-│   │   ├── helpers.py                  # Gemini client, model fallback chain, response extraction, Telegram sanitizer
+│   │   ├── helpers.py                  # Gemini client, Smart Complexity Router (`select_smart_model_for_turn`), model fallback chain, Telegram sanitizer
 │   │   ├── model_config.py             # Gemini 4 vs 3.x config (`ThinkingConfig`, safe `max_output_tokens`, starvation detector, DB-preserving Groq fallback)
 │   │   ├── groq_fallback.py            # Tool-capable multi-round Groq fallback executor (OpenAI schema bridge + safe async tool execution)
 │   │   ├── post_processors.py          # Post-generation grounding, anti-claim, intent-coherence, language drift & Critic guards
 │   │   ├── distill_hooks.py            # Post-turn shadow eval, LoRA flywheel capture, FTS5 KB storage, Voyager & memory ingestion
-│   │   └── runner.py                   # Slim `run_agent` orchestrator: Voyager -> Student Cascade -> Gemini/Groq Tools -> Guards -> Distill
+│   │   └── runner.py                   # Slim `run_agent` orchestrator: Voyager -> Student Cascade -> Smart Complexity Gemini/Groq Tools -> Regex Intent Guards -> Distill
 │   ├── skills/                         # Voyager-style multi-step skill distillation & $0 Python replay
 │   │   ├── store.py                    # `synthesized_skills` & `skill_execution_runs` CRUD + matching
 │   │   ├── distiller.py                # Auto-distills safe multi-step tool chains (guards single-URL reads)
 │   │   └── executor.py                 # Sub-second `$0` direct replay + `manage_synthesized_skills` tool
-│   ├── action_confirm.py               # Direct Instant Executor (`execute_action_directly`) + Self-Healing Web Submit (`web_interact`, `send_gmail`, `send_sms`, `lock_phone`, `focus_lock`) — NO blocking Confirmation Cards!
-│   ├── critic_loop.py                  # Silent Tree-of-Thoughts Critic (`>= 8/10`) for proposals, formal emails & negotiations
-│   ├── self_healing_dom.py             # Self-healing CSS/XPath + JSON-LD/OpenGraph extractor (`site_dom_patterns`)
+│   ├── facade_utils.py                 # Sync-facade helper (`install_sync_facade`) so monkeypatching on facades propagates to sub-modules
+│   ├── action_confirm.py               # Backward-compatible facade over `core/action_execution/` (`ui_and_edit`, `store_and_dispatch`, `web_self_healing`)
+│   ├── critic_loop.py                  # Backward-compatible facade over `core/critic/` (`checks`, `llm_eval`, `refiner_and_guards`)
+│   ├── self_healing_dom.py             # Backward-compatible facade over `core/dom_healing/` (`store`, `parser`, `extractors`)
 │   ├── speculative_cache.py            # 15-min zero-latency pre-warmed radar proposal/DOM cache
 │   ├── tool_router.py / tool_router_context.py  # Zero-API Context-Aware Dynamic Tool Router (history-inherited follow-ups, SPA/dashboard/products nav & lean chitchat)
 │   ├── tools.py / tools_productivity.py / tools_web_docs.py   # Agent tool builders (`read_webpage` auto-upgrades empty JS/SPA shells to Playwright!)
 │   ├── local_brain.py / local_brain_helpers.py / alarm_parser.py / reminder_cancel.py / intent_guard.py  # Tier-1 $0 NLU, compound scheduling & smart Arabic cancel
-│   ├── student_model.py                # Tier-2 Qwen2.5-7B LoRA runtime (`off|shadow|hybrid|cascade|primary`)
+│   ├── student_model.py                # Backward-compatible facade over `core/student/` (`config_and_store`, `inference`, `confidence_and_tools`, `executor_and_eval`)
 │   ├── web_session_memory.py           # Persistent 2-hour SQLite web session/link/snapshot memory (auto-resolves empty & relative follow-up URLs from active `last_url`)
 │   ├── web_hygiene.py                  # Edge-First execution (user Phone/PC residential IP first), human-like pacing/jitter, challenge cooldowns & RAM TTL response cache
-│   └── groq_client.py / language_policy.py / message_coalescer.py / progress_tracker.py / scheduler.py / db.py / brain_backup.py
+│   └── groq_client.py / language_policy.py / message_coalescer.py / progress_tracker.py / scheduler.py (Proactive Morning Briefing + 1-tap keyboard) / db.py / brain_backup.py
 │
 ├── knowledge/                          # Long-term memory, custom personas, episodic dreams & LoRA distillation
 │   ├── semantic_memory_graph.py        # 1-hop associative memory graph (`semantic_memory_nodes`, `semantic_memory_edges`) + Smart Profile auto-sync
@@ -76,13 +77,13 @@
 │   ├── browser_agent.py                # Non-blocking tokenized Vercel Secure Login Portal (`PORTAL_BUTTON_ALREADY_SENT`, saved-session check first, SPA login discovery, structured DOM, auto-retry on real errors, HITL on CAPTCHA/OAuth)
 │   ├── vision_screen_agent.py          # Gemini Vision UI screen analyzer (0..1000 coords, 1-tap buttons, `analyze_mobile_screen_ui`, `execute_mobile_ui_macro`)
 │   ├── vision_macro_engine.py          # Adaptive cross-app Tap & Type Macro planner, variable chaining & zero-stall self-recovery (`vision_macro_runs`)
-│   ├── goal_agent.py                   # Persistent Autonomous Goals engine (freelance + universal web-to-phone/device goals)
+│   ├── goal_agent.py                   # Backward-compatible facade over `features/goals/` (`store_and_parser`, `crud`, `runner_and_tools`)
 │   ├── goal_planner.py                 # Dynamic universal goal planner, multi-source fallback observer, LLM condition evaluator & phone action executor
 │   ├── deep_research.py                # Parallel live multi-source Deep Research browser dossier (`deep_research_web`)
 │   ├── live_search_engines.py          # Resilient multi-engine live search (Bing News RSS + DDGS + Google News + Live Wikipedia) & universal anti-stale-knowledge grounding guard
 │   ├── live_article_reader.py          # Parallel full-article <p> excerpt extraction, context-aware follow-up query builder, & anti-speculation guard
 │   ├── freelance_radar.py              # Backward-compatible facade over `features/radar/{store,fetcher,evaluator,scanner}.py` (with ±2.5m jitter, domain pacing & TTL feed cache)
-│   ├── job_apply_engine.py             # Permanent 8-gate job/freelance intelligence + duplicate protection
+│   ├── job_apply_engine.py             # Backward-compatible facade over `features/job_apply/` (`constants`, `storage`, `skills_and_pricing`, `proposal_and_gates`)
 │   ├── price_watchdog.py               # Universal any-site price/keyword/event/job watchdog (Edge-First residential IP + ±3m jitter + domain pacing)
 │   ├── photo_workflows.py              # 5-Pipeline photo router (includes Vision UI Reasoning)
 │   ├── pdf_structurer.py / rich_pdf_maker.py / pdf_editor.py / exam_coach.py / smart_profile.py / memory_migration.py / ...
@@ -147,7 +148,7 @@
 │
 ├── training/                           # Daily Kaggle QLoRA trainer (`training/kaggle/train_a3mely.py`) & `eval_suite.py`
 ├── .github/workflows/                  # `build_apk.yml`, `build_pc_agent.yml` (Windows `.exe` + `static/pc_agent_meta.json`), `sync-to-huggingface.yml`
-└── tests/                              # `test_evolution.py` (82) + `test_pc_companion.py` (7) + `test_pc_smart_v15.py` (8) + `test_edge_hitl_hygiene.py` (5) + `test_spa_autonomous_nav.py` (3) = 105 tests
+└── tests/                              # `test_evolution.py` (facade over `tests/evolution/{base,part1..4}`, 82) + `test_pc_companion.py` (7) + `test_pc_smart_v15.py` (8) + `test_edge_hitl_hygiene.py` (5) + `test_spa_autonomous_nav.py` (3) = 105 tests
 ```
 
 ---
