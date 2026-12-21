@@ -187,6 +187,15 @@ async def execute_browser_interact(
                 sh = await _run_cli(
                     "action", "screenshot", "--session-id", sid, "--path", str(shot_path), timeout_sec=20.0
                 )
+                if (not sh.get("ok") or not shot_path.is_file()) and reused:
+                    await touch_or_close_session(user_id, active_url, sid, _run_cli, force_close=True)
+                    sid, _ = await acquire_user_lexmount_session(user_id, active_url, _run_cli)
+                    if sid:
+                        await _run_cli("action", "open-url", "--session-id", sid, "--url", active_url, timeout_sec=25.0)
+                        await asyncio.sleep(1.8)
+                        sh = await _run_cli(
+                            "action", "screenshot", "--session-id", sid, "--path", str(shot_path), timeout_sec=20.0
+                        )
                 if sh.get("ok") and shot_path.is_file():
                     img_bytes = shot_path.read_bytes()
                     try:
