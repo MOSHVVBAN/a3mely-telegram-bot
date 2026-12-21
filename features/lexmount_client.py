@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -39,8 +40,8 @@ def _find_cli() -> str:
 
 
 def is_lexmount_available() -> bool:
-    """Return True if LEXMOUNT_API_KEY is configured (auto-downloads CLI on HF) or local credentials exist."""
-    if os.getenv("LEXMOUNT_API_KEY", "").strip():
+    """Return True if LEXMOUNT_API_KEY + LEXMOUNT_PROJECT_ID are configured or local credentials exist."""
+    if os.getenv("LEXMOUNT_API_KEY", "").strip() and os.getenv("LEXMOUNT_PROJECT_ID", "").strip():
         return True
     if _find_cli():
         cred_path = Path.home() / ".config" / "lexmount" / "browser-cli" / "credentials.json"
@@ -88,9 +89,10 @@ async def _run_cli(*args: str, timeout_sec: float = 35.0) -> dict[str, Any]:
     if not cli:
         return {"ok": False, "error": "browser-cli not found"}
     env = os.environ.copy()
-    api_key = os.getenv("LEXMOUNT_API_KEY", "").strip()
-    if api_key:
-        env["LEXMOUNT_API_KEY"] = api_key
+    for var in ("LEXMOUNT_API_KEY", "LEXMOUNT_PROJECT_ID", "LEXMOUNT_BASE_URL", "LEXMOUNT_REGION"):
+        val = os.getenv(var, "").strip()
+        if val:
+            env[var] = val
     try:
         proc = await asyncio.create_subprocess_exec(
             cli,
@@ -99,12 +101,18 @@ async def _run_cli(*args: str, timeout_sec: float = 35.0) -> dict[str, Any]:
             stderr=asyncio.subprocess.PIPE,
             env=env,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_sec)
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_sec)
         raw = (stdout or b"").decode("utf-8", errors="ignore").strip()
         if not raw:
-            return {"ok": False, "error": "empty output"}
-        return json.loads(raw)
+            err_txt = (stderr or b"").decode("utf-8", errors="ignore").strip()
+            logging.warning("Lexmount CLI %s returned empty output (stderr=%s)", args[:2], err_txt[:200])
+            return {"ok": False, "error": err_txt or "empty output"}
+        data = json.loads(raw)
+        if not data.get("ok"):
+            logging.warning("Lexmount CLI %s failed: %s", args[:2], str(data)[:240])
+        return data
     except Exception as exc:
+        logging.warning("Lexmount CLI %s exception: %s", args[:2], exc)
         return {"ok": False, "error": str(exc)}
 
 
@@ -153,12 +161,14 @@ async def lexmount_login_and_read(
             "--selector", "input[type='password']", "--timeout-ms", "12000",
             timeout_sec=18.0,
         )
-        # Try common email/username selectors in order
+        # Try real visible username/email/phone selectors (skipping hidden honeypots like name="website")
         for sel in (
-            "input[type='email']",
-            "input[name*='email' i]",
-            "input[name*='user' i]",
-            "input[type='text']",
+            "input[type='email']:not(.hidden)",
+            "input[type='tel']:not(.hidden)",
+            "input[name*='email' i]:not(.hidden)",
+            "input[name*='phone' i]:not(.hidden)",
+            "input[name*='user' i]:not(.hidden)",
+            "input[type='text']:not([name='website']):not([tabindex='-1']):not(.hidden)",
         ):
             r = await _run_cli(
                 "action", "fill", "--session-id", sid,
