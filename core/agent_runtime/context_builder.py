@@ -81,6 +81,15 @@ async def _build_dynamic_system_prompt(
     if user_first_name:
         sections.append(f"Current User Name (Telegram): {user_first_name}")
 
+    try:
+        from features.user_dossier import build_compact_user_dossier
+
+        dossier_txt = build_compact_user_dossier(user_id, user_first_name=user_first_name)
+        if dossier_txt:
+            sections.append(dossier_txt)
+    except Exception:
+        pass
+
     sections.extend(
         await build_profile_and_memory_sections(
             user_id,
@@ -107,11 +116,10 @@ async def _build_dynamic_system_prompt(
 
     if _is_compound_request(user_query):
         sections.append(
-            "EXPLICIT PLAN-AND-EXECUTE DIRECTIVE:\n"
-            "This user request contains MULTIPLE steps. Internally plan the exact sequence "
-            "(Step 1 -> Step 2 -> Step 3), execute each tool directly in order passing concrete outputs "
-            "(such as found URLs, prices, contacts, or times) from earlier steps into later steps, and "
-            "report a concise status summary of every completed step at the end."
+            "EXPLICIT PLAN -> EXECUTE -> DELIVER DIRECTIVE:\n"
+            "This user request contains MULTIPLE steps (e.g. browse store -> check stock/orders -> generate Excel/PDF or alert). "
+            "Internally plan Step 1 -> Step 2 -> Step 3, execute EVERY tool sequentially in this SAME turn passing real outputs "
+            "from earlier steps into later steps (NEVER stop after Step 1!), and deliver the final verified file/result at the end."
         )
 
     sections.append(lang_decision["prompt_directive"])

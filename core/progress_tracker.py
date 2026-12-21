@@ -19,6 +19,7 @@ _TOOL_PROGRESS_LABELS: dict[str, str] = {
     "secure_website_login_and_read": "تجهيز الدخول الآمن للموقع",
     "browse_website_securely": "التصفح الآمن للموقع",
     "browser_interact": "التفاعل المباشر مع الموقع",
+    "manage_proactive_monitor": "إعداد المراقب الاستباقي في الخلفية",
     "inspect_pc_screen_copilot": "فحص شاشة الكمبيوتر",
     "compare_product_prices_egypt": "مقارنة الأسعار في المتاجر المصرية",
     "monitor_webpage_or_price": "تفعيل مراقبة السعر/الصفحة",

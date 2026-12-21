@@ -618,6 +618,9 @@ async def main() -> None:
     register_med_tracker_job(scheduler, bot)
     register_daily_negotiator_job(scheduler, bot)
     register_web_workflows_job(scheduler, bot)
+    from features.proactive_web_monitor import register_proactive_monitors_job
+
+    register_proactive_monitors_job(scheduler, bot)
     register_episodic_consolidation_job(scheduler, bot)
     register_auto_teacher_job(scheduler)
     await _register_commands(bot)

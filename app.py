@@ -159,6 +159,9 @@ async def _run_bot() -> None:
     register_med_tracker_job(scheduler, tg_bot)
     register_daily_negotiator_job(scheduler, tg_bot)
     register_web_workflows_job(scheduler, tg_bot)
+    from features.proactive_web_monitor import register_proactive_monitors_job
+
+    register_proactive_monitors_job(scheduler, tg_bot)
     register_episodic_consolidation_job(scheduler, tg_bot)
     register_auto_teacher_job(scheduler)
     await bot_module._register_commands(tg_bot)
