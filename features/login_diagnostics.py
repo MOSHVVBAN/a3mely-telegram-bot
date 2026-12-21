@@ -75,9 +75,9 @@ _TWO_FA_HINTS = (
     "أدخل الرمز",
 )
 
-# RAM-only ephemeral Playwright storage_state cookies per (user_id, root_host) — ZERO passwords stored!
+# RAM cache + Encrypted SQLite persistence for Playwright storage_state cookies per (user_id, root_host) — ZERO passwords stored!
 _COOKIE_SESSIONS: dict[tuple[int, str], dict[str, Any]] = {}
-_COOKIE_TTL_SEC = 4 * 3600
+_COOKIE_TTL_SEC = 7 * 24 * 3600
 
 
 def _root_host(url: str) -> str:
@@ -90,33 +90,57 @@ def save_web_session_cookies(user_id: int, url: str, storage_state: dict[str, An
     rh = _root_host(url)
     if not rh or not isinstance(storage_state, dict):
         return
+    expires = time.time() + _COOKIE_TTL_SEC
     _COOKIE_SESSIONS[(int(user_id), rh)] = {
         "state": storage_state,
-        "expires": time.time() + _COOKIE_TTL_SEC,
+        "expires": expires,
     }
     if len(_COOKIE_SESSIONS) > 100:
         oldest = min(_COOKIE_SESSIONS, key=lambda k: _COOKIE_SESSIONS[k]["expires"])
         _COOKIE_SESSIONS.pop(oldest, None)
+    try:
+        from features.web_cookie_store import save_encrypted_cookie_state
+
+        save_encrypted_cookie_state(int(user_id), rh, storage_state, expires)
+    except Exception:
+        pass
 
 
 def get_web_session_cookies(user_id: int, url: str) -> dict[str, Any] | None:
     rh = _root_host(url)
-    rec = _COOKIE_SESSIONS.get((int(user_id), rh))
-    if not rec:
-        return None
-    if time.time() > float(rec.get("expires") or 0):
-        _COOKIE_SESSIONS.pop((int(user_id), rh), None)
-        return None
-    return rec.get("state")
+    key = (int(user_id), rh)
+    rec = _COOKIE_SESSIONS.get(key)
+    if rec:
+        if time.time() <= float(rec.get("expires") or 0):
+            return rec.get("state")
+        _COOKIE_SESSIONS.pop(key, None)
+    try:
+        from features.web_cookie_store import load_encrypted_cookie_state
+
+        loaded = load_encrypted_cookie_state(int(user_id), rh)
+        if loaded:
+            state, expires = loaded
+            _COOKIE_SESSIONS[key] = {"state": state, "expires": expires}
+            return state
+    except Exception:
+        pass
+    return None
 
 
 def clear_web_session_cookies(user_id: int, url: str = "") -> None:
     uid = int(user_id)
-    if url:
-        _COOKIE_SESSIONS.pop((uid, _root_host(url)), None)
-        return
-    for key in [k for k in _COOKIE_SESSIONS if k[0] == uid]:
-        _COOKIE_SESSIONS.pop(key, None)
+    rh = _root_host(url) if url else ""
+    if rh:
+        _COOKIE_SESSIONS.pop((uid, rh), None)
+    else:
+        for key in [k for k in _COOKIE_SESSIONS if k[0] == uid]:
+            _COOKIE_SESSIONS.pop(key, None)
+    try:
+        from features.web_cookie_store import delete_encrypted_cookie_state
+
+        delete_encrypted_cookie_state(uid, rh)
+    except Exception:
+        pass
 
 
 def is_blocking_captcha_interstitial(

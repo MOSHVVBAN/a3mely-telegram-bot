@@ -331,6 +331,18 @@ async def read_and_navigate_with_playwright(
                     page = await ctx.new_page()
                     page.set_default_timeout(16000)
 
+                    # Save RAM & bandwidth on Hugging Face Spaces by skipping heavy non-DOM assets
+                    async def _abort_heavy_assets(route):
+                        if route.request.resource_type in ("image", "media", "font"):
+                            await route.abort()
+                        else:
+                            await route.continue_()
+
+                    try:
+                        await page.route("**/*", _abort_heavy_assets)
+                    except Exception:
+                        pass
+
                     await page.goto(url, wait_until="domcontentloaded")
                     await _wait_spa_settle(page, 2200)
                     base_snap = await extract_structured_page_from_playwright(page)

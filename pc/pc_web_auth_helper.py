@@ -258,6 +258,13 @@ async def execute_smart_web_read(
             else:
                 raw_err = ph_msg
 
+    if not content and chosen == "none" and not click_text.strip():
+        from features.cloud_web_reader import fetch_public_cloud_page
+
+        cloud_txt, cloud_label = await fetch_public_cloud_page(clean_url)
+        if cloud_txt and not is_js_spa_empty_shell(cloud_txt):
+            content, used_label = cloud_txt, cloud_label
+
     if not pw_attempted and (not content or is_js_spa_empty_shell(content)):
         pw_out = await read_and_navigate_with_playwright(
             clean_url, user_id=user_id, click_text=click_text.strip(), find_text=find_text
