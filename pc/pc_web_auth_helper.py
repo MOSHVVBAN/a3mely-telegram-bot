@@ -170,7 +170,9 @@ async def handle_auth_wall_read(
         saved_creds = load_encrypted_credentials(user_id, cred_host)
         if saved_creds and is_lexmount_available():
             saved_u, saved_p = saved_creds
-            auto_txt = await lexmount_login_and_read(login_url, saved_u, saved_p, target_url=target_url)
+            auto_txt = await lexmount_login_and_read(
+                login_url, saved_u, saved_p, target_url=target_url, user_id=user_id
+            )
             if auto_txt and len(auto_txt.strip()) >= 40:
                 return f"[تم الدخول تلقائياً ببياناتك المحفوظة إلى {site_label} 🔐]\n\n{auto_txt}"
     except Exception:

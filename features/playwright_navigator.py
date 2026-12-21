@@ -401,4 +401,15 @@ async def read_and_navigate_with_playwright(
                     await browser.close()
         except Exception as exc:
             logging.debug("Playwright SPA navigation unavailable for %s: %s", url[:80], exc)
+            try:
+                from features.lexmount_client import is_lexmount_available, lexmount_read_page
+
+                if is_lexmount_available():
+                    lm_out = await lexmount_read_page(
+                        url, user_id=user_id, click_text=click_text, find_text=find_text
+                    )
+                    if lm_out and len(lm_out.strip()) >= 30:
+                        return lm_out
+            except Exception:
+                pass
             return None

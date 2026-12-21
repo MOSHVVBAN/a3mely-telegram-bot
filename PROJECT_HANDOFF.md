@@ -72,7 +72,8 @@
 │
 ├── features/                           # High-level autonomous & productivity capabilities
 │   ├── cloud_web_reader.py             # Zero-Install Cloud-First public web reader (direct HTTP -> Jina Reader -> Lexmount Cloud Browser) for HF Spaces
-│   ├── lexmount_client.py              # Lexmount Cloud Browser wrapper (`LEXMOUNT_API_KEY`+`PROJECT_ID`+`BASE_URL` / auto-downloaded static `browser-cli`) using single fast JS `eval` React-safe login
+│   ├── lexmount_context_store.py       # Persistent SQLite Lexmount Context IDs (`lexmount_contexts`) & warm 90s live session pool per `(user_id, root_host)`
+│   ├── lexmount_client.py              # Lexmount Cloud Browser wrapper (`LEXMOUNT_API_KEY`+`PROJECT_ID`+`BASE_URL` / auto-downloaded static `browser-cli`) with warm sessions, `click_text` SPA nav & single-eval React login
 │   ├── web_cookie_store.py             # Encrypted SQLite persistence (`web_session_cookies` & `web_login_creds`, Encrypt-then-MAC) surviving HF restarts
 │   ├── secure_login_vault.py           # Zero-knowledge AES-256-GCM Firebase login vault (resilient 0.9s polling against transient errors)
 │   ├── web_session_agent.py            # HTTP cookie login agent with automatic `<a href>` link discovery & common auth-route probing (`/login`, `/signin`, `/auth`, `/account/login`, etc.)
@@ -187,7 +188,7 @@
 
 - **Core & Sessions:** `users`, `messages`, `tasks`, `reminders`, `expenses`, `memories`, `paired_devices`, `paired_pcs`, `pc_pairing_codes`, `pc_copilot_sessions`, `learned_apps`, `user_app_preferences`, `phone_installed_apps_cache`, `pending_app_choices`, `pending_action_confirmations`, `pending_secure_logins`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`.
 - **Memory & Personas:** `user_smart_profiles`, `semantic_memory_nodes`, `semantic_memory_edges`, `user_custom_personas`, `user_persona_rules`, `daily_episode_buffer`, `episodic_consolidation_runs`.
-- **Web, Research & Skills:** `web_session_state`, `web_session_links`, `web_session_read_pages`, `web_session_cookies` (encrypted Playwright storage_state), `web_login_creds` (encrypted per-user/per-host auto-login vault), `site_dom_patterns`, `synthesized_skills`, `skill_execution_runs`, `speculative_action_cache`, `critic_eval_logs`.
+- **Web, Research & Skills:** `web_session_state`, `web_session_links`, `web_session_read_pages`, `web_session_cookies` (encrypted Playwright storage_state), `web_login_creds` (encrypted per-user/per-host auto-login vault), `lexmount_contexts` (persistent Lexmount cloud contexts), `site_dom_patterns`, `synthesized_skills`, `skill_execution_runs`, `speculative_action_cache`, `critic_eval_logs`.
 - **Autonomous Automation & Vision:** `vision_screen_sessions`, `vision_macro_runs`, `autonomous_goals` (with `goal_type`, `plan_json`, `step_state_json`, `phone_actions_json`), `autonomous_goal_runs`, `freelance_radar_subs`, `freelance_radar_items`, `web_watchdogs`, `job_applications`, `user_exam_prefs`.
 - **LoRA Distillation:** `student_settings`, `student_eval_logs`, `training_traces`, `dynamic_eval_cases`.
 

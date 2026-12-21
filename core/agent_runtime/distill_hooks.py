@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from zoneinfo import ZoneInfo
 
 from core.agent_runtime.helpers import _EMPTY_EXECUTION_FALLBACK_MSG
@@ -56,9 +57,16 @@ async def run_post_turn_learning(
 
     _rec_trace = getattr(_agent_mod, "record_training_trace", record_training_trace)
 
-    # 1. Non-blocking Student Shadow Mode evaluation
+    # 1. Non-blocking Student Shadow Mode evaluation (opt-in in prod via STUDENT_SHADOW_EVAL=1 so ZeroGPU doesn't download 15GB on every turn)
+    from core.student.inference import _ORIG_ASK_STRUCTURED, ask_student_model_structured
+
+    _shadow_opt_in = (
+        os.getenv("STUDENT_SHADOW_EVAL", "").strip().lower() in ("1", "true", "yes", "on")
+        or ask_student_model_structured is not _ORIG_ASK_STRUCTURED
+    )
     if (
-        not served_by_student
+        _shadow_opt_in
+        and not served_by_student
         and routing_mode == "shadow"
         and not media_bytes
         and trimmed_msg
