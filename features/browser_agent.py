@@ -62,6 +62,22 @@ async def _collect_page_error_banners(page) -> list[str]:
     return found
 
 
+async def _fallback_login_without_playwright(
+    login_url: str, username: str, password: str, target_url: str = ""
+) -> str:
+    """Try Lexmount Cloud Browser first; only fall back to static HTTP requests if unavailable."""
+    try:
+        from features.lexmount_client import is_lexmount_available, lexmount_login_and_read
+
+        if is_lexmount_available():
+            lm_res = await lexmount_login_and_read(login_url, username, password, target_url=target_url)
+            if lm_res:
+                return lm_res
+    except Exception as exc:
+        logging.warning("Lexmount login fallback failed: %s", exc)
+    return await login_and_read_webpage(login_url, username, password, target_url=target_url)
+
+
 async def _run_playwright_login(
     login_url: str,
     username: str,
@@ -75,16 +91,7 @@ async def _run_playwright_login(
     try:
         from playwright.async_api import async_playwright
     except Exception:
-        try:
-            from features.lexmount_client import is_lexmount_available, lexmount_login_and_read
-
-            if is_lexmount_available():
-                lm_res = await lexmount_login_and_read(login_url, username, password, target_url=target_url)
-                if lm_res:
-                    return lm_res
-        except Exception:
-            pass
-        return await login_and_read_webpage(login_url, username, password, target_url=target_url)
+        return await _fallback_login_without_playwright(login_url, username, password, target_url=target_url)
 
     async with _BROWSER_SEM:
         try:
@@ -96,7 +103,7 @@ async def _run_playwright_login(
                     )
                 except Exception:
                     if not await _ensure_chromium_installed():
-                        return await login_and_read_webpage(login_url, username, password, target_url=target_url)
+                        return await _fallback_login_without_playwright(login_url, username, password, target_url=target_url)
                     browser = await pw.chromium.launch(
                         headless=True,
                         args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
