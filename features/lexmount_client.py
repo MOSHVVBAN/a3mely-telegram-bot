@@ -161,14 +161,16 @@ async def lexmount_login_and_read(
             "--selector", "input[type='password']", "--timeout-ms", "12000",
             timeout_sec=18.0,
         )
-        # Try real visible username/email/phone selectors (skipping hidden honeypots like name="website")
+        # Try real visible username/email/phone selectors INSIDE <form> first (never the header search bar or honeypots)
         for sel in (
+            "form input[type='email']:not(.hidden)",
+            "form input[type='tel']:not(.hidden)",
+            "form input[name*='email' i]:not(.hidden)",
+            "form input[name*='phone' i]:not(.hidden)",
+            "form input[name*='user' i]:not(.hidden)",
+            "form input[type='text']:not([name='website']):not([tabindex='-1']):not(.hidden)",
             "input[type='email']:not(.hidden)",
             "input[type='tel']:not(.hidden)",
-            "input[name*='email' i]:not(.hidden)",
-            "input[name*='phone' i]:not(.hidden)",
-            "input[name*='user' i]:not(.hidden)",
-            "input[type='text']:not([name='website']):not([tabindex='-1']):not(.hidden)",
         ):
             r = await _run_cli(
                 "action", "fill", "--session-id", sid,
@@ -184,7 +186,7 @@ async def lexmount_login_and_read(
         )
         if not rp.get("ok"):
             return ""
-        for btn in ("button[type='submit']", "input[type='submit']", "button"):
+        for btn in ("form button[type='submit']", "form input[type='submit']", "button[type='submit']", "form button"):
             rb = await _run_cli(
                 "action", "click", "--session-id", sid,
                 "--selector", btn,
