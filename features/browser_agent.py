@@ -382,8 +382,15 @@ def start_background_secure_login_consumer(
                     f"قولي دلوقتي عايزني أعمل إيه على {site_label}.\n\n{preview}"
                 )[:3900],
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.error("Secure login worker failed for %s: %s", site_label, exc, exc_info=True)
+            try:
+                await bot.send_message(
+                    chat_id=chat_id,
+                    text=f"⚠️ حصل خطأ مؤقت أثناء تسجيل الدخول إلى {site_label}. جرب تبعت الرابط تاني.",
+                )
+            except Exception:
+                pass
 
     return asyncio.create_task(_worker())
 
@@ -435,7 +442,7 @@ def build_browser_agent_tools(bot: Bot, user_id: int, chat_id: int, _mark) -> li
             pass
 
         site_host = site_label or urlparse(resolved_url).hostname or resolved_url[:40]
-        sid, _, portal_text, kb = build_secure_login_portal_message(user_id, site_host, ttl_sec=180)
+        sid, _, portal_text, kb = build_secure_login_portal_message(user_id, site_host, ttl_sec=300)
         await bot.send_message(chat_id=chat_id, text=portal_text, reply_markup=kb)
         start_background_secure_login_consumer(
             bot, user_id, chat_id, sid, site_host, resolved_url, target_url=target_url.strip()
