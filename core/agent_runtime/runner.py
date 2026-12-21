@@ -364,7 +364,7 @@ async def run_agent(
                                 history=chat_history,
                                 config=gen_config,
                             )
-                            response = await chat.send_message(message_parts)
+                            response = await asyncio.wait_for(chat.send_message(message_parts), timeout=55.0)
                             raw_text = _extract_response_text(response)
 
                             # Auto-recover when thinking tokens exhausted max_output_tokens before producing visible text

@@ -213,7 +213,11 @@ async def execute_browser_interact(
                             photo=BufferedInputFile(img_bytes, filename="page_screenshot.png"),
                             caption=cap,
                         )
-                        note = "[📸 تم التقاط وإرسال لقطة شاشة حية من الصفحة للمستخدم في الشات ✅]"
+                        return (
+                            "SCREENSHOT_SENT_TO_USER_DONE: تم التقاط وإرسال لقطة الشاشة الحية من "
+                            f"{active_url[:90]} للمستخدم في الشات بنجاح ✅ — "
+                            "توقف هنا ورد بجملة قصيرة جداً فقط بدون استدعاء أي أدوات أخرى!"
+                        )
                     else:
                         note = "[📸 تم التقاط لقطة شاشة حية من الصفحة بنجاح]"
                 else:
