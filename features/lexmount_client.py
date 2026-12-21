@@ -15,11 +15,18 @@ from html import unescape
 from pathlib import Path
 from typing import Any
 
+_TMP_CLI_PATH = Path("/tmp/lexmount-bin/browser-cli")
 _DEFAULT_CLI_PATHS = (
     os.getenv("LEXMOUNT_CLI_PATH", "").strip(),
     shutil.which("browser-cli") or "",
     str(Path.home() / ".agents" / "skills" / "lexmount-browser" / "bin" / "browser-cli"),
+    str(_TMP_CLI_PATH),
 )
+_LINUX_MUSL_BIN_URL = (
+    "https://cli-bin-1377899528.cos.ap-nanjing.myqcloud.com/releases/browser-cli/v1.5.0/"
+    "browser-cli-v1.5.0-x86_64-unknown-linux-musl"
+)
+_DOWNLOAD_LOCK = asyncio.Lock()
 _TAG_STRIP_RE = re.compile(r"<(script|style|noscript|svg|template)[^>]*>.*?</\1>", re.I | re.S)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
@@ -32,14 +39,38 @@ def _find_cli() -> str:
 
 
 def is_lexmount_available() -> bool:
-    """Return True if Lexmount CLI is installed and either LEXMOUNT_API_KEY or credential file exists."""
-    cli = _find_cli()
-    if not cli:
-        return False
+    """Return True if LEXMOUNT_API_KEY is configured (auto-downloads CLI on HF) or local credentials exist."""
     if os.getenv("LEXMOUNT_API_KEY", "").strip():
         return True
-    cred_path = Path.home() / ".config" / "lexmount" / "browser-cli" / "credentials.json"
-    return cred_path.is_file()
+    if _find_cli():
+        cred_path = Path.home() / ".config" / "lexmount" / "browser-cli" / "credentials.json"
+        return cred_path.is_file()
+    return False
+
+
+async def _ensure_cli() -> str:
+    """Return path to `browser-cli`, auto-downloading the static Linux musl binary once if missing on HF."""
+    existing = _find_cli()
+    if existing:
+        return existing
+    if not os.getenv("LEXMOUNT_API_KEY", "").strip():
+        return ""
+    async with _DOWNLOAD_LOCK:
+        existing = _find_cli()
+        if existing:
+            return existing
+        try:
+            import urllib.request
+
+            def _dl() -> str:
+                _TMP_CLI_PATH.parent.mkdir(parents=True, exist_ok=True)
+                urllib.request.urlretrieve(_LINUX_MUSL_BIN_URL, str(_TMP_CLI_PATH))
+                os.chmod(_TMP_CLI_PATH, 0o755)
+                return str(_TMP_CLI_PATH)
+
+            return await asyncio.to_thread(_dl)
+        except Exception:
+            return ""
 
 
 def _html_to_text(html: str, max_chars: int = 8000) -> str:
@@ -53,7 +84,7 @@ def _html_to_text(html: str, max_chars: int = 8000) -> str:
 
 
 async def _run_cli(*args: str, timeout_sec: float = 35.0) -> dict[str, Any]:
-    cli = _find_cli()
+    cli = await _ensure_cli()
     if not cli:
         return {"ok": False, "error": "browser-cli not found"}
     env = os.environ.copy()
