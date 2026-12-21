@@ -73,6 +73,7 @@
 ├── features/                           # High-level autonomous & productivity capabilities
 │   ├── cloud_web_reader.py             # Zero-Install Cloud-First public web reader (direct HTTP -> free Jina Reader fallback) for HF Spaces
 │   ├── web_cookie_store.py             # Encrypted SQLite persistence (`web_session_cookies` & `web_login_creds`, Encrypt-then-MAC) surviving HF restarts
+│   ├── secure_login_vault.py           # Zero-knowledge AES-256-GCM Firebase login vault (resilient 0.9s polling against transient errors)
 │   ├── web_session_agent.py            # HTTP cookie login agent with automatic `<a href>` link discovery & common auth-route probing (`/login`, `/signin`, `/auth`, `/account/login`, etc.)
 │   ├── playwright_navigator.py         # Universal JS/SPA Playwright Chromium reader (aborts image/media/font to save HF RAM), `is_js_spa_empty_shell`, `click_text` in-page SPA navigator (Arabic/English synonyms + route probing) & automatic login-form / OAuth-only discovery
 │   ├── login_diagnostics.py            # False-positive-free CAPTCHA vs credential-error classifier, body-only auth-wall detector & RAM + encrypted SQLite web cookie store (7d TTL)

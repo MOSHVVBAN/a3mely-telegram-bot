@@ -69,17 +69,27 @@ async def wait_and_consume_credentials(session_id: str, timeout_sec: float = 175
     deadline = min(time.time() + timeout_sec, meta["expires"])
     try:
         while time.time() < deadline:
-            blob = await asyncio.to_thread(_fb_get, fb_path)
+            try:
+                blob = await asyncio.to_thread(_fb_get, fb_path)
+            except Exception:
+                await asyncio.sleep(1.0)
+                continue
             if isinstance(blob, dict) and blob.get("iv") and blob.get("ct"):
                 # Delete from Firebase IMMEDIATELY before doing anything else!
-                await asyncio.to_thread(_fb_delete, fb_path)
-                data = decrypt_aes256_gcm_payload(meta["key"], str(blob["iv"]), str(blob["ct"]))
+                try:
+                    await asyncio.to_thread(_fb_delete, fb_path)
+                except Exception:
+                    pass
+                try:
+                    data = decrypt_aes256_gcm_payload(meta["key"], str(blob["iv"]), str(blob["ct"]))
+                except Exception:
+                    return None
                 u = str(data.get("u") or "").strip()
                 p = str(data.get("p") or "")
                 if u and p:
                     return u, p
                 return None
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(0.9)
         return None
     finally:
         # Wipe key from RAM & ensure Firebase path is deleted
