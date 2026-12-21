@@ -295,12 +295,16 @@ async def execute_smart_web_read(
             bot, user_id, chat_id, clean_url, action_kind="read", find_text=find_text, preferred_device=device
         )
 
-    if not content or is_login_redirect_or_auth_wall(clean_url, content):
-        if content or decision.get("pc_online") or (bot is not None and chat_id):
+    if content and is_login_redirect_or_auth_wall(clean_url, content):
+        return await handle_auth_wall_read(
+            bot, user_id, chat_id, clean_url, pc_online=bool(decision.get("pc_online")), find_text=find_text
+        )
+    if not content:
+        if decision.get("pc_online"):
             return await handle_auth_wall_read(
-                bot, user_id, chat_id, clean_url, pc_online=bool(decision.get("pc_online")), find_text=find_text
+                bot, user_id, chat_id, clean_url, pc_online=True, find_text=find_text
             )
-        return raw_err or "⚠️ تعذر قراءة الصفحة حالياً."
+        return raw_err or "ACTION_FEEDBACK: تعذر قراءة الصفحة بهذا المسار — جرب `browser_interact(action='open', url=...)` أو `web_search` في نفس الدور."
 
     found_links = record_browsed_output(user_id, clean_url, content)
     prefixes: list[str] = [f"[تمت القراءة {used_label}]"]

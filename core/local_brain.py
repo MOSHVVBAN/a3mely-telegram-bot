@@ -323,8 +323,19 @@ async def try_local_brain(
                 resolved_login = resolve_website_login_url(target_site_raw or clean_raw)
                 if resolved_login:
                     site_label, login_url = resolved_login
+                    # If user already has saved cookies or encrypted credentials for this site, let the AI agent auto-login!
+                    try:
+                        from features.login_diagnostics import _root_host, get_web_session_cookies
+                        from features.web_cookie_store import load_encrypted_credentials
+
+                        if get_web_session_cookies(user_id, login_url) or load_encrypted_credentials(
+                            user_id, _root_host(login_url)
+                        ):
+                            return None
+                    except Exception:
+                        pass
                     await record_local_brain_hit(today_str)
-                    sid, _, portal_text, portal_kb = build_secure_login_portal_message(user_id, site_label, ttl_sec=180)
+                    sid, _, portal_text, portal_kb = build_secure_login_portal_message(user_id, site_label, ttl_sec=300)
                     start_background_secure_login_consumer(bot, user_id, chat_id, sid, site_label, login_url)
                     return portal_text, portal_kb
 

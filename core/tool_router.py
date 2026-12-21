@@ -25,6 +25,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "manage_custom_personas",
         "manage_synthesized_skills",
         "web_search",
+        "browser_interact",
     },
     "finance": {
         "log_expense",
@@ -106,6 +107,7 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "manage_scheduled_web_workflow",
         "browse_website_securely",
         "secure_website_login_and_read",
+        "browser_interact",
         "manage_freelance_radar",
         "manage_autonomous_goal",
     },

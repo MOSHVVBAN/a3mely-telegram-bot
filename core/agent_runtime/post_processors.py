@@ -55,6 +55,10 @@ LIVE_WEB_TOOLS: frozenset[str] = frozenset({
     "deep_research_web",
     "read_webpage",
     "browse_website_via_phone",
+    "browse_or_open_website_smart",
+    "browse_website_securely",
+    "secure_website_login_and_read",
+    "browser_interact",
     "compare_product_prices_egypt",
 })
 
