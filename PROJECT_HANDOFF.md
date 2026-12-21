@@ -3,7 +3,7 @@
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
 > 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v54.0`**, **PC Agent `v1.8` (`ver=9`)**, **105/105 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
-> 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines; `< 400` lines enforced by test for `pc/` & `pc-agent/`). NEVER build 1000-line monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
+> 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines; **strictly `< 500` lines for ALL production `.py` files**, `< 400` enforced by test for `pc/` & `pc-agent/`). NEVER build monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
 ---
 
@@ -66,7 +66,7 @@
 ├── knowledge/                          # Long-term memory, custom personas, episodic dreams & LoRA distillation
 │   ├── semantic_memory_graph.py        # 1-hop associative memory graph (`semantic_memory_nodes`, `semantic_memory_edges`) + Smart Profile auto-sync
 │   ├── custom_personas.py              # ChatGPT Custom GPTs-style switchable personas + real-time signal capture (`user_custom_personas`)
-│   ├── episodic_consolidation.py       # Dawn "Bot Dreams" consolidation (`user_persona_rules`, `daily_episode_buffer`)
+│   ├── episodic_consolidation.py       # Backward-compatible facade over `knowledge/episodic/` (`store.py`, `extractors.py`) + Dawn "Bot Dreams" consolidation runner
 │   ├── fts_store.py / style_learner.py / feedback_trainer.py / intent_miner.py / text_utils.py
 │   └── distillation/                   # `regression_flywheel.py`, `hard_negative_miner.py`, `exporter.py`, `owner_train_commands.py`
 │
