@@ -371,7 +371,7 @@ def start_background_secure_login_consumer(
                     await bot.send_message(chat_id=chat_id, text=f"⚠️ {clean_err}"[:3800])
                 return
             if result.startswith(("LOGIN_NEEDS_2FA:", "⚠️")):
-                clean_err = result.split(":", 1)[1].strip() if ":" in result and result.startswith("LOGIN_") else result
+                clean_err = result.split(":", 1)[1].strip() if ":" in result and result.startswith("LOGIN_") else result.lstrip("⚠️ ").strip()
                 await bot.send_message(chat_id=chat_id, text=f"⚠️ {clean_err}"[:3800])
                 return
             preview = result[:1400]
