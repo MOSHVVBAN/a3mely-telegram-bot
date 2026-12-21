@@ -159,8 +159,24 @@ async def handle_auth_wall_read(
                     if report and not _is_login_screen_vision_result(res):
                         return f"[تمت القراءة مباشرة من متصفح الكمبيوتر المسجّل 💻]\n\n{report}"
 
-    # PC offline OR PC browser wasn't logged in -> immediately send dedicated Vercel Secure Login Portal button!
+    # PC offline OR PC browser wasn't logged in -> FIRST try saved encrypted credentials via Lexmount auto-login!
     site_label, login_url = _resolve_auth_login_url(target_url)
+    try:
+        from features.lexmount_client import is_lexmount_available, lexmount_login_and_read
+        from features.login_diagnostics import _root_host
+        from features.web_cookie_store import load_encrypted_credentials
+
+        cred_host = _root_host(target_url or login_url)
+        saved_creds = load_encrypted_credentials(user_id, cred_host)
+        if saved_creds and is_lexmount_available():
+            saved_u, saved_p = saved_creds
+            auto_txt = await lexmount_login_and_read(login_url, saved_u, saved_p, target_url=target_url)
+            if auto_txt and len(auto_txt.strip()) >= 40:
+                return f"[تم الدخول تلقائياً ببياناتك المحفوظة إلى {site_label} 🔐]\n\n{auto_txt}"
+    except Exception:
+        pass
+
+    # No saved credentials (or auto-login didn't succeed) -> send dedicated Vercel Secure Login Portal button!
     if bot is not None and chat_id:
         from features.browser_agent import (
             build_secure_login_portal_message,
