@@ -58,8 +58,21 @@ def select_smart_model_for_turn(
     return os.getenv("GEMINI_COMPLEX_MODEL", "gemini-4-hydrogen")
 
 
+_QUOTA_COOLDOWN_UNTIL: dict[str, float] = {}
+
+
+def mark_model_quota_exhausted(model_name: str, cooldown_sec: float = 300.0) -> None:
+    """Temporarily deprioritize a 429-exhausted model so subsequent turns skip it in 0ms."""
+    import time as _t
+
+    if model_name:
+        _QUOTA_COOLDOWN_UNTIL[model_name.strip()] = _t.time() + cooldown_sec
+
+
 def get_agent_model_chain(primary_model: str) -> list[str]:
     """Return ordered, deduplicated Gemini models to try when primary hits 503/429 spikes."""
+    import time as _t
+
     env_fallbacks = [
         m.strip()
         for m in (os.getenv("GEMINI_FALLBACK_MODELS", "") or "").split(",")
@@ -70,7 +83,10 @@ def get_agent_model_chain(primary_model: str) -> list[str]:
     for m in raw_chain:
         if m and m not in deduped:
             deduped.append(m)
-    return deduped
+    now = _t.time()
+    healthy = [m for m in deduped if _QUOTA_COOLDOWN_UNTIL.get(m, 0.0) <= now]
+    cooling = [m for m in deduped if _QUOTA_COOLDOWN_UNTIL.get(m, 0.0) > now]
+    return healthy + cooling
 
 
 def _is_transient_model_error(exc: Exception) -> bool:

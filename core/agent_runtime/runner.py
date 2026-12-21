@@ -25,6 +25,7 @@ from core.agent_runtime.helpers import (
     get_agent_model_chain,
     get_ai_semaphore,
     get_genai_client,
+    mark_model_quota_exhausted,
     resolve_agent_reply,
     select_smart_model_for_turn,
 )
@@ -435,6 +436,9 @@ async def run_agent(
                                     max_attempts,
                                     str(exc)[:180],
                                 )
+                                if "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc).upper():
+                                    mark_model_quota_exhausted(candidate_model)
+                                    break
                                 attempt += 1
                                 if attempt < max_attempts:
                                     await _aio.sleep(1.2 * attempt)
