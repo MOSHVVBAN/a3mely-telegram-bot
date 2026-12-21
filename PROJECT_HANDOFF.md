@@ -72,7 +72,7 @@
 │
 ├── features/                           # High-level autonomous & productivity capabilities
 │   ├── cloud_web_reader.py             # Zero-Install Cloud-First public web reader (direct HTTP -> free Jina Reader fallback) for HF Spaces
-│   ├── web_cookie_store.py             # Encrypted SQLite persistence (`web_session_cookies`, Encrypt-then-MAC via `pc.crypto`) surviving HF restarts
+│   ├── web_cookie_store.py             # Encrypted SQLite persistence (`web_session_cookies` & `web_login_creds`, Encrypt-then-MAC) surviving HF restarts
 │   ├── web_session_agent.py            # HTTP cookie login agent with automatic `<a href>` link discovery & common auth-route probing (`/login`, `/signin`, `/auth`, `/account/login`, etc.)
 │   ├── playwright_navigator.py         # Universal JS/SPA Playwright Chromium reader (aborts image/media/font to save HF RAM), `is_js_spa_empty_shell`, `click_text` in-page SPA navigator (Arabic/English synonyms + route probing) & automatic login-form / OAuth-only discovery
 │   ├── login_diagnostics.py            # False-positive-free CAPTCHA vs credential-error classifier, body-only auth-wall detector & RAM + encrypted SQLite web cookie store (7d TTL)
@@ -185,7 +185,7 @@
 
 - **Core & Sessions:** `users`, `messages`, `tasks`, `reminders`, `expenses`, `memories`, `paired_devices`, `paired_pcs`, `pc_pairing_codes`, `pc_copilot_sessions`, `learned_apps`, `user_app_preferences`, `phone_installed_apps_cache`, `pending_app_choices`, `pending_action_confirmations`, `pending_secure_logins`, `user_sessions`, `deferred_phone_commands`, `phone_context_triggers`, `scheduled_web_workflows`, `apk_chat_messages`.
 - **Memory & Personas:** `user_smart_profiles`, `semantic_memory_nodes`, `semantic_memory_edges`, `user_custom_personas`, `user_persona_rules`, `daily_episode_buffer`, `episodic_consolidation_runs`.
-- **Web, Research & Skills:** `web_session_state`, `web_session_links`, `web_session_read_pages`, `web_session_cookies` (encrypted Playwright storage_state), `site_dom_patterns`, `synthesized_skills`, `skill_execution_runs`, `speculative_action_cache`, `critic_eval_logs`.
+- **Web, Research & Skills:** `web_session_state`, `web_session_links`, `web_session_read_pages`, `web_session_cookies` (encrypted Playwright storage_state), `web_login_creds` (encrypted per-user/per-host auto-login vault), `site_dom_patterns`, `synthesized_skills`, `skill_execution_runs`, `speculative_action_cache`, `critic_eval_logs`.
 - **Autonomous Automation & Vision:** `vision_screen_sessions`, `vision_macro_runs`, `autonomous_goals` (with `goal_type`, `plan_json`, `step_state_json`, `phone_actions_json`), `autonomous_goal_runs`, `freelance_radar_subs`, `freelance_radar_items`, `web_watchdogs`, `job_applications`, `user_exam_prefs`.
 - **LoRA Distillation:** `student_settings`, `student_eval_logs`, `training_traces`, `dynamic_eval_cases`.
 

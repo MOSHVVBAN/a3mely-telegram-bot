@@ -336,6 +336,17 @@ def start_background_secure_login_consumer(
         )
         _record_logged_in_page(user_id, target_url or login_url, result)
         try:
+            from features.login_diagnostics import _root_host
+            from features.web_cookie_store import delete_encrypted_credentials, save_encrypted_credentials
+
+            cred_host = _root_host(target_url or login_url)
+            if result.startswith("LOGIN_FAILED:"):
+                delete_encrypted_credentials(user_id, cred_host)
+            elif not result.startswith(("LOGIN_BLOCKED_CAPTCHA:", "LOGIN_OAUTH_ONLY:", "LOGIN_NEEDS_2FA:", "⚠️")):
+                save_encrypted_credentials(user_id, cred_host, username, password)
+        except Exception:
+            pass
+        try:
             if result.startswith("LOGIN_FAILED:"):
                 detail = result.split(":", 1)[1].strip()
                 if retry_depth < 3:
@@ -397,10 +408,31 @@ def build_browser_agent_tools(bot: Bot, user_id: int, chat_id: int, _mark) -> li
                 return err_t
 
         # If we already have a valid active saved session for this site, read directly without asking for credentials again!
-        existing_out = await read_with_saved_web_session(user_id, target_url.strip() or resolved_url)
+        dest_url = target_url.strip() or resolved_url
+        existing_out = await read_with_saved_web_session(user_id, dest_url)
         if existing_out:
-            _record_logged_in_page(user_id, target_url.strip() or resolved_url, existing_out)
+            _record_logged_in_page(user_id, dest_url, existing_out)
             return f"[أنت مسجّل دخول بالفعل في {site_label} — تمت القراءة مباشرة 🔐]\n\n{existing_out}"
+
+        # If cookies expired/missing but encrypted credentials are already saved for this site, log in directly!
+        try:
+            from features.login_diagnostics import _root_host
+            from features.web_cookie_store import delete_encrypted_credentials, load_encrypted_credentials
+
+            cred_host = _root_host(dest_url)
+            saved_creds = load_encrypted_credentials(user_id, cred_host)
+            if saved_creds:
+                saved_u, saved_p = saved_creds
+                auto_res = await _run_playwright_login(
+                    resolved_url, saved_u, saved_p, target_url=target_url.strip(), user_id=user_id
+                )
+                if auto_res.startswith("LOGIN_FAILED:"):
+                    delete_encrypted_credentials(user_id, cred_host)
+                elif not auto_res.startswith(("LOGIN_BLOCKED_CAPTCHA:", "LOGIN_OAUTH_ONLY:", "LOGIN_NEEDS_2FA:", "⚠️")):
+                    _record_logged_in_page(user_id, dest_url, auto_res)
+                    return f"[تم تسجيل الدخول تلقائياً ببياناتك المحفوظة في {site_label} 🔐]\n\n{auto_res}"
+        except Exception:
+            pass
 
         site_host = site_label or urlparse(resolved_url).hostname or resolved_url[:40]
         sid, _, portal_text, kb = build_secure_login_portal_message(user_id, site_host, ttl_sec=180)

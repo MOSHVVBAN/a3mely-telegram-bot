@@ -90,6 +90,17 @@ def _connect() -> sqlite3.Connection:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS web_login_creds (
+            user_id INTEGER NOT NULL,
+            root_host TEXT NOT NULL,
+            enc_creds TEXT NOT NULL,
+            updated_at REAL NOT NULL,
+            PRIMARY KEY (user_id, root_host)
+        )
+        """
+    )
     return conn
 
 
@@ -158,6 +169,64 @@ def delete_encrypted_cookie_state(user_id: int, root_host: str = "") -> None:
                 )
             else:
                 conn.execute("DELETE FROM web_session_cookies WHERE user_id = ?", (int(user_id),))
+            conn.commit()
+    except Exception:
+        pass
+
+
+def save_encrypted_credentials(user_id: int, root_host: str, username: str, password: str) -> None:
+    """Encrypt and upsert login credentials for `(user_id, root_host)` in SQLite (Encrypt-then-MAC)."""
+    if not root_host or not username or not password:
+        return
+    try:
+        enc_blob = _encrypt_state({"u": username, "p": password})
+        with _connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO web_login_creds (user_id, root_host, enc_creds, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id, root_host) DO UPDATE SET
+                    enc_creds = excluded.enc_creds,
+                    updated_at = excluded.updated_at
+                """,
+                (int(user_id), root_host, enc_blob, time.time()),
+            )
+            conn.commit()
+    except Exception:
+        pass
+
+
+def load_encrypted_credentials(user_id: int, root_host: str) -> tuple[str, str] | None:
+    """Load and decrypt saved login credentials for `(user_id, root_host)`."""
+    if not root_host:
+        return None
+    try:
+        with _connect() as conn:
+            row = conn.execute(
+                "SELECT enc_creds FROM web_login_creds WHERE user_id = ? AND root_host = ?",
+                (int(user_id), root_host),
+            ).fetchone()
+            if not row:
+                return None
+        data = _decrypt_state(row[0])
+        if isinstance(data, dict) and data.get("u") and data.get("p"):
+            return str(data["u"]), str(data["p"])
+    except Exception:
+        return None
+    return None
+
+
+def delete_encrypted_credentials(user_id: int, root_host: str = "") -> None:
+    """Delete saved encrypted login credentials for one host (or all hosts for a user)."""
+    try:
+        with _connect() as conn:
+            if root_host:
+                conn.execute(
+                    "DELETE FROM web_login_creds WHERE user_id = ? AND root_host = ?",
+                    (int(user_id), root_host),
+                )
+            else:
+                conn.execute("DELETE FROM web_login_creds WHERE user_id = ?", (int(user_id),))
             conn.commit()
     except Exception:
         pass
