@@ -71,7 +71,8 @@
 │   └── distillation/                   # `regression_flywheel.py`, `hard_negative_miner.py`, `exporter.py`, `owner_train_commands.py`
 │
 ├── features/                           # High-level autonomous & productivity capabilities
-│   ├── cloud_web_reader.py             # Zero-Install Cloud-First public web reader (direct HTTP -> free Jina Reader fallback) for HF Spaces
+│   ├── cloud_web_reader.py             # Zero-Install Cloud-First public web reader (direct HTTP -> Jina Reader -> Lexmount Cloud Browser) for HF Spaces
+│   ├── lexmount_client.py              # Lexmount Cloud Browser wrapper (`LEXMOUNT_API_KEY` env / `browser-cli`) for JS/SPA reads & logins with zero local Chromium RAM
 │   ├── web_cookie_store.py             # Encrypted SQLite persistence (`web_session_cookies` & `web_login_creds`, Encrypt-then-MAC) surviving HF restarts
 │   ├── secure_login_vault.py           # Zero-knowledge AES-256-GCM Firebase login vault (resilient 0.9s polling against transient errors)
 │   ├── web_session_agent.py            # HTTP cookie login agent with automatic `<a href>` link discovery & common auth-route probing (`/login`, `/signin`, `/auth`, `/account/login`, etc.)

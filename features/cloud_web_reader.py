@@ -106,4 +106,15 @@ async def fetch_public_cloud_page(url: str) -> Tuple[str, str]:
     if jina_text and not is_js_spa_empty_shell(jina_text) and not looks_like_captcha_output(jina_text):
         return jina_text, "☁️ عبر القارئ السحابي"
 
+    # Tier 3: Lexmount Cloud Browser (full JS rendering with zero local Chromium RAM)
+    try:
+        from features.lexmount_client import is_lexmount_available, lexmount_read_page
+
+        if is_lexmount_available():
+            lm_text = await lexmount_read_page(url)
+            if lm_text and not is_js_spa_empty_shell(lm_text) and not looks_like_captcha_output(lm_text):
+                return lm_text, "☁️ عبر متصفح Lexmount السحابي"
+    except Exception:
+        pass
+
     return "", ""
