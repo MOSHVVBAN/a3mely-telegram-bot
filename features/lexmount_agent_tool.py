@@ -9,6 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import tempfile
+import time
+from pathlib import Path
 from typing import Any
 
 
@@ -95,6 +99,8 @@ async def execute_browser_interact(
     target: str = "",
     value: str = "",
     selector: str = "",
+    bot: Any = None,
+    chat_id: int = 0,
 ) -> str:
     """Execute one interactive ReAct step on the user's warm Lexmount browser session."""
     from core.web_session_memory import get_last_web_url, record_browsed_output
@@ -175,6 +181,40 @@ async def execute_browser_interact(
             await _run_cli("action", "eval", "--session-id", sid, "--expression", "history.back(); 'BACK'", timeout_sec=10.0)
             await asyncio.sleep(1.5)
             note = "[تم الرجوع للصفحة السابقة]"
+        elif act == "screenshot":
+            shot_path = Path(tempfile.gettempdir()) / f"a3mely_shot_{user_id}_{int(time.time() * 1000)}.png"
+            try:
+                sh = await _run_cli(
+                    "action", "screenshot", "--session-id", sid, "--path", str(shot_path), timeout_sec=20.0
+                )
+                if sh.get("ok") and shot_path.is_file():
+                    img_bytes = shot_path.read_bytes()
+                    try:
+                        from features.vision_screen_agent import remember_last_screen_image
+
+                        remember_last_screen_image(user_id, img_bytes, "image/png")
+                    except Exception:
+                        pass
+                    if bot is not None and chat_id:
+                        from aiogram.types import BufferedInputFile
+
+                        cap = f"📸 لقطة شاشة حية من {active_url[:90]}"
+                        await bot.send_photo(
+                            chat_id=chat_id,
+                            photo=BufferedInputFile(img_bytes, filename="page_screenshot.png"),
+                            caption=cap,
+                        )
+                        note = "[📸 تم التقاط وإرسال لقطة شاشة حية من الصفحة للمستخدم في الشات ✅]"
+                    else:
+                        note = "[📸 تم التقاط لقطة شاشة حية من الصفحة بنجاح]"
+                else:
+                    note = "ACTION_FEEDBACK: تعذر التقاط لقطة شاشة حالياً — اقرأ النص والروابط أدناه."
+            finally:
+                try:
+                    if shot_path.exists():
+                        shot_path.unlink()
+                except Exception:
+                    pass
 
         snap = await _extract_react_snapshot(sid, _run_cli)
         if snap:
@@ -185,7 +225,7 @@ async def execute_browser_interact(
         await touch_or_close_session(user_id, active_url, sid, _run_cli)
 
 
-def build_lexmount_interact_tools(user_id: int, _mark) -> list:
+def build_lexmount_interact_tools(user_id: int, _mark, *, bot: Any = None, chat_id: int = 0) -> list:
     async def browser_interact(
         action: str = "snapshot",
         url: str = "",
@@ -194,17 +234,25 @@ def build_lexmount_interact_tools(user_id: int, _mark) -> list:
         selector: str = "",
     ) -> str:
         """Interactive step-by-step cloud browser (ReAct loop) on the user's live logged-in session!
-        Use this to navigate dashboards, click tabs/buttons, fill forms, add/edit items, scroll, or inspect live DOM:
+        Use this to navigate dashboards, click tabs/buttons, fill forms, add/edit items, capture screenshots, or inspect live DOM:
         - action='open': open `url` and see TEXT, FORM_FIELDS, BUTTONS, LINKS.
         - action='snapshot': inspect the current open tab without reloading.
         - action='click': click a button/tab/link by visible Arabic/English text (`target`) or CSS `selector`.
         - action='fill': fill an input/textarea by label/placeholder/name (`target`) or `selector` with `value`.
         - action='submit': click submit/save button (optional `target`) and see the updated page.
+        - action='screenshot': capture a live PNG screenshot of the open page and send it directly to the user in Telegram!
         - action='scroll' | 'back': scroll down or go back.
         If an element isn't found, inspect the returned BUTTONS/LINKS/FORM_FIELDS and retry immediately in the same turn!"""
         _mark("browser_interact", action=action, url=url[:80], target=target[:60])
         return await execute_browser_interact(
-            user_id, action=action, url=url, target=target, value=value, selector=selector
+            user_id,
+            action=action,
+            url=url,
+            target=target,
+            value=value,
+            selector=selector,
+            bot=bot,
+            chat_id=chat_id,
         )
 
     return [browser_interact]

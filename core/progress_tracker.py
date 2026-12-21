@@ -15,6 +15,11 @@ _TOOL_PROGRESS_LABELS: dict[str, str] = {
     "deep_research_web": "إجراء بحث عميق وقراءة المصادر الحية",
     "manage_custom_personas": "تفعيل وإدارة الشخصية المخصصة",
     "browse_website_via_phone": "فتح وتصفح الموقع من موبايلك",
+    "browse_or_open_website_smart": "فتح وقراءة الموقع بذكاء",
+    "secure_website_login_and_read": "تجهيز الدخول الآمن للموقع",
+    "browse_website_securely": "التصفح الآمن للموقع",
+    "browser_interact": "التفاعل المباشر مع الموقع",
+    "inspect_pc_screen_copilot": "فحص شاشة الكمبيوتر",
     "compare_product_prices_egypt": "مقارنة الأسعار في المتاجر المصرية",
     "monitor_webpage_or_price": "تفعيل مراقبة السعر/الصفحة",
     "add_user_task": "إضافة المهمة لقائمتك",
@@ -67,25 +72,46 @@ class LiveProgressTracker:
         self._last_edit_ts: float = 0.0
         self._lock = asyncio.Lock()
 
-    def label_for(self, tool_name: str) -> str:
+    def label_for(self, tool_name: str, args: dict | None = None) -> str:
+        if tool_name == "browser_interact" and isinstance(args, dict):
+            act = str(args.get("action") or "snapshot").strip().lower()
+            tgt = str(args.get("target") or "").strip()[:36]
+            if act == "open":
+                return "🌐 بفتح الموقع في المتصفح السحابي..."
+            if act == "click" and tgt:
+                return f"👆 بضغط على «{tgt}»..."
+            if act == "fill" and tgt:
+                return f"✏️ بملأ خانة «{tgt}»..."
+            if act == "submit":
+                return "📤 ببعت النموذج وبستنى النتيجة..."
+            if act == "screenshot":
+                return "📸 بلتقط لقطة شاشة من الصفحة..."
+            if act == "scroll":
+                return "📜 بمرّر الصفحة لأسفل..."
+            if act == "snapshot":
+                return "🔍 بقرأ محتوى الصفحة الحالي..."
+        if tool_name == "browse_or_open_website_smart" and isinstance(args, dict):
+            ct = str(args.get("click_text") or "").strip()[:36]
+            if ct:
+                return f"🔍 بدخل على «{ct}» في الموقع..."
         return _TOOL_PROGRESS_LABELS.get(tool_name, "تنفيذ الخطوة المطلوبة")
 
     def render_text(self) -> str:
         if not self.steps:
             return "⏳ جاري العمل على طلبك..."
         total = len(self.steps)
-        lines = ["⚡ <b>تقدم تنفيذ طلبك:</b>"]
+        lines = ["⚡ <b>شغّال على طلبك دلوقتي:</b>"]
         for idx, st in enumerate(self.steps, start=1):
             icon = "✅" if st["done"] else "⏳"
             lines.append(f"{icon} {idx}/{total} {st['label']}")
         return "\n".join(lines)
 
-    async def start_step(self, tool_name: str) -> None:
+    async def start_step(self, tool_name: str, args: dict | None = None) -> None:
         """Mark any prior active step as completed and start the next step live."""
         async with self._lock:
             for st in self.steps:
                 st["done"] = True
-            self.steps.append({"name": tool_name, "label": self.label_for(tool_name), "done": False})
+            self.steps.append({"name": tool_name, "label": self.label_for(tool_name, args), "done": False})
             await self._flush(force=False)
 
     async def finish_all(self, delete_message: bool = True) -> None:

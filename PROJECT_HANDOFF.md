@@ -74,7 +74,7 @@
 │   ├── cloud_web_reader.py             # Zero-Install Cloud-First public web reader (direct HTTP -> Jina Reader -> Lexmount Cloud Browser) for HF Spaces
 │   ├── lexmount_context_store.py       # Persistent SQLite Lexmount Context IDs (`lexmount_contexts`) & warm 90s live session pool per `(user_id, root_host)`
 │   ├── lexmount_client.py              # Lexmount Cloud Browser wrapper (`LEXMOUNT_API_KEY`+`PROJECT_ID`+`BASE_URL` / auto-downloaded static `browser-cli`) with warm sessions, `click_text` SPA nav & single-eval React login
-│   ├── lexmount_agent_tool.py          # Interactive ReAct browser tool (`browser_interact`: `open`/`snapshot`/`click`/`fill`/`submit`/`scroll`/`back`) with live `BUTTONS`/`LINKS`/`FORM_FIELDS` & `ACTION_FEEDBACK` self-correction
+│   ├── lexmount_agent_tool.py          # Interactive ReAct browser tool (`browser_interact`: `open`/`snapshot`/`click`/`fill`/`submit`/`screenshot`/`scroll`/`back`) with live Telegram photo capture & `ACTION_FEEDBACK` self-correction
 │   ├── web_cookie_store.py             # Encrypted SQLite persistence (`web_session_cookies` & `web_login_creds`, Encrypt-then-MAC) surviving HF restarts
 │   ├── secure_login_vault.py           # Zero-knowledge AES-256-GCM Firebase login vault (resilient 0.9s polling against transient errors)
 │   ├── web_session_agent.py            # HTTP cookie login agent with automatic `<a href>` link discovery & common auth-route probing (`/login`, `/signin`, `/auth`, `/account/login`, etc.)

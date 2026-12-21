@@ -69,7 +69,7 @@ def build_user_tools(
         )
         if progress_tracker is not None:
             try:
-                asyncio.create_task(progress_tracker.start_step(name))
+                asyncio.create_task(progress_tracker.start_step(name, merged_args))
             except RuntimeError:
                 pass
 
@@ -93,7 +93,7 @@ def build_user_tools(
         *__import__("phone.security_camera_tools", fromlist=["*"]).build_security_camera_agent_tools(user_id, _mark),
         *__import__("features.owner_bridge", fromlist=["*"]).build_owner_bridge_agent_tools(bot, user_id, chat_id, _mark),
         *__import__("features.browser_agent", fromlist=["*"]).build_browser_agent_tools(bot, user_id, chat_id, _mark),
-        *__import__("features.lexmount_agent_tool", fromlist=["*"]).build_lexmount_interact_tools(user_id, _mark),
+        *__import__("features.lexmount_agent_tool", fromlist=["*"]).build_lexmount_interact_tools(user_id, _mark, bot=bot, chat_id=chat_id),
         *__import__("features.smart_profile", fromlist=["*"]).build_smart_profile_agent_tools(user_id, _mark),
         *__import__("features.job_apply_engine", fromlist=["*"]).build_job_apply_agent_tools(user_id, _mark),
         *__import__("features.freelance_radar", fromlist=["*"]).build_freelance_radar_agent_tools(bot, user_id, chat_id, _mark),
