@@ -430,14 +430,19 @@ def build_browser_agent_tools(bot: Bot, user_id: int, chat_id: int, _mark) -> li
             saved_creds = load_encrypted_credentials(user_id, cred_host)
             if saved_creds:
                 saved_u, saved_p = saved_creds
-                auto_res = await _run_playwright_login(
-                    resolved_url, saved_u, saved_p, target_url=target_url.strip(), user_id=user_id
+                auto_res = await asyncio.wait_for(
+                    _run_playwright_login(
+                        resolved_url, saved_u, saved_p, target_url=target_url.strip(), user_id=user_id
+                    ),
+                    timeout=25.0,
                 )
                 if auto_res.startswith("LOGIN_FAILED:"):
                     delete_encrypted_credentials(user_id, cred_host)
                 elif not auto_res.startswith(("LOGIN_BLOCKED_CAPTCHA:", "LOGIN_OAUTH_ONLY:", "LOGIN_NEEDS_2FA:", "⚠️")):
                     _record_logged_in_page(user_id, dest_url, auto_res)
                     return f"[تم تسجيل الدخول تلقائياً ببياناتك المحفوظة في {site_label} 🔐]\n\n{auto_res}"
+        except asyncio.TimeoutError:
+            logging.warning("Auto-login timed out for %s", site_label)
         except Exception:
             pass
 
