@@ -73,6 +73,7 @@
 ├── features/                           # High-level autonomous & productivity capabilities
 │   ├── cloud_web_reader.py             # Zero-Install Cloud-First public web reader (direct HTTP -> free Jina Reader fallback) for HF Spaces
 │   ├── web_cookie_store.py             # Encrypted SQLite persistence (`web_session_cookies`, Encrypt-then-MAC via `pc.crypto`) surviving HF restarts
+│   ├── web_session_agent.py            # HTTP cookie login agent with automatic `<a href>` link discovery & common auth-route probing (`/login`, `/signin`, `/auth`, `/account/login`, etc.)
 │   ├── playwright_navigator.py         # Universal JS/SPA Playwright Chromium reader (aborts image/media/font to save HF RAM), `is_js_spa_empty_shell`, `click_text` in-page SPA navigator (Arabic/English synonyms + route probing) & automatic login-form / OAuth-only discovery
 │   ├── login_diagnostics.py            # False-positive-free CAPTCHA vs credential-error classifier, body-only auth-wall detector & RAM + encrypted SQLite web cookie store (7d TTL)
 │   ├── web_hitl_handoff.py             # Interactive Human-in-the-Loop (HITL) CAPTCHA/OAuth handoff & auto-resume coordinator across Android (`web_hitl_done`), Windows (`pc_hitl_done`) & Telegram (`hitl_done:*`)

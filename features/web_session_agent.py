@@ -63,6 +63,84 @@ def _extract_html_error_banners(html_text: str) -> list[str]:
     return banners[:5]
 
 
+_COMMON_LOGIN_PATHS = (
+    "/login",
+    "/signin",
+    "/sign-in",
+    "/auth",
+    "/auth/login",
+    "/account",
+    "/account/login",
+    "/user/login",
+    "/users/sign_in",
+    "/admin",
+    "/admin/login",
+    "/dashboard",
+)
+_LOGIN_LINK_HINTS = ("login", "sign-in", "signin", "auth", "account", "دخول", "تسجيل", "حساب")
+
+
+def _find_password_form(soup: BeautifulSoup):
+    for f in soup.find_all("form"):
+        if f.find("input", {"type": "password"}):
+            return f
+    return None
+
+
+def _discover_login_page_and_form(sess, start_url: str, r1) -> tuple[object, BeautifulSoup, object | None]:
+    """Scan current page, discovered login/account `<a href>` links, and common SPA/auth routes for a password form."""
+    soup = BeautifulSoup(r1.text, "html.parser")
+    form = _find_password_form(soup)
+    if form is not None:
+        return r1, soup, form
+
+    parsed = urlparse(r1.url or start_url)
+    origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else ""
+    origin_host = (parsed.hostname or "").lower()
+    seen = {str(r1.url or start_url).rstrip("/").lower()}
+    candidates: list[str] = []
+
+    for a in soup.find_all("a", href=True):
+        href = str(a.get("href") or "").strip()
+        if not href or href.startswith(("#", "javascript:", "mailto:", "tel:")):
+            continue
+        label = " ".join(a.get_text(" ").split()).lower()
+        cand_url = urljoin(r1.url, href)
+        c_parsed = urlparse(cand_url)
+        if (c_parsed.hostname or "").lower() != origin_host:
+            continue
+        if any(h in href.lower() or h in label for h in _LOGIN_LINK_HINTS):
+            key = cand_url.rstrip("/").lower()
+            if key not in seen:
+                seen.add(key)
+                candidates.append(cand_url)
+
+    if origin:
+        for p in _COMMON_LOGIN_PATHS:
+            cand_url = urljoin(origin, p)
+            key = cand_url.rstrip("/").lower()
+            if key not in seen:
+                seen.add(key)
+                candidates.append(cand_url)
+
+    for cand_url in candidates[:12]:
+        ok_c, _ = _is_safe_public_url(cand_url)
+        if not ok_c:
+            continue
+        try:
+            rc = sess.get(cand_url, timeout=8, allow_redirects=True)
+            if rc.status_code != 200:
+                continue
+            sc = BeautifulSoup(rc.text, "html.parser")
+            fc = _find_password_form(sc)
+            if fc is not None:
+                return rc, sc, fc
+        except Exception:
+            continue
+
+    return r1, soup, None
+
+
 def _login_and_read_sync(
     login_url: str,
     username: str,
@@ -83,17 +161,14 @@ def _login_and_read_sync(
         sess = requests.Session()
         sess.headers.update({"User-Agent": _UA})
         r1 = sess.get(login_url.strip(), timeout=18, allow_redirects=True)
-        soup = BeautifulSoup(r1.text, "html.parser")
-        has_pwd_1 = bool(soup.find("input", {"type": "password"}))
+        r1, soup, login_form = _discover_login_page_and_form(sess, login_url.strip(), r1)
+        has_pwd_1 = login_form is not None or bool(soup.find("input", {"type": "password"}))
         vis1 = _extract_readable_text(r1.text, max_chars=2500)
         if _has_captcha(r1.text, vis1, has_password_input=has_pwd_1):
             return "LOGIN_BLOCKED_CAPTCHA: الموقع عرض صفحة تحقق بشري (CAPTCHA / Cloudflare) قبل تسجيل الدخول."
 
-        forms = soup.find_all("form")
-        if not forms:
+        if login_form is None:
             return "⚠️ ملقتش نموذج تسجيل دخول (Login Form) مباشر في الصفحة دي (ممكن الموقع بيحتاج متصفح JavaScript كامل)."
-
-        login_form = next((f for f in forms if f.find("input", {"type": "password"})), forms[0])
         action_attr = login_form.get("action") or ""
         post_url = urljoin(r1.url, action_attr) if action_attr else r1.url
         ok_p, err_p = _is_safe_public_url(post_url)
