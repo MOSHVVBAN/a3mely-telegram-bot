@@ -195,8 +195,8 @@ async def _run_playwright_login(
                 finally:
                     await browser.close()
         except Exception as exc:
-            logging.debug("Playwright login failed, falling back to HTTP session: %s", exc)
-            return await login_and_read_webpage(login_url, username, password, target_url=target_url)
+            logging.warning("Playwright login failed, falling back to Lexmount/HTTP session: %s", exc)
+            return await _fallback_login_without_playwright(login_url, username, password, target_url=target_url)
 
 
 async def read_with_saved_web_session(user_id: int, target_url: str) -> str | None:
