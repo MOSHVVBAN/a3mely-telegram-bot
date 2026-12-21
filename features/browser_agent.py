@@ -62,6 +62,9 @@ async def _collect_page_error_banners(page) -> list[str]:
     return found
 
 
+_PLAYWRIGHT_BROKEN = False
+
+
 async def _fallback_login_without_playwright(
     login_url: str, username: str, password: str, target_url: str = ""
 ) -> str:
@@ -87,6 +90,10 @@ async def _run_playwright_login(
     user_id: int = 0,
 ) -> str:
     from features.login_diagnostics import diagnose_login_outcome, save_web_session_cookies
+
+    global _PLAYWRIGHT_BROKEN
+    if _PLAYWRIGHT_BROKEN:
+        return await _fallback_login_without_playwright(login_url, username, password, target_url=target_url)
 
     try:
         from playwright.async_api import async_playwright
@@ -195,6 +202,8 @@ async def _run_playwright_login(
                 finally:
                     await browser.close()
         except Exception as exc:
+            if "libnspr4" in str(exc) or "shared libraries" in str(exc):
+                _PLAYWRIGHT_BROKEN = True
             logging.warning("Playwright login failed, falling back to Lexmount/HTTP session: %s", exc)
             return await _fallback_login_without_playwright(login_url, username, password, target_url=target_url)
 

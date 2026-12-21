@@ -159,45 +159,44 @@ async def lexmount_login_and_read(
         await _run_cli(
             "action", "wait-selector", "--session-id", sid,
             "--selector", "input[type='password']", "--timeout-ms", "12000",
-            timeout_sec=18.0,
+            timeout_sec=16.0,
         )
-        # Try real visible username/email/phone selectors INSIDE <form> first (never the header search bar or honeypots)
-        for sel in (
-            "form input[type='email']:not(.hidden)",
-            "form input[type='tel']:not(.hidden)",
-            "form input[name*='email' i]:not(.hidden)",
-            "form input[name*='phone' i]:not(.hidden)",
-            "form input[name*='user' i]:not(.hidden)",
-            "form input[type='text']:not([name='website']):not([tabindex='-1']):not(.hidden)",
-            "input[type='email']:not(.hidden)",
-            "input[type='tel']:not(.hidden)",
-        ):
-            r = await _run_cli(
-                "action", "fill", "--session-id", sid,
-                "--selector", sel, "--value", username,
-                timeout_sec=12.0,
-            )
-            if r.get("ok"):
-                break
-        rp = await _run_cli(
-            "action", "fill", "--session-id", sid,
-            "--selector", "input[type='password']", "--value", password,
-            timeout_sec=12.0,
+        # ONE single JS eval round-trip (~0.2s): skip honeypots/search bars, use React-safe value setter & submit!
+        js_fill_submit = (
+            "(() => {"
+            f"const u = {json.dumps(username)}, p = {json.dumps(password)};"
+            "const pwd = document.querySelector(\"input[type='password']\");"
+            "if (!pwd) return 'NO_PWD';"
+            "const form = pwd.closest('form') || document;"
+            "const candidates = Array.from(form.querySelectorAll('input')).filter(el => {"
+            "  const t = (el.type || 'text').toLowerCase();"
+            "  if (el === pwd || el.disabled || el.tabIndex === -1 || el.classList.contains('hidden')) return false;"
+            "  if (el.name === 'website' || ['hidden','password','checkbox','radio','submit','button','file','search'].includes(t)) return false;"
+            "  return el.offsetParent !== null;"
+            "});"
+            "const userEl = candidates.find(el => ['email','tel'].includes((el.type||'').toLowerCase())) || candidates[0];"
+            "const setVal = (el, v) => {"
+            "  const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');"
+            "  if (proto && proto.set) proto.set.call(el, v); else el.value = v;"
+            "  el.dispatchEvent(new Event('input', {bubbles:true}));"
+            "  el.dispatchEvent(new Event('change', {bubbles:true}));"
+            "};"
+            "if (userEl) setVal(userEl, u);"
+            "setVal(pwd, p);"
+            "const btn = form.querySelector(\"button[type='submit'], input[type='submit']\") || "
+            "  Array.from(form.querySelectorAll('button')).find(b => b.offsetParent !== null);"
+            "if (btn) { btn.click(); return 'SUBMITTED'; }"
+            "if (form !== document && form.requestSubmit) { form.requestSubmit(); return 'SUBMITTED'; }"
+            "return 'FILLED_NO_BTN';"
+            "})()"
         )
-        if not rp.get("ok"):
+        ev = await _run_cli("action", "eval", "--session-id", sid, "--expression", js_fill_submit, timeout_sec=15.0)
+        if not ev.get("ok"):
             return ""
-        for btn in ("form button[type='submit']", "form input[type='submit']", "button[type='submit']", "form button"):
-            rb = await _run_cli(
-                "action", "click", "--session-id", sid,
-                "--selector", btn,
-                timeout_sec=12.0,
-            )
-            if rb.get("ok"):
-                break
-        await asyncio.sleep(2.8)
+        await asyncio.sleep(2.5)
         if target_url.strip():
-            await _run_cli("action", "open-url", "--session-id", sid, "--url", target_url.strip(), timeout_sec=25.0)
-        snap = await _run_cli("action", "snapshot", "--session-id", sid, timeout_sec=20.0)
+            await _run_cli("action", "open-url", "--session-id", sid, "--url", target_url.strip(), timeout_sec=22.0)
+        snap = await _run_cli("action", "snapshot", "--session-id", sid, timeout_sec=18.0)
         data = snap.get("data") or {}
         html = str(data.get("html") or "")
         return _html_to_text(html) if html else ""
