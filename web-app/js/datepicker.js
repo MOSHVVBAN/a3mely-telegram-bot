@@ -1,4 +1,5 @@
-// Sleek custom Obsidian/Linear-style Date & Time Picker popover (zero clunky native datetime-local)
+// Sleek custom Obsidian/Linear-style Date & Time Picker popover (region-aware 12h / 24h)
+import { formatClockTime, is24HourClock } from './timefmt.js';
 
 const MONTHS_AR = [
   'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
@@ -9,17 +10,11 @@ const WEEKDAYS_AR = ['أح', 'إث', 'ثل', 'أر', 'خم', 'جم', 'سب'];
 let selectedDate = null; // Date (local Y/M/D)
 let viewYear = new Date().getFullYear();
 let viewMonth = new Date().getMonth();
-let hour12 = 6;
+let hour24 = 18;
 let minute = 0;
-let isPM = true;
 
 function pad(n) {
   return String(n).padStart(2, '0');
-}
-
-function get24Hour() {
-  if (isPM) return hour12 === 12 ? 12 : hour12 + 12;
-  return hour12 === 12 ? 0 : hour12;
 }
 
 export function getSelectedDueISO() {
@@ -27,7 +22,7 @@ export function getSelectedDueISO() {
   const y = selectedDate.getFullYear();
   const m = pad(selectedDate.getMonth() + 1);
   const d = pad(selectedDate.getDate());
-  return `${y}-${m}-${d} ${pad(get24Hour())}:${pad(minute)}`;
+  return `${y}-${m}-${d} ${pad(hour24)}:${pad(minute)}`;
 }
 
 export function clearSelectedDue() {
@@ -46,7 +41,7 @@ function updateTriggerLabel() {
   }
   const day = selectedDate.getDate();
   const mon = MONTHS_AR[selectedDate.getMonth()];
-  lbl.textContent = `${day} ${mon} · ${pad(hour12)}:${pad(minute)} ${isPM ? 'م' : 'ص'}`;
+  lbl.textContent = `${day} ${mon} · ${formatClockTime(hour24, minute)}`;
   if (clearBtn) clearBtn.style.display = 'inline-flex';
 }
 
@@ -142,13 +137,33 @@ export function initDatePicker() {
   const amBtn = popover.querySelector('#dp-am');
   const pmBtn = popover.querySelector('#dp-pm');
 
-  for (let h = 1; h <= 12; h += 1) {
-    const o = document.createElement('option');
-    o.value = String(h);
-    o.textContent = pad(h);
-    if (h === hour12) o.selected = true;
-    hourSel.appendChild(o);
+  const use24 = is24HourClock();
+  const ampmWrap = popover.querySelector('.dp-ampm');
+  if (ampmWrap) ampmWrap.style.display = use24 ? 'none' : 'inline-flex';
+
+  const curIsPM = hour24 >= 12;
+  const curH12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+
+  if (use24) {
+    for (let h = 0; h < 24; h += 1) {
+      const o = document.createElement('option');
+      o.value = String(h);
+      o.textContent = pad(h);
+      if (h === hour24) o.selected = true;
+      hourSel.appendChild(o);
+    }
+  } else {
+    for (let h = 1; h <= 12; h += 1) {
+      const o = document.createElement('option');
+      o.value = String(h);
+      o.textContent = pad(h);
+      if (h === curH12) o.selected = true;
+      hourSel.appendChild(o);
+    }
+    amBtn.classList.toggle('active', !curIsPM);
+    pmBtn.classList.toggle('active', curIsPM);
   }
+
   for (let m = 0; m < 60; m += 5) {
     const o = document.createElement('option');
     o.value = String(m);
@@ -157,8 +172,15 @@ export function initDatePicker() {
     minSel.appendChild(o);
   }
 
+  const syncFrom12 = () => {
+    const h12 = Number(hourSel.value);
+    const pm = pmBtn.classList.contains('active');
+    hour24 = pm ? (h12 === 12 ? 12 : h12 + 12) : (h12 === 12 ? 0 : h12);
+  };
+
   hourSel.onchange = () => {
-    hour12 = Number(hourSel.value);
+    if (use24) hour24 = Number(hourSel.value);
+    else syncFrom12();
     if (!selectedDate) selectedDate = new Date();
     updateTriggerLabel();
   };
@@ -168,15 +190,15 @@ export function initDatePicker() {
     updateTriggerLabel();
   };
   amBtn.onclick = () => {
-    isPM = false;
     amBtn.classList.add('active');
     pmBtn.classList.remove('active');
+    syncFrom12();
     if (selectedDate) updateTriggerLabel();
   };
   pmBtn.onclick = () => {
-    isPM = true;
     pmBtn.classList.add('active');
     amBtn.classList.remove('active');
+    syncFrom12();
     if (selectedDate) updateTriggerLabel();
   };
 

@@ -266,23 +266,20 @@ def build_web_api_router() -> APIRouter:
             except Exception:
                 media_bytes = None
 
+        import asyncio
+        from features.smart_reactions import pick_smart_reaction_contextual_async
+
         web_bot = WebBotAdapter()
         safe_history = sanitize_client_history(req.history)
-        user_reaction = ""
-        try:
-            from features.smart_reactions import pick_contextual_reaction_text
-
-            raw_for_react = (req.message or "").strip() or transcript
-            user_reaction = pick_contextual_reaction_text(raw_for_react) or ""
-            if not user_reaction:
-                if req.image_base64 or (req.file_mime or "").startswith("image/"):
-                    user_reaction = "👀"
-                elif req.file_base64:
-                    user_reaction = "⚡"
-                elif req.audio_base64:
-                    user_reaction = "👍"
-        except Exception:
-            user_reaction = ""
+        raw_for_react = (req.message or "").strip() or transcript
+        react_task = asyncio.create_task(
+            pick_smart_reaction_contextual_async(
+                raw_for_react,
+                has_image=bool(req.image_base64 or (req.file_mime or "").startswith("image/")),
+                has_file=bool(req.file_base64),
+                has_audio=bool(req.audio_base64),
+            )
+        )
         try:
             reply, _ = await run_agent(
                 web_bot,  # type: ignore[arg-type]
@@ -294,6 +291,10 @@ def build_web_api_router() -> APIRouter:
                 media_mime_type=media_mime,
                 history_override=safe_history,
             )
+            try:
+                user_reaction = (await asyncio.wait_for(react_task, timeout=0.5)) or ""
+            except Exception:
+                user_reaction = ""
             await save_message(
                 auth_uid,
                 "user",

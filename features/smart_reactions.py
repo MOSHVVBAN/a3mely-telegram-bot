@@ -190,14 +190,94 @@ def _pick_reaction(message: Message, override_text: str | None = None) -> str | 
     return None
 
 
+_ALLOWED_REACTIONS: frozenset[str] = frozenset(
+    {"❤️", "🔥", "😁", "🤗", "😢", "👏", "🙏", "🤔", "👍", "⚡", "👀", "🎉", "👋", "🤓", "💰"}
+)
+
+
+def _classify_reaction_groq_sync(text: str) -> str | None:
+    """Ask fast Groq 8B to pick ONE genuinely context-appropriate reaction emoji or NONE."""
+    try:
+        from core.groq_client import groq_chat_sync
+
+        prompt = (
+            "You pick a single natural chat reaction emoji for a user's message based on its TRUE emotional "
+            "and conversational context (NOT bare keyword matching).\n"
+            "Rules:\n"
+            "- If the message is neutral, a plain command, a URL, or doesn't warrant an emotional reaction, reply ONLY: NONE\n"
+            "- Otherwise reply with EXACTLY ONE emoji from this list: ❤️ 🔥 😁 🤗 😢 👏 🙏 🤔 👍 ⚡ 👀 🎉 👋 🤓 💰\n"
+            "- Examples:\n"
+            "  'الحمد لله نجحت في الامتحان!' -> 🎉\n"
+            "  'تسلم إيدك بجد وفرت عليا وقت' -> ❤️\n"
+            "  'أنا تعبان ومضغوط أوي النهارده' -> 🤗\n"
+            "  'ادخل الموقع ده وهات الجدول' -> NONE\n"
+            "  'عاش شغل عالمي' -> 🔥\n"
+            "  'المشكلة إن السيرفر بيديني 500 في الباك اند' -> 🤔\n"
+            "Output ONLY the single emoji or NONE. Nothing else."
+        )
+        ans = (
+            groq_chat_sync(
+                messages=[
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": text[:300]},
+                ],
+                model="llama-3.1-8b-instant",
+                max_tokens=6,
+                temperature=0.0,
+            )
+            or ""
+        ).strip()
+        if not ans or "NONE" in ans.upper():
+            return None
+        for em in _ALLOWED_REACTIONS:
+            if em in ans:
+                return em
+        return None
+    except Exception:
+        return None
+
+
+async def pick_smart_reaction_contextual_async(
+    text: str,
+    *,
+    has_image: bool = False,
+    has_file: bool = False,
+    has_audio: bool = False,
+) -> str | None:
+    """Context-aware async reaction selector (Groq 8B intent/tone understanding with 1.8s cap).
+    Never reacts to pasted lectures/code dumps; returns None for neutral messages."""
+    raw = (text or "").strip()
+    if raw:
+        if is_pasted_or_informational_text(raw):
+            return None
+        try:
+            res = await asyncio.wait_for(asyncio.to_thread(_classify_reaction_groq_sync, raw), timeout=1.8)
+            return res
+        except Exception:
+            return pick_contextual_reaction_text(raw)
+    if has_image:
+        return "👀"
+    if has_file:
+        return "⚡"
+    if has_audio:
+        return "👍"
+    return None
+
+
 def trigger_smart_reaction(bot: Bot, message: Message, text_override: str | None = None) -> None:
-    """Fire-and-forget contextual reaction on the user's message."""
-    emoji = _pick_reaction(message, override_text=text_override)
-    if not emoji:
-        return
+    """Fire-and-forget context-aware reaction on the user's Telegram message."""
+    text = text_override if text_override is not None else (message.text or message.caption or "")
 
     async def _react() -> None:
         try:
+            emoji = await pick_smart_reaction_contextual_async(
+                text,
+                has_image=bool(getattr(message, "photo", None)),
+                has_file=bool(getattr(message, "document", None)),
+                has_audio=bool(getattr(message, "voice", None) or getattr(message, "audio", None)),
+            )
+            if not emoji:
+                return
             await bot.set_message_reaction(
                 chat_id=message.chat.id,
                 message_id=message.message_id,

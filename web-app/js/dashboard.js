@@ -2,6 +2,7 @@
 import { deleteReminder, fetchDashboard, mutateMonitor, mutateTask } from './api.js';
 import { clearSelectedDue, getSelectedDueISO, initDatePicker } from './datepicker.js';
 import { renderFormattedText } from './renderers.js';
+import { formatLocalDateTime } from './timefmt.js';
 import { showToast } from './ui.js';
 
 export function renderDashboardData(data) {
@@ -21,11 +22,7 @@ export function renderDashboardData(data) {
 }
 
 function formatRunAt(raw) {
-  const s = String(raw || '').trim();
-  if (!s) return '';
-  const m = s.match(/(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
-  if (m) return `${m[1]} · ${m[2]}`;
-  return s.slice(0, 16);
+  return formatLocalDateTime(raw);
 }
 
 function renderDossier(rawDossier) {
