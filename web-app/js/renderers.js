@@ -76,10 +76,24 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
     const filesWrap = document.createElement('div');
     filesWrap.className = 'msg-files';
     files.forEach((f) => {
-      const card = document.createElement('div');
-      card.className = 'file-card';
       const fname = f.filename || 'document.pdf';
       const ext = (fname.split('.').pop() || 'FILE').toUpperCase().slice(0, 5);
+      if (f.is_user_chip) {
+        const chip = document.createElement('div');
+        chip.className = 'user-file-chip';
+        const badge = document.createElement('span');
+        badge.className = 'file-badge';
+        badge.textContent = ext;
+        const nameEl = document.createElement('span');
+        nameEl.className = 'file-name';
+        nameEl.setAttribute('dir', 'ltr');
+        nameEl.textContent = fname;
+        chip.append(badge, nameEl);
+        filesWrap.appendChild(chip);
+        return;
+      }
+      const card = document.createElement('div');
+      card.className = 'file-card';
 
       if (f.kind === 'audio' && f.data_url) {
         const au = document.createElement('audio');
