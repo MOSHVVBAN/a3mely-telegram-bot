@@ -35,7 +35,8 @@ def _query_dossier_rows(user_id: int) -> dict[str, Any]:
                     "SELECT label, url, interval_min FROM proactive_monitors WHERE user_id = ? AND active = 1 ORDER BY id DESC LIMIT 3",
                     (int(user_id),),
                 ).fetchall()
-                out["monitors"] = [f"{r['label'] or r['url']} ({r['interval_min']}m)" for r in rows]
+                raw_mons = [f"{r['label'] or r['url']} ({r['interval_min']}m)" for r in rows]
+                out["monitors"] = list(dict.fromkeys(raw_mons))
             except Exception:
                 pass
             # Smart profile core fields
@@ -54,7 +55,7 @@ def _query_dossier_rows(user_id: int) -> dict[str, Any]:
                     "SELECT fact FROM memories WHERE user_id = ? ORDER BY id DESC LIMIT 3",
                     (int(user_id),),
                 ).fetchall()
-                out["facts"] = [str(r["fact"]).strip()[:110] for r in rows if r["fact"]]
+                out["facts"] = [str(r["fact"]).strip()[:220] for r in rows if r["fact"]]
             except Exception:
                 pass
     except Exception:

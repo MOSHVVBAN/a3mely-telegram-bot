@@ -12,14 +12,22 @@ let linkPollTimer = null;
 function syncUserBadge() {
   const linked = isTelegramLinked();
   const name = getUserName() || (linked ? 'حسابك' : 'حساب زائر');
+  const initial = (name.trim()[0] || 'A').toUpperCase();
   const nameEl = document.getElementById('sidebar-user-name');
   const avEl = document.getElementById('user-avatar');
+  const sNameEl = document.getElementById('settings-user-name');
+  const sAvEl = document.getElementById('settings-avatar');
   const statusEl = document.getElementById('tg-link-status');
   const btnEl = document.getElementById('tg-link-btn');
   if (nameEl) nameEl.textContent = name;
-  if (avEl) avEl.textContent = (name.trim()[0] || 'A').toUpperCase();
-  if (statusEl) statusEl.textContent = linked ? `تم الربط بنجاح (${name})` : '';
-  if (btnEl) btnEl.textContent = linked ? 'إعادة ربط حساب تيليجرام' : 'ربط حساب تيليجرام الآن';
+  if (avEl) avEl.textContent = initial;
+  if (sNameEl) sNameEl.textContent = name;
+  if (sAvEl) sAvEl.textContent = initial;
+  if (statusEl) {
+    statusEl.textContent = linked ? 'متصل بتيليجرام' : 'غير مربوط';
+    statusEl.classList.toggle('is-linked', linked);
+  }
+  if (btnEl) btnEl.textContent = linked ? 'إعادة الربط' : 'ربط تيليجرام';
 }
 
 async function loadInitialState() {
@@ -106,6 +114,10 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('menu-btn')?.addEventListener('click', toggleDrawer);
   document.getElementById('collapse-sidebar-btn')?.addEventListener('click', toggleDrawer);
   document.getElementById('drawer-backdrop')?.addEventListener('click', closeDrawer);
+
+  document.getElementById('settings-theme-btn')?.addEventListener('click', () => {
+    document.getElementById('theme-toggle-btn')?.click();
+  });
 
   bindChatComposer();
   bindDashboardForms();

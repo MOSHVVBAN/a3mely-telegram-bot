@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="/css/tokens.css" />
   <link rel="stylesheet" href="/css/layout.css" />
   <link rel="stylesheet" href="/css/components.css" />
+  <link rel="stylesheet" href="/css/settings.css" />
 </head>
 <body>
   <div class="drawer-backdrop" id="drawer-backdrop"></div>
@@ -184,20 +185,37 @@
 
       <!-- View 4: Settings & Compact User Dossier -->
       <section class="view-container" data-view="settings">
-        <div class="panel-scroll">
-          <div class="card">
-            <h3>ربط حساب تيليجرام بضغطة زر</h3>
-            <p style="font-size:13.5px;color:var(--text-muted);margin-bottom:14px;line-height:1.7;" id="tg-link-desc">
-              اربط حسابك على تيليجرام عشان تتزامن مهامك وتذكيراتك ومراقباتك وذاكرتك تلقائياً بين الموقع وتيليجرام.
-            </p>
-            <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
-              <button type="button" class="primary-btn" id="tg-link-btn">ربط حساب تيليجرام الآن</button>
-              <span id="tg-link-status" style="font-size:13px;color:var(--brand-teal);font-weight:700;"></span>
+        <div class="panel-scroll settings-shell">
+          <div class="settings-header-card">
+            <div class="settings-profile-left">
+              <div class="settings-avatar" id="settings-avatar">A</div>
+              <div class="settings-profile-meta">
+                <div class="settings-name-row">
+                  <h2 id="settings-user-name">حسابك</h2>
+                  <span class="status-badge" id="tg-link-status">غير مربوط</span>
+                </div>
+                <p id="tg-link-desc">اربط تيليجرام عشان تتزامن مهامك وتذكيراتك ومراقباتك وذاكرتك تلقائياً بين الموقع وتيليجرام.</p>
+              </div>
             </div>
+            <button type="button" class="primary-btn" id="tg-link-btn">ربط تيليجرام</button>
           </div>
-          <div class="card">
-            <h3>ملفك المركّز عند اعملي</h3>
-            <pre class="dossier-pre" id="dossier-text"></pre>
+
+          <div class="card settings-card">
+            <div class="settings-card-head">
+              <h3>ذاكرتك وبياناتك عند اعملي</h3>
+              <span class="settings-sub">تتحدّث تلقائياً من محادثاتك عشان يفهمك أسرع</span>
+            </div>
+            <div class="dossier-list" id="dossier-list"></div>
+          </div>
+
+          <div class="card settings-card">
+            <div class="pref-row">
+              <div>
+                <strong class="pref-title">مظهر التطبيق</strong>
+                <p class="pref-desc">بدّل بين الوضع الفاتح الهادئ والوضع الداكن</p>
+              </div>
+              <button type="button" class="small-btn" id="settings-theme-btn">تبديل المظهر</button>
+            </div>
           </div>
         </div>
       </section>
