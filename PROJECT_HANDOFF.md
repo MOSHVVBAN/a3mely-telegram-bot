@@ -32,6 +32,7 @@
 ├── PROJECT_HANDOFF.md                  # THIS FILE — master path & invariant map
 │
 ├── core/                               # Bot dispatcher, Agent runtime, routing, safety gates, skills, DOM healing
+│   ├── web_auth.py                     # Email + Password auth router (`/api/web/auth/*`, stdlib `scrypt`) as non-Telegram sync option alongside Telegram
 │   ├── web_security.py                 # HMAC-SHA256 signed session tokens (anti-IDOR), sliding-window rate limiter, 12MB upload cap & client history sanitizer for `/api/web/*`
 │   ├── web_uploads.py                  # Authenticated temporary upload store for `/api/web/upload` -> `/api/web/chat`
 │   ├── web_threads.py                  # Cloud-synced Web App conversation threads (`web_user_threads`) across Laptop & Mobile

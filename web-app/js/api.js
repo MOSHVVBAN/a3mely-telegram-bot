@@ -184,6 +184,28 @@ export async function syncCloudThread({ action = 'upsert', thread = null, thread
   });
 }
 
+export async function registerWithEmail({ email, password, userName = '' }) {
+  return requestJson(
+    '/api/web/auth/register',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email, password, user_name: userName }),
+    },
+    { requireAuth: Boolean(getSessionToken()) }
+  );
+}
+
+export async function loginWithEmail({ email, password }) {
+  return requestJson(
+    '/api/web/auth/login',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    },
+    { requireAuth: false }
+  );
+}
+
 export async function mutateMonitor({ action, url = '', label = '', condition = '', intervalMin = 15, monitorId = 0 }) {
   return requestJson('/api/web/monitors', {
     method: 'POST',

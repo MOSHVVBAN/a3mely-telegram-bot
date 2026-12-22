@@ -272,8 +272,34 @@ def build_web_api_router() -> APIRouter:
         try:
             raw_d = build_compact_user_dossier(user_id, user_first_name=user_name)
             if raw_d:
-                lines = [ln for ln in raw_d.splitlines() if not ln.startswith("Compact User Dossier")]
-                dossier = "\n".join(lines).replace("• User:", "• الاسم:").replace("• Education:", "• الدراسة:").replace("• Skills:", "• المهارات:").replace("• Connected Sites (auto-login ready):", "• المواقع المربوطة:").replace("• Active Proactive Monitors:", "• المراقبات النشطة:").replace("• Note:", "• ملاحظة:")
+                clean_lines: list[str] = []
+                for ln in raw_d.splitlines():
+                    if ln.startswith("Compact User Dossier"):
+                        continue
+                    # Hide noisy internal LLM prompt facts & bare generic hosting domains from the user-facing Settings card
+                    if ln.startswith("• Note:"):
+                        note_body = ln.split(":", 1)[1].strip()
+                        if note_body.lower().startswith("user ") or "- not " in note_body.lower():
+                            continue
+                    if ln.startswith("• Connected Sites"):
+                        hosts = [
+                            h.strip()
+                            for h in ln.split(":", 1)[1].split(",")
+                            if h.strip() and h.strip().lower() not in ("vercel.app", "netlify.app", "hf.space", "github.io")
+                        ]
+                        if not hosts:
+                            continue
+                        clean_lines.append("• المواقع المربوطة: " + ", ".join(hosts))
+                        continue
+                    clean_lines.append(ln)
+                dossier = (
+                    "\n".join(clean_lines)
+                    .replace("• User:", "• الاسم:")
+                    .replace("• Education:", "• الدراسة:")
+                    .replace("• Skills:", "• المهارات:")
+                    .replace("• Active Proactive Monitors:", "• المراقبات النشطة:")
+                    .replace("• Note:", "• ملاحظة:")
+                )
         except Exception:
             pass
         return {

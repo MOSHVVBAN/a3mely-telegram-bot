@@ -215,7 +215,9 @@ api.add_middleware(
 )
 api.include_router(register_device_routes(STATE))
 from core.web_api import build_web_api_router
+from core.web_auth import build_web_auth_router
 api.include_router(build_web_api_router())
+api.include_router(build_web_auth_router())
 
 
 @api.get("/health")

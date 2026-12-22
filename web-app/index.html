@@ -209,7 +209,7 @@
         </div>
       </section>
 
-      <!-- View 4: Settings & Compact User Dossier -->
+      <!-- View 4: Settings & Linked Accounts -->
       <section class="view-container" data-view="settings">
         <div class="panel-scroll settings-shell">
           <div class="settings-header-card">
@@ -218,29 +218,88 @@
               <div class="settings-profile-meta">
                 <div class="settings-name-row">
                   <h2 id="settings-user-name">حسابك</h2>
-                  <span class="status-badge" id="tg-link-status">غير مربوط</span>
+                  <span class="status-badge" id="account-sync-badge">حساب زائر</span>
                 </div>
-                <p id="tg-link-desc">اربط تيليجرام عشان تتزامن مهامك وتذكيراتك ومراقباتك وذاكرتك تلقائياً بين الموقع وتيليجرام.</p>
+                <p id="account-sync-desc">اربط حسابك عشان تتزامن محادثاتك ومهامك ومراقباتك تلقائياً بين اللاب والموبايل.</p>
               </div>
             </div>
-            <button type="button" class="primary-btn" id="tg-link-btn">ربط تيليجرام</button>
           </div>
 
           <div class="card settings-card">
             <div class="settings-card-head">
-              <h3>ذاكرتك وبياناتك عند اعملي</h3>
-              <span class="settings-sub">تتحدّث تلقائياً من محادثاتك عشان يفهمك أسرع</span>
+              <h3>طرق الربط والمزامنة</h3>
+              <span class="settings-sub">اختار الطريقة اللي تناسبك — تيليجرام أو البريد الإلكتروني</span>
+            </div>
+
+            <div class="auth-methods">
+              <div class="auth-row">
+                <div class="auth-row-info">
+                  <strong class="pref-title">تيليجرام</strong>
+                  <p class="pref-desc" id="tg-link-desc">مزامنة فورية مع بوت اعملي على تيليجرام</p>
+                </div>
+                <div class="auth-row-actions">
+                  <span class="status-badge" id="tg-link-status">غير مربوط</span>
+                  <button type="button" class="small-btn" id="tg-link-btn">ربط تيليجرام</button>
+                </div>
+              </div>
+
+              <div class="auth-row auth-email-block">
+                <div class="auth-row-head">
+                  <div class="auth-row-info">
+                    <strong class="pref-title">البريد الإلكتروني وكلمة المرور</strong>
+                    <p class="pref-desc" id="email-link-desc">بديل تيليجرام للمزامنة على أي جهاز أو متصفح</p>
+                  </div>
+                  <span class="status-badge" id="email-link-status">غير مربوط</span>
+                </div>
+                <form id="email-auth-form" class="email-auth-form">
+                  <div class="email-auth-tabs" role="group">
+                    <button type="button" class="active" data-auth-mode="register">إنشاء / ربط بريد</button>
+                    <button type="button" data-auth-mode="login">تسجيل دخول</button>
+                  </div>
+                  <input type="text" id="auth-name-input" class="field-input" placeholder="الاسم (اختياري)" />
+                  <input type="email" id="auth-email-input" class="field-input" placeholder="name@example.com" dir="ltr" required />
+                  <input type="password" id="auth-pass-input" class="field-input" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="ltr" minlength="6" required />
+                  <div class="email-auth-footer">
+                    <button type="submit" class="primary-btn" id="auth-submit-btn">حفظ وربط البريد</button>
+                    <span class="auth-feedback" id="email-auth-feedback"></span>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <div class="card settings-card">
+            <div class="settings-card-head">
+              <h3>ملخص حسابك</h3>
+              <span class="settings-sub">المعلومات الأساسية المحفوظة لحسابك</span>
             </div>
             <div class="dossier-list" id="dossier-list"></div>
           </div>
 
           <div class="card settings-card">
+            <div class="settings-card-head">
+              <h3>المظهر والتوقيت</h3>
+            </div>
             <div class="pref-row">
               <div>
                 <strong class="pref-title">مظهر التطبيق</strong>
-                <p class="pref-desc">بدّل بين الوضع الفاتح الهادئ والوضع الداكن</p>
+                <p class="pref-desc">اختر الوضع المريح للعين</p>
               </div>
-              <button type="button" class="small-btn" id="settings-theme-btn">تبديل المظهر</button>
+              <div class="prio-segmented" id="theme-segmented" role="group">
+                <button type="button" data-theme-choice="light">فاتح</button>
+                <button type="button" data-theme-choice="dark">داكن</button>
+              </div>
+            </div>
+            <div class="pref-row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+              <div>
+                <strong class="pref-title">نظام الوقت</strong>
+                <p class="pref-desc">تلقائي حسب بلدك أو اختر يدوياً</p>
+              </div>
+              <div class="prio-segmented" id="clock-segmented" role="group">
+                <button type="button" data-clock-choice="auto">تلقائي</button>
+                <button type="button" data-clock-choice="12">12 س</button>
+                <button type="button" data-clock-choice="24">24 س</button>
+              </div>
             </div>
           </div>
         </div>

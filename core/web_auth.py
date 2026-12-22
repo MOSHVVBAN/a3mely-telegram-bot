@@ -1,0 +1,137 @@
+"""Email + Password authentication router (`/api/web/auth/*`) for non-Telegram Web App sync.
+
+Uses stdlib `hashlib.scrypt` with per-user random salt and constant-time comparison
+(`hmac.compare_digest`). Users can either:
+1. Create a standalone account without Telegram (syncing Laptop <-> Mobile cleanly).
+2. Link an Email + Password onto their existing Telegram-linked `user_id` so they can
+   sign in on any device via either Telegram or Email.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from core.web_security import (
+    client_ip,
+    enforce_rate_limit,
+    issue_web_session_token,
+    verify_web_session_token,
+)
+
+_DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
+_EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,120}\.[^@\s]{2,24}$")
+
+
+def _auth_db() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(_DB_PATH), timeout=5.0)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS web_accounts (
+            email TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            user_name TEXT NOT NULL DEFAULT '',
+            pwd_salt TEXT NOT NULL,
+            pwd_hash TEXT NOT NULL,
+            created_at REAL NOT NULL
+        )
+        """
+    )
+    return conn
+
+
+def hash_password(password: str, salt_hex: str | None = None) -> tuple[str, str]:
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32)
+    return salt.hex(), dk.hex()
+
+
+def verify_password(password: str, salt_hex: str, expected_hex: str) -> bool:
+    try:
+        _, dk_hex = hash_password(password, salt_hex=salt_hex)
+        return hmac.compare_digest(dk_hex, expected_hex)
+    except Exception:
+        return False
+
+
+class EmailAuthRequest(BaseModel):
+    email: str = ""
+    password: str = ""
+    user_name: str = ""
+
+
+def build_web_auth_router() -> APIRouter:
+    router = APIRouter(prefix="/api/web/auth", tags=["web-auth"])
+
+    @router.post("/register")
+    async def web_auth_register(req: EmailAuthRequest, request: Request) -> dict[str, Any]:
+        enforce_rate_limit(f"auth_reg:{client_ip(request)}", max_hits=10, window_sec=60)
+        email = (req.email or "").strip().lower()
+        password = req.password or ""
+        if not _EMAIL_RE.match(email):
+            raise HTTPException(status_code=400, detail="البريد الإلكتروني غير صالح")
+        if len(password) < 6:
+            raise HTTPException(status_code=400, detail="كلمة المرور يجب أن تكون 6 أحرف على الأقل")
+
+        # If caller already has a valid signed session (e.g. Telegram-linked), preserve their user_id
+        existing_uid = verify_web_session_token(request.headers.get("authorization", ""))
+        uid = existing_uid if existing_uid and existing_uid > 0 else (800_000_000_000 + secrets.randbelow(89_999_999_999))
+        uname = (req.user_name or "").strip()[:40] or email.split("@")[0][:30]
+        salt_hex, hash_hex = hash_password(password)
+
+        with _auth_db() as conn:
+            taken = conn.execute("SELECT user_id FROM web_accounts WHERE email = ?", (email,)).fetchone()
+            if taken:
+                raise HTTPException(status_code=409, detail="هذا البريد مسجّل بالفعل — جرّب تسجيل الدخول")
+            conn.execute(
+                "INSERT INTO web_accounts (email, user_id, user_name, pwd_salt, pwd_hash, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (email, int(uid), uname, salt_hex, hash_hex, time.time()),
+            )
+            conn.commit()
+
+        token = issue_web_session_token(uid, ttl_seconds=30 * 86400)
+        return {
+            "ok": True,
+            "user_id": int(uid),
+            "user_name": uname,
+            "email": email,
+            "session_token": token,
+        }
+
+    @router.post("/login")
+    async def web_auth_login(req: EmailAuthRequest, request: Request) -> dict[str, Any]:
+        enforce_rate_limit(f"auth_login:{client_ip(request)}", max_hits=15, window_sec=60)
+        email = (req.email or "").strip().lower()
+        password = req.password or ""
+        if not email or not password:
+            raise HTTPException(status_code=400, detail="أدخل البريد الإلكتروني وكلمة المرور")
+
+        with _auth_db() as conn:
+            row = conn.execute(
+                "SELECT user_id, user_name, pwd_salt, pwd_hash FROM web_accounts WHERE email = ?",
+                (email,),
+            ).fetchone()
+        if not row or not verify_password(password, str(row[2]), str(row[3])):
+            raise HTTPException(status_code=401, detail="البريد الإلكتروني أو كلمة المرور غير صحيحة")
+
+        uid, uname = int(row[0]), str(row[1] or email.split("@")[0])
+        token = issue_web_session_token(uid, ttl_seconds=30 * 86400)
+        return {
+            "ok": True,
+            "user_id": uid,
+            "user_name": uname,
+            "email": email,
+            "session_token": token,
+        }
+
+    return router

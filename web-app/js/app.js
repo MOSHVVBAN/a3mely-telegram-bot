@@ -1,7 +1,17 @@
 // Main entrypoint wiring navigation, theme, 1-click Telegram link, voice, chat & dashboard
-import { checkHealth, fetchCloudThreads, fetchDashboard, fetchSharedConversation, pollTelegramLink, shareConversation, startTelegramLink } from './api.js';
+import {
+  checkHealth,
+  fetchCloudThreads,
+  fetchDashboard,
+  fetchSharedConversation,
+  loginWithEmail,
+  pollTelegramLink,
+  registerWithEmail,
+  shareConversation,
+  startTelegramLink,
+} from './api.js';
 import { bindChatComposer, renderWelcomeAndHistory, setDynamicSuggestions } from './chat.js';
-import { getUserName, isTelegramLinked, setTelegramLinked } from './config.js';
+import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailLinked, setTelegramLinked } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
 import { getActiveThread, initThreads, mergeCloudThreads, renderThreadsSidebar, setThreadSelectHandler } from './threads.js';
 import { closeDrawer, initTheme, setConnectionStatus, showToast, switchView, toggleDrawer } from './ui.js';
@@ -10,24 +20,135 @@ import { initVoiceButton } from './voice.js';
 let linkPollTimer = null;
 
 function syncUserBadge() {
-  const linked = isTelegramLinked();
-  const name = getUserName() || (linked ? 'حسابك' : 'حساب زائر');
+  const tgLinked = isTelegramLinked();
+  const emailLinked = isEmailLinked();
+  const linkedEmail = getLinkedEmail();
+  const anyLinked = tgLinked || emailLinked;
+  const name = getUserName() || (anyLinked ? 'حسابك' : 'حساب زائر');
   const initial = (name.trim()[0] || 'A').toUpperCase();
+
   const nameEl = document.getElementById('sidebar-user-name');
   const avEl = document.getElementById('user-avatar');
   const sNameEl = document.getElementById('settings-user-name');
   const sAvEl = document.getElementById('settings-avatar');
-  const statusEl = document.getElementById('tg-link-status');
-  const btnEl = document.getElementById('tg-link-btn');
+  const syncBadge = document.getElementById('account-sync-badge');
+  const syncDesc = document.getElementById('account-sync-desc');
+  const tgStatus = document.getElementById('tg-link-status');
+  const tgDesc = document.getElementById('tg-link-desc');
+  const tgBtn = document.getElementById('tg-link-btn');
+  const emailStatus = document.getElementById('email-link-status');
+  const emailDesc = document.getElementById('email-link-desc');
+
   if (nameEl) nameEl.textContent = name;
   if (avEl) avEl.textContent = initial;
   if (sNameEl) sNameEl.textContent = name;
   if (sAvEl) sAvEl.textContent = initial;
-  if (statusEl) {
-    statusEl.textContent = linked ? 'متصل بتيليجرام' : 'غير مربوط';
-    statusEl.classList.toggle('is-linked', linked);
+
+  if (syncBadge) {
+    syncBadge.textContent = anyLinked ? 'الحساب متزامن' : 'حساب زائر';
+    syncBadge.classList.toggle('is-linked', anyLinked);
   }
-  if (btnEl) btnEl.textContent = linked ? 'إعادة الربط' : 'ربط تيليجرام';
+  if (syncDesc) {
+    syncDesc.textContent = anyLinked
+      ? 'محادثاتك ومهامك ومراقباتك متزامنة تلقائياً بين أجهزتك.'
+      : 'اربط حسابك بتيليجرام أو البريد الإلكتروني لمزامنة محادثاتك بين اللاب والموبايل.';
+  }
+  if (tgStatus) {
+    tgStatus.textContent = tgLinked ? 'متصل' : 'غير مربوط';
+    tgStatus.classList.toggle('is-linked', tgLinked);
+  }
+  if (tgDesc) {
+    tgDesc.textContent = tgLinked
+      ? 'متزامن حالياً مع حسابك على تيليجرام'
+      : 'مزامنة فورية مع بوت اعملي على تيليجرام';
+  }
+  if (tgBtn) tgBtn.textContent = tgLinked ? 'إعادة الربط' : 'ربط تيليجرام';
+
+  if (emailStatus) {
+    emailStatus.textContent = emailLinked ? 'متصل' : 'غير مربوط';
+    emailStatus.classList.toggle('is-linked', emailLinked);
+  }
+  if (emailDesc) {
+    emailDesc.textContent = emailLinked
+      ? `مربوط بالبريد: ${linkedEmail}`
+      : 'بديل تيليجرام للمزامنة على أي جهاز أو متصفح';
+  }
+}
+
+function bindEmailAuthAndPrefs() {
+  let mode = 'register';
+  const form = document.getElementById('email-auth-form');
+  const nameInput = document.getElementById('auth-name-input');
+  const submitBtn = document.getElementById('auth-submit-btn');
+  const feedbackEl = document.getElementById('email-auth-feedback');
+
+  document.querySelectorAll('[data-auth-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      mode = btn.dataset.authMode || 'register';
+      document.querySelectorAll('[data-auth-mode]').forEach((b) => b.classList.toggle('active', b === btn));
+      if (nameInput) nameInput.style.display = mode === 'login' ? 'none' : '';
+      if (submitBtn) submitBtn.textContent = mode === 'login' ? 'تسجيل الدخول' : 'حفظ وربط البريد';
+      if (feedbackEl) feedbackEl.textContent = '';
+    });
+  });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = (document.getElementById('auth-email-input')?.value || '').trim();
+    const password = document.getElementById('auth-pass-input')?.value || '';
+    const userName = (nameInput?.value || '').trim();
+    if (!email || !password) return;
+    if (submitBtn) submitBtn.disabled = true;
+    if (feedbackEl) feedbackEl.textContent = 'جاري التحقق...';
+    try {
+      const res =
+        mode === 'login'
+          ? await loginWithEmail({ email, password })
+          : await registerWithEmail({ email, password, userName });
+      if (res?.ok && res.session_token) {
+        setEmailLinked(res.user_id, res.user_name || userName || email.split('@')[0], res.email || email, res.session_token);
+        if (feedbackEl) feedbackEl.textContent = 'تم بنجاح ✓';
+        document.getElementById('auth-pass-input').value = '';
+        showToast(mode === 'login' ? 'تم تسجيل الدخول ومزامنة حسابك' : 'تم ربط البريد الإلكتروني بنجاح');
+        await loadInitialState();
+      }
+    } catch (_) {
+      if (feedbackEl) feedbackEl.textContent = 'تحقق من البريد أو كلمة المرور وجرب تاني';
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
+
+  const syncThemeSeg = () => {
+    const cur = document.documentElement.dataset.theme || 'light';
+    document.querySelectorAll('[data-theme-choice]').forEach((b) =>
+      b.classList.toggle('active', b.dataset.themeChoice === cur)
+    );
+  };
+  syncThemeSeg();
+  document.querySelectorAll('[data-theme-choice]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.themeChoice || 'light';
+      document.documentElement.dataset.theme = next;
+      localStorage.setItem('a3mely_theme', next);
+      syncThemeSeg();
+    });
+  });
+
+  const syncClockSeg = () => {
+    const cur = localStorage.getItem('a3mely_clock_mode') || 'auto';
+    document.querySelectorAll('[data-clock-choice]').forEach((b) =>
+      b.classList.toggle('active', b.dataset.clockChoice === cur)
+    );
+  };
+  syncClockSeg();
+  document.querySelectorAll('[data-clock-choice]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      localStorage.setItem('a3mely_clock_mode', btn.dataset.clockChoice || 'auto');
+      syncClockSeg();
+      showToast('تم تحديث نظام الوقت');
+    });
+  });
 }
 
 async function loadInitialState() {
@@ -137,10 +258,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('collapse-sidebar-btn')?.addEventListener('click', toggleDrawer);
   document.getElementById('drawer-backdrop')?.addEventListener('click', closeDrawer);
 
-  document.getElementById('settings-theme-btn')?.addEventListener('click', () => {
-    document.getElementById('theme-toggle-btn')?.click();
-  });
-
   document.getElementById('share-chat-btn')?.addEventListener('click', async () => {
     const cur = getActiveThread();
     if (!cur || !cur.messages?.length) {
@@ -159,6 +276,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  bindEmailAuthAndPrefs();
   bindChatComposer();
   bindDashboardForms();
   bindTelegramLink();

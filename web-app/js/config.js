@@ -55,6 +55,14 @@ export function isTelegramLinked() {
   return localStorage.getItem('a3mely_tg_linked') === '1' && Boolean(getSessionToken());
 }
 
+export function getLinkedEmail() {
+  return localStorage.getItem('a3mely_email') || '';
+}
+
+export function isEmailLinked() {
+  return Boolean(getLinkedEmail()) && Boolean(getSessionToken());
+}
+
 export function setTelegramLinked(userId, userName, sessionToken = '') {
   setUserId(userId);
   setUserName(userName);
@@ -62,10 +70,18 @@ export function setTelegramLinked(userId, userName, sessionToken = '') {
   localStorage.setItem('a3mely_tg_linked', '1');
 }
 
+export function setEmailLinked(userId, userName, email, sessionToken = '') {
+  setUserId(userId);
+  setUserName(userName);
+  if (sessionToken) setSessionToken(sessionToken);
+  if (email) localStorage.setItem('a3mely_email', String(email).trim().toLowerCase());
+}
+
 export function setGuestSession(userId, sessionToken) {
   setUserId(userId);
   setSessionToken(sessionToken);
   localStorage.removeItem('a3mely_tg_linked');
+  localStorage.removeItem('a3mely_email');
 }
 
 export const QUICK_PROMPTS = [
