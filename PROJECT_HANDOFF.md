@@ -32,6 +32,8 @@
 ├── PROJECT_HANDOFF.md                  # THIS FILE — master path & invariant map
 │
 ├── core/                               # Bot dispatcher, Agent runtime, routing, safety gates, skills, DOM healing
+│   ├── web_telemetry.py                # Lightweight SQLite Telemetry, Error Tracking & Feature Flags (`web_feature_flags`, `web_telemetry_events`)
+│   ├── web_telemetry_api.py            # FastAPI router (`/api/web/flags`, `/api/web/telemetry*`) for live feature toggles & click/error analytics
 │   ├── web_dashboard_api.py            # Modular FastAPI router (`/api/web/*`) for Tasks, Reminders, Proactive Monitors & 1-click Excel Table Export
 │   ├── web_proactive_api.py            # FastAPI router (`/api/web/proactive/*`) serving OS/banner proactive alerts & per-user Daily Digest prefs
 │   ├── web_auth.py                     # Email + Password auth router (`/api/web/auth/*`, stdlib `scrypt`) as non-Telegram sync option alongside Telegram

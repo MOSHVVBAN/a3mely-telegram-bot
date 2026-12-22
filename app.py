@@ -218,10 +218,12 @@ from core.web_api import build_web_api_router
 from core.web_auth import build_web_auth_router
 from core.web_dashboard_api import build_web_dashboard_router
 from core.web_proactive_api import build_web_proactive_router
+from core.web_telemetry_api import build_web_telemetry_router
 api.include_router(build_web_api_router())
 api.include_router(build_web_auth_router())
 api.include_router(build_web_dashboard_router())
 api.include_router(build_web_proactive_router())
+api.include_router(build_web_telemetry_router())
 
 
 @api.get("/health")

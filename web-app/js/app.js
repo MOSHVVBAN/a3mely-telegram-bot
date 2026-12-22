@@ -15,7 +15,8 @@ import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailL
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
 import { initSearchModal } from './search-modal.js';
 import { getActiveThread, initThreads, mergeCloudThreads, renderThreadsSidebar, setThreadSelectHandler, toggleShowArchived } from './threads.js';
-import { checkProactiveAlerts, initProactiveFeatures } from './proactive.js';
+import { initProactiveFeatures, checkProactiveAlerts } from './proactive.js';
+import { initTelemetryAndFlags } from './telemetry.js';
 import { closeDrawer, initTheme, setConnectionStatus, showToast, switchView, toggleDrawer } from './ui.js';
 import { startAutoUpdateWatcher } from './updater.js';
 import { initVoiceButton } from './voice.js';
@@ -333,6 +334,7 @@ document.addEventListener('DOMContentLoaded', () => {
   bindTelegramLink();
   initVoiceButton(document.getElementById('voice-btn'), document.getElementById('chat-input'));
   loadInitialState();
+  initTelemetryAndFlags();
   initProactiveFeatures();
   startLiveSyncLoop();
   startAutoUpdateWatcher();

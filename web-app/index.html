@@ -95,7 +95,7 @@
           <span class="topbar-title" id="topbar-title">A3MELY | اعملي</span>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
-          <button type="button" class="small-btn" id="share-chat-btn" title="مشاركة المحادثة برابط">مشاركة</button>
+          <button type="button" class="small-btn" id="share-chat-btn" data-feature="share_chat" title="مشاركة المحادثة برابط">مشاركة</button>
           <a class="vora-pill" href="https://vora-portfolio.vercel.app" target="_blank" rel="noopener noreferrer">VORA</a>
         </div>
       </header>
@@ -140,7 +140,7 @@
                       <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                     </button>
                     <div class="attach-popover" id="attach-popover" role="menu">
-                      <button type="button" class="attach-opt" data-pick="camera">
+                      <button type="button" class="attach-opt" data-pick="camera" data-feature="camera_lens">
                         <svg class="ico" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
                         <span>كاميرا</span>
                       </button>
@@ -160,7 +160,7 @@
                   </div>
                 </div>
                 <div class="toolbar-group">
-                  <button type="button" class="ghost-icon-btn" id="voice-btn" title="إدخال صوتي">
+                  <button type="button" class="ghost-icon-btn" id="voice-btn" data-feature="voice_input" title="إدخال صوتي">
                     <svg class="ico" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
                   </button>
                   <button type="button" class="send-circle-btn" id="send-btn" title="إرسال">
@@ -272,7 +272,7 @@
             </div>
           </div>
 
-          <div class="card settings-card">
+          <div class="card settings-card" data-feature="proactive_alerts">
             <div class="settings-card-head">
               <h3>طرق الربط والمزامنة</h3>
               <span class="settings-sub">اختار الطريقة اللي تناسبك — تيليجرام أو البريد الإلكتروني</span>
@@ -315,7 +315,7 @@
             </div>
           </div>
 
-          <div class="card settings-card">
+          <div class="card settings-card" data-feature="proactive_alerts">
             <div class="settings-card-head">
               <h3>ملخص حسابك</h3>
               <span class="settings-sub">المعلومات الأساسية المحفوظة لحسابك</span>
@@ -323,7 +323,7 @@
             <div class="dossier-list" id="dossier-list"></div>
           </div>
 
-          <div class="card settings-card">
+          <div class="card settings-card" data-feature="proactive_alerts">
             <div class="settings-card-head">
               <h3>المبادرة والإشعارات</h3>
               <span class="settings-sub">تنبيهات ذكية ومتابعة تلقائية لمهامك ومواعيدك</span>
@@ -354,7 +354,7 @@
             </div>
           </div>
 
-          <div class="card settings-card">
+          <div class="card settings-card" data-feature="proactive_alerts">
             <div class="settings-card-head">
               <h3>المظهر والتوقيت</h3>
             </div>
