@@ -5,6 +5,9 @@ let stream = null;
 let videoTrack = null;
 let facingMode = 'environment';
 let onCaptureCb = null;
+let openToken = 0;
+let activeCloseFn = null;
+let lifecycleBound = false;
 
 let currentZoom = 1;
 let minZoom = 1;
@@ -87,13 +90,15 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
   }
 
   async function startStream() {
+    const myToken = ++openToken;
     stopStream();
+    if (document.hidden) return false;
     if (!navigator.mediaDevices?.getUserMedia) {
       fallbackInput?.click();
       return false;
     }
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
+      const nextStream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: facingMode },
           width: { ideal: 1024 },
@@ -101,6 +106,12 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
         },
         audio: false,
       });
+      // If user closed the drawer, switched views, or backgrounded the page while waiting for permission/stream, stop immediately!
+      if (myToken !== openToken || document.hidden) {
+        nextStream.getTracks().forEach((t) => t.stop());
+        return false;
+      }
+      stream = nextStream;
       videoTrack = stream.getVideoTracks()[0] || null;
 
       // Detect real optical/hardware zoom capabilities when available
@@ -120,10 +131,15 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
       updateVideoTransform();
       renderLensChips();
       await video.play();
+      if (myToken !== openToken || document.hidden) {
+        close();
+        return false;
+      }
       drawer.classList.add('open');
       chatSection?.classList.add('is-camera-open');
       return true;
     } catch (_) {
+      if (myToken !== openToken || document.hidden) return false;
       showToast('تعذّر فتح الكاميرا مباشرة — جاري فتح كاميرا الجهاز');
       fallbackInput?.click();
       return false;
@@ -131,15 +147,24 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
   }
 
   function stopStream() {
+    if (video?.srcObject && typeof video.srcObject.getTracks === 'function') {
+      video.srcObject.getTracks().forEach((t) => t.stop());
+    }
     if (stream) {
       stream.getTracks().forEach((t) => t.stop());
       stream = null;
     }
     videoTrack = null;
-    if (video) video.srcObject = null;
+    if (video) {
+      try {
+        video.pause();
+      } catch (_) {}
+      video.srcObject = null;
+    }
   }
 
   function close() {
+    openToken += 1;
     drawer.classList.remove('open');
     chatSection?.classList.remove('is-camera-open');
     stopStream();
@@ -221,6 +246,21 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
     facingMode = facingMode === 'environment' ? 'user' : 'environment';
     await startStream();
   });
+
+  // Auto-release camera hardware whenever app is backgrounded, closed, frozen, or switched to another view
+  activeCloseFn = close;
+  if (!lifecycleBound) {
+    lifecycleBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) activeCloseFn?.();
+    });
+    window.addEventListener('pagehide', () => activeCloseFn?.());
+    window.addEventListener('beforeunload', () => activeCloseFn?.());
+    document.addEventListener('freeze', () => activeCloseFn?.());
+    window.addEventListener('a3mely:viewchange', (e) => {
+      if (e.detail?.view && e.detail.view !== 'chat') activeCloseFn?.();
+    });
+  }
 
   return { open: startStream, close };
 }
