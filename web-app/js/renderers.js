@@ -217,6 +217,7 @@ const ICONS = {
   thumbUp: '<svg class="ico" viewBox="0 0 24 24"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z"/></svg>',
   thumbDown: '<svg class="ico" viewBox="0 0 24 24"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22h0a3.13 3.13 0 0 1-3-3.88Z"/></svg>',
   regen: '<svg class="ico" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>',
+  pdf: '<svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>',
 };
 
 function makeIconBtn(svgHtml, title, onClick, extraClass = '') {
@@ -239,10 +240,11 @@ export function buildUserActionBar({ onEdit, onCopy, onDelete }) {
   return bar;
 }
 
-export function buildModelActionBar({ onCopy, onSpeak, onLike, onDislike, onRegenerate, onDelete }) {
+export function buildModelActionBar({ onCopy, onExportPdf, onSpeak, onLike, onDislike, onRegenerate, onDelete }) {
   const bar = document.createElement('div');
   bar.className = 'msg-actions-bar model-actions';
   if (onCopy) bar.appendChild(makeIconBtn(ICONS.copy, 'نسخ الرد', onCopy));
+  if (onExportPdf) bar.appendChild(makeIconBtn(ICONS.pdf, 'تصدير PDF', onExportPdf));
   if (onSpeak) bar.appendChild(makeIconBtn(ICONS.speak, 'قراءة صوتية', onSpeak));
   if (onLike || onDislike) {
     let upBtn = null;

@@ -1,5 +1,5 @@
 // Main entrypoint wiring navigation, theme, 1-click Telegram link, voice, chat & dashboard
-import { checkHealth, fetchDashboard, pollTelegramLink, startTelegramLink } from './api.js';
+import { checkHealth, fetchDashboard, fetchSharedConversation, pollTelegramLink, shareConversation, startTelegramLink } from './api.js';
 import { bindChatComposer, renderWelcomeAndHistory, setDynamicSuggestions } from './chat.js';
 import { getUserName, isTelegramLinked, setTelegramLinked } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
@@ -38,6 +38,18 @@ async function loadInitialState() {
   } catch (_) {
     setConnectionStatus(false);
   }
+
+  try {
+    const shareId = new URLSearchParams(window.location.search).get('share');
+    if (shareId) {
+      const shared = await fetchSharedConversation(shareId);
+      if (shared?.ok && Array.isArray(shared.messages)) {
+        renderWelcomeAndHistory(shared.messages);
+        showToast(`عرض محادثة مشتركة: ${shared.title || ''}`);
+        return;
+      }
+    }
+  } catch (_) {}
 
   try {
     const dash = await fetchDashboard();
@@ -118,6 +130,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('settings-theme-btn')?.addEventListener('click', () => {
     document.getElementById('theme-toggle-btn')?.click();
+  });
+
+  document.getElementById('share-chat-btn')?.addEventListener('click', async () => {
+    const cur = getActiveThread();
+    if (!cur || !cur.messages?.length) {
+      showToast('ابدأ محادثة أولاً لمشاركتها');
+      return;
+    }
+    try {
+      const res = await shareConversation({ title: cur.title || 'محادثة A3MELY', messages: cur.messages });
+      if (res?.ok && res.share_id) {
+        const shareUrl = `${window.location.origin}/?share=${res.share_id}`;
+        await navigator.clipboard?.writeText(shareUrl);
+        showToast('تم نسخ رابط مشاركة المحادثة');
+      }
+    } catch (_) {
+      showToast('تعذّر إنشاء رابط المشاركة');
+    }
   });
 
   bindChatComposer();

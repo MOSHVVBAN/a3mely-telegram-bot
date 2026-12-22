@@ -120,6 +120,24 @@ export async function deleteReminder(reminderId) {
   });
 }
 
+export async function exportReplyPdf({ title = '', content = '' }) {
+  return requestJson('/api/web/export-pdf', {
+    method: 'POST',
+    body: JSON.stringify({ title, content }),
+  });
+}
+
+export async function shareConversation({ title = '', messages = [] }) {
+  return requestJson('/api/web/share', {
+    method: 'POST',
+    body: JSON.stringify({ title, messages }),
+  });
+}
+
+export async function fetchSharedConversation(shareId) {
+  return requestJson(`/api/web/share/${encodeURIComponent(shareId)}`, {}, { requireAuth: false });
+}
+
 export async function mutateMonitor({ action, url = '', label = '', condition = '', intervalMin = 15, monitorId = 0 }) {
   return requestJson('/api/web/monitors', {
     method: 'POST',

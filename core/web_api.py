@@ -95,6 +95,16 @@ class ReminderRequest(BaseModel):
     reminder_id: int = 0
 
 
+class ExportPdfRequest(BaseModel):
+    title: str = ""
+    content: str = ""
+
+
+class ShareThreadRequest(BaseModel):
+    title: str = ""
+    messages: list[dict[str, Any]] = []
+
+
 class MonitorRequest(BaseModel):
     user_id: int = 1001
     action: str = "create"
@@ -413,6 +423,52 @@ def build_web_api_router() -> APIRouter:
             ok = await cancel_reminder(auth_uid, req.reminder_id)
             return {"ok": ok}
         return {"ok": False, "error": "Invalid reminder action"}
+
+    @router.post("/export-pdf")
+    async def web_export_pdf(req: ExportPdfRequest, request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"pdf:{auth_uid}", max_hits=20, window_sec=60)
+        body = (req.content or "").strip()
+        if not body:
+            raise HTTPException(status_code=400, detail="Empty content")
+
+        from core.tools_web_docs import _build_descriptive_filename
+        from features.rich_pdf_maker import build_full_lecture_pdf_bytes, derive_document_title
+
+        title = (req.title or "").strip() or derive_document_title(body, fallback="ملخص_A3MELY")
+        raw_pdf, resolved_title = await build_full_lecture_pdf_bytes(
+            body, title=title, allow_ai_structuring=False
+        )
+        fname = _build_descriptive_filename(resolved_title, "pdf")
+        b64 = base64.b64encode(raw_pdf).decode("ascii")
+        return {
+            "ok": True,
+            "filename": fname,
+            "mime": "application/pdf",
+            "data_url": f"data:application/pdf;base64,{b64}",
+            "size_kb": max(1, round(len(raw_pdf) / 1024)),
+        }
+
+    @router.post("/share")
+    async def web_share_create(req: ShareThreadRequest, request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"share:{auth_uid}", max_hits=15, window_sec=60)
+        if not req.messages:
+            raise HTTPException(status_code=400, detail="Empty conversation")
+        from core.web_share import create_shared_thread
+
+        sid = create_shared_thread(req.title, req.messages)
+        return {"ok": True, "share_id": sid}
+
+    @router.get("/share/{share_id}")
+    async def web_share_get(share_id: str, request: Request) -> dict[str, Any]:
+        enforce_rate_limit(f"share_get:{client_ip(request)}", max_hits=40, window_sec=60)
+        from core.web_share import get_shared_thread
+
+        data = get_shared_thread(share_id)
+        if not data:
+            raise HTTPException(status_code=404, detail="Shared conversation not found")
+        return {"ok": True, **data}
 
     @router.post("/monitors")
     async def web_monitors(req: MonitorRequest, request: Request) -> dict[str, Any]:

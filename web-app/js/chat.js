@@ -1,5 +1,5 @@
 // Slim Chat view controller: multi-file upload (Images/PDF/Word/Excel) + inline Edit & Resend
-import { fetchDashboard, sendChatMessage } from './api.js';
+import { exportReplyPdf, fetchDashboard, sendChatMessage } from './api.js';
 import { getUserName, QUICK_PROMPTS } from './config.js';
 import { renderDashboardData } from './dashboard.js';
 import {
@@ -221,6 +221,25 @@ export function appendBubble(role, text, attachments = {}) {
         onCopy: () => {
           navigator.clipboard?.writeText(textBox.innerText || '');
           showToast('تم نسخ الرد');
+        },
+        onExportPdf: async () => {
+          const content = (textBox.innerText || '').trim();
+          if (!content) return;
+          showToast('جاري تجهيز ملف الـ PDF...');
+          try {
+            const res = await exportReplyPdf({ content });
+            if (res?.ok && res.data_url) {
+              const a = document.createElement('a');
+              a.href = res.data_url;
+              a.download = res.filename || 'A3MELY_Export.pdf';
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              showToast('تم تحميل ملف الـ PDF');
+            }
+          } catch (_) {
+            showToast('تعذّر تصدير الـ PDF حالياً');
+          }
         },
         onSpeak: () => toggleSpeakText(textBox.innerText || ''),
         onLike: () => showToast('شكراً لتقييمك'),
