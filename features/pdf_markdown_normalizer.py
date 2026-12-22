@@ -199,8 +199,8 @@ def _format_math_expr(expr: str) -> str:
 def render_latex_math_in_markdown(text: str) -> str:
     """Convert `$$...$$`, `\\[...\\]`, `$...$`, and `\\(...\\)` LaTeX into clean LTR HTML."""
     s = text or ""
-    s = re.sub(r"\\\[([\s\S]*?)\\\]", lambda m: f"$${m.group(1)}$$", s)
-    s = re.sub(r"\\\(([^\n]+?)\\\)", lambda m: f"${m.group(1)}$", s)
+    s = re.sub(r"\\\[([\s\S]*?)\\\]", lambda m: f"$${m.group(1).strip()}$$", s)
+    s = re.sub(r"\\\(([^\n]+?)\\\)", lambda m: f"${m.group(1).strip()}$", s)
 
     def _block_math(m: re.Match) -> str:
         inner = _format_math_expr(m.group(1))

@@ -143,8 +143,8 @@ function renderSingleLine(container, line) {
 
 function renderLinesAndMathBlocks(container, chunk) {
   const normalizedChunk = String(chunk || '')
-    .replace(/\\\[([\s\S]*?)\\\]/g, (_, inner) => `$$${inner}$$`)
-    .replace(/\\\(([^\n]+?)\\\)/g, (_, inner) => `$${inner}$`);
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_, inner) => `$$${inner.trim()}$$`)
+    .replace(/\\\(([^\n]+?)\\\)/g, (_, inner) => `$${inner.trim()}$`);
   const mathBlockRe = /\$\$([\s\S]*?)\$\$/g;
   let lastIdx = 0;
   let m;
