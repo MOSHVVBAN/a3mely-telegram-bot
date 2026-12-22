@@ -77,6 +77,13 @@ function syncUserBadge() {
       ? `مربوط بالبريد: ${linkedEmail}`
       : 'بديل تيليجرام للمزامنة على أي جهاز أو متصفح';
   }
+  const emailForm = document.getElementById('email-auth-form');
+  const emailSwitchBtn = document.getElementById('email-switch-btn');
+  if (emailForm) emailForm.style.display = emailLinked ? 'none' : '';
+  if (emailSwitchBtn) {
+    emailSwitchBtn.style.display = emailLinked ? '' : 'none';
+    emailSwitchBtn.textContent = 'تبديل الحساب';
+  }
 }
 
 function bindEmailAuthAndPrefs() {
@@ -85,6 +92,20 @@ function bindEmailAuthAndPrefs() {
   const nameInput = document.getElementById('auth-name-input');
   const submitBtn = document.getElementById('auth-submit-btn');
   const feedbackEl = document.getElementById('email-auth-feedback');
+  const switchBtn = document.getElementById('email-switch-btn');
+
+  switchBtn?.addEventListener('click', () => {
+    if (!form) return;
+    const isHidden = form.style.display === 'none';
+    if (isHidden) {
+      form.style.display = '';
+      switchBtn.textContent = 'إخفاء';
+      document.querySelector('[data-auth-mode="login"]')?.click();
+    } else {
+      form.style.display = 'none';
+      switchBtn.textContent = 'تبديل الحساب';
+    }
+  });
 
   document.querySelectorAll('[data-auth-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {

@@ -1,6 +1,7 @@
 """Interactive Telegram Quiz Poll Generator: sends native clickable Telegram Quiz polls
 with instant right/wrong grading and explanations for lectures, PDFs, links, or topics."""
 import asyncio
+import re
 from aiogram import Bot
 
 
@@ -22,7 +23,14 @@ async def send_interactive_quiz_polls(
 
     sent_count = 0
     for idx, q in enumerate(questions[:8], start=1):
-        q_text = f"س{idx}: {str(q.get('question', '')).strip()}"[:295]
+        raw_q = str(q.get("question", "")).strip()
+        if not raw_q:
+            continue
+        if re.search(r"[\u0600-\u06FF]", raw_q):
+            q_text = raw_q if re.match(r"^س\s*\d+\s*[:.\-]", raw_q) else f"س{idx}: {raw_q}"
+        else:
+            q_text = raw_q if re.match(r"^(?:Q\s*)?\d+\s*[:.)\-]", raw_q, re.I) else f"{idx}. {raw_q}"
+        q_text = q_text[:295]
         raw_opts = q.get("options") or []
         opts = [str(o).strip()[:98] for o in raw_opts if str(o).strip()][:4]
         if len(opts) < 2 or not q_text:

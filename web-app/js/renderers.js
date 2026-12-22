@@ -11,6 +11,15 @@ function detectDir(text) {
   return hasAr ? 'rtl' : hasLa ? 'ltr' : 'auto';
 }
 
+function normalizePollQuestion(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(/^س\s*(\d+)\s*[:.\-–]\s*([\s\S]+)$/);
+  if (m && !/[\u0600-\u06FF]/.test(m[2]) && /[A-Za-z]/.test(m[2])) {
+    return `${m[1]}. ${m[2].trim()}`;
+  }
+  return s;
+}
+
 function appendBidiInline(targetEl, rawSegment) {
   let lastIdx = 0;
   INLINE_TOKEN_RE.lastIndex = 0;
@@ -336,7 +345,7 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
       box.className = 'poll-card';
       const q = document.createElement('div');
       q.className = 'poll-question';
-      renderFormattedText(q, p.question);
+      renderFormattedText(q, normalizePollQuestion(p.question));
       box.appendChild(q);
 
       const expEl = document.createElement('div');
