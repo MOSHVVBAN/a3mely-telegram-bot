@@ -14,9 +14,10 @@ function isUserBusy() {
 }
 
 async function fetchPageSignature() {
-  const resp = await fetch(`/index.html?t=${Date.now()}`, { method: 'HEAD', cache: 'no-store' });
+  const resp = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
   if (!resp.ok) return '';
-  return resp.headers.get('etag') || resp.headers.get('last-modified') || resp.headers.get('content-length') || '';
+  const data = await resp.json().catch(() => null);
+  return String(data?.version || '');
 }
 
 async function checkForNewDeploy() {
