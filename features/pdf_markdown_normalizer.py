@@ -165,12 +165,16 @@ def _format_math_expr(expr: str) -> str:
         if s_new == s:
             break
         s = s_new
-    # Common LaTeX commands
+    # Common LaTeX commands (longer sequences MUST come before shorter prefixes like \cdots before \cdot!)
     for k, v in (
+        (r"\cdots", "⋯"), (r"\vdots", "⋮"), (r"\ddots", "⋱"),
+        (r"\ldots", "…"), (r"\dots", "…"),
+        (r"\qquad", "   "), (r"\quad", "  "),
+        (r"\Rightarrow", "⇒"), (r"\Leftarrow", "⇐"), (r"\Leftrightarrow", "⇔"),
+        (r"\rightarrow", "→"), (r"\leftarrow", "←"), (r"\leftrightarrow", "↔"),
         (r"\times", "×"), (r"\cdot", "·"), (r"\pm", "±"), (r"\mp", "∓"),
         (r"\leq", "≤"), (r"\le", "≤"), (r"\geq", "≥"), (r"\ge", "≥"),
         (r"\neq", "≠"), (r"\ne", "≠"), (r"\approx", "≈"), (r"\infty", "∞"),
-        (r"\rightarrow", "→"), (r"\leftarrow", "←"), (r"\Rightarrow", "⇒"),
         (r"\sum", "∑"), (r"\prod", "∏"), (r"\int", "∫"), (r"\sqrt", "√"),
         (r"\det", "det"), (r"\left", ""), (r"\right", ""), (r"\,", " "), (r"\;", " "),
     ):
@@ -203,16 +207,18 @@ def render_latex_math_in_markdown(text: str) -> str:
 
 
 def apply_auto_paragraph_bidi(html_body: str) -> str:
-    """Set explicit `dir="ltr"` on English-only paragraphs/headings/items inside RTL PDFs."""
+    """Set explicit `dir="ltr"` on English-only paragraphs/headings/items inside RTL PDFs,
+    and mark short colon-ending lead lines with `break-after: avoid` so topics never split."""
 
     def _repl(m: re.Match) -> str:
         tag, attrs, inner = m.group(1), m.group(2), m.group(3)
         if "dir=" in attrs.lower():
             return m.group(0)
-        plain = re.sub(r"<[^>]+>", "", inner)
+        plain = re.sub(r"<[^>]+>", "", inner).strip()
+        keep_next = "page-break-after:avoid;break-after:avoid;" if (plain.endswith((":", "：")) and len(plain) <= 120) else ""
         if not _ARABIC_CHAR_RE.search(plain) and re.search(r"[A-Za-z]", plain):
-            return f'<{tag}{attrs} dir="ltr" style="text-align:left;">{inner}</{tag}>'
-        return f'<{tag}{attrs} dir="rtl" style="text-align:right;">{inner}</{tag}>'
+            return f'<{tag}{attrs} dir="ltr" style="text-align:left;{keep_next}">{inner}</{tag}>'
+        return f'<{tag}{attrs} dir="rtl" style="text-align:right;{keep_next}">{inner}</{tag}>'
 
     return _BLOCK_DIR_RE.sub(_repl, html_body or "")
 

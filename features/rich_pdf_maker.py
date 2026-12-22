@@ -170,6 +170,7 @@ h1 {
   font-size: 11.8pt;
   margin: 12px 0 8px 0;
   page-break-after: avoid;
+  break-after: avoid;
 }
 h2 {
   color: #18181b;
@@ -178,13 +179,16 @@ h2 {
   padding-right: 9px;
   margin: 12px 0 6px 0;
   page-break-after: avoid;
+  break-after: avoid;
 }
 h3 {
   color: #0f172a;
   font-size: 9.8pt;
   margin: 8px 0 4px 0;
   page-break-after: avoid;
+  break-after: avoid;
 }
+p, li { orphans: 3; widows: 3; }
 p { margin: 0 0 5px 0; }
 ul, ol { margin: 3px 0 6px 0; padding-right: 18px; }
 li { margin-bottom: 2.5px; }
