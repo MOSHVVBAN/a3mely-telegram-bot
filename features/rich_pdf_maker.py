@@ -134,64 +134,68 @@ class _StudyPDF(FPDF):
 _STUDY_PDF_CSS = """
 @page {
   size: A4;
-  margin: 12mm 12mm 13mm 12mm;
+  margin: 15mm 14mm 16mm 14mm;
   @bottom-center {
     content: counter(page) " / " counter(pages);
     font-family: 'Noto Sans Arabic', 'DejaVu Sans', sans-serif;
     font-size: 8.5pt;
-    color: #64748b;
+    color: #94a3b8;
   }
 }
 body {
   direction: rtl;
   text-align: right;
   font-family: 'Noto Sans Arabic', 'DejaVu Sans', sans-serif;
-  font-size: 9.3pt;
-  line-height: 1.55;
+  font-size: 10pt;
+  line-height: 1.7;
   color: #1e293b;
+  background: #ffffff;
   overflow-wrap: anywhere;
   word-wrap: break-word;
 }
 .hero-banner {
-  background: #18181b;
-  color: #ffffff;
-  padding: 12px 18px;
-  border-radius: 10px;
-  font-size: 13.5pt;
-  font-weight: 700;
-  margin-bottom: 14px;
-  text-align: center;
+  background: #ffffff;
+  color: #0f172a;
+  padding: 6px 0 12px 0;
+  border-bottom: 2px solid #e2e8f0;
+  font-size: 16pt;
+  font-weight: 800;
+  margin-bottom: 16px;
+  text-align: right;
 }
 h1 {
-  background: #18181b;
-  color: #ffffff;
-  padding: 8px 14px;
-  border-radius: 8px;
-  font-size: 11.8pt;
-  margin: 12px 0 8px 0;
+  background: transparent;
+  color: #0f172a;
+  padding: 4px 0 8px 0;
+  border-bottom: 1.5px solid #cbd5e1;
+  font-size: 13.5pt;
+  font-weight: 800;
+  margin: 16px 0 10px 0;
   page-break-after: avoid;
   break-after: avoid;
 }
 h2 {
-  color: #18181b;
-  font-size: 10.8pt;
-  border-right: 3.5px solid #18181b;
-  padding-right: 9px;
-  margin: 12px 0 6px 0;
+  color: #0f172a;
+  font-size: 11.5pt;
+  font-weight: 700;
+  border-right: 3px solid #64748b;
+  padding-right: 10px;
+  margin: 14px 0 7px 0;
   page-break-after: avoid;
   break-after: avoid;
 }
 h3 {
-  color: #0f172a;
-  font-size: 9.8pt;
-  margin: 8px 0 4px 0;
+  color: #334155;
+  font-size: 10.2pt;
+  font-weight: 700;
+  margin: 10px 0 5px 0;
   page-break-after: avoid;
   break-after: avoid;
 }
 p, li { orphans: 3; widows: 3; }
-p { margin: 0 0 5px 0; }
-ul, ol { margin: 3px 0 6px 0; padding-right: 18px; }
-li { margin-bottom: 2.5px; }
+p { margin: 0 0 8px 0; }
+ul, ol { margin: 4px 0 10px 0; padding-right: 20px; }
+li { margin-bottom: 4.5px; line-height: 1.65; }
 code {
   direction: ltr;
   unicode-bidi: isolate;
@@ -250,12 +254,12 @@ table {
 thead { display: table-header-group; }
 tr { page-break-inside: avoid; }
 th {
-  background: #18181b;
-  color: #ffffff;
-  padding: 8px 10px;
+  background: #f1f5f9;
+  color: #0f172a;
+  padding: 9px 11px;
   text-align: right;
   font-weight: 700;
-  border: 1px solid #27272a;
+  border: 1px solid #cbd5e1;
 }
 td {
   border: 1px solid #e5e7eb;
@@ -396,9 +400,10 @@ def _render_weasyprint_pdf(full_text: str, title: str) -> bytes | None:
             isolate_ltr_in_html,
             normalize_pipe_lists_to_markdown_tables,
             render_latex_math_in_markdown,
+            split_inline_bullets,
         )
 
-        cleaned_text = render_latex_math_in_markdown(full_text)
+        cleaned_text = split_inline_bullets(render_latex_math_in_markdown(full_text))
         cleaned_text = _clean_latex_symbols(cleaned_text)
         cleaned_text = normalize_pipe_lists_to_markdown_tables(cleaned_text)
         # Unwrap ```svg ... ``` code fences so WeasyPrint renders inline <svg> as real vector diagrams!

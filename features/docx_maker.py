@@ -121,11 +121,14 @@ def _para(
 def build_docx_bytes(title: str, content: str) -> bytes:
     """Build a styled RTL/LTR Word (`.docx`) document in memory and return its bytes."""
     clean_title = (title or "مستند").strip()
+    from features.pdf_markdown_normalizer import split_inline_bullets
+
+    normalized = split_inline_bullets(str(content or ""))
     body_parts: list[str] = [
         _para(clean_title, bold=True, size_half_pt=36, color="18181B", space_after=160, bottom_border=True)
     ]
 
-    for raw_ln in str(content or "").splitlines():
+    for raw_ln in normalized.splitlines():
         ln = raw_ln.strip()
         if not ln:
             continue

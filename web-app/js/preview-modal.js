@@ -101,7 +101,7 @@ export function openPreviewModal({ title = 'معاينة', dataUrl = '', mime = 
     } else if (isPdf) {
       const frame = document.createElement('iframe');
       frame.className = 'preview-iframe';
-      frame.src = viewUrl;
+      frame.src = viewUrl.includes('#') ? viewUrl : `${viewUrl}#navpanes=0&view=FitH`;
       frame.title = title || 'PDF Preview';
       bodyEl.appendChild(frame);
     } else {

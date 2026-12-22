@@ -216,6 +216,33 @@ def render_latex_math_in_markdown(text: str) -> str:
     return s
 
 
+def split_inline_bullets(text: str) -> str:
+    """Break collapsed inline bullets (`intro: • A • B • C`) onto separate Markdown list lines."""
+    out: list[str] = []
+    in_code = False
+    for raw_ln in str(text or "").splitlines():
+        if raw_ln.strip().startswith("```"):
+            in_code = not in_code
+            out.append(raw_ln)
+            continue
+        if in_code or "•" not in raw_ln or raw_ln.strip().startswith("|"):
+            out.append(raw_ln)
+            continue
+        parts = [p.strip() for p in re.split(r"\s*•\s+", raw_ln) if p.strip()]
+        if len(parts) <= 1:
+            out.append(raw_ln)
+            continue
+        lead = parts[0]
+        if lead.startswith(("-", "*", "#")):
+            out.append(lead)
+        else:
+            out.append(lead)
+            out.append("")
+        for item in parts[1:]:
+            out.append(f"- {item}")
+    return "\n".join(out)
+
+
 def apply_auto_paragraph_bidi(html_body: str) -> str:
     """Set explicit `dir="ltr"` on English-only paragraphs/headings/items inside RTL PDFs,
     and mark short colon-ending lead lines with `break-after: avoid` so topics never split."""
