@@ -155,7 +155,7 @@
 
 .chat-view-body.is-empty .composer-wrap {
   width: 100%;
-  max-width: 720px;
+  max-width: 920px;
   padding: 0;
   background: transparent;
 }
@@ -192,13 +192,14 @@
 .chat-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 16px 18px 24px;
+  padding: 18px 24px 36px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  max-width: 780px;
+  gap: 16px;
+  max-width: 960px;
   width: 100%;
   margin: 0 auto;
+  scrollbar-width: thin;
 }
 
 .msg-row {
@@ -255,7 +256,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  max-width: min(84%, 580px);
+  max-width: min(86%, 720px);
 }
 
 .msg-actions-bar {
@@ -399,12 +400,12 @@
   border: 1px solid var(--border);
   box-shadow: var(--card-shadow);
   color: var(--text-primary);
-  padding: 13px 16px;
+  padding: 14px 20px;
   border-radius: 16px;
   border-top-right-radius: 4px;
   max-width: 100%;
   font-size: 14.5px;
-  line-height: 1.85;
+  line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -426,7 +427,7 @@
 
 .msg-line {
   unicode-bidi: plaintext;
-  line-height: 1.85;
+  line-height: 1.65;
   word-break: break-word;
 }
 .msg-line[dir="ltr"] {
@@ -695,7 +696,7 @@
 }
 
 .composer-card {
-  max-width: 760px;
+  max-width: 920px;
   margin: 0 auto;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
@@ -1000,7 +1001,7 @@
 
 /* Subtle Suggestion Pills under Hero Composer */
 .hero-suggestions {
-  max-width: 720px;
+  max-width: 920px;
   margin: 14px auto 0;
   display: flex;
   flex-wrap: wrap;
