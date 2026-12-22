@@ -8,6 +8,7 @@ let onCaptureCb = null;
 export function initInlineCamera({ onCapture, fallbackInput }) {
   onCaptureCb = onCapture;
   const drawer = document.getElementById('camera-drawer');
+  const chatSection = drawer?.closest('.view-container');
   const video = document.getElementById('camera-video');
   const shutterBtn = document.getElementById('camera-shutter-btn');
   const flipBtn = document.getElementById('camera-flip-btn');
@@ -33,6 +34,7 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
       video.srcObject = stream;
       await video.play();
       drawer.classList.add('open');
+      chatSection?.classList.add('is-camera-open');
       return true;
     } catch (_) {
       showToast('تعذّر فتح الكاميرا مباشرة — جاري فتح كاميرا الجهاز');
@@ -51,6 +53,7 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
 
   function close() {
     drawer.classList.remove('open');
+    chatSection?.classList.remove('is-camera-open');
     stopStream();
   }
 

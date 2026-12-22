@@ -12,9 +12,13 @@
   flex-shrink: 0;
 }
 .camera-drawer.open {
-  max-height: 44dvh;
+  max-height: 58dvh;
   opacity: 1;
   border-top-width: 1px;
+}
+.view-container.is-camera-open .composer-wrap,
+.view-container.is-camera-open .hero-suggestions {
+  display: none;
 }
 .camera-drawer.is-flashing::after {
   content: '';
@@ -26,7 +30,7 @@
 
 .camera-drawer video {
   width: 100%;
-  height: 44dvh;
+  height: 58dvh;
   object-fit: cover;
   display: block;
 }
