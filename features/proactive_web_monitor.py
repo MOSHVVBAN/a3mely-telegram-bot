@@ -124,21 +124,84 @@ async def _fetch_monitor_snapshot(mon: dict[str, Any]) -> str:
         return ""
 
 
+_NOISE_SCREEN_HINTS = (
+    "جاري تحميل",
+    "loading...",
+    "please wait",
+    "sign in with google",
+    "sign in to your account",
+    "تسجيل الدخول",
+    "أدخل كلمة المرور",
+    "just a moment",
+)
+_NAVBAR_NOISE_LINES = (
+    "اتصل بنا",
+    "حسابي",
+    "جميع الأقسام",
+    "السلة (0",
+    "sign in",
+    "تسجيل الدخول",
+    "جاري تحميل",
+)
+
+
+def _is_transient_or_noise_snapshot(text: str) -> bool:
+    low = (text or "").lower().strip()
+    if len(low) < 120:
+        return True
+    if any(h in low for h in _NOISE_SCREEN_HINTS) and len(low) < 600:
+        return True
+    return False
+
+
 def _compute_change_diff(old_text: str, new_text: str) -> str:
     old_lines = {ln.strip() for ln in (old_text or "").splitlines() if len(ln.strip()) >= 4}
-    added = [ln.strip() for ln in (new_text or "").splitlines() if len(ln.strip()) >= 4 and ln.strip() not in old_lines]
+    added = [
+        ln.strip()
+        for ln in (new_text or "").splitlines()
+        if len(ln.strip()) >= 4
+        and ln.strip() not in old_lines
+        and not any(nk in ln.lower() for nk in _NAVBAR_NOISE_LINES)
+    ]
     return "\n".join(f"• {ln[:160]}" for ln in added[:10])
+
+
+def _confirm_meaningful_change(condition_text: str, diff_lines: str) -> bool:
+    """Use fast Groq check (when condition_text is set) to guarantee ZERO false-positive spam alerts."""
+    if not diff_lines.strip():
+        return False
+    if not condition_text.strip():
+        return len(diff_lines.strip()) >= 25
+    try:
+        from core.groq_client import groq_chat_sync
+
+        ans = (
+            groq_chat_sync(
+                f"شرط المراقبة: {condition_text}\n\nالسطور الجديدة التي ظهرت في الصفحة:\n{diff_lines[:1200]}\n\n"
+                "هل هذه السطور تمثل فعلاً تحققاً حقيقياً للشرط (مثلاً طلب جديد/منتج/سعر جديد) وليست مجرد قائمة موقع أو شاشة تحميل أو تسجيل دخول؟\n"
+                "أجب بكلمة واحدة فقط: YES أو NO",
+                system_prompt="Strict change detector. Reply ONLY YES or NO.",
+                temperature=0.0,
+                max_tokens=5,
+                record_trace=False,
+            )
+            or ""
+        ).strip().upper()
+        return ans.startswith("YES")
+    except Exception:
+        # Conservative fallback: never spam if we can't verify condition match
+        return False
 
 
 async def run_single_proactive_monitor(bot, mon: dict[str, Any], *, force_notify: bool = False) -> str:
     text = await _fetch_monitor_snapshot(mon)
     now = time.time()
     mid = int(mon["id"])
-    if not text or len(text.strip()) < 30:
+    if not text or _is_transient_or_noise_snapshot(text):
         with _connect() as conn:
             conn.execute("UPDATE proactive_monitors SET last_checked = ? WHERE id = ?", (now, mid))
             conn.commit()
-        return "⚠️ تعذر قراءة الصفحة حالياً."
+        return "ℹ️ الصفحة لسه بتحمّل أو بتطلب تسجيل دخول — تم تجاهل اللقطة بدون إزعاج."
 
     clean_body = text.strip()[:4000]
     new_hash = hashlib.sha256(clean_body.encode("utf-8", errors="ignore")).hexdigest()[:24]
@@ -153,12 +216,14 @@ async def run_single_proactive_monitor(bot, mon: dict[str, Any], *, force_notify
         conn.commit()
 
     if not old_hash and not force_notify:
-        return f"✅ تم أخذ لقطة البداية لـ {mon.get('label') or mon.get('url')} — هبلّغك فور أي تغيير جديد."
+        return f"✅ تم أخذ لقطة البداية لـ {mon.get('label') or mon.get('url')} — هبلّغك فور أي تغيير حقيقي."
 
     changed = (new_hash != old_hash)
     if changed or force_notify:
         diff_lines = _compute_change_diff(old_snip, clean_body) if old_snip else clean_body[:700]
         cond = str(mon.get("condition_text") or "").strip()
+        if not force_notify and not _confirm_meaningful_change(cond, diff_lines):
+            return "ℹ️ تغيير شكلي في الصفحة لا يطابق الشرط — تم تجاهله بدون إرسال تنبيه."
         title = mon.get("label") or mon.get("url")
         msg = f"🔔 <b>تحديث جديد في {title}</b>"
         if cond:
