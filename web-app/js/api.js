@@ -47,6 +47,13 @@ async function requestJson(path, options = {}, { requireAuth = true } = {}) {
       resp = await fetch(url, { ...options, headers });
     }
   }
+  // Silent auto-retry for transient cold-start / restart errors (502/503/504)
+  let retries = 0;
+  while ((resp.status === 502 || resp.status === 503 || resp.status === 504) && retries < 2) {
+    retries += 1;
+    await new Promise((r) => setTimeout(r, 2500 * retries));
+    resp = await fetch(url, { ...options, headers });
+  }
   if (!resp.ok) {
     throw new Error(`HTTP ${resp.status}`);
   }

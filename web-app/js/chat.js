@@ -403,6 +403,25 @@ export function appendBubble(role, text, attachments = {}) {
   return bubble;
 }
 
+function renderFriendlyErrorBubble(bubbleEl, onRetry) {
+  if (!bubbleEl) return;
+  bubbleEl.innerHTML = '';
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;';
+  const msg = document.createElement('span');
+  msg.textContent = 'لحظة واحدة — الخدمة بتعيد التجهيز حالياً. جرّب تاني بعد ثواني.';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'small-btn';
+  btn.textContent = 'إعادة المحاولة';
+  btn.onclick = () => {
+    bubbleEl.closest('.msg-row')?.remove();
+    onRetry?.();
+  };
+  wrap.append(msg, btn);
+  bubbleEl.appendChild(wrap);
+}
+
 function applyReactionToBubble(bubbleEl, emoji) {
   if (!bubbleEl || !emoji) return;
   bubbleEl.querySelector('.msg-reaction-pill')?.remove();
@@ -523,9 +542,7 @@ async function sendTextWithAttachment(rawText, filesList = []) {
     renderModelResponse(thinkingBubble, res);
   } catch (err) {
     stopThinking?.();
-    if (thinkingBubble) {
-      thinkingBubble.textContent = `تعذّر الاتصال بالسيرفر (${err.message}).`;
-    }
+    renderFriendlyErrorBubble(thinkingBubble, () => sendTextWithAttachment(rawText, list));
   } finally {
     sending = false;
     if (sendBtn) sendBtn.disabled = false;
@@ -568,9 +585,7 @@ export async function sendVoiceNote(audioBase64, audioMime = 'audio/webm') {
     renderModelResponse(thinkingBubble, res);
   } catch (err) {
     stopThinking?.();
-    if (thinkingBubble) {
-      thinkingBubble.textContent = `تعذّر إرسال الصوت للسيرفر (${err.message}).`;
-    }
+    renderFriendlyErrorBubble(thinkingBubble, () => sendVoiceNote(audioBase64, audioMime));
   } finally {
     sending = false;
     if (sendBtn) sendBtn.disabled = false;
