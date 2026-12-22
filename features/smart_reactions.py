@@ -26,7 +26,7 @@ _ACADEMIC_OR_DOC_RE = re.compile(
 # Short standalone greetings (only when message is brief and opens with a greeting)
 _GREETING_RE = re.compile(
     r"^(?:السلام\s+عليكم(?:\s+ورحمة\s+الله)?|وعليكم\s+السلام|صباح\s+(?:الخير|الفل|النور)|"
-    r"مساء\s+(?:الخير|الفل|النور)|(?:اهلا|أهلا|أهلاً|هلا|هاي|ازيك|إزيك|عامل\s+ايه|عامل\s+إيه|hello|hi|hey))(?:\s|[!؟?.,،]|$)",
+    r"مساء\s+(?:الخير|الفل|النور)|(?:اهلا|أهلا|أهلاً|هلا|هاي|ازيك|إزيك|عامل\s+(?:ايه|إيه|اي|إي)|اخبارك|أخبارك|hello|hi|hey))(?:\s|[!؟?.,،]|$)",
     re.IGNORECASE,
 )
 
@@ -60,7 +60,7 @@ _PRAISE_RE = re.compile(
 # Gratitude / affection
 _GRATITUDE_RE = re.compile(
     r"(?:^|[\s،,.!])(?:شكرا|شكراً|تسلم(?:\s+ايدك|\s+إيدك)?|ربنا\s+يخليك|متشكر|ممنون|"
-    r"الله\s+يسعدك|حبيبي|حبيبى|بحبك|thanks|thank\s+you|thx)(?=$|[\s،,.!؟?])",
+    r"الله\s+يسعدك|حبيبي|حبيبى|بحبك|واحشني|وحشتني|واحشنى|وحشتنى|thanks|thank\s+you|thx)(?=$|[\s،,.!؟?])",
     re.IGNORECASE,
 )
 
@@ -195,8 +195,9 @@ _ALLOWED_REACTIONS: frozenset[str] = frozenset(
 )
 
 
-def _classify_reaction_groq_sync(text: str) -> str | None:
-    """Ask fast Groq 8B to pick ONE genuinely context-appropriate reaction emoji or NONE."""
+def _classify_reaction_groq_sync(text: str) -> tuple[bool, str | None]:
+    """Ask fast Groq 8B to pick ONE genuinely context-appropriate reaction emoji or NONE.
+    Returns `(ok, emoji)` where `ok=False` triggers the local fallback."""
     try:
         from core.groq_client import groq_chat_sync
 
@@ -204,9 +205,11 @@ def _classify_reaction_groq_sync(text: str) -> str | None:
             "You pick a single natural chat reaction emoji for a user's message based on its TRUE emotional "
             "and conversational context (NOT bare keyword matching).\n"
             "Rules:\n"
-            "- If the message is neutral, a plain command, a URL, or doesn't warrant an emotional reaction, reply ONLY: NONE\n"
+            "- If the message is a dry command, URL, or pasted text that doesn't warrant a reaction, reply ONLY: NONE\n"
             "- Otherwise reply with EXACTLY ONE emoji from this list: ❤️ 🔥 😁 🤗 😢 👏 🙏 🤔 👍 ⚡ 👀 🎉 👋 🤓 💰\n"
             "- Examples:\n"
+            "  'عامل اي' -> 👋\n"
+            "  'واحشني' -> ❤️\n"
             "  'الحمد لله نجحت في الامتحان!' -> 🎉\n"
             "  'تسلم إيدك بجد وفرت عليا وقت' -> ❤️\n"
             "  'أنا تعبان ومضغوط أوي النهارده' -> 🤗\n"
@@ -215,26 +218,25 @@ def _classify_reaction_groq_sync(text: str) -> str | None:
             "  'المشكلة إن السيرفر بيديني 500 في الباك اند' -> 🤔\n"
             "Output ONLY the single emoji or NONE. Nothing else."
         )
-        ans = (
-            groq_chat_sync(
-                messages=[
-                    {"role": "system", "content": prompt},
-                    {"role": "user", "content": text[:300]},
-                ],
-                model="llama-3.1-8b-instant",
-                max_tokens=6,
-                temperature=0.0,
-            )
-            or ""
-        ).strip()
-        if not ans or "NONE" in ans.upper():
-            return None
+        ans = groq_chat_sync(
+            user_prompt=text[:300],
+            system_prompt=prompt,
+            model="llama-3.1-8b-instant",
+            temperature=0.0,
+            max_tokens=8,
+            record_trace=False,
+        )
+        if ans is None:
+            return False, None
+        clean = ans.strip()
+        if not clean or "NONE" in clean.upper():
+            return True, None
         for em in _ALLOWED_REACTIONS:
-            if em in ans:
-                return em
-        return None
+            if em in clean:
+                return True, em
+        return True, None
     except Exception:
-        return None
+        return False, None
 
 
 async def pick_smart_reaction_contextual_async(
@@ -244,17 +246,19 @@ async def pick_smart_reaction_contextual_async(
     has_file: bool = False,
     has_audio: bool = False,
 ) -> str | None:
-    """Context-aware async reaction selector (Groq 8B intent/tone understanding with 1.8s cap).
-    Never reacts to pasted lectures/code dumps; returns None for neutral messages."""
+    """Context-aware async reaction selector (Groq 8B intent/tone understanding with 2.2s cap).
+    Never reacts to pasted lectures/code dumps; falls back cleanly if Groq is unavailable."""
     raw = (text or "").strip()
     if raw:
         if is_pasted_or_informational_text(raw):
             return None
         try:
-            res = await asyncio.wait_for(asyncio.to_thread(_classify_reaction_groq_sync, raw), timeout=1.8)
-            return res
+            ok, res = await asyncio.wait_for(asyncio.to_thread(_classify_reaction_groq_sync, raw), timeout=2.2)
+            if ok:
+                return res
         except Exception:
-            return pick_contextual_reaction_text(raw)
+            pass
+        return pick_contextual_reaction_text(raw)
     if has_image:
         return "👀"
     if has_file:
