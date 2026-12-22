@@ -602,8 +602,14 @@ export function bindChatComposer() {
     input?.focus();
   });
 
+  const isTouchMobile =
+    window.matchMedia?.('(pointer: coarse)')?.matches ||
+    /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+
   sendBtn?.addEventListener('click', () => triggerSend());
   input?.addEventListener('keydown', (e) => {
+    // On mobile/touch keyboards, Enter inserts a new line instead of accidentally sending
+    if (isTouchMobile || e.isComposing) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       triggerSend();
