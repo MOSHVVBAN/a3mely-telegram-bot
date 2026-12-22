@@ -222,3 +222,25 @@ export async function mutateMonitor({ action, url = '', label = '', condition = 
     }),
   });
 }
+
+export async function fetchProactiveAlerts() {
+  return requestJson('/api/web/proactive/alerts');
+}
+
+export async function ackProactiveAlert(alertId) {
+  return requestJson('/api/web/proactive/alerts/ack', {
+    method: 'POST',
+    body: JSON.stringify({ alert_id: alertId }),
+  });
+}
+
+export async function fetchDigestPrefs() {
+  return requestJson('/api/web/proactive/digest');
+}
+
+export async function saveDigestPrefs({ enabled, timeHhmm = '08:00', tzName = 'UTC' }) {
+  return requestJson('/api/web/proactive/digest', {
+    method: 'POST',
+    body: JSON.stringify({ enabled: Boolean(enabled), time_hhmm: timeHhmm, tz_name: tzName }),
+  });
+}

@@ -14,6 +14,7 @@ import { bindChatComposer, renderWelcomeAndHistory, setDynamicSuggestions } from
 import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailLinked, setTelegramLinked } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
 import { getActiveThread, initThreads, mergeCloudThreads, renderThreadsSidebar, setThreadSelectHandler } from './threads.js';
+import { checkProactiveAlerts, initProactiveFeatures } from './proactive.js';
 import { closeDrawer, initTheme, setConnectionStatus, showToast, switchView, toggleDrawer } from './ui.js';
 import { startAutoUpdateWatcher } from './updater.js';
 import { initVoiceButton } from './voice.js';
@@ -224,6 +225,7 @@ async function pollLiveThreadSync() {
         if (updatedActive) renderWelcomeAndHistory(updatedActive.messages || []);
       }
     }
+    checkProactiveAlerts();
   } catch (_) {
     // Ignore transient offline polls
   } finally {
@@ -323,6 +325,7 @@ document.addEventListener('DOMContentLoaded', () => {
   bindTelegramLink();
   initVoiceButton(document.getElementById('voice-btn'), document.getElementById('chat-input'));
   loadInitialState();
+  initProactiveFeatures();
   startLiveSyncLoop();
   startAutoUpdateWatcher();
 });

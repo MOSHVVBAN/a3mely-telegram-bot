@@ -95,6 +95,7 @@
       <!-- View 1: Chat (Centered Hero Composer when empty!) -->
       <section class="view-container active" data-view="chat">
         <div class="chat-view-body is-empty" id="chat-view-body">
+          <div class="proactive-banner-host" id="proactive-banner-host"></div>
           <div class="chat-scroll" id="chat-messages"></div>
 
           <div class="composer-wrap">
@@ -305,6 +306,37 @@
               <span class="settings-sub">المعلومات الأساسية المحفوظة لحسابك</span>
             </div>
             <div class="dossier-list" id="dossier-list"></div>
+          </div>
+
+          <div class="card settings-card">
+            <div class="settings-card-head">
+              <h3>المبادرة والإشعارات</h3>
+              <span class="settings-sub">تنبيهات ذكية ومتابعة تلقائية لمهامك ومواعيدك</span>
+            </div>
+            <div class="pref-row">
+              <div>
+                <strong class="pref-title">إشعارات المتصفح والموبايل</strong>
+                <p class="pref-desc">تصلك التنبيهات المهمة حتى لو التبويب في الخلفية</p>
+              </div>
+              <div class="auth-row-actions">
+                <span class="status-badge" id="notifs-status-badge">غير مفعّلة</span>
+                <button type="button" class="small-btn" id="enable-notifs-btn">تفعيل الإشعارات</button>
+              </div>
+            </div>
+            <div class="pref-row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap;">
+              <div>
+                <strong class="pref-title">ملخص الصباح الذكي</strong>
+                <p class="pref-desc">بطاقة واحدة يومياً بمهامك حسب الأولوية والتذكيرات والمراقبات</p>
+              </div>
+              <div class="digest-controls">
+                <label class="digest-toggle" for="digest-enabled-toggle">
+                  <input type="checkbox" id="digest-enabled-toggle" />
+                  <span>تفعيل</span>
+                </label>
+                <input type="time" id="digest-time-input" class="field-input digest-time" value="08:00" aria-label="وقت الملخص اليومي" />
+                <button type="button" class="small-btn" id="digest-save-btn">حفظ</button>
+              </div>
+            </div>
           </div>
 
           <div class="card settings-card">

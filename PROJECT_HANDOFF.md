@@ -32,6 +32,7 @@
 ├── PROJECT_HANDOFF.md                  # THIS FILE — master path & invariant map
 │
 ├── core/                               # Bot dispatcher, Agent runtime, routing, safety gates, skills, DOM healing
+│   ├── web_proactive_api.py            # FastAPI router (`/api/web/proactive/*`) serving OS/banner proactive alerts & per-user Daily Digest prefs
 │   ├── web_auth.py                     # Email + Password auth router (`/api/web/auth/*`, stdlib `scrypt`) as non-Telegram sync option alongside Telegram
 │   ├── web_security.py                 # HMAC-SHA256 signed session tokens (anti-IDOR), sliding-window rate limiter, 12MB upload cap & client history sanitizer for `/api/web/*`
 │   ├── web_uploads.py                  # Authenticated temporary upload store for `/api/web/upload` -> `/api/web/chat`
@@ -83,6 +84,7 @@
 │   ├── lexmount_context_store.py       # Persistent SQLite Lexmount Context IDs (`lexmount_contexts`) & warm 90s live session pool per `(user_id, root_host)`
 │   ├── lexmount_client.py              # Lexmount Cloud Browser wrapper (`LEXMOUNT_API_KEY`+`PROJECT_ID`+`BASE_URL` / auto-downloaded static `browser-cli`) with warm sessions, `click_text` SPA nav & single-eval React login
 │   ├── lexmount_agent_tool.py          # Interactive ReAct browser tool (`browser_interact`: `open`/`snapshot`/`click`/`fill`/`submit`/`screenshot`/`scroll`/`back`) + deterministic `maybe_fulfill_missed_screenshot` safety net (Telegram & Web App)
+│   ├── proactive_alerts_store.py       # Universal SQLite proactive queue (`proactive_alerts`, `web_digest_prefs`), Daily Digest builder & dynamic Groq 8B follow-up nudge generator
 │   ├── proactive_web_monitor.py        # Background Proactive Web & Store Monitor (`proactive_monitors`, Lexmount + auto-login, diff-only Telegram alerts)
 │   ├── user_dossier.py                 # Compact <=8-line Zero-API User Dossier (`profile` + connected sites + active monitors + top facts) injected in `context_builder.py`
 │   ├── web_cookie_store.py             # Encrypted SQLite persistence (`web_session_cookies` & `web_login_creds`, Encrypt-then-MAC) surviving HF restarts
