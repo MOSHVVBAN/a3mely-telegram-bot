@@ -33,9 +33,42 @@
   height: 58dvh;
   object-fit: cover;
   display: block;
+  transform-origin: center center;
+  transition: transform 0.14s ease-out;
+  touch-action: none;
 }
-.camera-drawer video.is-mirrored {
-  transform: scaleX(-1);
+
+.camera-lens-strip {
+  position: absolute;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 99px;
+  background: rgba(9, 9, 11, 0.45);
+  backdrop-filter: blur(8px);
+}
+
+.cam-lens-btn {
+  min-width: 34px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 99px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, transform 0.12s;
+}
+.cam-lens-btn.active {
+  background: rgba(255, 255, 255, 0.92);
+  color: #09090B;
+  transform: scale(1.05);
 }
 
 .camera-overlay-controls {
