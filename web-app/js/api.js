@@ -99,15 +99,24 @@ export async function sendChatMessage({
   });
 }
 
-export async function mutateTask({ action, title = '', taskId = 0 }) {
+export async function mutateTask({ action, title = '', dueDate = '', priority = '', taskId = 0 }) {
   return requestJson('/api/web/tasks', {
     method: 'POST',
     body: JSON.stringify({
       user_id: getUserId(),
       action,
       title,
+      due_date: dueDate,
+      priority,
       task_id: taskId,
     }),
+  });
+}
+
+export async function deleteReminder(reminderId) {
+  return requestJson('/api/web/reminders', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'delete', reminder_id: reminderId }),
   });
 }
 

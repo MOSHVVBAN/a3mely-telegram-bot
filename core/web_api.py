@@ -85,7 +85,14 @@ class TaskRequest(BaseModel):
     user_id: int = 1001
     action: str = "add"
     title: str = ""
+    due_date: str = ""
+    priority: str = ""
     task_id: int = 0
+
+
+class ReminderRequest(BaseModel):
+    action: str = "delete"
+    reminder_id: int = 0
 
 
 class MonitorRequest(BaseModel):
@@ -305,7 +312,14 @@ def build_web_api_router() -> APIRouter:
 
         act = req.action.strip().lower()
         if act == "add" and req.title.strip():
-            tid = await add_task(auth_uid, req.title.strip()[:200])
+            clean_title = req.title.strip()[:200]
+            prio = req.priority.strip().lower()
+            if prio == "urgent" and not clean_title.startswith("[عاجل]"):
+                clean_title = f"[عاجل] {clean_title}"
+            elif prio == "high" and not clean_title.startswith("[مهم]"):
+                clean_title = f"[مهم] {clean_title}"
+            due = req.due_date.strip().replace("T", " ")[:40]
+            tid = await add_task(auth_uid, clean_title, due_date=due)
             return {"ok": True, "id": tid}
         if act == "complete" and req.task_id:
             await complete_task(auth_uid, req.task_id)
@@ -314,6 +328,17 @@ def build_web_api_router() -> APIRouter:
             await delete_task(auth_uid, req.task_id)
             return {"ok": True}
         return {"ok": False, "error": "Invalid task action"}
+
+    @router.post("/reminders")
+    async def web_reminders(req: ReminderRequest, request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"rem:{auth_uid}", max_hits=30, window_sec=60)
+        from core.db import cancel_reminder
+
+        if req.action.strip().lower() == "delete" and req.reminder_id:
+            ok = await cancel_reminder(auth_uid, req.reminder_id)
+            return {"ok": ok}
+        return {"ok": False, "error": "Invalid reminder action"}
 
     @router.post("/monitors")
     async def web_monitors(req: MonitorRequest, request: Request) -> dict[str, Any]:

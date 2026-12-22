@@ -148,9 +148,17 @@
         <div class="panel-scroll">
           <div class="card">
             <h3>إضافة مهمة جديدة</h3>
-            <form id="add-task-form" class="inline-form">
-              <input type="text" id="new-task-input" class="field-input" placeholder="مثال: مراجعة طلبات المتجر..." required />
-              <button type="submit" class="primary-btn">إضافة</button>
+            <form id="add-task-form" class="task-form-grid">
+              <input type="text" id="new-task-input" class="field-input" placeholder="مثال: إنهاء التقرير أو مراجعة المحاضرة..." required />
+              <div class="task-form-row">
+                <input type="datetime-local" id="new-task-due" class="field-input" title="الموعد (اختياري)" />
+                <select id="new-task-prio" class="field-input task-prio-select" title="الأولوية">
+                  <option value="normal">الأولوية: عادي</option>
+                  <option value="high">الأولوية: مهم</option>
+                  <option value="urgent">الأولوية: عاجل</option>
+                </select>
+                <button type="submit" class="primary-btn">إضافة</button>
+              </div>
             </form>
           </div>
           <div class="card">

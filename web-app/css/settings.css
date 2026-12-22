@@ -188,3 +188,66 @@
     gap: 4px;
   }
 }
+
+/* Structured Tasks & Reminders Form/Rows */
+.task-form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.task-prio-select {
+  flex: 0 1 170px;
+  min-width: 140px;
+}
+
+.row-content {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.task-meta-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.due-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 7px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.prio-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.prio-badge.high {
+  background: rgba(245, 158, 11, 0.14);
+  color: #B45309;
+}
+.prio-badge.urgent {
+  background: rgba(239, 68, 68, 0.12);
+  color: #DC2626;
+}
