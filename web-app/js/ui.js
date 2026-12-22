@@ -1,8 +1,6 @@
 // Navigation, sidebar collapse, mobile drawer, theme toggle & status indicator
 const VIEW_TITLES = {
   chat: 'A3MELY | اعملي',
-  tasks: 'المهام والتذكيرات',
-  monitors: 'المراقبات الاستباقية',
   settings: 'الهوية والإعدادات',
 };
 

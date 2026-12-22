@@ -1,0 +1,211 @@
+/* Smooth Split-Screen Inline Camera Drawer (Gemini Live feel) */
+.camera-drawer {
+  position: relative;
+  width: 100%;
+  max-height: 0;
+  overflow: hidden;
+  background: #09090B;
+  border-top: 0 solid var(--border);
+  border-radius: 20px 20px 0 0;
+  transition: max-height 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+  opacity: 0;
+  flex-shrink: 0;
+}
+.camera-drawer.open {
+  max-height: 58dvh;
+  opacity: 1;
+  border-top-width: 1px;
+}
+.view-container.is-camera-open .composer-wrap,
+.view-container.is-camera-open .hero-suggestions {
+  display: none;
+}
+.camera-drawer.is-flashing::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.75);
+  pointer-events: none;
+}
+
+.camera-drawer video {
+  width: 100%;
+  height: 58dvh;
+  object-fit: cover;
+  display: block;
+  transform-origin: center center;
+  transition: transform 0.14s ease-out;
+  touch-action: none;
+}
+
+.camera-smart-top {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  z-index: 4;
+}
+
+.camera-modes-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: 99px;
+  background: rgba(9, 9, 11, 0.52);
+  backdrop-filter: blur(8px);
+}
+
+.cam-mode-btn {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 99px;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+}
+.cam-mode-btn.active {
+  background: rgba(255, 255, 255, 0.94);
+  color: #09090B;
+}
+
+.camera-auto-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(9, 9, 11, 0.52);
+  backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 99px;
+  cursor: pointer;
+}
+.cam-auto-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.45);
+}
+.camera-auto-pill.active .cam-auto-dot {
+  background: #22C55E;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.28);
+}
+
+.camera-focus-frame {
+  position: absolute;
+  inset: 58px 18% 126px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.35);
+  border-radius: 18px;
+  pointer-events: none;
+  transition: border-color 0.2s, transform 0.2s, border-style 0.2s;
+}
+.camera-focus-frame.is-locking {
+  border-style: solid;
+  border-color: #22C55E;
+  transform: scale(0.97);
+}
+
+.camera-lens-strip {
+  position: absolute;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 99px;
+  background: rgba(9, 9, 11, 0.45);
+  backdrop-filter: blur(8px);
+}
+
+.cam-lens-btn {
+  min-width: 34px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 99px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, transform 0.12s;
+}
+.cam-lens-btn.active {
+  background: rgba(255, 255, 255, 0.92);
+  color: #09090B;
+  transform: scale(1.05);
+}
+
+/* On Laptop/Desktop: show a clean centered floating 4:3 camera card instead of an ultra-wide cropped strip */
+@media (min-width: 861px) {
+  .camera-drawer {
+    width: min(600px, 78%);
+    margin: 0 auto;
+    border-radius: 20px;
+    border: 0 solid var(--border-strong);
+    box-shadow: none;
+  }
+  .camera-drawer.open {
+    max-height: min(60dvh, 460px);
+    margin: 0 auto 24px;
+    border-width: 1px;
+    box-shadow: var(--composer-shadow);
+  }
+  .camera-drawer video {
+    height: min(60dvh, 460px);
+    object-fit: cover;
+  }
+}
+
+.camera-overlay-controls {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 6px 14px;
+  border-radius: 99px;
+  background: rgba(9, 9, 11, 0.45);
+  backdrop-filter: blur(8px);
+}
+
+.cam-icon-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.cam-icon-btn:active { transform: scale(0.94); }
+
+.cam-shutter-btn {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 3px solid #FFFFFF;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+.cam-shutter-btn:active { transform: scale(0.88); }

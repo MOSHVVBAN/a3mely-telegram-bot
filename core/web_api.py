@@ -91,16 +91,6 @@ class UploadRequest(BaseModel):
     file_name: str = "file"
 
 
-class ExportPdfRequest(BaseModel):
-    title: str = ""
-    content: str = ""
-
-
-class ShareThreadRequest(BaseModel):
-    title: str = ""
-    messages: list[dict[str, Any]] = []
-
-
 class ThreadSyncRequest(BaseModel):
     action: str = "upsert"
     thread_id: str = ""
@@ -108,59 +98,165 @@ class ThreadSyncRequest(BaseModel):
     threads: list[dict[str, Any]] | None = None
 
 
-def _build_personalized_suggestions(
-    tasks: list[dict],
-    reminders: list[dict],
-    monitors: list[dict],
-    dossier: str,
-) -> list[str]:
-    """Generate 4 contextual, personalized quick prompts based on this specific user's real state."""
-    out: list[str] = []
+async def prepare_web_chat_turn(req: ChatRequest, auth_uid: int) -> dict[str, Any]:
+    """Single source of truth preparing attachments, local STT & history for `/chat` and `/chat/stream`."""
+    validate_base64_limit(req.file_base64)
+    validate_base64_limit(req.image_base64)
+    validate_base64_limit(req.audio_base64)
 
-    # 1. Upcoming exam/study reminder
-    for r in reminders:
-        txt = str(r.get("text") or "")
-        if any(k in txt for k in ("امتحان", "مذاكرة", "كويز", "Final", "Quiz", "Midterm")):
-            import re as _re
+    from core.web_file_parser import extract_uploaded_file_for_agent
+    from core.web_uploads import get_web_upload
 
-            m = _re.search(r"«([^»]{3,45})»", txt)
-            subj = m.group(1).strip() if m else ""
-            if subj:
-                out.append(f"ساعدني أراجع لـ {subj} واعمل كويز سريع")
+    msg = (req.message or "").strip()
+    uploaded_b64 = req.file_base64 or req.image_base64
+    req_file_ids: list[str] = []
+    for fid in (req.file_ids or []):
+        if fid and fid not in req_file_ids:
+            req_file_ids.append(fid)
+    if req.file_id and req.file_id not in req_file_ids:
+        req_file_ids.insert(0, req.file_id)
+    preuploads = [item for fid in req_file_ids[:3] if (item := get_web_upload(fid, auth_uid)) is not None]
+    if not msg and not uploaded_b64 and not preuploads and not req.audio_base64:
+        raise HTTPException(status_code=400, detail="Empty message")
+
+    media_bytes = None
+    media_mime = None
+    transcript = ""
+    attached_label = ""
+    if preuploads:
+        doc_blocks: list[str] = []
+        labels: list[str] = []
+        per_file_cap = 28000 if len(preuploads) == 1 else max(10000, 32000 // len(preuploads))
+        for idx, (fname, fmime, raw_bytes) in enumerate(preuploads, 1):
+            clean_name = fname or f"document_{idx}"
+            labels.append(clean_name)
+            extracted_txt, m_bytes, m_mime = extract_uploaded_file_for_agent(
+                raw_bytes, filename=clean_name, mime=fmime
+            )
+            if m_bytes and media_bytes is None:
+                media_bytes = m_bytes
+                media_mime = m_mime
+            if extracted_txt:
+                trimmed = extracted_txt[:per_file_cap]
+                if len(preuploads) == 1:
+                    try:
+                        from features.pdf_editor import save_active_pdf_doc
+
+                        save_active_pdf_doc(auth_uid, extracted_txt, title=clean_name, filename=clean_name)
+                    except Exception:
+                        pass
+                    doc_blocks.append(f"[محتوى الملف المرفق: {clean_name}]\n{trimmed}")
+                else:
+                    doc_blocks.append(f"[ملف {idx}: {clean_name}]\n{trimmed}")
+        attached_label = " + ".join(labels)[:80]
+        if doc_blocks:
+            combined = "\n\n".join(doc_blocks)
+            if len(preuploads) >= 2:
+                compare_hint = (
+                    "\n\n(ملاحظة: المستخدم أرفق أكثر من ملف؛ لو طلب مقارنة أو فروقات أعرضها في جدول واضح ومرتب، "
+                    "ولو طلب ملف Excel أو PDF جديد متظبط استخدم أداة generate_excel_or_pdf_file.)"
+                )
+                msg = (
+                    f"{msg}\n\n{combined}{compare_hint}".strip()
+                    if msg
+                    else f"قارن وحلّل الملفات المرفقة في جدول واضح:\n\n{combined}{compare_hint}"
+                )
             else:
-                out.append("رتّب خطة مراجعة سريعة لامتحاناتي القادمة")
-            break
+                msg = f"{msg}\n\n{combined}".strip() if msg else f"حلّل ولخّص محتوى الملف المرفق:\n\n{combined}"
+    elif uploaded_b64:
+        try:
+            raw_b64 = uploaded_b64.split(",", 1)[-1]
+            raw_bytes = base64.b64decode(raw_b64)
+            fname = (req.file_name or "").strip()
+            fmime = (req.file_mime or req.image_mime or "").strip()
+            attached_label = fname or "ملف مرفق"
+            extracted_txt, media_bytes, media_mime = extract_uploaded_file_for_agent(
+                raw_bytes, filename=fname, mime=fmime
+            )
+            if extracted_txt:
+                try:
+                    from features.pdf_editor import save_active_pdf_doc
 
-    # 2. Connected site from dossier
-    for ln in (dossier or "").splitlines():
-        if "المواقع المربوطة:" in ln:
-            host = ln.split(":", 1)[1].split(",")[0].strip()
-            if host:
-                out.append(f"ادخل على {host} واعرض أحدث التحديثات")
-            break
+                    save_active_pdf_doc(
+                        auth_uid, extracted_txt, title=fname or "مستند مرفق", filename=fname or "document.pdf"
+                    )
+                except Exception:
+                    pass
+                header = f"[محتوى الملف المرفق: {fname or 'document'}]\n{extracted_txt}"
+                msg = f"{msg}\n\n{header}".strip() if msg else f"حلّل ولخّص محتوى الملف المرفق:\n\n{header}"
+        except Exception:
+            media_bytes = None
+    elif req.audio_base64:
+        try:
+            raw_b64 = req.audio_base64.split(",", 1)[-1]
+            audio_bytes = base64.b64decode(raw_b64)
+            try:
+                from voice.local_stt import transcribe_audio_bytes_local
 
-    # 3. Active proactive monitors
-    if monitors:
-        lbl = str(monitors[0].get("label") or "").strip()[:36]
-        out.append(f"افحص آخر تحديث في {lbl}" if lbl else "اعرض ملخص آخر نتائج المراقبات النشطة")
+                transcript = (await transcribe_audio_bytes_local(audio_bytes) or "").strip()
+            except Exception:
+                transcript = ""
+            if transcript:
+                msg = f"{msg} {transcript}".strip() if msg else transcript
+            else:
+                media_bytes = audio_bytes
+                media_mime = (req.audio_mime or "audio/webm").split(";")[0].strip()
+        except Exception:
+            media_bytes = None
 
-    # 4. Open tasks or reminders
-    if tasks or reminders:
-        out.append("رتّب أولويات مهامي ومواعيدي اليوم")
+    return {
+        "msg": msg,
+        "media_bytes": media_bytes,
+        "media_mime": media_mime,
+        "transcript": transcript,
+        "attached_label": attached_label,
+        "safe_history": sanitize_client_history(req.history),
+        "has_image": bool(req.image_base64 or (req.file_mime or "").startswith("image/") or (media_mime or "").startswith("image/")),
+        "has_file": bool(preuploads or req.file_base64),
+        "has_audio": bool(req.audio_base64),
+    }
 
-    # Clean universal fallbacks for new users or remaining slots
-    defaults = [
-        "لخّص ملف PDF أو مستند واستخرج أهم النقاط",
-        "ابحث عن أحدث الأخبار والمعلومات من الويب",
-        "ساعدني في تنظيم خطة يومي ومهامي",
-        "اكتب مسودة رسالة أو تقرير احترافي",
-    ]
-    for d in defaults:
-        if len(out) >= 4:
-            break
-        if d not in out:
-            out.append(d)
-    return out[:4]
+
+async def finalize_web_chat_turn(
+    req: ChatRequest,
+    auth_uid: int,
+    reply: str,
+    transcript: str,
+    attached_label: str,
+    bot_payload: dict[str, Any],
+) -> tuple[str, str]:
+    """Persist finished user/model messages, compute smart thread title & update cloud thread."""
+    from core.db import save_message
+
+    await save_message(
+        auth_uid,
+        "user",
+        (req.message or "").strip()
+        or (f"[ملف: {attached_label}]" if attached_label else ("[رسالة صوتية]" if req.audio_base64 else "[صورة]")),
+    )
+    if reply and reply.strip() != "__SILENT__":
+        await save_message(auth_uid, "model", reply)
+    suggested_title = ""
+    if req.want_title:
+        try:
+            from core.web_threads import generate_smart_thread_title
+
+            suggested_title = await generate_smart_thread_title(
+                (req.message or "").strip() or transcript,
+                reply if reply != "__SILENT__" else "",
+                attached_label,
+            )
+        except Exception:
+            suggested_title = ""
+    clean_reply = "" if reply == "__SILENT__" else reply
+    if req.thread_id and (clean_reply or bot_payload.get("files") or bot_payload.get("images")):
+        try:
+            from core.web_threads import append_model_reply_to_thread
+
+            append_model_reply_to_thread(auth_uid, req.thread_id, clean_reply, bot_payload)
+        except Exception:
+            pass
+    return clean_reply, suggested_title
 
 
 def build_web_api_router() -> APIRouter:
@@ -219,77 +315,6 @@ def build_web_api_router() -> APIRouter:
                 }
         return {"ok": True, "linked": False}
 
-    @router.get("/dashboard")
-    async def web_dashboard(request: Request, user_name: str = "") -> dict[str, Any]:
-        user_id = require_authenticated_user(request)
-        enforce_rate_limit(f"dash:{user_id}", max_hits=40, window_sec=60)
-        from core.db import get_recent_messages, get_tasks, get_user_active_reminders
-        from features.proactive_web_monitor import list_proactive_monitors
-        from features.user_dossier import build_compact_user_dossier
-
-        tasks = []
-        reminders = []
-        messages = []
-        monitors = []
-        dossier = ""
-        try:
-            tasks = [dict(t) for t in await get_tasks(user_id, include_done=False)]
-        except Exception:
-            pass
-        try:
-            reminders = [dict(r) for r in await get_user_active_reminders(user_id)]
-        except Exception:
-            pass
-        try:
-            messages = list(await get_recent_messages(user_id, limit=24))
-        except Exception:
-            pass
-        try:
-            monitors = list_proactive_monitors(user_id)
-        except Exception:
-            pass
-        try:
-            raw_d = build_compact_user_dossier(user_id, user_first_name=user_name)
-            if raw_d:
-                clean_lines: list[str] = []
-                for ln in raw_d.splitlines():
-                    if ln.startswith("Compact User Dossier"):
-                        continue
-                    # Hide noisy internal LLM prompt facts & bare generic hosting domains from the user-facing Settings card
-                    if ln.startswith("• Note:"):
-                        note_body = ln.split(":", 1)[1].strip()
-                        if note_body.lower().startswith("user ") or "- not " in note_body.lower():
-                            continue
-                    if ln.startswith("• Connected Sites"):
-                        hosts = [
-                            h.strip()
-                            for h in ln.split(":", 1)[1].split(",")
-                            if h.strip() and h.strip().lower() not in ("vercel.app", "netlify.app", "hf.space", "github.io")
-                        ]
-                        if not hosts:
-                            continue
-                        clean_lines.append("• المواقع المربوطة: " + ", ".join(hosts))
-                        continue
-                    clean_lines.append(ln)
-                dossier = (
-                    "\n".join(clean_lines)
-                    .replace("• User:", "• الاسم:")
-                    .replace("• Education:", "• الدراسة:")
-                    .replace("• Skills:", "• المهارات:")
-                    .replace("• Active Proactive Monitors:", "• المراقبات النشطة:")
-                    .replace("• Note:", "• ملاحظة:")
-                )
-        except Exception:
-            pass
-        return {
-            "ok": True,
-            "tasks": tasks[:30],
-            "reminders": reminders[:20],
-            "monitors": monitors[:20],
-            "dossier": dossier,
-            "suggestions": _build_personalized_suggestions(tasks, reminders, monitors, dossier),
-        }
-
     @router.post("/upload")
     async def web_upload(req: UploadRequest, request: Request) -> dict[str, Any]:
         auth_uid = require_authenticated_user(request)
@@ -315,125 +340,22 @@ def build_web_api_router() -> APIRouter:
 
     @router.post("/chat")
     async def web_chat(req: ChatRequest, request: Request) -> dict[str, Any]:
-        auth_uid = require_authenticated_user(request)
-        enforce_rate_limit(f"chat:{client_ip(request)}:{auth_uid}", max_hits=18, window_sec=60)
-        validate_base64_limit(req.file_base64)
-        validate_base64_limit(req.image_base64)
-        validate_base64_limit(req.audio_base64)
-
-        from core.web_uploads import get_web_upload
-
-        msg = (req.message or "").strip()
-        uploaded_b64 = req.file_base64 or req.image_base64
-        req_file_ids: list[str] = []
-        for fid in (req.file_ids or []):
-            if fid and fid not in req_file_ids:
-                req_file_ids.append(fid)
-        if req.file_id and req.file_id not in req_file_ids:
-            req_file_ids.insert(0, req.file_id)
-        preuploads = [
-            item
-            for fid in req_file_ids[:3]
-            if (item := get_web_upload(fid, auth_uid)) is not None
-        ]
-        if not msg and not uploaded_b64 and not preuploads and not req.audio_base64:
-            raise HTTPException(status_code=400, detail="Empty message")
-
-        from core.agent import run_agent
-        from core.db import save_message
-        from core.web_file_parser import extract_uploaded_file_for_agent
-
-        media_bytes = None
-        media_mime = None
-        transcript = ""
-        attached_label = ""
-        if preuploads:
-            doc_blocks: list[str] = []
-            labels: list[str] = []
-            per_file_cap = 28000 if len(preuploads) == 1 else max(10000, 32000 // len(preuploads))
-            for idx, (fname, fmime, raw_bytes) in enumerate(preuploads, 1):
-                clean_name = fname or f"document_{idx}"
-                labels.append(clean_name)
-                extracted_txt, m_bytes, m_mime = extract_uploaded_file_for_agent(
-                    raw_bytes, filename=clean_name, mime=fmime
-                )
-                if m_bytes and media_bytes is None:
-                    media_bytes = m_bytes
-                    media_mime = m_mime
-                if extracted_txt:
-                    trimmed = extracted_txt[:per_file_cap]
-                    if len(preuploads) == 1:
-                        try:
-                            from features.pdf_editor import save_active_pdf_doc
-
-                            save_active_pdf_doc(auth_uid, extracted_txt, title=clean_name, filename=clean_name)
-                        except Exception:
-                            pass
-                        doc_blocks.append(f"[محتوى الملف المرفق: {clean_name}]\n{trimmed}")
-                    else:
-                        doc_blocks.append(f"[ملف {idx}: {clean_name}]\n{trimmed}")
-            attached_label = " + ".join(labels)[:80]
-            if doc_blocks:
-                combined = "\n\n".join(doc_blocks)
-                if len(preuploads) >= 2:
-                    compare_hint = (
-                        "\n\n(ملاحظة: المستخدم أرفق أكثر من ملف؛ لو طلب مقارنة أو فروقات أعرضها في جدول واضح ومرتب، "
-                        "ولو طلب ملف Excel أو PDF جديد متظبط استخدم أداة generate_excel_or_pdf_file.)"
-                    )
-                    msg = f"{msg}\n\n{combined}{compare_hint}".strip() if msg else f"قارن وحلّل الملفات المرفقة في جدول واضح:\n\n{combined}{compare_hint}"
-                else:
-                    msg = f"{msg}\n\n{combined}".strip() if msg else f"حلّل ولخّص محتوى الملف المرفق:\n\n{combined}"
-        elif uploaded_b64:
-            try:
-                raw_b64 = uploaded_b64.split(",", 1)[-1]
-                raw_bytes = base64.b64decode(raw_b64)
-                fname = (req.file_name or "").strip()
-                fmime = (req.file_mime or req.image_mime or "").strip()
-                attached_label = fname or "ملف مرفق"
-                extracted_txt, media_bytes, media_mime = extract_uploaded_file_for_agent(
-                    raw_bytes, filename=fname, mime=fmime
-                )
-                if extracted_txt:
-                    try:
-                        from features.pdf_editor import save_active_pdf_doc
-
-                        save_active_pdf_doc(auth_uid, extracted_txt, title=fname or "مستند مرفق", filename=fname or "document.pdf")
-                    except Exception:
-                        pass
-                    header = f"[محتوى الملف المرفق: {fname or 'document'}]\n{extracted_txt}"
-                    msg = f"{msg}\n\n{header}".strip() if msg else f"حلّل ولخّص محتوى الملف المرفق:\n\n{header}"
-            except Exception:
-                media_bytes = None
-        elif req.audio_base64:
-            try:
-                raw_b64 = req.audio_base64.split(",", 1)[-1]
-                audio_bytes = base64.b64decode(raw_b64)
-                try:
-                    from voice.local_stt import transcribe_audio_bytes_local
-
-                    transcript = (await transcribe_audio_bytes_local(audio_bytes) or "").strip()
-                except Exception:
-                    transcript = ""
-                if transcript:
-                    msg = f"{msg} {transcript}".strip() if msg else transcript
-                else:
-                    media_bytes = audio_bytes
-                    media_mime = (req.audio_mime or "audio/webm").split(";")[0].strip()
-            except Exception:
-                media_bytes = None
-
         import asyncio
+        from core.agent import run_agent
         from features.smart_reactions import pick_smart_reaction_contextual_async
 
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"chat:{client_ip(request)}:{auth_uid}", max_hits=18, window_sec=60)
+        prep = await prepare_web_chat_turn(req, auth_uid)
+
         web_bot = WebBotAdapter()
-        safe_history = sanitize_client_history(req.history)
-        raw_for_react = (req.message or "").strip() or transcript
+        raw_for_react = (req.message or "").strip() or prep["transcript"]
         react_task = asyncio.create_task(
             pick_smart_reaction_contextual_async(
                 raw_for_react,
-                has_image=bool(req.image_base64 or (req.file_mime or "").startswith("image/")),
-                has_file=bool(req.file_base64),
-                has_audio=bool(req.audio_base64),
+                has_image=prep["has_image"],
+                has_file=prep["has_file"],
+                has_audio=prep["has_audio"],
             )
         )
         try:
@@ -441,49 +363,24 @@ def build_web_api_router() -> APIRouter:
                 web_bot,  # type: ignore[arg-type]
                 auth_uid,
                 auth_uid,
-                user_message=msg,
+                user_message=prep["msg"],
                 user_first_name=(req.user_name or "صديقي")[:40],
-                media_bytes=media_bytes,
-                media_mime_type=media_mime,
-                history_override=safe_history,
+                media_bytes=prep["media_bytes"],
+                media_mime_type=prep["media_mime"],
+                history_override=prep["safe_history"],
             )
             try:
                 user_reaction = (await asyncio.wait_for(react_task, timeout=0.5)) or ""
             except Exception:
                 user_reaction = ""
-            await save_message(
-                auth_uid,
-                "user",
-                (req.message or "").strip() or (f"[ملف: {attached_label}]" if attached_label else ("[رسالة صوتية]" if req.audio_base64 else "[صورة]")),
-            )
-            if reply and reply.strip() != "__SILENT__":
-                await save_message(auth_uid, "model", reply)
-            suggested_title = ""
-            if req.want_title:
-                try:
-                    from core.web_threads import generate_smart_thread_title
-
-                    suggested_title = await generate_smart_thread_title(
-                        (req.message or "").strip() or transcript,
-                        reply if reply != "__SILENT__" else "",
-                        attached_label,
-                    )
-                except Exception:
-                    suggested_title = ""
             bot_payload = web_bot.to_payload()
-            clean_reply = "" if reply == "__SILENT__" else reply
-            # Persist finished reply directly to the cloud thread so a browser refresh won't lose in-flight tasks/PDFs
-            if req.thread_id and (clean_reply or bot_payload.get("files") or bot_payload.get("images")):
-                try:
-                    from core.web_threads import append_model_reply_to_thread
-
-                    append_model_reply_to_thread(auth_uid, req.thread_id, clean_reply, bot_payload)
-                except Exception:
-                    pass
+            clean_reply, suggested_title = await finalize_web_chat_turn(
+                req, auth_uid, reply, prep["transcript"], prep["attached_label"], bot_payload
+            )
             return {
                 "ok": True,
                 "reply": clean_reply,
-                "transcript": transcript,
+                "transcript": prep["transcript"],
                 "reaction": user_reaction,
                 "suggested_title": suggested_title,
                 **bot_payload,
@@ -506,88 +403,6 @@ def build_web_api_router() -> APIRouter:
                 "polls": [],
                 "cards": [],
             }
-
-    @router.post("/tasks")
-    async def web_tasks(req: TaskRequest, request: Request) -> dict[str, Any]:
-        auth_uid = require_authenticated_user(request)
-        enforce_rate_limit(f"tasks:{auth_uid}", max_hits=30, window_sec=60)
-        from core.db import add_task, complete_task, delete_task
-
-        act = req.action.strip().lower()
-        if act == "add" and req.title.strip():
-            clean_title = req.title.strip()[:200]
-            prio = req.priority.strip().lower()
-            if prio == "urgent" and not clean_title.startswith("[عاجل]"):
-                clean_title = f"[عاجل] {clean_title}"
-            elif prio == "high" and not clean_title.startswith("[مهم]"):
-                clean_title = f"[مهم] {clean_title}"
-            due = req.due_date.strip().replace("T", " ")[:40]
-            tid = await add_task(auth_uid, clean_title, due_date=due)
-            return {"ok": True, "id": tid}
-        if act == "complete" and req.task_id:
-            await complete_task(auth_uid, req.task_id)
-            return {"ok": True}
-        if act == "delete" and req.task_id:
-            await delete_task(auth_uid, req.task_id)
-            return {"ok": True}
-        return {"ok": False, "error": "Invalid task action"}
-
-    @router.post("/reminders")
-    async def web_reminders(req: ReminderRequest, request: Request) -> dict[str, Any]:
-        auth_uid = require_authenticated_user(request)
-        enforce_rate_limit(f"rem:{auth_uid}", max_hits=30, window_sec=60)
-        from core.db import cancel_reminder
-
-        if req.action.strip().lower() == "delete" and req.reminder_id:
-            ok = await cancel_reminder(auth_uid, req.reminder_id)
-            return {"ok": ok}
-        return {"ok": False, "error": "Invalid reminder action"}
-
-    @router.post("/export-pdf")
-    async def web_export_pdf(req: ExportPdfRequest, request: Request) -> dict[str, Any]:
-        auth_uid = require_authenticated_user(request)
-        enforce_rate_limit(f"pdf:{auth_uid}", max_hits=20, window_sec=60)
-        body = (req.content or "").strip()
-        if not body:
-            raise HTTPException(status_code=400, detail="Empty content")
-
-        from core.tools_web_docs import _build_descriptive_filename
-        from features.rich_pdf_maker import build_full_lecture_pdf_bytes, derive_document_title
-
-        title = (req.title or "").strip() or derive_document_title(body, fallback="ملخص_A3MELY")
-        raw_pdf, resolved_title = await build_full_lecture_pdf_bytes(
-            body, title=title, allow_ai_structuring=False
-        )
-        fname = _build_descriptive_filename(resolved_title, "pdf")
-        b64 = base64.b64encode(raw_pdf).decode("ascii")
-        return {
-            "ok": True,
-            "filename": fname,
-            "mime": "application/pdf",
-            "data_url": f"data:application/pdf;base64,{b64}",
-            "size_kb": max(1, round(len(raw_pdf) / 1024)),
-        }
-
-    @router.post("/share")
-    async def web_share_create(req: ShareThreadRequest, request: Request) -> dict[str, Any]:
-        auth_uid = require_authenticated_user(request)
-        enforce_rate_limit(f"share:{auth_uid}", max_hits=15, window_sec=60)
-        if not req.messages:
-            raise HTTPException(status_code=400, detail="Empty conversation")
-        from core.web_share import create_shared_thread
-
-        sid = create_shared_thread(req.title, req.messages)
-        return {"ok": True, "share_id": sid}
-
-    @router.get("/share/{share_id}")
-    async def web_share_get(share_id: str, request: Request) -> dict[str, Any]:
-        enforce_rate_limit(f"share_get:{client_ip(request)}", max_hits=40, window_sec=60)
-        from core.web_share import get_shared_thread
-
-        data = get_shared_thread(share_id)
-        if not data:
-            raise HTTPException(status_code=404, detail="Shared conversation not found")
-        return {"ok": True, **data}
 
     @router.get("/threads")
     async def web_threads_list(request: Request) -> dict[str, Any]:

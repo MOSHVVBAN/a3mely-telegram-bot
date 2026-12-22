@@ -196,3 +196,55 @@ def resolve_agent_reply(raw_text: str, tool_calls: list[dict]) -> tuple[str, boo
     if "create_interactive_telegram_quiz" in called_names:
         return "🎯 بعتلك أسئلة الكويز فوق — اختار الإجابة الصح وشوف نتيجتك فوراً!", False
     return "✅ نفّذتلك المطلوب بنجاح — قولي لو تحب نكمّل أو نعدّل أي تفصيلة!", False
+
+
+def _extract_stream_chunk_text(chunk) -> str:
+    """Extract raw visible text from a streaming chunk WITHOUT stripping token whitespace."""
+    if chunk is None:
+        return ""
+    try:
+        candidates = getattr(chunk, "candidates", None) or []
+        parts_out: list[str] = []
+        for cand in candidates[:1]:
+            content = getattr(cand, "content", None)
+            for part in (getattr(content, "parts", None) or []):
+                if getattr(part, "thought", False):
+                    continue
+                ptxt = getattr(part, "text", None)
+                if ptxt:
+                    parts_out.append(str(ptxt))
+        if parts_out:
+            return "".join(parts_out)
+    except Exception:
+        pass
+    try:
+        txt = getattr(chunk, "text", None)
+        if txt:
+            return str(txt)
+    except Exception:
+        pass
+    return ""
+
+
+async def send_chat_message_maybe_streaming(chat, message_parts: list, on_stream_chunk=None):
+    """Send message to `chat`, streaming visible token deltas to `on_stream_chunk` when supported."""
+    if on_stream_chunk is not None and hasattr(chat, "send_message_stream"):
+        chunks: list[str] = []
+        last_chunk = None
+        try:
+            stream_iter = await chat.send_message_stream(message_parts)
+            async for chunk in stream_iter:
+                last_chunk = chunk
+                piece = _extract_stream_chunk_text(chunk)
+                if piece:
+                    chunks.append(piece)
+                    try:
+                        on_stream_chunk(piece)
+                    except Exception:
+                        pass
+            return last_chunk, "".join(chunks).strip()
+        except (AttributeError, TypeError, NotImplementedError):
+            if chunks:
+                return last_chunk, "".join(chunks).strip()
+    resp = await chat.send_message(message_parts)
+    return resp, _extract_response_text(resp)

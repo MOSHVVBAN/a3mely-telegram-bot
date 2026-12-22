@@ -28,6 +28,7 @@ from core.agent_runtime.helpers import (
     mark_model_quota_exhausted,
     resolve_agent_reply,
     select_smart_model_for_turn,
+    send_chat_message_maybe_streaming,
 )
 from core.agent_runtime.groq_fallback import run_groq_tool_fallback
 from core.agent_runtime.model_config import (
@@ -122,6 +123,7 @@ async def run_agent(
     media_bytes: bytes | None = None,
     media_mime_type: str | None = None,
     history_override: list[dict] | None = None,
+    on_stream_chunk=None,
 ) -> tuple[str, int | None]:
     """Run agent (with optional Student Shadow/Hybrid/Primary routing) and distill new knowledge.
     Returns (clean_reply, optional_kb_cache_id_for_voting)."""
@@ -383,8 +385,10 @@ async def run_agent(
                                 config=gen_config,
                             )
                             chat_timeout = 110.0 if is_long_doc_or_prompt else 55.0
-                            response = await asyncio.wait_for(chat.send_message(message_parts), timeout=chat_timeout)
-                            raw_text = _extract_response_text(response)
+                            response, raw_text = await asyncio.wait_for(
+                                send_chat_message_maybe_streaming(chat, message_parts, on_stream_chunk),
+                                timeout=chat_timeout,
+                            )
 
                             # Auto-recover when thinking tokens exhausted max_output_tokens before producing visible text
                             if not tool_tracker["calls"] and response_was_token_starved(response, raw_text):

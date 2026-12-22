@@ -161,6 +161,85 @@ export async function sendChatMessage({
   }
 }
 
+export async function streamChatMessage(
+  {
+    message = '',
+    threadId = null,
+    fileId = null,
+    fileIds = null,
+    imageBase64 = null,
+    imageMime = null,
+    fileBase64 = null,
+    fileMime = null,
+    fileName = null,
+    audioBase64 = null,
+    audioMime = null,
+    history = null,
+    wantTitle = false,
+  },
+  { signal = null, onEvent = null } = {}
+) {
+  const t0 = performance.now();
+  const tok = await ensureSessionToken();
+  const headers = { 'Content-Type': 'application/json' };
+  if (tok) headers.Authorization = `Bearer ${tok}`;
+
+  const resp = await fetch(`${getApiBase()}/api/web/chat/stream`, {
+    method: 'POST',
+    headers,
+    signal,
+    body: JSON.stringify({
+      user_id: getUserId(),
+      user_name: getUserName(),
+      message,
+      thread_id: threadId,
+      file_id: fileId,
+      file_ids: fileIds,
+      image_base64: imageBase64,
+      image_mime: imageMime,
+      file_base64: fileBase64,
+      file_mime: fileMime,
+      file_name: fileName,
+      audio_base64: audioBase64,
+      audio_mime: audioMime,
+      history,
+      want_title: wantTitle,
+    }),
+  });
+  if (!resp.ok || !resp.body) {
+    throw new Error(`HTTP ${resp.status}`);
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let finalDone = null;
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split('\n\n');
+      buffer = parts.pop() || '';
+      for (const part of parts) {
+        const line = part.split('\n').find((l) => l.startsWith('data:'));
+        if (!line) continue;
+        try {
+          const ev = JSON.parse(line.slice(5).trim());
+          if (typeof onEvent === 'function') onEvent(ev);
+          if (ev?.type === 'done') finalDone = ev;
+        } catch (_) {}
+      }
+    }
+    trackPerf('web_chat_stream', performance.now() - t0, Boolean(finalDone?.ok !== false));
+    return finalDone;
+  } catch (err) {
+    trackPerf('web_chat_stream', performance.now() - t0, false);
+    throw err;
+  }
+}
+
 export async function mutateTask({ action, title = '', dueDate = '', priority = '', taskId = 0 }) {
   return requestJson('/api/web/tasks', {
     method: 'POST',

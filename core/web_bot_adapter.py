@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import base64
 import mimetypes
+import re
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Callable
 
 
 def _msg(mid: int = 0) -> SimpleNamespace:
@@ -45,11 +46,29 @@ def _extract_file_bytes_and_name(obj: Any, default_name: str = "a3mely_file") ->
 class WebBotAdapter:
     """Full-parity `Bot` adapter capturing all rich outputs for Web UI JSON responses."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_progress: Callable[[str], None] | None = None) -> None:
         self.images: list[dict[str, str]] = []
         self.files: list[dict[str, Any]] = []
         self.polls: list[dict[str, Any]] = []
         self.cards: list[dict[str, Any]] = []
+        self._on_progress = on_progress
+
+    def _emit_progress_from_text(self, txt: str) -> bool:
+        if "شغّال على طلبك دلوقتي" not in txt and "تقدم تنفيذ طلبك" not in txt:
+            return False
+        if self._on_progress is not None:
+            clean = re.sub(r"<[^>]+>", "", txt)
+            active = ""
+            for ln in clean.splitlines():
+                ln_s = ln.strip()
+                if ln_s.startswith("⏳"):
+                    active = re.sub(r"^⏳\s*(?:\d+/\d+\s*)?", "", ln_s).strip()
+            if active:
+                try:
+                    self._on_progress(active)
+                except Exception:
+                    pass
+        return True
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -64,7 +83,7 @@ class WebBotAdapter:
 
     async def send_message(self, chat_id: int = 0, text: str = "", reply_markup=None, **_kwargs):
         txt = str(text or "")
-        if "شغّال على طلبك دلوقتي" in txt or "تقدم تنفيذ طلبك" in txt:
+        if self._emit_progress_from_text(txt):
             return _msg(0)
         btns: list[dict[str, str]] = []
         if reply_markup is not None and getattr(reply_markup, "inline_keyboard", None):
@@ -76,7 +95,8 @@ class WebBotAdapter:
             self.cards.append({"text": txt, "buttons": btns})
         return _msg(len(self.cards) + 1)
 
-    async def edit_message_text(self, **_kwargs) -> None:
+    async def edit_message_text(self, text: str = "", **_kwargs) -> None:
+        self._emit_progress_from_text(str(text or ""))
         return None
 
     async def edit_message_reply_markup(self, **_kwargs) -> None:
