@@ -1,0 +1,47 @@
+// Runtime configuration & local user persistence for A3MELY Web App
+const DEFAULT_API_BASE = 'https://moshvvban-a3mely-bot.hf.space';
+
+export function getApiBase() {
+  return (localStorage.getItem('a3mely_api_base') || DEFAULT_API_BASE).replace(/\/+$/, '');
+}
+
+export function setApiBase(url) {
+  const clean = (url || DEFAULT_API_BASE).trim().replace(/\/+$/, '');
+  localStorage.setItem('a3mely_api_base', clean);
+  return clean;
+}
+
+export function getUserId() {
+  let raw = localStorage.getItem('a3mely_user_id');
+  if (!raw) {
+    raw = String(Math.floor(10000000 + Math.random() * 89999999));
+    localStorage.setItem('a3mely_user_id', raw);
+  }
+  return Number(raw) || 1001;
+}
+
+export function setUserId(id) {
+  const num = Number(String(id || '').replace(/\D+/g, ''));
+  if (num > 0) {
+    localStorage.setItem('a3mely_user_id', String(num));
+    return num;
+  }
+  return getUserId();
+}
+
+export function getUserName() {
+  return localStorage.getItem('a3mely_user_name') || 'صديقي';
+}
+
+export function setUserName(name) {
+  const clean = (name || 'صديقي').trim().slice(0, 40);
+  localStorage.setItem('a3mely_user_name', clean);
+  return clean;
+}
+
+export const QUICK_PROMPTS = [
+  '📋 إيه المهام والتذكيرات اللي عليا النهارده؟',
+  '🌐 ابحثلي عن أحدث أخبار الذكاء الاصطناعي اليوم',
+  '📸 ابعتلي سكرين شوت من https://elaser-iota.vercel.app',
+  '💰 سجل إني صرفت 150 جنيه مواصلات واعمل ملخص لمصاريفي',
+];

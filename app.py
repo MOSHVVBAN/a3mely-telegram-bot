@@ -8,6 +8,7 @@ import threading
 import gradio as gr
 from aiogram import Bot
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from features.memory_migration import init_migrated_memory_table
@@ -203,7 +204,16 @@ async def _finish_oauth(uid: int, code: str) -> str:
 
 
 api = FastAPI()
+api.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 api.include_router(register_device_routes(STATE))
+from core.web_api import build_web_api_router
+api.include_router(build_web_api_router())
 
 
 @api.get("/health")

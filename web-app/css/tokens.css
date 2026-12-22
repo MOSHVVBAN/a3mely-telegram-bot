@@ -1,0 +1,61 @@
+/* A3MELY | VORA Brand Design Tokens */
+:root {
+  --bg-base: #121822;
+  --bg-surface: #19212E;
+  --bg-inset: #131A25;
+  --bg-hover: #212C3D;
+
+  --border: #283344;
+  --border-subtle: #202A38;
+
+  --brand-blue: #0A84FF;
+  --brand-blue-hover: #0070E0;
+  --brand-teal: #1CC8A0;
+  --brand-danger: #EF4444;
+  --brand-warn: #F59E0B;
+
+  --text-primary: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --text-muted: #8B9BB4;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --sidebar-w: 272px;
+  --topbar-h: 60px;
+
+  --font-main: 'Cairo', system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  height: 100%;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-main);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+button, input, textarea, select {
+  font-family: inherit;
+  color: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #2C394E;
+  border-radius: 99px;
+}

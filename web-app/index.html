@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0A84FF" />
+  <title>A3MELY | اعملي — say it, done.</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/assets/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/layout.css" />
+  <link rel="stylesheet" href="/css/components.css" />
+</head>
+<body>
+  <div class="drawer-backdrop" id="drawer-backdrop"></div>
+
+  <div class="app-shell">
+    <!-- Sidebar (Desktop fixed / Mobile drawer) -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand-header">
+        <div class="brand-logo-wrap">
+          <img src="/assets/logo.png" alt="A3MELY" class="brand-logo" />
+          <span class="brand-tagline">say it, done. · VORA</span>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-nav="chat">💬 المحادثة الذكية</button>
+        <button class="nav-item" data-nav="tasks">
+          ✅ المهام والتذكيرات
+          <span class="nav-badge" id="badge-tasks">0</span>
+        </button>
+        <button class="nav-item" data-nav="monitors">
+          🔔 المراقبات الاستباقية
+          <span class="nav-badge" id="badge-monitors">0</span>
+        </button>
+        <button class="nav-item" data-nav="settings">⚙️ الهوية والإعدادات</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-pill">
+          <span class="status-dot" id="status-dot"></span>
+          <span id="status-text">جاري فحص الاتصال...</span>
+        </div>
+        <a href="https://vora-portfolio.vercel.app" target="_blank" rel="noopener noreferrer"
+           style="font-size:11.5px;color:var(--text-muted);text-decoration:none;text-align:center;">
+          Powered by VORA
+        </a>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area">
+      <header class="topbar">
+        <div class="topbar-title-group">
+          <button class="menu-btn" id="menu-btn" aria-label="القائمة">☰</button>
+          <h1 class="topbar-title" id="topbar-title">المحادثة الذكية</h1>
+        </div>
+        <span style="font-size:12px;color:var(--brand-teal);font-weight:700;">A3MELY Web</span>
+      </header>
+
+      <!-- View 1: Chat -->
+      <section class="view-container active" data-view="chat">
+        <div class="chat-scroll" id="chat-messages"></div>
+        <div class="composer-wrap">
+          <div class="composer-inner">
+            <div class="attach-preview" id="attach-preview">
+              <span>📷 <strong id="attach-name"></strong></span>
+              <button type="button" class="small-btn danger" id="clear-attach-btn">✕</button>
+            </div>
+            <div class="composer-row">
+              <input type="file" id="image-file-input" accept="image/*" hidden />
+              <button type="button" class="icon-btn" id="attach-btn" title="إرفاق صورة">📎</button>
+              <button type="button" class="icon-btn" id="voice-btn" title="تحدث بالمصري">🎙️</button>
+              <textarea id="chat-input" class="composer-input" rows="1" placeholder="اكتب طلبك أو اتكلم بالمصري..."></textarea>
+              <button type="button" class="send-btn" id="send-btn">إرسال</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 2: Tasks & Reminders -->
+      <section class="view-container" data-view="tasks">
+        <div class="panel-scroll">
+          <div class="card">
+            <h3>➕ إضافة مهمة سريعة</h3>
+            <form id="add-task-form" class="inline-form">
+              <input type="text" id="new-task-input" class="field-input" placeholder="مثال: مراجعة طلبات المتجر..." required />
+              <button type="submit" class="send-btn">إضافة</button>
+            </form>
+          </div>
+          <div class="card">
+            <h3>✅ مهامك المفتوحة</h3>
+            <div class="item-list" id="tasks-list"></div>
+          </div>
+          <div class="card">
+            <h3>⏰ التذكيرات القادمة</h3>
+            <div class="item-list" id="reminders-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 3: Proactive Monitors -->
+      <section class="view-container" data-view="monitors">
+        <div class="panel-scroll">
+          <div class="card">
+            <h3>🔔 إضافة مراقب استباقي جديد</h3>
+            <form id="add-monitor-form" class="inline-form">
+              <input type="url" id="mon-url" class="field-input" placeholder="https://example.com" required />
+              <input type="text" id="mon-label" class="field-input" placeholder="اسم الموقع (مثلاً: متجر العصر)" />
+              <input type="text" id="mon-cond" class="field-input" placeholder="الشرط (مثلاً: طلب جديد أو نزول سعر)" />
+              <button type="submit" class="send-btn">تفعيل</button>
+            </form>
+          </div>
+          <div class="card">
+            <h3>📡 المراقبات الشغّالة في الخلفية</h3>
+            <div class="item-list" id="monitors-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 4: Settings & Compact User Dossier -->
+      <section class="view-container" data-view="settings">
+        <div class="panel-scroll">
+          <div class="card">
+            <h3>🧠 ملفك المركّز عند اعملي (Compact Dossier)</h3>
+            <pre class="dossier-pre" id="dossier-text"></pre>
+          </div>
+          <div class="card">
+            <h3>⚙️ ربط الحساب والسيرفر</h3>
+            <form id="settings-form" class="inline-form" style="flex-direction:column;">
+              <input type="text" id="cfg-user-name" class="field-input" placeholder="اسمك" />
+              <input type="text" id="cfg-user-id" class="field-input" placeholder="معرف حسابك (Telegram User ID لمزامنة نفس بياناتك)" />
+              <input type="url" id="cfg-api-base" class="field-input" placeholder="رابط سيرفر A3MELY (Hugging Face Space)" />
+              <button type="submit" class="send-btn" style="align-self:flex-start;">حفظ ومزامنة</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- Mobile Bottom Navigation -->
+      <nav class="mobile-bottom-nav">
+        <button class="mob-tab active" data-nav="chat"><span>💬</span><span>الشات</span></button>
+        <button class="mob-tab" data-nav="tasks"><span>✅</span><span>مهامي</span></button>
+        <button class="mob-tab" data-nav="monitors"><span>🔔</span><span>مراقبة</span></button>
+        <button class="mob-tab" data-nav="settings"><span>⚙️</span><span>حسابي</span></button>
+      </nav>
+    </main>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
