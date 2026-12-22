@@ -192,12 +192,51 @@ async function loadInitialState() {
   }
 
   if (cloudRes.status === 'fulfilled' && cloudRes.value?.ok && Array.isArray(cloudRes.value.threads)) {
-    mergeCloudThreads(cloudRes.value.threads);
-    const updatedActive = getActiveThread();
-    if (updatedActive?.messages?.length) {
-      renderWelcomeAndHistory(updatedActive.messages);
+    const { activeUpdated } = mergeCloudThreads(cloudRes.value.threads, { pushLocalOnly: true });
+    if (activeUpdated) {
+      const updatedActive = getActiveThread();
+      if (updatedActive?.messages?.length) {
+        renderWelcomeAndHistory(updatedActive.messages);
+      }
     }
   }
+}
+
+let liveSyncTimer = null;
+let liveSyncBusy = false;
+
+async function pollLiveThreadSync() {
+  if (liveSyncBusy) return;
+  if (document.visibilityState !== 'visible') return;
+  if (!isTelegramLinked() && !isEmailLinked()) return;
+  // Never disturb an active edit box or an in-flight send/upload
+  if (document.querySelector('.edit-box') || document.getElementById('send-btn')?.disabled) return;
+  if (new URLSearchParams(window.location.search).get('share')) return;
+
+  liveSyncBusy = true;
+  try {
+    const res = await fetchCloudThreads();
+    if (res?.ok && Array.isArray(res.threads)) {
+      const { activeUpdated } = mergeCloudThreads(res.threads, { pushLocalOnly: false });
+      if (activeUpdated) {
+        const updatedActive = getActiveThread();
+        if (updatedActive) renderWelcomeAndHistory(updatedActive.messages || []);
+      }
+    }
+  } catch (_) {
+    // Ignore transient offline polls
+  } finally {
+    liveSyncBusy = false;
+  }
+}
+
+function startLiveSyncLoop() {
+  clearInterval(liveSyncTimer);
+  liveSyncTimer = setInterval(pollLiveThreadSync, 5000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') pollLiveThreadSync();
+  });
+  window.addEventListener('focus', pollLiveThreadSync);
 }
 
 function bindTelegramLink() {
@@ -282,4 +321,5 @@ document.addEventListener('DOMContentLoaded', () => {
   bindTelegramLink();
   initVoiceButton(document.getElementById('voice-btn'), document.getElementById('chat-input'));
   loadInitialState();
+  startLiveSyncLoop();
 });

@@ -12,31 +12,47 @@ function pushThreadToCloud(thread) {
   syncCloudThread({ action: 'upsert', thread }).catch(() => {});
 }
 
-export function mergeCloudThreads(cloudThreads = []) {
+export function mergeCloudThreads(cloudThreads = [], { pushLocalOnly = true } = {}) {
   if (!Array.isArray(cloudThreads) || !cloudThreads.length) {
-    if (threads.length) {
+    if (pushLocalOnly && threads.length) {
       syncCloudThread({ action: 'bulk_merge', threads: threads.slice(0, 15) }).catch(() => {});
     }
-    return;
+    return { changed: false, activeUpdated: false };
   }
   const byId = new Map();
   threads.forEach((t) => byId.set(t.id, t));
   const localOnly = [];
+  let changed = false;
+  let activeUpdated = false;
+
   cloudThreads.forEach((ct) => {
     const loc = byId.get(ct.id);
-    if (!loc || (ct.updatedAt || 0) > (loc.updatedAt || 0) || (ct.messages?.length || 0) > (loc.messages?.length || 0)) {
+    const isNewer =
+      !loc ||
+      (ct.updatedAt || 0) > (loc.updatedAt || 0) ||
+      (ct.messages?.length || 0) !== (loc.messages?.length || 0) && (ct.updatedAt || 0) >= (loc.updatedAt || 0);
+    if (isNewer) {
       byId.set(ct.id, ct);
+      changed = true;
+      if (ct.id === activeThreadId) activeUpdated = true;
     }
   });
-  threads.forEach((t) => {
-    if (!cloudThreads.some((ct) => ct.id === t.id)) localOnly.push(t);
-  });
-  threads = Array.from(byId.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  saveAll();
-  renderThreadsSidebar();
+
+  if (pushLocalOnly) {
+    threads.forEach((t) => {
+      if (!cloudThreads.some((ct) => ct.id === t.id)) localOnly.push(t);
+    });
+  }
+
+  if (changed) {
+    threads = Array.from(byId.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    saveAll();
+    renderThreadsSidebar();
+  }
   if (localOnly.length) {
     syncCloudThread({ action: 'bulk_merge', threads: localOnly.slice(0, 10) }).catch(() => {});
   }
+  return { changed, activeUpdated };
 }
 
 function persistActiveId(id) {
