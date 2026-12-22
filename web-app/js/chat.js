@@ -133,13 +133,38 @@ export function renderWelcomeAndHistory(messages = []) {
   if (!messages.length) {
     body.classList.add('is-empty');
     const name = getUserName();
+    const hour = new Date().getHours();
+    const timeGreeting = hour < 12 ? 'صباح الخير' : hour < 18 ? 'أهلاً بك' : 'مساء الخير';
+    const headlines = name
+      ? [
+          `${timeGreeting}، ${name}`,
+          `بماذا أساعدك اليوم يا ${name}؟`,
+          `ما الذي نعمل عليه الآن يا ${name}؟`,
+          `جاهز لأي فكرة أو مهمة يا ${name}`,
+          `كيف يمكنني مساعدتك، ${name}؟`,
+        ]
+      : [
+          `${timeGreeting} في A3MELY`,
+          'بماذا أساعدك اليوم؟',
+          'ما الذي نعمل عليه الآن؟',
+          'جاهز لأي فكرة أو مهمة',
+          'كيف يمكنني مساعدتك؟',
+        ];
+    const subtitles = [
+      'اسأل، لخّص ملفاً، نظّم مهامك، أو ابحث عن أي معلومة.',
+      'اكتب طلبك أو ارفع ملفاً أو صورة لنبدأ فوراً.',
+      'مساعدك اليومي للكتابة، البحث، الدراسة، وتنظيم وقتك.',
+    ];
+    const hText = headlines[Math.floor(Math.random() * headlines.length)];
+    const sText = subtitles[Math.floor(Math.random() * subtitles.length)];
+
     const hero = document.createElement('div');
     hero.className = 'hero-greeting';
-    hero.innerHTML = `
-      <img src="/assets/icon.png" alt="A3MELY" class="hero-logo-badge" />
-      <h2>${name ? `لنبدأ يا ${name}` : 'أهلاً بك في A3MELY'}</h2>
-      <p>اطلب ما تحتاجه مباشرة — بحث، مهام، ملفات، أو تفاعل مباشر مع مواقعك.</p>
-    `;
+    const h2 = document.createElement('h2');
+    h2.textContent = hText;
+    const p = document.createElement('p');
+    p.textContent = sText;
+    hero.append(h2, p);
     wrap.appendChild(hero);
     return;
   }
