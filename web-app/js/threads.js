@@ -1,17 +1,16 @@
 // Cloud-synced multi-conversation thread manager (Laptop + Mobile via Telegram link)
 import { syncCloudThread } from './api.js';
+import { confirmDialog } from './ui.js';
 
 const STORAGE_KEY = 'a3mely_web_threads_v1';
 const ACTIVE_KEY = 'a3mely_active_thread_id';
 
 let threads = [];
 let activeThreadId = null;
-let searchQuery = '';
 let showArchived = false;
 
-export function setThreadSearchQuery(q = '') {
-  searchQuery = String(q || '').trim().toLowerCase();
-  renderThreadsSidebar();
+export function getAllThreads() {
+  return threads;
 }
 
 export function toggleShowArchived() {
@@ -286,43 +285,14 @@ export function renderThreadsSidebar() {
     return;
   }
 
-  const getSnippet = (t) => {
-    if (!searchQuery) return '';
-    const titleHit = String(t.title || '').toLowerCase().includes(searchQuery);
-    const msgs = Array.isArray(t.messages) ? t.messages : [];
-    for (const m of msgs) {
-      const txt = String(m?.content || '');
-      const idx = txt.toLowerCase().indexOf(searchQuery);
-      if (idx !== -1) {
-        const start = Math.max(0, idx - 18);
-        const end = Math.min(txt.length, idx + searchQuery.length + 34);
-        return `${start > 0 ? '…' : ''}${txt.slice(start, end).replace(/\s+/g, ' ').trim()}${end < txt.length ? '…' : ''}`;
-      }
-    }
-    return titleHit ? '' : null;
-  };
-
   const matched = threads
-    .map((t) => {
-      if (!searchQuery) {
-        if (showArchived ? !t.archived : Boolean(t.archived)) return null;
-        return { thread: t, snippet: '' };
-      }
-      const titleHit = String(t.title || '').toLowerCase().includes(searchQuery);
-      const snippet = getSnippet(t);
-      if (!titleHit && snippet === null) return null;
-      return { thread: t, snippet: snippet || '' };
-    })
-    .filter(Boolean);
+    .filter((t) => (showArchived ? Boolean(t.archived) : !t.archived))
+    .map((t) => ({ thread: t, snippet: '' }));
 
   if (!matched.length) {
     const empty = document.createElement('div');
     empty.className = 'thread-empty';
-    empty.textContent = searchQuery
-      ? 'لا توجد نتائج مطابقة لبحثك'
-      : showArchived
-        ? 'لا توجد محادثات مؤرشفة'
-        : 'لا توجد محادثات نشطة';
+    empty.textContent = showArchived ? 'لا توجد محادثات مؤرشفة' : 'لا توجد محادثات نشطة';
     list.appendChild(empty);
     return;
   }
@@ -392,8 +362,14 @@ export function renderThreadsSidebar() {
       del.title = 'حذف المحادثة';
       del.innerHTML =
         '<svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
-      del.onclick = (e) => {
+      del.onclick = async (e) => {
         e.stopPropagation();
+        const ok = await confirmDialog({
+          title: 'حذف المحادثة؟',
+          message: `سيتم حذف «${(t.title || 'المحادثة').slice(0, 40)}» نهائياً.`,
+          confirmText: 'حذف',
+        });
+        if (!ok) return;
         const next = deleteThread(t.id);
         if (onSelectCb) onSelectCb(next);
       };
@@ -404,8 +380,8 @@ export function renderThreadsSidebar() {
     });
   };
 
-  if (searchQuery || showArchived) {
-    renderGroup(searchQuery ? `نتائج البحث (${matched.length})` : `المؤرشفة (${matched.length})`, matched);
+  if (showArchived) {
+    renderGroup(`المؤرشفة (${matched.length})`, matched);
   } else {
     const pinnedItems = matched.filter((x) => x.thread.pinned);
     const recentItems = matched.filter((x) => !x.thread.pinned);

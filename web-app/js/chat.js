@@ -643,7 +643,7 @@ export function bindChatComposer() {
     previewEl.classList.add('show');
   };
 
-  const handleSelectedFile = async (rawFile) => {
+  const handleSelectedFile = async (rawFile, { autoPrompt = '' } = {}) => {
     if (!rawFile) return;
     if (pendingFiles.length >= MAX_ATTACH_FILES) {
       showToast(`يمكن إرفاق حتى ${MAX_ATTACH_FILES} ملفات معاً`);
@@ -693,6 +693,13 @@ export function bindChatComposer() {
       const sizeTxt = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
       entry.statusText = `${sizeTxt} ✓`;
       renderAttachChips();
+      if (autoPrompt && !sending) {
+        const toSend = [...pendingFiles];
+        clearAttachment();
+        pendingUploadsCount = Math.max(0, pendingUploadsCount - 1);
+        await sendTextWithAttachment(autoPrompt, toSend);
+        return;
+      }
     } catch (_) {
       showToast('تعذّر رفع الملف — حاول مرة أخرى');
       pendingFiles = pendingFiles.filter((x) => x.id !== tempId);
@@ -703,9 +710,16 @@ export function bindChatComposer() {
     }
   };
 
-  // Dedicated inline Split-Screen Camera Drawer (keeps Chat composer open below!)
+  // Dedicated inline Split-Screen Camera Drawer with Smart Lens auto-capture
   const inlineCam = initInlineCamera({
-    onCapture: (file) => handleSelectedFile(file),
+    onCapture: (file, meta = {}) => {
+      if (meta.auto && meta.prompt) {
+        showToast('تم الالتقاط تلقائياً — جاري التحليل...');
+        handleSelectedFile(file, { autoPrompt: meta.prompt });
+      } else {
+        handleSelectedFile(file, meta.prompt ? { autoPrompt: meta.prompt } : {});
+      }
+    },
     fallbackInput: cameraInput,
   });
 

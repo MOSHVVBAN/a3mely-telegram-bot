@@ -64,9 +64,11 @@
         <span>المحادثات</span>
         <button type="button" class="threads-arch-toggle" id="toggle-archived-btn" title="عرض المؤرشفة">الأرشيف</button>
       </div>
-      <div class="thread-search-wrap">
-        <input type="search" id="thread-search-input" class="thread-search-input" placeholder="ابحث في المحادثات..." autocomplete="off" />
-      </div>
+      <button type="button" class="sidebar-search-trigger" id="open-search-btn" title="بحث في المحادثات (Ctrl+K)">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <span>بحث في المحادثات</span>
+        <kbd>Ctrl+K</kbd>
+      </button>
       <div class="threads-list" id="threads-list"></div>
 
       <div class="sidebar-footer">
@@ -172,6 +174,20 @@
         </div>
         <div class="camera-drawer" id="camera-drawer" aria-label="كاميرا مدمجة">
           <video id="camera-video" playsinline muted autoplay></video>
+          <div class="camera-smart-top">
+            <div class="camera-modes-strip" id="camera-modes-strip" role="group" aria-label="وضع القراءة الحية">
+              <button type="button" class="cam-mode-btn active" data-cam-mode="auto">تلقائي</button>
+              <button type="button" class="cam-mode-btn" data-cam-mode="solve">حل</button>
+              <button type="button" class="cam-mode-btn" data-cam-mode="translate">ترجمة</button>
+              <button type="button" class="cam-mode-btn" data-cam-mode="summarize">تلخيص</button>
+              <button type="button" class="cam-mode-btn" data-cam-mode="receipt">فاتورة</button>
+            </div>
+            <button type="button" class="camera-auto-pill active" id="camera-auto-pill" title="التقاط تلقائي عند تثبيت الكاميرا">
+              <span class="cam-auto-dot"></span>
+              <span id="camera-auto-label">لقط تلقائي</span>
+            </button>
+          </div>
+          <div class="camera-focus-frame" id="camera-focus-frame" aria-hidden="true"></div>
           <div class="camera-lens-strip" id="camera-lens-strip" role="group" aria-label="عدسات الكاميرا"></div>
           <div class="camera-overlay-controls">
             <button type="button" class="cam-icon-btn" id="camera-close-btn" title="إغلاق الكاميرا">
@@ -389,6 +405,23 @@
     </main>
   </div>
 
+  <div class="search-modal-backdrop" id="search-modal-backdrop" role="dialog" aria-modal="true" aria-label="بحث في المحادثات">
+    <div class="search-modal">
+      <div class="sm-head">
+        <svg class="ico sm-search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="search" id="search-modal-input" class="sm-input" placeholder="ابحث في عناوين المحادثات والرسائل..." autocomplete="off" />
+        <button type="button" class="sm-clear-btn" id="search-modal-clear">محو</button>
+        <button type="button" class="sm-close-btn" id="search-modal-close" title="إغلاق">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="sm-meta">
+        <span>النتائج</span>
+        <button type="button" class="sm-sort-btn" id="search-modal-sort">الأكثر صلة</button>
+      </div>
+      <div class="sm-results" id="search-modal-results"></div>
+    </div>
+  </div>
   <div class="toast" id="toast"></div>
   <script type="module" src="/js/app.js"></script>
 </body>

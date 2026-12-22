@@ -38,6 +38,84 @@
   touch-action: none;
 }
 
+.camera-smart-top {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  z-index: 4;
+}
+
+.camera-modes-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: 99px;
+  background: rgba(9, 9, 11, 0.52);
+  backdrop-filter: blur(8px);
+}
+
+.cam-mode-btn {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 99px;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+}
+.cam-mode-btn.active {
+  background: rgba(255, 255, 255, 0.94);
+  color: #09090B;
+}
+
+.camera-auto-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(9, 9, 11, 0.52);
+  backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 99px;
+  cursor: pointer;
+}
+.cam-auto-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.45);
+}
+.camera-auto-pill.active .cam-auto-dot {
+  background: #22C55E;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.28);
+}
+
+.camera-focus-frame {
+  position: absolute;
+  inset: 58px 18% 126px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.35);
+  border-radius: 18px;
+  pointer-events: none;
+  transition: border-color 0.2s, transform 0.2s, border-style 0.2s;
+}
+.camera-focus-frame.is-locking {
+  border-style: solid;
+  border-color: #22C55E;
+  transform: scale(0.97);
+}
+
 .camera-lens-strip {
   position: absolute;
   bottom: 84px;

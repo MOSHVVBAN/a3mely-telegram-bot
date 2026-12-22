@@ -16,6 +16,27 @@ let hardwareZoom = false;
 let pinchStartDist = 0;
 let pinchStartZoom = 1;
 
+// Smart Lens live auto-capture modes
+const LENS_PROMPTS = {
+  auto: 'اقرأ محتوى الصورة بذكاء، وحدد نوعه (سؤال، نص، فاتورة، ملاحظة، أو مستند) ثم ساعدني فيه مباشرة بشكل واضح ومنظم.',
+  solve: 'اقرأ المسألة أو السؤال الموجود في الصورة وحله لي خطوة بخطوة بطريقة واضحة ومختصرة.',
+  translate: 'ترجم كل النص الموجود في الصورة بدقة وأسلوب طبيعي مع الحفاظ على الترتيب.',
+  summarize: 'لخّص أهم الأفكار والنقاط الأساسية الموجودة في الصورة بشكل مرتب وواضح.',
+  receipt: 'استخرج تفاصيل الفاتورة أو الجدول الموجود في الصورة (البنود، الكمية، السعر، والإجمالي) في جدول منظم.',
+};
+let activeCamMode = 'auto';
+let autoCaptureEnabled = true;
+let motionTimer = null;
+let prevLuma = null;
+let steadyHits = 0;
+let armedAfterOpen = false;
+const motionCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+if (motionCanvas) {
+  motionCanvas.width = 48;
+  motionCanvas.height = 36;
+}
+const motionCtx = motionCanvas ? motionCanvas.getContext('2d', { willReadFrequently: true }) : null;
+
 export function initInlineCamera({ onCapture, fallbackInput }) {
   onCaptureCb = onCapture;
   const drawer = document.getElementById('camera-drawer');
@@ -25,6 +46,83 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
   const shutterBtn = document.getElementById('camera-shutter-btn');
   const flipBtn = document.getElementById('camera-flip-btn');
   const closeBtn = document.getElementById('camera-close-btn');
+  const modeStrip = document.getElementById('camera-modes-strip');
+  const autoPill = document.getElementById('camera-auto-pill');
+  const autoLabel = document.getElementById('camera-auto-label');
+  const focusFrame = document.getElementById('camera-focus-frame');
+
+  function setAutoHint(text, isLocking = false) {
+    if (autoLabel) autoLabel.textContent = text;
+    focusFrame?.classList.toggle('is-locking', isLocking);
+  }
+
+  function stopMotionWatch() {
+    if (motionTimer) {
+      clearInterval(motionTimer);
+      motionTimer = null;
+    }
+    prevLuma = null;
+    steadyHits = 0;
+    armedAfterOpen = false;
+    focusFrame?.classList.remove('is-locking');
+  }
+
+  function sampleLuma() {
+    if (!motionCtx || !video.videoWidth) return null;
+    motionCtx.drawImage(video, 0, 0, 48, 36);
+    const data = motionCtx.getImageData(0, 0, 48, 36).data;
+    const out = new Uint8Array(48 * 36);
+    for (let i = 0, j = 0; i < data.length; i += 4, j += 1) {
+      out[j] = (data[i] * 3 + data[i + 1] * 6 + data[i + 2]) / 10;
+    }
+    return out;
+  }
+
+  function startMotionWatch() {
+    stopMotionWatch();
+    if (!autoCaptureEnabled || !motionCtx) return;
+    setAutoHint('لقط تلقائي', false);
+    // Give the user 1.2s to aim before arming steady-frame detection
+    setTimeout(() => {
+      if (stream) armedAfterOpen = true;
+    }, 1200);
+    motionTimer = setInterval(() => {
+      if (!stream || !autoCaptureEnabled || !armedAfterOpen || document.hidden || !video.videoWidth) return;
+      const cur = sampleLuma();
+      if (!cur) return;
+      if (!prevLuma) {
+        prevLuma = cur;
+        return;
+      }
+      let sumDiff = 0;
+      let darkSum = 0;
+      for (let i = 0; i < cur.length; i += 1) {
+        sumDiff += Math.abs(cur[i] - prevLuma[i]);
+        darkSum += cur[i];
+      }
+      const avgDiff = sumDiff / cur.length;
+      const avgLuma = darkSum / cur.length;
+      prevLuma = cur;
+
+      // Ignore pitch-black frames (covered lens)
+      if (avgLuma < 18) {
+        steadyHits = 0;
+        setAutoHint('وجّه الكاميرا...', false);
+        return;
+      }
+      if (avgDiff < 5.5) {
+        steadyHits += 1;
+        if (steadyHits >= 1) setAutoHint('ثبّت يدك...', true);
+        if (steadyHits >= 3) {
+          stopMotionWatch();
+          capture({ auto: true });
+        }
+      } else {
+        steadyHits = Math.max(0, steadyHits - 1);
+        if (steadyHits === 0) setAutoHint('لقط تلقائي', false);
+      }
+    }, 450);
+  }
 
   if (!drawer || !video) return { open: () => fallbackInput?.click(), close: () => {} };
 
@@ -137,6 +235,7 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
       }
       drawer.classList.add('open');
       chatSection?.classList.add('is-camera-open');
+      startMotionWatch();
       return true;
     } catch (_) {
       if (myToken !== openToken || document.hidden) return false;
@@ -147,6 +246,7 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
   }
 
   function stopStream() {
+    stopMotionWatch();
     if (video?.srcObject && typeof video.srcObject.getTracks === 'function') {
       video.srcObject.getTracks().forEach((t) => t.stop());
     }
@@ -170,8 +270,9 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
     stopStream();
   }
 
-  function capture() {
+  function capture({ auto = false } = {}) {
     if (!stream || !video.videoWidth) return;
+    stopMotionWatch();
     const vw = video.videoWidth;
     const vh = video.videoHeight;
     const canvas = document.createElement('canvas');
@@ -195,15 +296,17 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
     drawer.classList.add('is-flashing');
     setTimeout(() => drawer.classList.remove('is-flashing'), 160);
 
+    const modePrompt = LENS_PROMPTS[activeCamMode] || LENS_PROMPTS.auto;
+    const chosenMode = activeCamMode;
     canvas.toBlob(
       (blob) => {
         if (!blob) return;
-        const file = new File([blob], `camera_${Date.now()}.jpg`, { type: 'image/jpeg' });
+        const file = new File([blob], `lens_${chosenMode}_${Date.now()}.jpg`, { type: 'image/jpeg' });
         close();
-        if (typeof onCaptureCb === 'function') onCaptureCb(file);
+        if (typeof onCaptureCb === 'function') onCaptureCb(file, { mode: chosenMode, prompt: modePrompt, auto });
       },
       'image/jpeg',
-      0.78
+      0.8
     );
   }
 
@@ -240,7 +343,25 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
     { passive: true }
   );
 
-  shutterBtn?.addEventListener('click', capture);
+  modeStrip?.querySelectorAll('[data-cam-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeCamMode = btn.dataset.camMode || 'auto';
+      modeStrip.querySelectorAll('[data-cam-mode]').forEach((b) => b.classList.toggle('active', b === btn));
+      steadyHits = 0;
+    });
+  });
+
+  autoPill?.addEventListener('click', () => {
+    autoCaptureEnabled = !autoCaptureEnabled;
+    autoPill.classList.toggle('active', autoCaptureEnabled);
+    if (autoCaptureEnabled && stream) startMotionWatch();
+    else {
+      stopMotionWatch();
+      setAutoHint('يدوي', false);
+    }
+  });
+
+  shutterBtn?.addEventListener('click', () => capture({ auto: false }));
   closeBtn?.addEventListener('click', close);
   flipBtn?.addEventListener('click', async () => {
     facingMode = facingMode === 'environment' ? 'user' : 'environment';
