@@ -531,16 +531,47 @@
 
 .attach-preview {
   display: none;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 5px;
   font-size: 12px;
-  color: var(--brand-blue);
-  background: var(--bg-active);
-  border-radius: 99px;
-  padding: 4px 10px;
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px 10px;
   width: fit-content;
+  max-width: 100%;
 }
 .attach-preview.show { display: inline-flex; }
+
+.attach-preview-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.attach-status {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.attach-progress-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 99px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.attach-progress-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--brand-blue);
+  transition: width 0.15s ease;
+}
 
 .composer-input {
   width: 100%;

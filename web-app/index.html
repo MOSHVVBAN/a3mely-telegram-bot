@@ -98,8 +98,14 @@
           <div class="composer-wrap">
             <div class="composer-card" id="composer-card">
               <div class="attach-preview" id="attach-preview">
-                <span id="attach-name"></span>
-                <button type="button" class="small-btn danger" id="clear-attach-btn" style="padding:1px 7px;">✕</button>
+                <div class="attach-preview-top">
+                  <span id="attach-name" dir="ltr"></span>
+                  <span class="attach-status" id="attach-status"></span>
+                  <button type="button" class="small-btn danger" id="clear-attach-btn" style="padding:1px 7px;">✕</button>
+                </div>
+                <div class="attach-progress-track" id="attach-progress-track">
+                  <div class="attach-progress-fill" id="attach-progress-fill"></div>
+                </div>
               </div>
               <div class="voice-live-bar" id="voice-live-bar" aria-live="polite">
                 <div class="voice-live-left">

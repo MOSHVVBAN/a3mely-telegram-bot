@@ -22,6 +22,7 @@ const FILE_ACCEPT = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.json';
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 
 let pendingFile = null; // { base64, mime, name }
+let readingFile = false;
 let sending = false;
 let activeMode = 'chat';
 let activeSuggestions = [...QUICK_PROMPTS];
@@ -49,7 +50,7 @@ function renderSuggestionsBar() {
   });
 }
 
-function readFileAsDataUrl(file) {
+function readFileAsDataUrl(file, onProgress = null) {
   return new Promise((resolve, reject) => {
     if (!file) return reject(new Error('no file'));
     if (file.size > MAX_UPLOAD_BYTES) {
@@ -57,12 +58,20 @@ function readFileAsDataUrl(file) {
       return reject(new Error('too large'));
     }
     const reader = new FileReader();
-    reader.onload = () =>
+    reader.onprogress = (e) => {
+      if (typeof onProgress === 'function' && e.lengthComputable && e.total > 0) {
+        onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+      }
+    };
+    reader.onload = () => {
+      if (typeof onProgress === 'function') onProgress(100);
       resolve({
         base64: String(reader.result || ''),
         mime: file.type || 'application/octet-stream',
         name: file.name || 'file',
+        size: file.size || 0,
       });
+    };
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });
@@ -370,7 +379,7 @@ function getActiveThreadHistory(limit = 12) {
 }
 
 async function sendTextWithAttachment(rawText, fileObj) {
-  if (sending) return;
+  if (sending || readingFile) return;
   if (!rawText && !fileObj) return;
   const input = document.getElementById('chat-input');
   const sendBtn = document.getElementById('send-btn');
@@ -392,7 +401,11 @@ async function sendTextWithAttachment(rawText, fileObj) {
     images: userImages,
     files: userFiles,
   });
-  const thinkingBubble = appendBubble('model', 'جاري التفكير والتنفيذ...');
+  const thinkingBubble = appendBubble(
+    'model',
+    fileObj ? 'جاري رفع الملف (0%)...' : 'جاري التفكير والتنفيذ...'
+  );
+  const thinkingTextEl = thinkingBubble?.querySelector('.msg-text') || thinkingBubble;
 
   try {
     const res = await sendChatMessage({
@@ -403,6 +416,15 @@ async function sendTextWithAttachment(rawText, fileObj) {
       fileMime: fileObj ? fileObj.mime : null,
       fileName: fileObj ? fileObj.name : null,
       history: historyPayload,
+      onUploadProgress: fileObj
+        ? (pct) => {
+            if (!thinkingTextEl) return;
+            thinkingTextEl.textContent =
+              pct < 100
+                ? `جاري رفع الملف (${pct}%)...`
+                : 'تم رفع الملف — جاري التحليل والتنفيذ...';
+          }
+        : null,
     });
     if (res.reaction) {
       applyReactionToBubble(userBubble, res.reaction);
@@ -496,18 +518,44 @@ export function bindChatComposer() {
   fileInput?.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
     if (!file) return;
+    const previewEl = document.getElementById('attach-preview');
+    const nameEl = document.getElementById('attach-name');
+    const statusEl = document.getElementById('attach-status');
+    const fillEl = document.getElementById('attach-progress-fill');
+
+    readingFile = true;
+    if (sendBtn) sendBtn.disabled = true;
+    if (nameEl) nameEl.textContent = file.name;
+    if (statusEl) statusEl.textContent = '0%';
+    if (fillEl) fillEl.style.width = '0%';
+    previewEl?.classList.add('show');
+
     try {
-      pendingFile = await readFileAsDataUrl(file);
-      const nameEl = document.getElementById('attach-name');
-      if (nameEl) nameEl.textContent = pendingFile.name;
-      document.getElementById('attach-preview')?.classList.add('show');
-    } catch (_) {}
+      pendingFile = await readFileAsDataUrl(file, (pct) => {
+        if (statusEl) statusEl.textContent = pct < 100 ? `${pct}%` : 'جاهز';
+        if (fillEl) fillEl.style.width = `${pct}%`;
+      });
+      const kb = Math.max(1, Math.round((pendingFile.size || 0) / 1024));
+      const sizeTxt = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
+      if (statusEl) statusEl.textContent = `${sizeTxt} · جاهز`;
+      if (fillEl) fillEl.style.width = '100%';
+    } catch (_) {
+      clearAttachment();
+    } finally {
+      readingFile = false;
+      if (sendBtn && !sending) sendBtn.disabled = false;
+    }
   });
 }
 
 function clearAttachment() {
   pendingFile = null;
+  readingFile = false;
   const fileInput = document.getElementById('image-file-input');
   if (fileInput) fileInput.value = '';
+  const fillEl = document.getElementById('attach-progress-fill');
+  if (fillEl) fillEl.style.width = '0%';
+  const statusEl = document.getElementById('attach-status');
+  if (statusEl) statusEl.textContent = '';
   document.getElementById('attach-preview')?.classList.remove('show');
 }
