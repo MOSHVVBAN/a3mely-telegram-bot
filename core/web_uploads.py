@@ -11,7 +11,7 @@ def store_web_upload(user_id: int, filename: str, mime: str, raw_bytes: bytes) -
     now = time.time()
     for k in [k for k, v in _UPLOAD_CACHE.items() if v[4] < now]:
         _UPLOAD_CACHE.pop(k, None)
-    if len(_UPLOAD_CACHE) >= 60:
+    if len(_UPLOAD_CACHE) >= 25:
         oldest = min(_UPLOAD_CACHE.items(), key=lambda kv: kv[1][4])[0]
         _UPLOAD_CACHE.pop(oldest, None)
 
@@ -21,7 +21,7 @@ def store_web_upload(user_id: int, filename: str, mime: str, raw_bytes: bytes) -
         (filename or "file").strip()[:120],
         (mime or "application/octet-stream").strip()[:80],
         raw_bytes,
-        now + 1800,
+        now + 600,
     )
     return file_id
 

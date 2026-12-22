@@ -308,7 +308,6 @@ def build_web_api_router() -> APIRouter:
             "tasks": tasks[:30],
             "reminders": reminders[:20],
             "monitors": monitors[:20],
-            "messages": messages,
             "dossier": dossier,
             "suggestions": _build_personalized_suggestions(tasks, reminders, monitors, dossier),
         }

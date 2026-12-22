@@ -52,6 +52,48 @@ function renderSuggestionsBar() {
   });
 }
 
+function compressImageIfNeeded(file, maxDim = 1280, quality = 0.78) {
+  return new Promise((resolve) => {
+    if (!file || !String(file.type || '').startsWith('image/') || file.size < 220 * 1024) {
+      resolve(file);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let { width, height } = img;
+      if (width <= maxDim && height <= maxDim && file.size < 450 * 1024) {
+        resolve(file);
+        return;
+      }
+      const scale = Math.min(1, maxDim / Math.max(width, height));
+      width = Math.max(1, Math.round(width * scale));
+      height = Math.max(1, Math.round(height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+      canvas.toBlob(
+        (blob) => {
+          if (blob && blob.size < file.size) {
+            resolve(new File([blob], (file.name || 'photo').replace(/\.\w+$/, '.jpg'), { type: 'image/jpeg' }));
+          } else {
+            resolve(file);
+          }
+        },
+        'image/jpeg',
+        quality
+      );
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(file);
+    };
+    img.src = url;
+  });
+}
+
 function readFileAsDataUrl(file, onProgress = null) {
   return new Promise((resolve, reject) => {
     if (!file) return reject(new Error('no file'));
@@ -522,8 +564,8 @@ export function bindChatComposer() {
     }
   });
 
-  const handleSelectedFile = async (file) => {
-    if (!file) return;
+  const handleSelectedFile = async (rawFile) => {
+    if (!rawFile) return;
     attachPop?.classList.remove('open');
     const previewEl = document.getElementById('attach-preview');
     const nameEl = document.getElementById('attach-name');
@@ -532,12 +574,13 @@ export function bindChatComposer() {
 
     readingFile = true;
     if (sendBtn) sendBtn.disabled = true;
-    if (nameEl) nameEl.textContent = file.name || 'ملف مرفق';
+    if (nameEl) nameEl.textContent = rawFile.name || 'ملف مرفق';
     if (statusEl) statusEl.textContent = '0%';
     if (fillEl) fillEl.style.width = '0%';
     previewEl?.classList.add('show');
 
     try {
+      const file = await compressImageIfNeeded(rawFile);
       const localObj = await readFileAsDataUrl(file, (pct) => {
         const scaled = Math.round(pct * 0.25);
         if (statusEl) statusEl.textContent = `${scaled}%`;

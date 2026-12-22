@@ -233,7 +233,8 @@ async function pollLiveThreadSync() {
 
 function startLiveSyncLoop() {
   clearInterval(liveSyncTimer);
-  liveSyncTimer = setInterval(pollLiveThreadSync, 5000);
+  // 15s background poll + instant sync on tab/app focus saves battery & mobile data
+  liveSyncTimer = setInterval(pollLiveThreadSync, 15000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') pollLiveThreadSync();
   });

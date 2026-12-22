@@ -26,8 +26,8 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
       stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: facingMode },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: 1024 },
+          height: { ideal: 768 },
         },
         audio: false,
       });
@@ -80,7 +80,7 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
         if (typeof onCaptureCb === 'function') onCaptureCb(file);
       },
       'image/jpeg',
-      0.88
+      0.78
     );
   }
 

@@ -14,12 +14,9 @@ function isUserBusy() {
 }
 
 async function fetchPageSignature() {
-  const resp = await fetch(`/index.html?t=${Date.now()}`, { cache: 'no-store' });
+  const resp = await fetch(`/index.html?t=${Date.now()}`, { method: 'HEAD', cache: 'no-store' });
   if (!resp.ok) return '';
-  const etag = resp.headers.get('etag') || resp.headers.get('last-modified') || '';
-  if (etag) return etag;
-  const text = await resp.text();
-  return `${text.length}:${text.slice(0, 120)}`;
+  return resp.headers.get('etag') || resp.headers.get('last-modified') || resp.headers.get('content-length') || '';
 }
 
 async function checkForNewDeploy() {
@@ -45,7 +42,7 @@ async function checkForNewDeploy() {
 
 export function startAutoUpdateWatcher() {
   checkForNewDeploy();
-  setInterval(checkForNewDeploy, 30000);
+  setInterval(checkForNewDeploy, 90000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') checkForNewDeploy();
   });
