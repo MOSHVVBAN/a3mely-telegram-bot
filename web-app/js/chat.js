@@ -491,8 +491,12 @@ export async function sendVoiceNote(audioBase64, audioMime = 'audio/webm') {
 export function bindChatComposer() {
   const input = document.getElementById('chat-input');
   const sendBtn = document.getElementById('send-btn');
-  const fileInput = document.getElementById('image-file-input');
+  const cardEl = document.getElementById('composer-card');
+  const cameraInput = document.getElementById('camera-file-input');
+  const galleryInput = document.getElementById('gallery-file-input');
+  const docInput = document.getElementById('image-file-input');
   const attachBtn = document.getElementById('attach-btn');
+  const attachPop = document.getElementById('attach-popover');
   const clearBtn = document.getElementById('clear-attach-btn');
 
   document.querySelectorAll('[data-mode]').forEach((btn) => {
@@ -517,12 +521,9 @@ export function bindChatComposer() {
     }
   });
 
-  attachBtn?.addEventListener('click', () => fileInput?.click());
-  clearBtn?.addEventListener('click', clearAttachment);
-
-  fileInput?.addEventListener('change', async () => {
-    const file = fileInput.files?.[0];
+  const handleSelectedFile = async (file) => {
     if (!file) return;
+    attachPop?.classList.remove('open');
     const previewEl = document.getElementById('attach-preview');
     const nameEl = document.getElementById('attach-name');
     const statusEl = document.getElementById('attach-status');
@@ -530,7 +531,7 @@ export function bindChatComposer() {
 
     readingFile = true;
     if (sendBtn) sendBtn.disabled = true;
-    if (nameEl) nameEl.textContent = file.name;
+    if (nameEl) nameEl.textContent = file.name || 'ملف مرفق';
     if (statusEl) statusEl.textContent = '0%';
     if (fillEl) fillEl.style.width = '0%';
     previewEl?.classList.add('show');
@@ -563,7 +564,65 @@ export function bindChatComposer() {
       readingFile = false;
       if (sendBtn && !sending) sendBtn.disabled = false;
     }
+  };
+
+  // Dedicated mobile-friendly attachment menu (Camera / Photo Gallery / Documents)
+  attachBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    attachPop?.classList.toggle('open');
   });
+  attachPop?.querySelectorAll('[data-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.pick;
+      attachPop.classList.remove('open');
+      if (kind === 'camera') cameraInput?.click();
+      else if (kind === 'gallery') galleryInput?.click();
+      else docInput?.click();
+    });
+  });
+  document.addEventListener('click', (e) => {
+    if (attachPop && !attachPop.contains(e.target) && !attachBtn?.contains(e.target)) {
+      attachPop.classList.remove('open');
+    }
+  });
+
+  clearBtn?.addEventListener('click', clearAttachment);
+  [cameraInput, galleryInput, docInput].forEach((inp) => {
+    inp?.addEventListener('change', () => {
+      handleSelectedFile(inp.files?.[0]);
+      inp.value = '';
+    });
+  });
+
+  // Clipboard image paste support (Ctrl+V / Mobile Paste)
+  input?.addEventListener('paste', (e) => {
+    const items = e.clipboardData?.items || [];
+    for (const it of items) {
+      if (it.kind === 'file') {
+        const f = it.getAsFile();
+        if (f) {
+          e.preventDefault();
+          handleSelectedFile(f);
+          break;
+        }
+      }
+    }
+  });
+
+  // Drag & drop support for desktop
+  if (cardEl) {
+    cardEl.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      cardEl.classList.add('is-dragover');
+    });
+    cardEl.addEventListener('dragleave', () => cardEl.classList.remove('is-dragover'));
+    cardEl.addEventListener('drop', (e) => {
+      e.preventDefault();
+      cardEl.classList.remove('is-dragover');
+      const f = e.dataTransfer?.files?.[0];
+      if (f) handleSelectedFile(f);
+    });
+  }
 }
 
 function clearAttachment() {
