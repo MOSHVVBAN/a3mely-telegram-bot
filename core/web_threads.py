@@ -216,3 +216,54 @@ def delete_user_thread(user_id: int, thread_id: str) -> None:
             (int(user_id), tid),
         )
         conn.commit()
+
+
+def append_model_reply_to_thread(
+    user_id: int,
+    thread_id: str,
+    content: str,
+    payload: dict[str, Any] | None = None,
+) -> bool:
+    """Persist a completed model reply directly to the cloud thread so refreshes never lose in-flight work."""
+    tid = (thread_id or "").strip()[:64]
+    if not tid:
+        return False
+    try:
+        with _threads_db() as conn:
+            row = conn.execute(
+                "SELECT title, messages_json FROM web_user_threads WHERE user_id = ? AND thread_id = ?",
+                (int(user_id), tid),
+            ).fetchone()
+            if not row:
+                return False
+            title, mjson = row
+            try:
+                msgs = json.loads(mjson or "[]")
+            except Exception:
+                msgs = []
+            if not isinstance(msgs, list):
+                msgs = []
+            # Avoid duplicate append if the client already synced the reply
+            if msgs and msgs[-1].get("role") == "model" and (msgs[-1].get("content") or "").strip() == (content or "").strip():
+                return False
+            p = payload or {}
+            msgs.append(
+                {
+                    "role": "model",
+                    "content": str(content or "")[:14000],
+                    "images": p.get("images") or [],
+                    "files": p.get("files") or [],
+                    "polls": p.get("polls") or [],
+                    "cards": p.get("cards") or [],
+                    "ts": int(time.time() * 1000),
+                }
+            )
+            now_ts = time.time()
+            conn.execute(
+                "UPDATE web_user_threads SET messages_json = ?, updated_at = ? WHERE user_id = ? AND thread_id = ?",
+                (json.dumps(_compact_messages(msgs), ensure_ascii=False), now_ts, int(user_id), tid),
+            )
+            conn.commit()
+            return True
+    except Exception:
+        return False

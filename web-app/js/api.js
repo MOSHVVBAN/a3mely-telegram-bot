@@ -112,6 +112,7 @@ export async function uploadAttachmentFile({
 
 export async function sendChatMessage({
   message = '',
+  threadId = null,
   fileId = null,
   fileIds = null,
   imageBase64 = null,
@@ -130,6 +131,7 @@ export async function sendChatMessage({
       user_id: getUserId(),
       user_name: getUserName(),
       message,
+      thread_id: threadId,
       file_id: fileId,
       file_ids: fileIds,
       image_base64: imageBase64,

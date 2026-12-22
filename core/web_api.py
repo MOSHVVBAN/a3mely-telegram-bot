@@ -71,6 +71,7 @@ class ChatRequest(BaseModel):
     user_id: int = 1001
     user_name: str = "صديقي"
     message: str = ""
+    thread_id: str | None = None
     file_id: str | None = None
     file_ids: list[str] | None = None
     image_base64: str | None = None
@@ -493,13 +494,23 @@ def build_web_api_router() -> APIRouter:
                     )
                 except Exception:
                     suggested_title = ""
+            bot_payload = web_bot.to_payload()
+            clean_reply = "" if reply == "__SILENT__" else reply
+            # Persist finished reply directly to the cloud thread so a browser refresh won't lose in-flight tasks/PDFs
+            if req.thread_id and (clean_reply or bot_payload.get("files") or bot_payload.get("images")):
+                try:
+                    from core.web_threads import append_model_reply_to_thread
+
+                    append_model_reply_to_thread(auth_uid, req.thread_id, clean_reply, bot_payload)
+                except Exception:
+                    pass
             return {
                 "ok": True,
-                "reply": "" if reply == "__SILENT__" else reply,
+                "reply": clean_reply,
                 "transcript": transcript,
                 "reaction": user_reaction,
                 "suggested_title": suggested_title,
-                **web_bot.to_payload(),
+                **bot_payload,
             }
         except Exception as exc:
             logging.exception("Web API chat failed")

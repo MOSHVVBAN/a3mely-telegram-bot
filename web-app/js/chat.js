@@ -188,6 +188,34 @@ export function renderWelcomeAndHistory(messages = []) {
     return rowEl;
   });
   wrap.appendChild(frag);
+  // If user refreshed while the last turn had no reply yet, show a clean resume/retry bar instead of a dead chat
+  if (!sending && messages.length && messages[messages.length - 1]?.role === 'user') {
+    const lastUser = messages[messages.length - 1];
+    const row = document.createElement('div');
+    row.className = 'msg-row model';
+    const av = document.createElement('img');
+    av.className = 'model-avatar';
+    av.src = '/assets/icon.png';
+    av.alt = 'A3MELY';
+    const bubble = document.createElement('div');
+    bubble.className = 'msg-bubble';
+    const bar = document.createElement('div');
+    bar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;';
+    const txt = document.createElement('span');
+    txt.textContent = 'لم يكتمل الرد — ربما تم تحديث الصفحة أثناء التنفيذ.';
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'small-btn';
+    retryBtn.textContent = 'إعادة الإرسال';
+    retryBtn.onclick = () => {
+      row.remove();
+      resendOrphanUserMessage(lastUser?.content || '');
+    };
+    bar.append(txt, retryBtn);
+    bubble.appendChild(bar);
+    row.append(av, bubble);
+    wrap.appendChild(row);
+  }
   requestAnimationFrame(() => {
     wrap.scrollTop = wrap.scrollHeight;
   });
@@ -524,6 +552,7 @@ async function sendTextWithAttachment(rawText, filesList = []) {
   try {
     const res = await sendChatMessage({
       message: rawText,
+      threadId: getActiveThread()?.id || null,
       fileId: uploadedIds.length === 1 ? uploadedIds[0] : null,
       fileIds: uploadedIds.length ? uploadedIds : null,
       imageBase64: !uploadedIds.length && firstIsImg ? firstObj.base64 : null,
@@ -547,6 +576,33 @@ async function sendTextWithAttachment(rawText, filesList = []) {
     sending = false;
     if (sendBtn) sendBtn.disabled = false;
     input?.focus();
+  }
+}
+
+async function resendOrphanUserMessage(rawText) {
+  const clean = String(rawText || '').trim();
+  if (!clean || sending) return;
+  const sendBtn = document.getElementById('send-btn');
+  sending = true;
+  if (sendBtn) sendBtn.disabled = true;
+
+  const historyPayload = getActiveThreadHistory(12).slice(0, -1);
+  const thinkingBubble = appendBubble('model', '');
+  const stopThinking = startThinkingIndicator(thinkingBubble, { text: clean });
+  try {
+    const res = await sendChatMessage({
+      message: clean,
+      threadId: getActiveThread()?.id || null,
+      history: historyPayload,
+    });
+    stopThinking?.();
+    renderModelResponse(thinkingBubble, res);
+  } catch (_) {
+    stopThinking?.();
+    renderFriendlyErrorBubble(thinkingBubble, () => resendOrphanUserMessage(clean));
+  } finally {
+    sending = false;
+    if (sendBtn) sendBtn.disabled = false;
   }
 }
 
