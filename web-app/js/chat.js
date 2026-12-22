@@ -10,6 +10,7 @@ import {
   renderAttachments,
   renderFormattedText,
 } from './renderers.js';
+import { startThinkingIndicator } from './thinking.js';
 import {
   appendMessageToActiveThread,
   createNewThread,
@@ -493,7 +494,13 @@ async function sendTextWithAttachment(rawText, filesList = []) {
     images: userImages,
     files: userFiles,
   });
-  const thinkingBubble = appendBubble('model', list.length >= 2 ? 'جاري مقارنة وتحليل الملفات...' : 'جاري التفكير والتنفيذ...');
+  const thinkingBubble = appendBubble('model', '');
+  const stopThinking = startThinkingIndicator(thinkingBubble, {
+    text: rawText,
+    fileCount: list.length,
+    hasImage: userImages.length > 0,
+    hasDoc: userFiles.length > 0,
+  });
 
   try {
     const res = await sendChatMessage({
@@ -512,8 +519,10 @@ async function sendTextWithAttachment(rawText, filesList = []) {
       applyReactionToBubble(userBubble, res.reaction);
       setMessageReactionAt(msgIndex, res.reaction);
     }
+    stopThinking?.();
     renderModelResponse(thinkingBubble, res);
   } catch (err) {
+    stopThinking?.();
     if (thinkingBubble) {
       thinkingBubble.textContent = `تعذّر الاتصال بالسيرفر (${err.message}).`;
     }
@@ -543,7 +552,8 @@ export async function sendVoiceNote(audioBase64, audioMime = 'audio/webm') {
   const historyPayload = getActiveThreadHistory(12);
   const msgIndex = (getActiveThread()?.messages || []).length;
   const userBubble = appendBubble('user', 'رسالة صوتية...', { msgIndex });
-  const thinkingBubble = appendBubble('model', 'جاري سماع رسالتك وتنفيذها...');
+  const thinkingBubble = appendBubble('model', '');
+  const stopThinking = startThinkingIndicator(thinkingBubble, { isVoice: true });
 
   try {
     const res = await sendChatMessage({ message: '', audioBase64, audioMime, history: historyPayload });
@@ -554,8 +564,10 @@ export async function sendVoiceNote(audioBase64, audioMime = 'audio/webm') {
       applyReactionToBubble(userBubble, res.reaction);
       setMessageReactionAt(msgIndex, res.reaction);
     }
+    stopThinking?.();
     renderModelResponse(thinkingBubble, res);
   } catch (err) {
+    stopThinking?.();
     if (thinkingBubble) {
       thinkingBubble.textContent = `تعذّر إرسال الصوت للسيرفر (${err.message}).`;
     }
