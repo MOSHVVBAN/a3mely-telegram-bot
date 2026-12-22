@@ -17,6 +17,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from core.web_bot_adapter import WebBotAdapter
+
 _DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 _BOT_USERNAME = "A3mely_bot"
 
@@ -54,89 +56,6 @@ def confirm_web_link_code(code: str, user_id: int, user_name: str) -> bool:
             return True
     except Exception:
         return False
-
-
-class _WebBotAdapter:
-    """Minimal Bot-compatible adapter that collects screenshots, files (PDF/Excel) & portal links for Web UI JSON."""
-
-    def __init__(self) -> None:
-        self.images: list[dict[str, str]] = []
-        self.files: list[dict[str, Any]] = []
-        self.cards: list[dict[str, Any]] = []
-
-    async def send_chat_action(self, **_kwargs) -> None:
-        return None
-
-    async def send_message(self, chat_id: int = 0, text: str = "", reply_markup=None, **_kwargs):
-        txt = str(text or "")
-        # Ignore temporary LiveProgressTracker status bubbles in Web UI cards
-        if "شغّال على طلبك دلوقتي" in txt or "تقدم تنفيذ طلبك" in txt:
-            return type("_Msg", (), {"message_id": 0})()
-        btns: list[dict[str, str]] = []
-        if reply_markup is not None and getattr(reply_markup, "inline_keyboard", None):
-            for row in reply_markup.inline_keyboard:
-                for b in row:
-                    if getattr(b, "url", None):
-                        btns.append({"text": str(getattr(b, "text", "")), "url": str(b.url)})
-        if btns:
-            self.cards.append({"text": txt, "buttons": btns})
-        return type("_Msg", (), {"message_id": len(self.cards)})()
-
-    async def edit_message_text(self, **_kwargs) -> None:
-        return None
-
-    async def delete_message(self, **_kwargs) -> None:
-        return None
-
-    async def send_photo(self, chat_id: int = 0, photo=None, caption: str = "", **_kwargs):
-        raw = getattr(photo, "data", None)
-        if raw is None and getattr(photo, "path", None):
-            try:
-                raw = Path(str(photo.path)).read_bytes()
-            except Exception:
-                raw = None
-        if isinstance(raw, (bytes, bytearray)) and raw:
-            b64 = base64.b64encode(bytes(raw)).decode("ascii")
-            self.images.append({"data_url": f"data:image/png;base64,{b64}", "caption": str(caption or "")})
-        return None
-
-    async def send_document(self, chat_id: int = 0, document=None, caption: str = "", **_kwargs):
-        import mimetypes
-
-        raw = getattr(document, "data", None)
-        filename = str(getattr(document, "filename", "") or "")
-        if raw is None and getattr(document, "path", None):
-            p = Path(str(document.path))
-            if not filename:
-                filename = p.name
-            try:
-                raw = p.read_bytes()
-            except Exception:
-                raw = None
-        elif isinstance(document, (bytes, bytearray)):
-            raw = bytes(document)
-        elif isinstance(document, (str, Path)):
-            p = Path(str(document))
-            if p.is_file():
-                filename = filename or p.name
-                raw = p.read_bytes()
-
-        if isinstance(raw, (bytes, bytearray)) and raw:
-            fname = filename or "a3mely_file.pdf"
-            mime, _ = mimetypes.guess_type(fname)
-            if not mime:
-                mime = "application/pdf" if fname.lower().endswith(".pdf") else "application/octet-stream"
-            b64 = base64.b64encode(bytes(raw)).decode("ascii")
-            self.files.append(
-                {
-                    "filename": fname,
-                    "mime": mime,
-                    "data_url": f"data:{mime};base64,{b64}",
-                    "caption": str(caption or ""),
-                    "size_kb": max(1, round(len(raw) / 1024)),
-                }
-            )
-        return type("_Msg", (), {"message_id": len(self.files)})()
 
 
 class ChatRequest(BaseModel):
@@ -288,7 +207,7 @@ def build_web_api_router() -> APIRouter:
             except Exception:
                 media_bytes = None
 
-        web_bot = _WebBotAdapter()
+        web_bot = WebBotAdapter()
         try:
             reply, _ = await run_agent(
                 web_bot,  # type: ignore[arg-type]
@@ -306,13 +225,19 @@ def build_web_api_router() -> APIRouter:
                 "ok": True,
                 "reply": "" if reply == "__SILENT__" else reply,
                 "transcript": transcript,
-                "images": web_bot.images,
-                "files": web_bot.files,
-                "cards": web_bot.cards,
+                **web_bot.to_payload(),
             }
         except Exception as exc:
             logging.exception("Web API chat failed")
-            return {"ok": False, "reply": f"⚠️ حصل خطأ مؤقت: {str(exc)[:180]}", "transcript": "", "images": [], "files": [], "cards": []}
+            return {
+                "ok": False,
+                "reply": f"⚠️ حصل خطأ مؤقت: {str(exc)[:180]}",
+                "transcript": "",
+                "images": [],
+                "files": [],
+                "polls": [],
+                "cards": [],
+            }
 
     @router.post("/tasks")
     async def web_tasks(req: TaskRequest) -> dict[str, Any]:

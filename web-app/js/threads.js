@@ -66,9 +66,9 @@ export function ensureActiveThread(firstUserMsg = '') {
   return cur;
 }
 
-export function appendMessageToActiveThread(role, content, { images = [], files = [], cards = [] } = {}) {
+export function appendMessageToActiveThread(role, content, { images = [], files = [], polls = [], cards = [] } = {}) {
   const cur = ensureActiveThread(role === 'user' ? content : '');
-  cur.messages.push({ role, content, images, files, cards, ts: Date.now() });
+  cur.messages.push({ role, content, images, files, polls, cards, ts: Date.now() });
   if (cur.messages.length === 1 && role === 'user' && content) {
     cur.title = content.trim().slice(0, 42);
   }
