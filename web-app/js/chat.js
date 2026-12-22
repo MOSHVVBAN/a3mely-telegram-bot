@@ -24,6 +24,30 @@ const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 let pendingFile = null; // { base64, mime, name }
 let sending = false;
 let activeMode = 'chat';
+let activeSuggestions = [...QUICK_PROMPTS];
+
+export function setDynamicSuggestions(list) {
+  if (Array.isArray(list) && list.length) {
+    activeSuggestions = list.slice(0, 4);
+    renderSuggestionsBar();
+  }
+}
+
+function renderSuggestionsBar() {
+  const sugWrap = document.getElementById('hero-suggestions');
+  if (!sugWrap) return;
+  sugWrap.innerHTML = '';
+  activeSuggestions.forEach((raw) => {
+    const clean = String(raw || '').replace(/^[^\u0600-\u06FFa-zA-Z0-9]+/, '').trim();
+    if (!clean) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'suggest-pill';
+    btn.textContent = clean;
+    btn.onclick = () => triggerSend(clean);
+    sugWrap.appendChild(btn);
+  });
+}
 
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -51,18 +75,7 @@ export function renderWelcomeAndHistory(messages = []) {
   if (!wrap || !body) return;
   wrap.innerHTML = '';
 
-  if (sugWrap) {
-    sugWrap.innerHTML = '';
-    QUICK_PROMPTS.forEach((raw) => {
-      const clean = raw.replace(/^[^\u0600-\u06FFa-zA-Z0-9]+/, '').trim();
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'suggest-pill';
-      btn.textContent = clean;
-      btn.onclick = () => triggerSend(clean);
-      sugWrap.appendChild(btn);
-    });
-  }
+  renderSuggestionsBar();
 
   if (!messages.length) {
     body.classList.add('is-empty');
@@ -72,7 +85,7 @@ export function renderWelcomeAndHistory(messages = []) {
     hero.innerHTML = `
       <img src="/assets/icon.png" alt="A3MELY" class="hero-logo-badge" />
       <h2>${name ? `لنبدأ يا ${name}` : 'أهلاً بك في A3MELY'}</h2>
-      <p>اطلب أي حاجة بالمصري — بحث، مهام، مصاريف، ملفات، أو تفاعل مباشر مع مواقعك.</p>
+      <p>اطلب ما تحتاجه مباشرة — بحث، مهام، ملفات، أو تفاعل مباشر مع مواقعك.</p>
     `;
     wrap.appendChild(hero);
     return;

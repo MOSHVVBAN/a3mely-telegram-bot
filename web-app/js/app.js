@@ -1,6 +1,6 @@
 // Main entrypoint wiring navigation, theme, 1-click Telegram link, voice, chat & dashboard
 import { checkHealth, fetchDashboard, pollTelegramLink, startTelegramLink } from './api.js';
-import { bindChatComposer, renderWelcomeAndHistory } from './chat.js';
+import { bindChatComposer, renderWelcomeAndHistory, setDynamicSuggestions } from './chat.js';
 import { getUserName, isTelegramLinked, setTelegramLinked } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
 import { getActiveThread, initThreads, renderThreadsSidebar, setThreadSelectHandler } from './threads.js';
@@ -43,6 +43,7 @@ async function loadInitialState() {
     const dash = await fetchDashboard();
     if (dash?.ok) {
       renderDashboardData(dash);
+      if (dash.suggestions?.length) setDynamicSuggestions(dash.suggestions);
       const localThread = getActiveThread();
       if (localThread?.messages?.length) {
         renderWelcomeAndHistory(localThread.messages);

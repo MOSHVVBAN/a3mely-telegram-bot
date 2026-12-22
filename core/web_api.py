@@ -105,6 +105,61 @@ class MonitorRequest(BaseModel):
     monitor_id: int = 0
 
 
+def _build_personalized_suggestions(
+    tasks: list[dict],
+    reminders: list[dict],
+    monitors: list[dict],
+    dossier: str,
+) -> list[str]:
+    """Generate 4 contextual, personalized quick prompts based on this specific user's real state."""
+    out: list[str] = []
+
+    # 1. Upcoming exam/study reminder
+    for r in reminders:
+        txt = str(r.get("text") or "")
+        if any(k in txt for k in ("امتحان", "مذاكرة", "كويز", "Final", "Quiz", "Midterm")):
+            import re as _re
+
+            m = _re.search(r"«([^»]{3,45})»", txt)
+            subj = m.group(1).strip() if m else ""
+            if subj:
+                out.append(f"ساعدني أراجع لـ {subj} واعمل كويز سريع")
+            else:
+                out.append("رتّب خطة مراجعة سريعة لامتحاناتي القادمة")
+            break
+
+    # 2. Connected site from dossier
+    for ln in (dossier or "").splitlines():
+        if "المواقع المربوطة:" in ln:
+            host = ln.split(":", 1)[1].split(",")[0].strip()
+            if host:
+                out.append(f"ادخل على {host} واعرض أحدث التحديثات")
+            break
+
+    # 3. Active proactive monitors
+    if monitors:
+        lbl = str(monitors[0].get("label") or "").strip()[:36]
+        out.append(f"افحص آخر تحديث في {lbl}" if lbl else "اعرض ملخص آخر نتائج المراقبات النشطة")
+
+    # 4. Open tasks or reminders
+    if tasks or reminders:
+        out.append("رتّب أولويات مهامي ومواعيدي اليوم")
+
+    # Clean universal fallbacks for new users or remaining slots
+    defaults = [
+        "لخّص ملف PDF أو مستند واستخرج أهم النقاط",
+        "ابحث عن أحدث الأخبار والمعلومات من الويب",
+        "ساعدني في تنظيم خطة يومي ومهامي",
+        "اكتب مسودة رسالة أو تقرير احترافي",
+    ]
+    for d in defaults:
+        if len(out) >= 4:
+            break
+        if d not in out:
+            out.append(d)
+    return out[:4]
+
+
 def build_web_api_router() -> APIRouter:
     router = APIRouter(prefix="/api/web", tags=["web-app"])
 
@@ -204,6 +259,7 @@ def build_web_api_router() -> APIRouter:
             "monitors": monitors[:20],
             "messages": messages,
             "dossier": dossier,
+            "suggestions": _build_personalized_suggestions(tasks, reminders, monitors, dossier),
         }
 
     @router.post("/chat")
