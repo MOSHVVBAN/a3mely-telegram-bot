@@ -285,6 +285,11 @@
   gap: 12px;
   align-items: flex-start;
   width: 100%;
+  animation: msgFadeIn 0.2s ease-out;
+}
+@keyframes msgFadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .msg-row.user {

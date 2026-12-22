@@ -311,7 +311,11 @@ export function appendBubble(role, text, attachments = {}) {
   bubble.className = 'msg-bubble';
   const textBox = document.createElement('div');
   textBox.className = 'msg-text';
-  renderFormattedText(textBox, text || '');
+  if (attachments.smoothReveal && role === 'model' && text) {
+    revealTextSmoothly(textBox, text, wrap);
+  } else {
+    renderFormattedText(textBox, text || '');
+  }
   bubble.appendChild(textBox);
 
   if (role === 'model') {
@@ -478,6 +482,29 @@ export function appendBubble(role, text, attachments = {}) {
   return bubble;
 }
 
+function revealTextSmoothly(containerEl, fullText, scrollWrap) {
+  const words = String(fullText || '').split(/(\s+)/);
+  if (words.length <= 8) {
+    renderFormattedText(containerEl, fullText);
+    return;
+  }
+  let pos = 0;
+  const stepSize = Math.max(2, Math.ceil(words.length / 42));
+  const tick = () => {
+    if (!containerEl.isConnected) return;
+    pos = Math.min(words.length, pos + stepSize);
+    if (pos >= words.length) {
+      renderFormattedText(containerEl, fullText);
+      if (scrollWrap) scrollWrap.scrollTop = scrollWrap.scrollHeight;
+      return;
+    }
+    containerEl.textContent = words.slice(0, pos).join('');
+    if (scrollWrap) scrollWrap.scrollTop = scrollWrap.scrollHeight;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
 function renderFriendlyErrorBubble(bubbleEl, onRetry) {
   if (!bubbleEl) return;
   bubbleEl.innerHTML = '';
@@ -541,7 +568,7 @@ function renderModelResponse(thinkingBubble, res) {
           ? 'جهزتلك الأسئلة — اختار إجابتك:'
           : 'تم.');
   const msgIndex = (getActiveThread()?.messages || []).length;
-  appendBubble('model', replyText, { ...payload, msgIndex });
+  appendBubble('model', replyText, { ...payload, msgIndex, smoothReveal: true });
   appendMessageToActiveThread('model', replyText, payload);
   if (res.suggested_title) {
     setActiveThreadTitle(res.suggested_title);

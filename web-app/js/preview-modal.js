@@ -213,7 +213,6 @@ export async function openPreviewModal({
   sourceText = '',
   onUpdatePdf = null,
 } = {}) {
-  if (!dataUrl) return;
   const { backdrop } = ensureModal();
   revokeActiveUrl();
   activePdfDoc?.destroy?.();
@@ -231,6 +230,31 @@ export async function openPreviewModal({
   if (titleEl) titleEl.textContent = title || 'معاينة';
   if (countEl) countEl.textContent = '';
   if (zoomBar) zoomBar.style.display = 'none';
+
+  // If dataUrl was stripped from localStorage after refresh, regenerate on the fly when possible
+  if (!dataUrl && sourceText && typeof onUpdatePdf === 'function') {
+    backdrop.classList.add('open');
+    if (bodyEl) bodyEl.innerHTML = '<div class="preview-loading">جاري تجهيز المعاينة...</div>';
+    try {
+      const regen = await onUpdatePdf(sourceText, title);
+      if (regen?.data_url) {
+        return openPreviewModal({
+          title: regen.filename || title,
+          dataUrl: regen.data_url,
+          mime: 'application/pdf',
+          sourceText,
+          onUpdatePdf,
+        });
+      }
+    } catch (_) {}
+    if (bodyEl) bodyEl.innerHTML = '<div class="preview-loading">تعذّر فتح المعاينة حالياً.</div>';
+    return;
+  }
+  if (!dataUrl) {
+    backdrop.classList.add('open');
+    if (bodyEl) bodyEl.innerHTML = '<div class="preview-loading">المعاينة غير متاحة لهذا الملف بعد إعادة التحميل.</div>';
+    return;
+  }
 
   const resolvedMime = String(mime || '').toLowerCase();
   const isPdf = resolvedMime.includes('pdf') || /\.pdf$/i.test(title);
@@ -273,7 +297,10 @@ export async function openPreviewModal({
     bodyEl.appendChild(pagesHost);
 
     try {
-      const pdfjs = await loadPdfJs();
+      const pdfjs = await Promise.race([
+        loadPdfJs(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('pdfjs timeout')), 4500)),
+      ]);
       const src = dataUrl.startsWith('data:') ? { data: dataUrlToBytes(dataUrl) } : viewUrl;
       activePdfDoc = await pdfjs.getDocument(src).promise;
       if (countEl) countEl.textContent = `${activePdfDoc.numPages} صفحة`;
