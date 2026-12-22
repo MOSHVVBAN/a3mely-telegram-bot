@@ -1,92 +1,88 @@
-// Modern inline Voice-First Arabic SpeechRecognition with live waveform & interim transcript
+// Universal MediaRecorder voice capture -> sends audio to unified A3MELY server STT/Agent
+// Works reliably across Chrome, Edge, Brave, Firefox, Safari, Desktop & Mobile (zero SpeechAPI flakiness)
+import { sendVoiceNote } from './chat.js';
 import { showToast } from './ui.js';
 
-let recognition = null;
+let mediaRecorder = null;
+let mediaStream = null;
+let chunks = [];
 let isRecording = false;
 let cancelled = false;
-let finalText = '';
-let interimText = '';
 let timerHandle = null;
 let startedAt = 0;
 
-export function initVoiceButton(btnEl, inputEl) {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+export function initVoiceButton(btnEl) {
   const cardEl = document.getElementById('composer-card');
   const liveTextEl = document.getElementById('voice-live-text');
   const timerEl = document.getElementById('voice-timer');
   const cancelBtn = document.getElementById('voice-cancel-btn');
   const doneBtn = document.getElementById('voice-done-btn');
 
-  if (!SR || !btnEl || !inputEl) {
+  if (!btnEl || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     if (btnEl) btnEl.style.display = 'none';
     return;
   }
 
-  recognition = new SR();
-  recognition.lang = 'ar-EG';
-  recognition.continuous = true;
-  recognition.interimResults = true;
-  recognition.maxAlternatives = 1;
-
-  recognition.onresult = (event) => {
-    let fin = '';
-    let intr = '';
-    for (let i = 0; i < event.results.length; i += 1) {
-      const seg = event.results[i][0]?.transcript || '';
-      if (event.results[i].isFinal) fin += `${seg} `;
-      else intr += seg;
-    }
-    finalText = fin.trim();
-    interimText = intr.trim();
-    const preview = [finalText, interimText].filter(Boolean).join(' ').trim();
-    if (liveTextEl) liveTextEl.textContent = preview || 'جاري الاستماع...';
-  };
-
-  recognition.onerror = (e) => {
-    if (e?.error !== 'aborted' && e?.error !== 'no-speech') {
-      showToast('تأكد من السماح بإذن الميكروفون في المتصفح');
-    }
-    stopUI(btnEl, cardEl, liveTextEl, timerEl);
-  };
-
-  recognition.onend = () => {
-    const combined = [finalText, interimText].filter(Boolean).join(' ').trim();
-    if (!cancelled && combined) {
-      inputEl.value = inputEl.value ? `${inputEl.value.trim()} ${combined}` : combined;
-      inputEl.focus();
-    }
-    stopUI(btnEl, cardEl, liveTextEl, timerEl);
-  };
-
   btnEl.addEventListener('click', () => {
     if (isRecording) {
-      finishRecording();
+      finishRecording(false);
       return;
     }
     startRecording(btnEl, cardEl, liveTextEl, timerEl);
   });
 
-  cancelBtn?.addEventListener('click', () => {
-    cancelled = true;
-    try { recognition.abort(); } catch (_) {}
-    stopUI(btnEl, cardEl, liveTextEl, timerEl);
-  });
-
-  doneBtn?.addEventListener('click', () => {
-    cancelled = false;
-    finishRecording();
-  });
+  cancelBtn?.addEventListener('click', () => finishRecording(true));
+  doneBtn?.addEventListener('click', () => finishRecording(false));
 }
 
-function startRecording(btnEl, cardEl, liveTextEl, timerEl) {
-  isRecording = true;
+function pickSupportedMime() {
+  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported?.(mime)) return mime;
+  }
+  return '';
+}
+
+async function startRecording(btnEl, cardEl, liveTextEl, timerEl) {
+  try {
+    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (_) {
+    showToast('لم يتم الوصول للميكروفون — تأكد من توصيله والسماح به للموقع');
+    return;
+  }
+
+  chunks = [];
   cancelled = false;
-  finalText = '';
-  interimText = '';
+  isRecording = true;
   startedAt = Date.now();
+
+  const mime = pickSupportedMime();
+  mediaRecorder = mime ? new MediaRecorder(mediaStream, { mimeType: mime }) : new MediaRecorder(mediaStream);
+
+  mediaRecorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) chunks.push(e.data);
+  };
+
+  mediaRecorder.onstop = () => {
+    const recMime = (mediaRecorder?.mimeType || mime || 'audio/webm').split(';')[0];
+    const recordedChunks = chunks.slice();
+    cleanupUI(btnEl, cardEl, liveTextEl, timerEl);
+
+    if (cancelled || !recordedChunks.length) return;
+    const blob = new Blob(recordedChunks, { type: recMime });
+    if (blob.size < 600) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const b64 = String(reader.result || '');
+      if (b64) sendVoiceNote(b64, recMime);
+    };
+    reader.readAsDataURL(blob);
+  };
+
   btnEl.classList.add('recording');
   cardEl?.classList.add('is-recording');
-  if (liveTextEl) liveTextEl.textContent = 'جاري الاستماع...';
+  if (liveTextEl) liveTextEl.textContent = 'جاري التسجيل... اضغط ✓ للإرسال';
   if (timerEl) timerEl.textContent = '0:00';
 
   clearInterval(timerHandle);
@@ -96,23 +92,32 @@ function startRecording(btnEl, cardEl, liveTextEl, timerEl) {
     const mm = Math.floor(sec / 60);
     const ss = String(sec % 60).padStart(2, '0');
     timerEl.textContent = `${mm}:${ss}`;
+    if (sec >= 90) finishRecording(false);
   }, 400);
 
+  mediaRecorder.start(250);
+}
+
+function finishRecording(shouldCancel) {
+  if (!isRecording) return;
+  cancelled = shouldCancel;
   try {
-    recognition.start();
-  } catch (_) {
-    stopUI(btnEl, cardEl, liveTextEl, timerEl);
-  }
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      mediaRecorder.stop();
+    }
+  } catch (_) {}
 }
 
-function finishRecording() {
-  try { recognition.stop(); } catch (_) {}
-}
-
-function stopUI(btnEl, cardEl, liveTextEl, timerEl) {
+function cleanupUI(btnEl, cardEl, liveTextEl, timerEl) {
   isRecording = false;
   clearInterval(timerHandle);
   timerHandle = null;
+  if (mediaStream) {
+    mediaStream.getTracks().forEach((t) => t.stop());
+    mediaStream = null;
+  }
+  mediaRecorder = null;
+  chunks = [];
   btnEl?.classList.remove('recording');
   cardEl?.classList.remove('is-recording');
   if (liveTextEl) liveTextEl.textContent = 'جاري الاستماع...';

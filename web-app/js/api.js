@@ -31,7 +31,13 @@ export async function fetchDashboard() {
   return requestJson(`/api/web/dashboard?user_id=${uid}&user_name=${name}`);
 }
 
-export async function sendChatMessage({ message, imageBase64 = null, imageMime = null }) {
+export async function sendChatMessage({
+  message = '',
+  imageBase64 = null,
+  imageMime = null,
+  audioBase64 = null,
+  audioMime = null,
+}) {
   return requestJson('/api/web/chat', {
     method: 'POST',
     body: JSON.stringify({
@@ -40,6 +46,8 @@ export async function sendChatMessage({ message, imageBase64 = null, imageMime =
       message,
       image_base64: imageBase64,
       image_mime: imageMime,
+      audio_base64: audioBase64,
+      audio_mime: audioMime,
     }),
   });
 }

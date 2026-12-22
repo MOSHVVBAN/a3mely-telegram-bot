@@ -98,9 +98,11 @@ class _WebBotAdapter:
 class ChatRequest(BaseModel):
     user_id: int = 1001
     user_name: str = "صديقي"
-    message: str
+    message: str = ""
     image_base64: str | None = None
     image_mime: str | None = None
+    audio_base64: str | None = None
+    audio_mime: str | None = None
 
 
 class TaskRequest(BaseModel):
@@ -208,7 +210,7 @@ def build_web_api_router() -> APIRouter:
     @router.post("/chat")
     async def web_chat(req: ChatRequest) -> dict[str, Any]:
         msg = (req.message or "").strip()
-        if not msg and not req.image_base64:
+        if not msg and not req.image_base64 and not req.audio_base64:
             raise HTTPException(status_code=400, detail="Empty message")
 
         from core.agent import run_agent
@@ -216,11 +218,29 @@ def build_web_api_router() -> APIRouter:
 
         media_bytes = None
         media_mime = None
+        transcript = ""
         if req.image_base64:
             try:
                 raw_b64 = req.image_base64.split(",", 1)[-1]
                 media_bytes = base64.b64decode(raw_b64)
                 media_mime = req.image_mime or "image/jpeg"
+            except Exception:
+                media_bytes = None
+        elif req.audio_base64:
+            try:
+                raw_b64 = req.audio_base64.split(",", 1)[-1]
+                audio_bytes = base64.b64decode(raw_b64)
+                try:
+                    from voice.local_stt import transcribe_audio_bytes_local
+
+                    transcript = (await transcribe_audio_bytes_local(audio_bytes) or "").strip()
+                except Exception:
+                    transcript = ""
+                if transcript:
+                    msg = f"{msg} {transcript}".strip() if msg else transcript
+                else:
+                    media_bytes = audio_bytes
+                    media_mime = (req.audio_mime or "audio/webm").split(";")[0].strip()
             except Exception:
                 media_bytes = None
 
@@ -235,18 +255,19 @@ def build_web_api_router() -> APIRouter:
                 media_bytes=media_bytes,
                 media_mime_type=media_mime,
             )
-            await save_message(req.user_id, "user", msg or "[صورة]")
+            await save_message(req.user_id, "user", msg or ("[رسالة صوتية]" if req.audio_base64 else "[صورة]"))
             if reply and reply.strip() != "__SILENT__":
                 await save_message(req.user_id, "model", reply)
             return {
                 "ok": True,
                 "reply": "" if reply == "__SILENT__" else reply,
+                "transcript": transcript,
                 "images": web_bot.images,
                 "cards": web_bot.cards,
             }
         except Exception as exc:
             logging.exception("Web API chat failed")
-            return {"ok": False, "reply": f"⚠️ حصل خطأ مؤقت: {str(exc)[:180]}", "images": [], "cards": []}
+            return {"ok": False, "reply": f"⚠️ حصل خطأ مؤقت: {str(exc)[:180]}", "transcript": "", "images": [], "cards": []}
 
     @router.post("/tasks")
     async def web_tasks(req: TaskRequest) -> dict[str, Any]:

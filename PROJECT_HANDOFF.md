@@ -32,7 +32,7 @@
 ├── PROJECT_HANDOFF.md                  # THIS FILE — master path & invariant map
 │
 ├── core/                               # Bot dispatcher, Agent runtime, routing, safety gates, skills, DOM healing
-│   ├── web_api.py                      # FastAPI `/api/web/*` router (CORS-enabled) powering the standalone Vercel PWA (`chat`, `dashboard`, `tasks`, `monitors`, screenshots)
+│   ├── web_api.py                      # FastAPI `/api/web/*` router (CORS-enabled) powering the standalone Vercel PWA (`chat` with unified `faster-whisper` + Gemini audio STT, `dashboard`, `tasks`, `monitors`, screenshots)
 │   ├── bot.py                          # Main Telegram dispatcher, clean AI-first `/start` & minimal `/` menu (`/start`, `/phone`, `/pc`) + scheduler startup (DB init #2)
 │   ├── agent.py                        # Backward-compatible Agent facade (re-exports runtime + patchable hooks)
 │   ├── agent_runtime/

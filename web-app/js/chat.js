@@ -179,6 +179,38 @@ export async function triggerSend(overrideText = null) {
   }
 }
 
+export async function sendVoiceNote(audioBase64, audioMime = 'audio/webm') {
+  if (sending || !audioBase64) return;
+  const sendBtn = document.getElementById('send-btn');
+  sending = true;
+  if (sendBtn) sendBtn.disabled = true;
+
+  const userBubble = appendBubble('user', 'رسالة صوتية...');
+  const thinkingBubble = appendBubble('model', 'جاري سماع رسالتك وتنفيذها...');
+
+  try {
+    const res = await sendChatMessage({ message: '', audioBase64, audioMime });
+    const spoken = (res.transcript || '').trim() || 'رسالة صوتية';
+    if (userBubble) userBubble.textContent = spoken;
+    appendMessageToActiveThread('user', spoken);
+
+    thinkingBubble?.closest('.msg-row')?.remove();
+    const replyText = res.reply || (res.images?.length ? 'تم التقاط الصورة بنجاح.' : 'تم.');
+    const imgs = res.images || [];
+    const cards = res.cards || [];
+    appendBubble('model', replyText, { images: imgs, cards });
+    appendMessageToActiveThread('model', replyText, { images: imgs, cards });
+    fetchDashboard().then(renderDashboardData).catch(() => {});
+  } catch (err) {
+    if (thinkingBubble) {
+      thinkingBubble.textContent = `تعذّر إرسال الصوت للسيرفر (${err.message}).`;
+    }
+  } finally {
+    sending = false;
+    if (sendBtn) sendBtn.disabled = false;
+  }
+}
+
 export function bindChatComposer() {
   const input = document.getElementById('chat-input');
   const sendBtn = document.getElementById('send-btn');
