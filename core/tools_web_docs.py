@@ -171,6 +171,7 @@ def build_web_and_doc_tools(
     _mark,
     user_message: str = "",
 ) -> list:
+    _sent_doc_formats: set[str] = set()
     async def web_search(query: str) -> str:
         """Search the live internet (dated Bing News RSS + DDGS + Google News + Live Wikipedia) for news, current teams/transfers, prices, leaders, tech releases, or ANY real-world facts! ALWAYS call this before answering time-sensitive questions."""
         _mark("web_search", query=query[:80])
@@ -403,6 +404,12 @@ def build_web_and_doc_tools(
         from features.rich_pdf_maker import build_full_lecture_pdf_bytes
 
         fmt = file_format.strip().lower()
+        norm_fmt = "xlsx" if fmt in ("xlsx", "excel") else "pdf"
+        if norm_fmt in _sent_doc_formats:
+            return (
+                f"DOCUMENT_ALREADY_SENT_DONE: تم إنشاء وإرسال ملف الـ {norm_fmt.upper()} للمستخدم بالفعل في هذا الدور — "
+                "لا تُنشئ نسخة مكررة وتوقف هنا ورد بجملة قصيرة!"
+            )
         if export_user_expenses:
             doc = (
                 await export_user_expenses_excel(user_id, 30)
@@ -429,6 +436,7 @@ def build_web_and_doc_tools(
                 xlsx_name = _build_descriptive_filename(sheet_title, "xlsx")
                 doc = BufferedInputFile(raw, filename=xlsx_name)
                 await bot.send_document(chat_id=chat_id, document=doc, caption=f"📊 {sheet_title}")
+            _sent_doc_formats.add("xlsx")
             return "Excel (.xlsx) file generated and sent!"
 
         body_text = (content_or_table_json or "").strip()
@@ -490,6 +498,7 @@ def build_web_and_doc_tools(
         if bot is not None:
             doc = BufferedInputFile(raw_pdf, filename=pdf_name)
             await bot.send_document(chat_id=chat_id, document=doc, caption=f"📄 {resolved_title}")
+        _sent_doc_formats.add("pdf")
         return "PDF (.pdf) file generated and sent!"
 
     async def edit_or_rewrite_recent_pdf(

@@ -177,16 +177,19 @@ class WebBotAdapter:
                 else:
                     mime = "application/octet-stream"
             b64 = base64.b64encode(raw).decode("ascii")
-            self.files.append(
-                {
-                    "filename": fname,
-                    "mime": mime,
-                    "kind": kind,
-                    "data_url": f"data:{mime};base64,{b64}",
-                    "caption": str(caption or ""),
-                    "size_kb": max(1, round(len(raw) / 1024)),
-                }
-            )
+            entry = {
+                "filename": fname,
+                "mime": mime,
+                "kind": kind,
+                "data_url": f"data:{mime};base64,{b64}",
+                "caption": str(caption or ""),
+                "size_kb": max(1, round(len(raw) / 1024)),
+            }
+            # Prevent duplicate same-extension document uploads in a single turn
+            ext = Path(fname).suffix.lower()
+            if kind == "file" and ext:
+                self.files = [f for f in self.files if Path(str(f.get("filename", ""))).suffix.lower() != ext]
+            self.files.append(entry)
         return _msg(len(self.files) + 1)
 
     def __getattr__(self, name: str):

@@ -78,6 +78,18 @@ export function appendMessageToActiveThread(role, content, { images = [], files 
   renderThreadsSidebar();
 }
 
+export function deleteMessageAt(msgIndex) {
+  const cur = getActiveThread();
+  if (!cur || !Array.isArray(cur.messages)) return [];
+  if (typeof msgIndex === 'number' && msgIndex >= 0 && msgIndex < cur.messages.length) {
+    cur.messages.splice(msgIndex, 1);
+    cur.updatedAt = Date.now();
+    saveAll();
+    renderThreadsSidebar();
+  }
+  return cur.messages;
+}
+
 export function truncateActiveThreadFrom(msgIndex) {
   const cur = getActiveThread();
   if (!cur || !Array.isArray(cur.messages)) return [];

@@ -2,10 +2,16 @@
 import { fetchDashboard, sendChatMessage } from './api.js';
 import { getUserName, QUICK_PROMPTS } from './config.js';
 import { renderDashboardData } from './dashboard.js';
-import { renderAttachments, renderFormattedText } from './renderers.js';
+import {
+  buildModelActionBar,
+  buildUserActionBar,
+  renderAttachments,
+  renderFormattedText,
+} from './renderers.js';
 import {
   appendMessageToActiveThread,
   createNewThread,
+  deleteMessageAt,
   getActiveThread,
   truncateActiveThreadFrom,
 } from './threads.js';
@@ -190,18 +196,40 @@ export function appendBubble(role, text, attachments = {}) {
     const nameEl = document.createElement('span');
     nameEl.className = 'msg-model-name';
     nameEl.textContent = 'A3MELY | اعملي';
+    head.appendChild(nameEl);
 
-    const copyBtn = document.createElement('button');
-    copyBtn.type = 'button';
-    copyBtn.className = 'copy-reply-btn';
-    copyBtn.textContent = 'نسخ';
-    copyBtn.onclick = () => {
-      navigator.clipboard?.writeText(textBox.innerText || '');
-      showToast('تم نسخ الرد');
-    };
-
-    head.append(nameEl, copyBtn);
     modelWrap.append(head, bubble);
+
+    if (typeof attachments.msgIndex === 'number') {
+      const idx = attachments.msgIndex;
+      const bar = buildModelActionBar({
+        onCopy: () => {
+          navigator.clipboard?.writeText(textBox.innerText || '');
+          showToast('تم نسخ الرد');
+        },
+        onSpeak: () => toggleSpeakText(textBox.innerText || ''),
+        onLike: () => showToast('شكراً لتقييمك'),
+        onDislike: () => showToast('تم تسجيل ملاحظتك لتحسين الرد'),
+        onRegenerate: async () => {
+          if (sending) return;
+          const msgs = getActiveThread()?.messages || [];
+          let prevUserIdx = idx - 1;
+          while (prevUserIdx >= 0 && msgs[prevUserIdx]?.role !== 'user') prevUserIdx -= 1;
+          if (prevUserIdx < 0) return;
+          const prevText = String(msgs[prevUserIdx].content || '').replace(/\n\[مرفق:[^\]]+\]$/, '').trim();
+          const remaining = truncateActiveThreadFrom(prevUserIdx);
+          renderWelcomeAndHistory(remaining);
+          await sendTextWithAttachment(prevText, null);
+        },
+        onDelete: () => {
+          const remaining = deleteMessageAt(idx);
+          renderWelcomeAndHistory(remaining);
+          showToast('تم حذف الرد');
+        },
+      });
+      modelWrap.appendChild(bar);
+    }
+
     row.append(av, modelWrap);
   } else {
     const userWrap = document.createElement('div');
@@ -209,12 +237,20 @@ export function appendBubble(role, text, attachments = {}) {
     userWrap.appendChild(bubble);
 
     if (typeof attachments.msgIndex === 'number') {
-      const editBtn = document.createElement('button');
-      editBtn.type = 'button';
-      editBtn.className = 'msg-edit-btn';
-      editBtn.textContent = 'تعديل';
-      editBtn.onclick = () => openInlineEdit(row, text || '', attachments.msgIndex);
-      userWrap.appendChild(editBtn);
+      const idx = attachments.msgIndex;
+      const bar = buildUserActionBar({
+        onEdit: () => openInlineEdit(row, text || '', idx),
+        onCopy: () => {
+          navigator.clipboard?.writeText(textBox.innerText || '');
+          showToast('تم نسخ الرسالة');
+        },
+        onDelete: () => {
+          const remaining = deleteMessageAt(idx);
+          renderWelcomeAndHistory(remaining);
+          showToast('تم حذف الرسالة');
+        },
+      });
+      userWrap.appendChild(bar);
     }
     row.appendChild(userWrap);
   }
@@ -223,6 +259,22 @@ export function appendBubble(role, text, attachments = {}) {
   wrap.appendChild(row);
   wrap.scrollTop = wrap.scrollHeight;
   return bubble;
+}
+
+function toggleSpeakText(text) {
+  if (!window.speechSynthesis) {
+    showToast('القراءة الصوتية غير مدعومة في هذا المتصفح');
+    return;
+  }
+  if (window.speechSynthesis.speaking) {
+    window.speechSynthesis.cancel();
+    return;
+  }
+  const clean = String(text || '').trim();
+  if (!clean) return;
+  const u = new SpeechSynthesisUtterance(clean);
+  u.lang = /[\u0600-\u06FF]/.test(clean) ? 'ar-EG' : 'en-US';
+  window.speechSynthesis.speak(u);
 }
 
 function renderModelResponse(thinkingBubble, res) {
@@ -242,7 +294,8 @@ function renderModelResponse(thinkingBubble, res) {
         : payload.polls.length
           ? 'جهزتلك الأسئلة — اختار إجابتك:'
           : 'تم.');
-  appendBubble('model', replyText, payload);
+  const msgIndex = (getActiveThread()?.messages || []).length;
+  appendBubble('model', replyText, { ...payload, msgIndex });
   appendMessageToActiveThread('model', replyText, payload);
   fetchDashboard().then(renderDashboardData).catch(() => {});
 }

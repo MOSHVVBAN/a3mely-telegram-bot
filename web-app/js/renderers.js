@@ -102,7 +102,7 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
         <div class="file-card-info">
           <span class="file-badge">${ext}</span>
           <div class="file-meta">
-            <span class="file-name" dir="ltr"></span>
+            <span class="file-name"></span>
             <span class="file-size">${f.size_kb ? `${f.size_kb} KB` : ''}</span>
           </div>
         </div>
@@ -187,4 +187,60 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
       bubble.appendChild(linksWrap);
     }
   });
+}
+
+const ICONS = {
+  copy: '<svg class="ico" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  edit: '<svg class="ico" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  trash: '<svg class="ico" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
+  speak: '<svg class="ico" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
+  thumbUp: '<svg class="ico" viewBox="0 0 24 24"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z"/></svg>',
+  thumbDown: '<svg class="ico" viewBox="0 0 24 24"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22h0a3.13 3.13 0 0 1-3-3.88Z"/></svg>',
+  regen: '<svg class="ico" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>',
+};
+
+function makeIconBtn(svgHtml, title, onClick, extraClass = '') {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = `msg-icon-btn ${extraClass}`.trim();
+  b.title = title;
+  b.setAttribute('aria-label', title);
+  b.innerHTML = svgHtml;
+  b.onclick = onClick;
+  return b;
+}
+
+export function buildUserActionBar({ onEdit, onCopy, onDelete }) {
+  const bar = document.createElement('div');
+  bar.className = 'msg-actions-bar user-actions';
+  if (onEdit) bar.appendChild(makeIconBtn(ICONS.edit, 'تعديل', onEdit));
+  if (onCopy) bar.appendChild(makeIconBtn(ICONS.copy, 'نسخ', onCopy));
+  if (onDelete) bar.appendChild(makeIconBtn(ICONS.trash, 'حذف', onDelete, 'danger'));
+  return bar;
+}
+
+export function buildModelActionBar({ onCopy, onSpeak, onLike, onDislike, onRegenerate, onDelete }) {
+  const bar = document.createElement('div');
+  bar.className = 'msg-actions-bar model-actions';
+  if (onCopy) bar.appendChild(makeIconBtn(ICONS.copy, 'نسخ الرد', onCopy));
+  if (onSpeak) bar.appendChild(makeIconBtn(ICONS.speak, 'قراءة صوتية', onSpeak));
+  if (onLike) {
+    const upBtn = makeIconBtn(ICONS.thumbUp, 'رد ممتاز', () => {
+      upBtn.classList.toggle('active');
+      bar.querySelector('.dislike-btn')?.classList.remove('active');
+      onLike();
+    }, 'like-btn');
+    bar.appendChild(upBtn);
+  }
+  if (onDislike) {
+    const downBtn = makeIconBtn(ICONS.thumbDown, 'رد غير دقيق', () => {
+      downBtn.classList.toggle('active');
+      bar.querySelector('.like-btn')?.classList.remove('active');
+      onDislike();
+    }, 'dislike-btn');
+    bar.appendChild(downBtn);
+  }
+  if (onRegenerate) bar.appendChild(makeIconBtn(ICONS.regen, 'إعادة التوليد', onRegenerate));
+  if (onDelete) bar.appendChild(makeIconBtn(ICONS.trash, 'حذف', onDelete, 'danger'));
+  return bar;
 }
