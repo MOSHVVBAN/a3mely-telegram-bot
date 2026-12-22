@@ -14,10 +14,19 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from core.web_bot_adapter import WebBotAdapter
+from core.web_security import (
+    client_ip,
+    enforce_rate_limit,
+    issue_guest_session,
+    issue_web_session_token,
+    require_authenticated_user,
+    sanitize_client_history,
+    validate_base64_limit,
+)
 
 _DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 _BOT_USERNAME = "A3mely_bot"
@@ -94,11 +103,18 @@ def build_web_api_router() -> APIRouter:
 
     @router.get("/health")
     async def web_health() -> dict[str, Any]:
-        return {"ok": True, "brand": "A3MELY", "tagline": "say it, done."}
+        return {"ok": True, "brand": "A3MELY"}
+
+    @router.post("/guest")
+    async def web_guest(request: Request) -> dict[str, Any]:
+        enforce_rate_limit(f"guest:{client_ip(request)}", max_hits=12, window_sec=60)
+        guest_id, token = issue_guest_session()
+        return {"ok": True, "user_id": guest_id, "session_token": token}
 
     @router.post("/link/start")
-    async def web_link_start() -> dict[str, Any]:
-        code = secrets.token_hex(4).upper()
+    async def web_link_start(request: Request) -> dict[str, Any]:
+        enforce_rate_limit(f"link:{client_ip(request)}", max_hits=8, window_sec=60)
+        code = secrets.token_hex(8).upper()
         with _link_db() as conn:
             conn.execute("DELETE FROM web_link_codes WHERE expires_at < ?", (time.time(),))
             conn.execute(
@@ -128,11 +144,20 @@ def build_web_api_router() -> APIRouter:
             if uid > 0:
                 conn.execute("DELETE FROM web_link_codes WHERE code = ?", (clean,))
                 conn.commit()
-                return {"ok": True, "linked": True, "user_id": uid, "user_name": uname}
+                token = issue_web_session_token(uid, ttl_seconds=30 * 86400)
+                return {
+                    "ok": True,
+                    "linked": True,
+                    "user_id": uid,
+                    "user_name": uname,
+                    "session_token": token,
+                }
         return {"ok": True, "linked": False}
 
     @router.get("/dashboard")
-    async def web_dashboard(user_id: int = 1001, user_name: str = "") -> dict[str, Any]:
+    async def web_dashboard(request: Request, user_name: str = "") -> dict[str, Any]:
+        user_id = require_authenticated_user(request)
+        enforce_rate_limit(f"dash:{user_id}", max_hits=40, window_sec=60)
         from core.db import get_recent_messages, get_tasks, get_user_active_reminders
         from features.proactive_web_monitor import list_proactive_monitors
         from features.user_dossier import build_compact_user_dossier
@@ -175,7 +200,13 @@ def build_web_api_router() -> APIRouter:
         }
 
     @router.post("/chat")
-    async def web_chat(req: ChatRequest) -> dict[str, Any]:
+    async def web_chat(req: ChatRequest, request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"chat:{client_ip(request)}:{auth_uid}", max_hits=18, window_sec=60)
+        validate_base64_limit(req.file_base64)
+        validate_base64_limit(req.image_base64)
+        validate_base64_limit(req.audio_base64)
+
         msg = (req.message or "").strip()
         uploaded_b64 = req.file_base64 or req.image_base64
         if not msg and not uploaded_b64 and not req.audio_base64:
@@ -203,7 +234,7 @@ def build_web_api_router() -> APIRouter:
                     try:
                         from features.pdf_editor import save_active_pdf_doc
 
-                        save_active_pdf_doc(req.user_id, extracted_txt, title=fname or "مستند مرفق", filename=fname or "document.pdf")
+                        save_active_pdf_doc(auth_uid, extracted_txt, title=fname or "مستند مرفق", filename=fname or "document.pdf")
                     except Exception:
                         pass
                     header = f"[محتوى الملف المرفق: {fname or 'document'}]\n{extracted_txt}"
@@ -229,24 +260,25 @@ def build_web_api_router() -> APIRouter:
                 media_bytes = None
 
         web_bot = WebBotAdapter()
+        safe_history = sanitize_client_history(req.history)
         try:
             reply, _ = await run_agent(
                 web_bot,  # type: ignore[arg-type]
-                req.user_id,
-                req.user_id,
+                auth_uid,
+                auth_uid,
                 user_message=msg,
-                user_first_name=req.user_name or "صديقي",
+                user_first_name=(req.user_name or "صديقي")[:40],
                 media_bytes=media_bytes,
                 media_mime_type=media_mime,
-                history_override=req.history,
+                history_override=safe_history,
             )
             await save_message(
-                req.user_id,
+                auth_uid,
                 "user",
                 (req.message or "").strip() or (f"[ملف: {attached_label}]" if attached_label else ("[رسالة صوتية]" if req.audio_base64 else "[صورة]")),
             )
             if reply and reply.strip() != "__SILENT__":
-                await save_message(req.user_id, "model", reply)
+                await save_message(auth_uid, "model", reply)
             return {
                 "ok": True,
                 "reply": "" if reply == "__SILENT__" else reply,
@@ -266,30 +298,34 @@ def build_web_api_router() -> APIRouter:
             }
 
     @router.post("/tasks")
-    async def web_tasks(req: TaskRequest) -> dict[str, Any]:
+    async def web_tasks(req: TaskRequest, request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"tasks:{auth_uid}", max_hits=30, window_sec=60)
         from core.db import add_task, complete_task, delete_task
 
         act = req.action.strip().lower()
         if act == "add" and req.title.strip():
-            tid = await add_task(req.user_id, req.title.strip()[:200])
+            tid = await add_task(auth_uid, req.title.strip()[:200])
             return {"ok": True, "id": tid}
         if act == "complete" and req.task_id:
-            await complete_task(req.user_id, req.task_id)
+            await complete_task(auth_uid, req.task_id)
             return {"ok": True}
         if act == "delete" and req.task_id:
-            await delete_task(req.user_id, req.task_id)
+            await delete_task(auth_uid, req.task_id)
             return {"ok": True}
         return {"ok": False, "error": "Invalid task action"}
 
     @router.post("/monitors")
-    async def web_monitors(req: MonitorRequest) -> dict[str, Any]:
+    async def web_monitors(req: MonitorRequest, request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"mon:{auth_uid}", max_hits=20, window_sec=60)
         from features.proactive_web_monitor import create_proactive_monitor, delete_proactive_monitor
 
         act = req.action.strip().lower()
         if act == "create" and req.url.strip():
             mid = create_proactive_monitor(
-                req.user_id,
-                req.user_id,
+                auth_uid,
+                auth_uid,
                 req.url.strip(),
                 label=req.label or req.url[:45],
                 condition_text=req.condition,
@@ -297,7 +333,7 @@ def build_web_api_router() -> APIRouter:
             )
             return {"ok": True, "id": mid}
         if act == "delete" and req.monitor_id:
-            ok = delete_proactive_monitor(req.user_id, req.monitor_id)
+            ok = delete_proactive_monitor(auth_uid, req.monitor_id)
             return {"ok": ok}
         return {"ok": False, "error": "Invalid monitor action"}
 

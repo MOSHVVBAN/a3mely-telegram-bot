@@ -98,24 +98,42 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
 
       const infoRow = document.createElement('div');
       infoRow.className = 'file-card-row';
-      infoRow.innerHTML = `
-        <div class="file-card-info">
-          <span class="file-badge">${ext}</span>
-          <div class="file-meta">
-            <span class="file-name"></span>
-            <span class="file-size">${f.size_kb ? `${f.size_kb} KB` : ''}</span>
-          </div>
-        </div>
-        <div class="file-card-actions">
-          <button type="button" class="file-card-btn preview-btn">معاينة</button>
-          <a class="file-card-btn primary" download>تحميل</a>
-        </div>
-      `;
-      infoRow.querySelector('.file-name').textContent = fname;
-      const dl = infoRow.querySelector('a.file-card-btn');
-      dl.href = f.data_url;
+
+      const info = document.createElement('div');
+      info.className = 'file-card-info';
+      const badge = document.createElement('span');
+      badge.className = 'file-badge';
+      badge.textContent = ext;
+
+      const meta = document.createElement('div');
+      meta.className = 'file-meta';
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'file-name';
+      nameSpan.textContent = fname;
+      const sizeSpan = document.createElement('span');
+      sizeSpan.className = 'file-size';
+      sizeSpan.textContent = f.size_kb ? `${f.size_kb} KB` : '';
+      meta.append(nameSpan, sizeSpan);
+      info.append(badge, meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'file-card-actions';
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.className = 'file-card-btn preview-btn';
+      prevBtn.textContent = 'معاينة';
+      prevBtn.onclick = () => openFilePreview(f.data_url, f.mime);
+
+      const dl = document.createElement('a');
+      dl.className = 'file-card-btn primary';
+      dl.textContent = 'تحميل';
+      if (String(f.data_url || '').startsWith('data:')) {
+        dl.href = f.data_url;
+      }
       dl.download = fname;
-      infoRow.querySelector('.preview-btn').onclick = () => openFilePreview(f.data_url, f.mime);
+      actions.append(prevBtn, dl);
+
+      infoRow.append(info, actions);
       card.appendChild(infoRow);
       filesWrap.appendChild(card);
     });
@@ -176,9 +194,11 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
       const linksWrap = document.createElement('div');
       linksWrap.className = 'msg-action-links';
       c.buttons.forEach((b) => {
+        const rawUrl = String(b.url || '').trim();
+        if (!/^https?:\/\//i.test(rawUrl)) return;
         const a = document.createElement('a');
         a.className = 'action-link-btn';
-        a.href = b.url;
+        a.href = rawUrl;
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
         a.textContent = b.text || 'فتح الرابط';

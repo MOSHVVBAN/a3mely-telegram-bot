@@ -1,12 +1,52 @@
-// Clean HTTP API client talking to A3MELY FastAPI backend (/api/web/*)
-import { getApiBase, getUserId, getUserName } from './config.js';
+// Authenticated HTTP API client talking to A3MELY FastAPI backend (/api/web/*)
+import {
+  getApiBase,
+  getSessionToken,
+  getUserId,
+  getUserName,
+  setGuestSession,
+  setSessionToken,
+} from './config.js';
 
-async function requestJson(path, options = {}) {
+let guestInitPromise = null;
+
+export async function ensureSessionToken() {
+  const existing = getSessionToken();
+  if (existing) return existing;
+  if (!guestInitPromise) {
+    guestInitPromise = (async () => {
+      const resp = await fetch(`${getApiBase()}/api/web/guest`, { method: 'POST' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      if (data?.session_token && data?.user_id) {
+        setGuestSession(data.user_id, data.session_token);
+        return data.session_token;
+      }
+      return '';
+    })().finally(() => {
+      guestInitPromise = null;
+    });
+  }
+  return guestInitPromise;
+}
+
+async function requestJson(path, options = {}, { requireAuth = true } = {}) {
   const url = `${getApiBase()}${path}`;
-  const resp = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  });
+  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  if (requireAuth) {
+    const tok = await ensureSessionToken();
+    if (tok) headers.Authorization = `Bearer ${tok}`;
+  }
+  let resp = await fetch(url, { ...options, headers });
+  if (resp.status === 401 && requireAuth) {
+    // Token expired or rotated: transparently refresh guest session once
+    setSessionToken('');
+    const freshTok = await ensureSessionToken();
+    if (freshTok) {
+      headers.Authorization = `Bearer ${freshTok}`;
+      resp = await fetch(url, { ...options, headers });
+    }
+  }
   if (!resp.ok) {
     throw new Error(`HTTP ${resp.status}`);
   }
@@ -14,21 +54,20 @@ async function requestJson(path, options = {}) {
 }
 
 export async function checkHealth() {
-  return requestJson('/api/web/health');
+  return requestJson('/api/web/health', {}, { requireAuth: false });
 }
 
 export async function startTelegramLink() {
-  return requestJson('/api/web/link/start', { method: 'POST' });
+  return requestJson('/api/web/link/start', { method: 'POST' }, { requireAuth: false });
 }
 
 export async function pollTelegramLink(code) {
-  return requestJson(`/api/web/link/poll?code=${encodeURIComponent(code)}`);
+  return requestJson(`/api/web/link/poll?code=${encodeURIComponent(code)}`, {}, { requireAuth: false });
 }
 
 export async function fetchDashboard() {
-  const uid = getUserId();
   const name = encodeURIComponent(getUserName());
-  return requestJson(`/api/web/dashboard?user_id=${uid}&user_name=${name}`);
+  return requestJson(`/api/web/dashboard?user_name=${name}`);
 }
 
 export async function sendChatMessage({

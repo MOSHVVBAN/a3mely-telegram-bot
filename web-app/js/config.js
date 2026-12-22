@@ -40,14 +40,32 @@ export function setUserName(name) {
   return clean;
 }
 
-export function isTelegramLinked() {
-  return localStorage.getItem('a3mely_tg_linked') === '1';
+export function getSessionToken() {
+  return localStorage.getItem('a3mely_session_token') || '';
 }
 
-export function setTelegramLinked(userId, userName) {
+export function setSessionToken(token) {
+  const clean = String(token || '').trim();
+  if (clean) localStorage.setItem('a3mely_session_token', clean);
+  else localStorage.removeItem('a3mely_session_token');
+  return clean;
+}
+
+export function isTelegramLinked() {
+  return localStorage.getItem('a3mely_tg_linked') === '1' && Boolean(getSessionToken());
+}
+
+export function setTelegramLinked(userId, userName, sessionToken = '') {
   setUserId(userId);
   setUserName(userName);
+  if (sessionToken) setSessionToken(sessionToken);
   localStorage.setItem('a3mely_tg_linked', '1');
+}
+
+export function setGuestSession(userId, sessionToken) {
+  setUserId(userId);
+  setSessionToken(sessionToken);
+  localStorage.removeItem('a3mely_tg_linked');
 }
 
 export const QUICK_PROMPTS = [

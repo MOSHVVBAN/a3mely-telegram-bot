@@ -83,7 +83,7 @@ function bindTelegramLink() {
           const p = await pollTelegramLink(res.code);
           if (p?.linked && p.user_id) {
             clearInterval(linkPollTimer);
-            setTelegramLinked(p.user_id, p.user_name || 'حسابي');
+            setTelegramLinked(p.user_id, p.user_name || 'حسابي', p.session_token || '');
             btn.disabled = false;
             showToast(`تم ربط حساب ${p.user_name || 'تيليجرام'} بنجاح`);
             await loadInitialState();

@@ -204,12 +204,14 @@ async def _finish_oauth(uid: int, code: str) -> str:
 
 
 api = FastAPI()
+_EXTRA_ORIGIN = os.getenv("WEB_APP_ORIGIN", "").strip()
 api.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[o for o in [_EXTRA_ORIGIN] if o],
+    allow_origin_regex=r"^https://[a-z0-9-]+\.vercel\.app$|^https://moshvvban-a3mely-bot\.hf\.space$|^http://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 api.include_router(register_device_routes(STATE))
 from core.web_api import build_web_api_router
