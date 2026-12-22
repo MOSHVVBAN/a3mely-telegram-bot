@@ -37,7 +37,7 @@ export function renderWelcomeAndHistory(messages = []) {
     hero.className = 'hero-greeting';
     hero.innerHTML = `
       <img src="/assets/icon.png" alt="A3MELY" class="hero-logo-badge" />
-      <h2>لنبدأ يا ${name}</h2>
+      <h2>${name ? `لنبدأ يا ${name}` : 'أهلاً بك في A3MELY'}</h2>
       <p>اطلب أي حاجة بالمصري — بحث، مهام، مصاريف، أو تفاعل مباشر مع مواقعك.</p>
     `;
     wrap.appendChild(hero);

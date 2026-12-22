@@ -17,6 +17,14 @@ export async function checkHealth() {
   return requestJson('/api/web/health');
 }
 
+export async function startTelegramLink() {
+  return requestJson('/api/web/link/start', { method: 'POST' });
+}
+
+export async function pollTelegramLink(code) {
+  return requestJson(`/api/web/link/poll?code=${encodeURIComponent(code)}`);
+}
+
 export async function fetchDashboard() {
   const uid = getUserId();
   const name = encodeURIComponent(getUserName());

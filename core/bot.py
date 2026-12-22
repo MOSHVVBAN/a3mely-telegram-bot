@@ -150,6 +150,20 @@ async def handle_start(message: Message) -> None:
     await _touch_user(message)
     acknowledge_all_chat_nags(message.chat.id)
     user = message.from_user
+    parts = (message.text or "").strip().split(maxsplit=1)
+    if len(parts) == 2 and parts[1].startswith("weblink_"):
+        from core.web_api import confirm_web_link_code
+
+        code = parts[1].replace("weblink_", "", 1).strip()
+        if confirm_web_link_code(code, user.id, user.first_name or ""):
+            await message.answer(
+                f"✅ تم ربط حسابك ({user.first_name or 'حسابك'}) بموقع <b>A3MELY</b> بنجاح!\n"
+                "ارجع للموقع دلوقتي وهتلاقي كل مهامك ومراقباتك وذاكرتك متزامنة تلقائياً.",
+                parse_mode="HTML",
+            )
+            return
+        await message.answer("⚠️ رابط الربط منتهي الصلاحية — اضغط «ربط حساب تيليجرام» في الموقع من جديد.")
+        return
     await message.answer(
         f"أهلاً يا {user.first_name or 'صديقي'}! 👋\n"
         "معاك <b>A3MELY | اعملي</b> ✨\n\n"

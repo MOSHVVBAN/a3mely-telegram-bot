@@ -30,13 +30,24 @@ export function setUserId(id) {
 }
 
 export function getUserName() {
-  return localStorage.getItem('a3mely_user_name') || 'صديقي';
+  return localStorage.getItem('a3mely_user_name') || '';
 }
 
 export function setUserName(name) {
-  const clean = (name || 'صديقي').trim().slice(0, 40);
-  localStorage.setItem('a3mely_user_name', clean);
+  const clean = (name || '').trim().slice(0, 40);
+  if (clean) localStorage.setItem('a3mely_user_name', clean);
+  else localStorage.removeItem('a3mely_user_name');
   return clean;
+}
+
+export function isTelegramLinked() {
+  return localStorage.getItem('a3mely_tg_linked') === '1';
+}
+
+export function setTelegramLinked(userId, userName) {
+  setUserId(userId);
+  setUserName(userName);
+  localStorage.setItem('a3mely_tg_linked', '1');
 }
 
 export const QUICK_PROMPTS = [

@@ -168,17 +168,18 @@
       <section class="view-container" data-view="settings">
         <div class="panel-scroll">
           <div class="card">
-            <h3>ملفك المركّز عند اعملي</h3>
-            <pre class="dossier-pre" id="dossier-text"></pre>
+            <h3>ربط حساب تيليجرام بضغطة زر</h3>
+            <p style="font-size:13.5px;color:var(--text-muted);margin-bottom:14px;line-height:1.7;" id="tg-link-desc">
+              اربط حسابك على تيليجرام عشان تتزامن مهامك وتذكيراتك ومراقباتك وذاكرتك تلقائياً بين الموقع وتيليجرام.
+            </p>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+              <button type="button" class="primary-btn" id="tg-link-btn">ربط حساب تيليجرام الآن</button>
+              <span id="tg-link-status" style="font-size:13px;color:var(--brand-teal);font-weight:700;"></span>
+            </div>
           </div>
           <div class="card">
-            <h3>ربط الحساب والسيرفر</h3>
-            <form id="settings-form" class="inline-form" style="flex-direction:column;">
-              <input type="text" id="cfg-user-name" class="field-input" placeholder="اسمك" />
-              <input type="text" id="cfg-user-id" class="field-input" placeholder="معرف حسابك (Telegram User ID لمزامنة نفس بياناتك)" />
-              <input type="url" id="cfg-api-base" class="field-input" placeholder="رابط سيرفر A3MELY" />
-              <button type="submit" class="primary-btn" style="align-self:flex-start;">حفظ ومزامنة</button>
-            </form>
+            <h3>ملفك المركّز عند اعملي</h3>
+            <pre class="dossier-pre" id="dossier-text"></pre>
           </div>
         </div>
       </section>

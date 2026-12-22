@@ -8,10 +8,52 @@ from __future__ import annotations
 
 import base64
 import logging
+import secrets
+import sqlite3
+import time
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+
+_DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
+_BOT_USERNAME = "A3mely_bot"
+
+
+def _link_db() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(_DB_PATH), timeout=5.0)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS web_link_codes (
+            code TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL DEFAULT 0,
+            user_name TEXT NOT NULL DEFAULT '',
+            expires_at REAL NOT NULL
+        )
+        """
+    )
+    return conn
+
+
+def confirm_web_link_code(code: str, user_id: int, user_name: str) -> bool:
+    clean = (code or "").strip().upper()
+    if not clean:
+        return False
+    try:
+        with _link_db() as conn:
+            row = conn.execute("SELECT expires_at FROM web_link_codes WHERE code = ?", (clean,)).fetchone()
+            if not row or time.time() > float(row[0] or 0):
+                return False
+            conn.execute(
+                "UPDATE web_link_codes SET user_id = ?, user_name = ? WHERE code = ?",
+                (int(user_id), (user_name or "").strip()[:40], clean),
+            )
+            conn.commit()
+            return True
+    except Exception:
+        return False
 
 
 class _WebBotAdapter:
@@ -81,6 +123,41 @@ def build_web_api_router() -> APIRouter:
     async def web_health() -> dict[str, Any]:
         return {"ok": True, "brand": "A3MELY", "tagline": "say it, done."}
 
+    @router.post("/link/start")
+    async def web_link_start() -> dict[str, Any]:
+        code = secrets.token_hex(4).upper()
+        with _link_db() as conn:
+            conn.execute("DELETE FROM web_link_codes WHERE expires_at < ?", (time.time(),))
+            conn.execute(
+                "INSERT INTO web_link_codes (code, user_id, user_name, expires_at) VALUES (?, 0, '', ?)",
+                (code, time.time() + 600),
+            )
+            conn.commit()
+        return {
+            "ok": True,
+            "code": code,
+            "telegram_url": f"https://t.me/{_BOT_USERNAME}?start=weblink_{code}",
+        }
+
+    @router.get("/link/poll")
+    async def web_link_poll(code: str = "") -> dict[str, Any]:
+        clean = (code or "").strip().upper()
+        if not clean:
+            return {"ok": False, "linked": False}
+        with _link_db() as conn:
+            row = conn.execute(
+                "SELECT user_id, user_name, expires_at FROM web_link_codes WHERE code = ?",
+                (clean,),
+            ).fetchone()
+            if not row or time.time() > float(row[2] or 0):
+                return {"ok": True, "linked": False, "expired": True}
+            uid, uname = int(row[0] or 0), str(row[1] or "")
+            if uid > 0:
+                conn.execute("DELETE FROM web_link_codes WHERE code = ?", (clean,))
+                conn.commit()
+                return {"ok": True, "linked": True, "user_id": uid, "user_name": uname}
+        return {"ok": True, "linked": False}
+
     @router.get("/dashboard")
     async def web_dashboard(user_id: int = 1001, user_name: str = "") -> dict[str, Any]:
         from core.db import get_recent_messages, get_tasks, get_user_active_reminders
@@ -109,7 +186,10 @@ def build_web_api_router() -> APIRouter:
         except Exception:
             pass
         try:
-            dossier = build_compact_user_dossier(user_id, user_first_name=user_name)
+            raw_d = build_compact_user_dossier(user_id, user_first_name=user_name)
+            if raw_d:
+                lines = [ln for ln in raw_d.splitlines() if not ln.startswith("Compact User Dossier")]
+                dossier = "\n".join(lines).replace("• User:", "• الاسم:").replace("• Education:", "• الدراسة:").replace("• Skills:", "• المهارات:").replace("• Connected Sites (auto-login ready):", "• المواقع المربوطة:").replace("• Active Proactive Monitors:", "• المراقبات النشطة:").replace("• Note:", "• ملاحظة:")
         except Exception:
             pass
         return {
