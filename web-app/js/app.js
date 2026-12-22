@@ -15,6 +15,7 @@ import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailL
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
 import { getActiveThread, initThreads, mergeCloudThreads, renderThreadsSidebar, setThreadSelectHandler } from './threads.js';
 import { closeDrawer, initTheme, setConnectionStatus, showToast, switchView, toggleDrawer } from './ui.js';
+import { startAutoUpdateWatcher } from './updater.js';
 import { initVoiceButton } from './voice.js';
 
 let linkPollTimer = null;
@@ -322,4 +323,5 @@ document.addEventListener('DOMContentLoaded', () => {
   initVoiceButton(document.getElementById('voice-btn'), document.getElementById('chat-input'));
   loadInitialState();
   startLiveSyncLoop();
+  startAutoUpdateWatcher();
 });
