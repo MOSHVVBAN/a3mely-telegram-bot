@@ -1,3 +1,75 @@
+/* Smooth Split-Screen Inline Camera Drawer (Gemini Live feel) */
+.camera-drawer {
+  position: relative;
+  width: 100%;
+  max-height: 0;
+  overflow: hidden;
+  background: #09090B;
+  border-bottom: 0 solid var(--border);
+  transition: max-height 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+  opacity: 0;
+  flex-shrink: 0;
+}
+.camera-drawer.open {
+  max-height: 44dvh;
+  opacity: 1;
+  border-bottom-width: 1px;
+}
+.camera-drawer.is-flashing::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.75);
+  pointer-events: none;
+}
+
+.camera-drawer video {
+  width: 100%;
+  height: 44dvh;
+  object-fit: cover;
+  display: block;
+}
+
+.camera-overlay-controls {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 6px 14px;
+  border-radius: 99px;
+  background: rgba(9, 9, 11, 0.45);
+  backdrop-filter: blur(8px);
+}
+
+.cam-icon-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.cam-icon-btn:active { transform: scale(0.94); }
+
+.cam-shutter-btn {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 3px solid #FFFFFF;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+.cam-shutter-btn:active { transform: scale(0.88); }
+
 /* Gemini / Claude-grade Centered Hero Composer, Smooth Messages & Clean Panels */
 .chat-view-body {
   flex: 1;

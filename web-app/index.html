@@ -94,6 +94,18 @@
 
       <!-- View 1: Chat (Centered Hero Composer when empty!) -->
       <section class="view-container active" data-view="chat">
+        <div class="camera-drawer" id="camera-drawer" aria-label="كاميرا مدمجة">
+          <video id="camera-video" playsinline muted autoplay></video>
+          <div class="camera-overlay-controls">
+            <button type="button" class="cam-icon-btn" id="camera-close-btn" title="إغلاق الكاميرا">
+              <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+            <button type="button" class="cam-shutter-btn" id="camera-shutter-btn" title="التقاط صورة"></button>
+            <button type="button" class="cam-icon-btn" id="camera-flip-btn" title="تبديل الكاميرا">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            </button>
+          </div>
+        </div>
         <div class="chat-view-body is-empty" id="chat-view-body">
           <div class="chat-scroll" id="chat-messages"></div>
 

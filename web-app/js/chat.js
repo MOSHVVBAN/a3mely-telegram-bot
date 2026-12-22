@@ -1,5 +1,6 @@
 // Slim Chat view controller: multi-file upload (Images/PDF/Word/Excel) + inline Edit & Resend
 import { exportReplyPdf, fetchDashboard, sendChatMessage, uploadAttachmentFile } from './api.js';
+import { initInlineCamera } from './camera.js';
 import { getUserName, QUICK_PROMPTS } from './config.js';
 import { renderDashboardData } from './dashboard.js';
 import {
@@ -566,7 +567,13 @@ export function bindChatComposer() {
     }
   };
 
-  // Dedicated mobile-friendly attachment menu (Camera / Photo Gallery / Documents)
+  // Dedicated inline Split-Screen Camera Drawer (keeps Chat composer open below!)
+  const inlineCam = initInlineCamera({
+    onCapture: (file) => handleSelectedFile(file),
+    fallbackInput: cameraInput,
+  });
+
+  // Dedicated mobile-friendly attachment menu (Inline Camera / Photo Gallery / Documents)
   attachBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
     attachPop?.classList.toggle('open');
@@ -575,7 +582,7 @@ export function bindChatComposer() {
     btn.addEventListener('click', () => {
       const kind = btn.dataset.pick;
       attachPop.classList.remove('open');
-      if (kind === 'camera') cameraInput?.click();
+      if (kind === 'camera') inlineCam.open();
       else if (kind === 'gallery') galleryInput?.click();
       else docInput?.click();
     });
