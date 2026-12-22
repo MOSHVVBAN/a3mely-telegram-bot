@@ -64,6 +64,9 @@ class ChatRequest(BaseModel):
     message: str = ""
     image_base64: str | None = None
     image_mime: str | None = None
+    file_base64: str | None = None
+    file_mime: str | None = None
+    file_name: str | None = None
     audio_base64: str | None = None
     audio_mime: str | None = None
     history: list[dict[str, str]] | None = None
@@ -174,20 +177,37 @@ def build_web_api_router() -> APIRouter:
     @router.post("/chat")
     async def web_chat(req: ChatRequest) -> dict[str, Any]:
         msg = (req.message or "").strip()
-        if not msg and not req.image_base64 and not req.audio_base64:
+        uploaded_b64 = req.file_base64 or req.image_base64
+        if not msg and not uploaded_b64 and not req.audio_base64:
             raise HTTPException(status_code=400, detail="Empty message")
 
         from core.agent import run_agent
         from core.db import save_message
+        from core.web_file_parser import extract_uploaded_file_for_agent
 
         media_bytes = None
         media_mime = None
         transcript = ""
-        if req.image_base64:
+        attached_label = ""
+        if uploaded_b64:
             try:
-                raw_b64 = req.image_base64.split(",", 1)[-1]
-                media_bytes = base64.b64decode(raw_b64)
-                media_mime = req.image_mime or "image/jpeg"
+                raw_b64 = uploaded_b64.split(",", 1)[-1]
+                raw_bytes = base64.b64decode(raw_b64)
+                fname = (req.file_name or "").strip()
+                fmime = (req.file_mime or req.image_mime or "").strip()
+                attached_label = fname or "ملف مرفق"
+                extracted_txt, media_bytes, media_mime = extract_uploaded_file_for_agent(
+                    raw_bytes, filename=fname, mime=fmime
+                )
+                if extracted_txt:
+                    try:
+                        from features.pdf_editor import save_active_pdf_doc
+
+                        save_active_pdf_doc(req.user_id, extracted_txt, title=fname or "مستند مرفق", filename=fname or "document.pdf")
+                    except Exception:
+                        pass
+                    header = f"[محتوى الملف المرفق: {fname or 'document'}]\n{extracted_txt}"
+                    msg = f"{msg}\n\n{header}".strip() if msg else f"حلّل ولخّص محتوى الملف المرفق:\n\n{header}"
             except Exception:
                 media_bytes = None
         elif req.audio_base64:
@@ -220,7 +240,11 @@ def build_web_api_router() -> APIRouter:
                 media_mime_type=media_mime,
                 history_override=req.history,
             )
-            await save_message(req.user_id, "user", msg or ("[رسالة صوتية]" if req.audio_base64 else "[صورة]"))
+            await save_message(
+                req.user_id,
+                "user",
+                (req.message or "").strip() or (f"[ملف: {attached_label}]" if attached_label else ("[رسالة صوتية]" if req.audio_base64 else "[صورة]")),
+            )
             if reply and reply.strip() != "__SILENT__":
                 await save_message(req.user_id, "model", reply)
             return {

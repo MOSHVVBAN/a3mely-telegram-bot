@@ -1,15 +1,41 @@
-// Slim Chat view controller (uses renderers.js as single source of truth for display)
+// Slim Chat view controller: multi-file upload (Images/PDF/Word/Excel) + inline Edit & Resend
 import { fetchDashboard, sendChatMessage } from './api.js';
 import { getUserName, QUICK_PROMPTS } from './config.js';
 import { renderDashboardData } from './dashboard.js';
 import { renderAttachments, renderFormattedText } from './renderers.js';
-import { appendMessageToActiveThread, createNewThread, getActiveThread } from './threads.js';
+import {
+  appendMessageToActiveThread,
+  createNewThread,
+  getActiveThread,
+  truncateActiveThreadFrom,
+} from './threads.js';
 import { showToast, switchView } from './ui.js';
 
-let pendingImageBase64 = null;
-let pendingImageMime = null;
+const FILE_ACCEPT = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.json';
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+
+let pendingFile = null; // { base64, mime, name }
 let sending = false;
 let activeMode = 'chat';
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new Error('no file'));
+    if (file.size > MAX_UPLOAD_BYTES) {
+      showToast('حجم الملف أكبر من 15 ميجا');
+      return reject(new Error('too large'));
+    }
+    const reader = new FileReader();
+    reader.onload = () =>
+      resolve({
+        base64: String(reader.result || ''),
+        mime: file.type || 'application/octet-stream',
+        name: file.name || 'file',
+      });
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
 
 export function renderWelcomeAndHistory(messages = []) {
   const body = document.getElementById('chat-view-body');
@@ -46,14 +72,90 @@ export function renderWelcomeAndHistory(messages = []) {
   }
 
   body.classList.remove('is-empty');
-  messages.forEach((m) =>
+  messages.forEach((m, idx) =>
     appendBubble(m.role === 'user' ? 'user' : 'model', m.content, {
       images: m.images || [],
       files: m.files || [],
       polls: m.polls || [],
       cards: m.cards || [],
+      msgIndex: idx,
     })
   );
+}
+
+function openInlineEdit(row, origText, msgIndex) {
+  if (sending || row.querySelector('.edit-box')) return;
+  const origBubble = row.querySelector('.msg-user-wrap');
+  if (!origBubble) return;
+  origBubble.style.display = 'none';
+
+  let editFile = null;
+  const box = document.createElement('div');
+  box.className = 'edit-box';
+
+  const ta = document.createElement('textarea');
+  ta.className = 'edit-textarea';
+  ta.rows = Math.min(6, Math.max(2, origText.split('\n').length));
+  ta.value = origText;
+
+  const fileTag = document.createElement('div');
+  fileTag.className = 'edit-file-tag';
+  fileTag.style.display = 'none';
+
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = FILE_ACCEPT;
+  fileInput.hidden = true;
+  fileInput.onchange = async () => {
+    const f = fileInput.files?.[0];
+    if (!f) return;
+    try {
+      editFile = await readFileAsDataUrl(f);
+      fileTag.textContent = `مرفق: ${editFile.name}`;
+      fileTag.style.display = 'inline-flex';
+    } catch (_) {}
+  };
+
+  const actions = document.createElement('div');
+  actions.className = 'edit-actions';
+
+  const attachBtn = document.createElement('button');
+  attachBtn.type = 'button';
+  attachBtn.className = 'small-btn';
+  attachBtn.textContent = 'إرفاق صورة / ملف';
+  attachBtn.onclick = () => fileInput.click();
+
+  const rightBtns = document.createElement('div');
+  rightBtns.className = 'edit-actions-right';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'small-btn';
+  cancelBtn.textContent = 'إلغاء';
+  cancelBtn.onclick = () => {
+    box.remove();
+    origBubble.style.display = '';
+  };
+
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'primary-btn';
+  saveBtn.style.padding = '6px 14px';
+  saveBtn.style.fontSize = '12.5px';
+  saveBtn.textContent = 'حفظ وإرسال';
+  saveBtn.onclick = async () => {
+    const updated = ta.value.trim();
+    if (!updated && !editFile) return;
+    const remaining = truncateActiveThreadFrom(msgIndex);
+    renderWelcomeAndHistory(remaining);
+    await sendTextWithAttachment(updated, editFile);
+  };
+
+  rightBtns.append(cancelBtn, saveBtn);
+  actions.append(attachBtn, rightBtns);
+  box.append(ta, fileTag, fileInput, actions);
+  row.appendChild(box);
+  ta.focus();
 }
 
 export function appendBubble(role, text, attachments = {}) {
@@ -102,7 +204,19 @@ export function appendBubble(role, text, attachments = {}) {
     modelWrap.append(head, bubble);
     row.append(av, modelWrap);
   } else {
-    row.appendChild(bubble);
+    const userWrap = document.createElement('div');
+    userWrap.className = 'msg-user-wrap';
+    userWrap.appendChild(bubble);
+
+    if (typeof attachments.msgIndex === 'number') {
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'msg-edit-btn';
+      editBtn.textContent = 'تعديل';
+      editBtn.onclick = () => openInlineEdit(row, text || '', attachments.msgIndex);
+      userWrap.appendChild(editBtn);
+    }
+    row.appendChild(userWrap);
   }
 
   renderAttachments(bubble, text, attachments);
@@ -142,32 +256,36 @@ function getActiveThreadHistory(limit = 12) {
     .map((m) => ({ role: m.role === 'user' ? 'user' : 'model', content: m.content.slice(0, 3500) }));
 }
 
-export async function triggerSend(overrideText = null) {
+async function sendTextWithAttachment(rawText, fileObj) {
   if (sending) return;
+  if (!rawText && !fileObj) return;
   const input = document.getElementById('chat-input');
   const sendBtn = document.getElementById('send-btn');
-  const rawText = (overrideText !== null ? overrideText : input?.value || '').trim();
-  if (!rawText && !pendingImageBase64) return;
 
   sending = true;
   if (sendBtn) sendBtn.disabled = true;
-  if (input && overrideText === null) input.value = '';
 
   const historyPayload = getActiveThreadHistory(12);
-  const userDisplay = rawText || 'صورة مرفقة';
-  appendBubble('user', userDisplay);
+  const msgIndex = (getActiveThread()?.messages || []).length;
+  const userDisplay = rawText
+    ? fileObj
+      ? `${rawText}\n[مرفق: ${fileObj.name}]`
+      : rawText
+    : `[مرفق: ${fileObj.name}]`;
+
+  appendBubble('user', userDisplay, { msgIndex });
   appendMessageToActiveThread('user', userDisplay);
   const thinkingBubble = appendBubble('model', 'جاري التفكير والتنفيذ...');
 
-  const imgB64 = pendingImageBase64;
-  const imgMime = pendingImageMime;
-  clearAttachment();
-
   try {
+    const isImg = fileObj?.mime?.startsWith('image/');
     const res = await sendChatMessage({
       message: rawText,
-      imageBase64: imgB64,
-      imageMime: imgMime,
+      imageBase64: isImg ? fileObj.base64 : null,
+      imageMime: isImg ? fileObj.mime : null,
+      fileBase64: fileObj ? fileObj.base64 : null,
+      fileMime: fileObj ? fileObj.mime : null,
+      fileName: fileObj ? fileObj.name : null,
       history: historyPayload,
     });
     renderModelResponse(thinkingBubble, res);
@@ -182,6 +300,16 @@ export async function triggerSend(overrideText = null) {
   }
 }
 
+export async function triggerSend(overrideText = null) {
+  const input = document.getElementById('chat-input');
+  const rawText = (overrideText !== null ? overrideText : input?.value || '').trim();
+  if (!rawText && !pendingFile) return;
+  if (input && overrideText === null) input.value = '';
+  const fileObj = pendingFile;
+  clearAttachment();
+  await sendTextWithAttachment(rawText, fileObj);
+}
+
 export async function sendVoiceNote(audioBase64, audioMime = 'audio/webm') {
   if (sending || !audioBase64) return;
   const sendBtn = document.getElementById('send-btn');
@@ -189,7 +317,8 @@ export async function sendVoiceNote(audioBase64, audioMime = 'audio/webm') {
   if (sendBtn) sendBtn.disabled = true;
 
   const historyPayload = getActiveThreadHistory(12);
-  const userBubble = appendBubble('user', 'رسالة صوتية...');
+  const msgIndex = (getActiveThread()?.messages || []).length;
+  const userBubble = appendBubble('user', 'رسالة صوتية...', { msgIndex });
   const thinkingBubble = appendBubble('model', 'جاري سماع رسالتك وتنفيذها...');
 
   try {
@@ -240,28 +369,20 @@ export function bindChatComposer() {
   attachBtn?.addEventListener('click', () => fileInput?.click());
   clearBtn?.addEventListener('click', clearAttachment);
 
-  fileInput?.addEventListener('change', () => {
+  fileInput?.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      showToast('حجم الصورة أكبر من 5 ميجا');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      pendingImageBase64 = String(reader.result || '');
-      pendingImageMime = file.type || 'image/jpeg';
+    try {
+      pendingFile = await readFileAsDataUrl(file);
       const nameEl = document.getElementById('attach-name');
-      if (nameEl) nameEl.textContent = file.name;
+      if (nameEl) nameEl.textContent = pendingFile.name;
       document.getElementById('attach-preview')?.classList.add('show');
-    };
-    reader.readAsDataURL(file);
+    } catch (_) {}
   });
 }
 
 function clearAttachment() {
-  pendingImageBase64 = null;
-  pendingImageMime = null;
+  pendingFile = null;
   const fileInput = document.getElementById('image-file-input');
   if (fileInput) fileInput.value = '';
   document.getElementById('attach-preview')?.classList.remove('show');
