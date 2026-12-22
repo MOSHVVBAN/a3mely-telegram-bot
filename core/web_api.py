@@ -67,14 +67,18 @@ class _WebBotAdapter:
         return None
 
     async def send_message(self, chat_id: int = 0, text: str = "", reply_markup=None, **_kwargs):
+        txt = str(text or "")
+        # Ignore temporary LiveProgressTracker status bubbles in Web UI cards
+        if "شغّال على طلبك دلوقتي" in txt or "تقدم تنفيذ طلبك" in txt:
+            return type("_Msg", (), {"message_id": 0})()
         btns: list[dict[str, str]] = []
         if reply_markup is not None and getattr(reply_markup, "inline_keyboard", None):
             for row in reply_markup.inline_keyboard:
                 for b in row:
                     if getattr(b, "url", None):
                         btns.append({"text": str(getattr(b, "text", "")), "url": str(b.url)})
-        if text or btns:
-            self.cards.append({"text": str(text or ""), "buttons": btns})
+        if btns:
+            self.cards.append({"text": txt, "buttons": btns})
         return type("_Msg", (), {"message_id": len(self.cards)})()
 
     async def edit_message_text(self, **_kwargs) -> None:

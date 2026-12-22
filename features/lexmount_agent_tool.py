@@ -138,11 +138,16 @@ async def execute_browser_interact(
 
     note = ""
     try:
-        if act == "open" or not reused:
-            opened = await _run_cli("action", "open-url", "--session-id", sid, "--url", active_url, timeout_sec=25.0)
+        if act == "open" or not reused or (act == "screenshot" and (url or "").strip()):
+            opened = await _run_cli("action", "open-url", "--session-id", sid, "--url", active_url, timeout_sec=28.0)
+            if not opened.get("ok") and reused:
+                await touch_or_close_session(user_id, active_url, sid, _run_cli, force_close=True)
+                sid, _ = await acquire_user_lexmount_session(user_id, active_url, _run_cli)
+                if sid:
+                    opened = await _run_cli("action", "open-url", "--session-id", sid, "--url", active_url, timeout_sec=28.0)
             if not opened.get("ok"):
                 return f"OPEN_FAILED: تعذر فتح {active_url} — جرب رابطاً آخر أو أعد المحاولة."
-            await asyncio.sleep(1.8)
+            await asyncio.sleep(2.2)
             note = f"[تم فتح {active_url}]"
 
         if act == "click":
