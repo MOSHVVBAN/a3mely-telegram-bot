@@ -285,7 +285,7 @@ STRICT QUALITY BAR:
    - `.callout` and `.callout.warn` boxes for core principles & key notes
    - `.timeline-item` (with `.timeline-badge`) for chronological history, stages, or step-by-step plans
    - `.two-col` with two `.col-card` boxes where comparisons help
-   - Optional clean inline `<svg viewBox="0 0 640 160" width="100%">` inside `.svg-figure` (ONLY simple clean geometric diagrams/charts with crisp Arabic/English labels and NO overlapping text).
+   - **NEVER output `<svg>` elements containing Arabic text** (WeasyPrint breaks Arabic ligatures inside SVG `<text>`!). Use clean HTML/CSS layouts (`.stat-grid`, `.timeline-item`, `.two-col`, `<table>`, `.callout`) for ALL diagrams, charts, and timelines instead — Arabic renders flawlessly in HTML!
 4. Language: Write in fluent, polished Modern Standard Arabic (or English if requested in English).
 5. Output ONLY valid, closed HTML fragment tags."""
 
@@ -303,6 +303,13 @@ def _strip_html_fences(raw: str) -> str:
         s = m.group(1)
     # Clean accidental doubled parentheses emitted by smaller models
     s = re.sub(r"\(\(([^()]+)\)\)", r"(\1)", s)
+    # Strip any <svg> (or its .svg-figure wrapper) containing Arabic text because WeasyPrint disconnects Arabic ligatures inside SVG <text>
+    def _drop_arabic_svg(match: re.Match) -> str:
+        blk = match.group(0)
+        return "" if re.search(r"[\u0600-\u06FF]", blk) else blk
+
+    s = re.sub(r'<div[^>]*class="[^"]*svg-figure[^"]*"[^>]*>[\s\S]*?<svg[\s\S]*?</svg>[\s\S]*?</div>', _drop_arabic_svg, s, flags=re.I)
+    s = re.sub(r"<svg[\s\S]*?</svg>", _drop_arabic_svg, s, flags=re.I)
     return s.strip()
 
 
