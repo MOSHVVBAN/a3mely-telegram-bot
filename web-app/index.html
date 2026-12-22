@@ -92,10 +92,28 @@
           <div class="chat-scroll" id="chat-messages"></div>
 
           <div class="composer-wrap">
-            <div class="composer-card">
+            <div class="composer-card" id="composer-card">
               <div class="attach-preview" id="attach-preview">
                 <span id="attach-name"></span>
                 <button type="button" class="small-btn danger" id="clear-attach-btn" style="padding:1px 7px;">✕</button>
+              </div>
+              <div class="voice-live-bar" id="voice-live-bar" aria-live="polite">
+                <div class="voice-live-left">
+                  <span class="voice-live-dot"></span>
+                  <div class="voice-wave" aria-hidden="true">
+                    <span></span><span></span><span></span><span></span><span></span>
+                  </div>
+                  <span class="voice-live-text" id="voice-live-text">جاري الاستماع...</span>
+                </div>
+                <div class="voice-live-actions">
+                  <span class="voice-timer" id="voice-timer">0:00</span>
+                  <button type="button" class="voice-ctrl-btn" id="voice-cancel-btn" title="إلغاء">
+                    <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                  </button>
+                  <button type="button" class="voice-ctrl-btn confirm" id="voice-done-btn" title="إنهاء وإدراج">
+                    <svg class="ico" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+                  </button>
+                </div>
               </div>
               <textarea id="chat-input" class="composer-input" rows="2" placeholder="اكتب طلبك أو اتكلم بالمصري..."></textarea>
               <div class="composer-toolbar">

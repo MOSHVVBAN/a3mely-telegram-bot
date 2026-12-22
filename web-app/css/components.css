@@ -302,6 +302,122 @@
   background: rgba(239, 68, 68, 0.12);
 }
 
+/* Inline Live Voice Waveform Bar (Gemini / ChatGPT style) */
+.voice-live-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+.composer-card.is-recording {
+  border-color: var(--brand-blue);
+}
+.composer-card.is-recording .voice-live-bar {
+  display: flex;
+}
+.composer-card.is-recording .composer-input,
+.composer-card.is-recording .composer-toolbar {
+  display: none;
+}
+
+.voice-live-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.voice-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--brand-danger);
+  flex-shrink: 0;
+  animation: voicePulse 1.2s ease-in-out infinite;
+}
+
+.voice-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.voice-wave span {
+  width: 3px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--brand-blue);
+  animation: voiceWave 0.9s ease-in-out infinite;
+}
+.voice-wave span:nth-child(2) { animation-delay: 0.12s; }
+.voice-wave span:nth-child(3) { animation-delay: 0.24s; }
+.voice-wave span:nth-child(4) { animation-delay: 0.36s; }
+.voice-wave span:nth-child(5) { animation-delay: 0.48s; }
+
+.voice-live-text {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.voice-live-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.voice-timer {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  margin-left: 4px;
+}
+
+.voice-ctrl-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.voice-ctrl-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.voice-ctrl-btn.confirm {
+  background: var(--brand-blue);
+  border-color: var(--brand-blue);
+  color: #FFFFFF;
+}
+.voice-ctrl-btn.confirm:hover {
+  background: var(--brand-blue-hover);
+}
+
+@keyframes voiceWave {
+  0%, 100% { height: 5px; opacity: 0.55; }
+  50% { height: 17px; opacity: 1; }
+}
+@keyframes voicePulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.45; }
+}
+
 /* Subtle Suggestion Pills under Hero Composer */
 .hero-suggestions {
   max-width: 720px;
