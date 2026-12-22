@@ -6,6 +6,42 @@ const ACTIVE_KEY = 'a3mely_active_thread_id';
 
 let threads = [];
 let activeThreadId = null;
+let searchQuery = '';
+let showArchived = false;
+
+export function setThreadSearchQuery(q = '') {
+  searchQuery = String(q || '').trim().toLowerCase();
+  renderThreadsSidebar();
+}
+
+export function toggleShowArchived() {
+  showArchived = !showArchived;
+  renderThreadsSidebar();
+  return showArchived;
+}
+
+export function togglePinThread(id) {
+  const t = threads.find((x) => x.id === id);
+  if (!t) return;
+  t.pinned = !t.pinned;
+  t.updatedAt = Date.now();
+  saveAll();
+  renderThreadsSidebar();
+  pushThreadToCloud(t);
+  return t.pinned;
+}
+
+export function toggleArchiveThread(id) {
+  const t = threads.find((x) => x.id === id);
+  if (!t) return;
+  t.archived = !t.archived;
+  if (t.archived) t.pinned = false;
+  t.updatedAt = Date.now();
+  saveAll();
+  renderThreadsSidebar();
+  pushThreadToCloud(t);
+  return t.archived;
+}
 
 function pushThreadToCloud(thread) {
   if (!thread || !thread.id) return;
@@ -231,8 +267,16 @@ export function setThreadSelectHandler(cb) {
 
 export function renderThreadsSidebar() {
   const list = document.getElementById('threads-list');
+  const archBtn = document.getElementById('toggle-archived-btn');
   if (!list) return;
   list.innerHTML = '';
+
+  const archivedCount = threads.filter((t) => t.archived).length;
+  if (archBtn) {
+    archBtn.classList.toggle('active', showArchived);
+    archBtn.textContent = showArchived ? 'النشطة' : archivedCount ? `الأرشيف (${archivedCount})` : 'الأرشيف';
+    archBtn.style.display = archivedCount || showArchived ? '' : 'none';
+  }
 
   if (!threads.length) {
     const empty = document.createElement('div');
@@ -242,31 +286,130 @@ export function renderThreadsSidebar() {
     return;
   }
 
-  threads.forEach((t) => {
-    const row = document.createElement('div');
-    row.className = `thread-item ${t.id === activeThreadId ? 'active' : ''}`;
+  const getSnippet = (t) => {
+    if (!searchQuery) return '';
+    const titleHit = String(t.title || '').toLowerCase().includes(searchQuery);
+    const msgs = Array.isArray(t.messages) ? t.messages : [];
+    for (const m of msgs) {
+      const txt = String(m?.content || '');
+      const idx = txt.toLowerCase().indexOf(searchQuery);
+      if (idx !== -1) {
+        const start = Math.max(0, idx - 18);
+        const end = Math.min(txt.length, idx + searchQuery.length + 34);
+        return `${start > 0 ? '…' : ''}${txt.slice(start, end).replace(/\s+/g, ' ').trim()}${end < txt.length ? '…' : ''}`;
+      }
+    }
+    return titleHit ? '' : null;
+  };
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'thread-title-btn';
-    btn.textContent = t.title || 'محادثة';
-    btn.onclick = () => {
-      const chosen = selectThread(t.id);
-      if (onSelectCb) onSelectCb(chosen);
-    };
+  const matched = threads
+    .map((t) => {
+      if (!searchQuery) {
+        if (showArchived ? !t.archived : Boolean(t.archived)) return null;
+        return { thread: t, snippet: '' };
+      }
+      const titleHit = String(t.title || '').toLowerCase().includes(searchQuery);
+      const snippet = getSnippet(t);
+      if (!titleHit && snippet === null) return null;
+      return { thread: t, snippet: snippet || '' };
+    })
+    .filter(Boolean);
 
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'thread-del-btn';
-    del.title = 'حذف المحادثة';
-    del.textContent = '×';
-    del.onclick = (e) => {
-      e.stopPropagation();
-      const next = deleteThread(t.id);
-      if (onSelectCb) onSelectCb(next);
-    };
+  if (!matched.length) {
+    const empty = document.createElement('div');
+    empty.className = 'thread-empty';
+    empty.textContent = searchQuery
+      ? 'لا توجد نتائج مطابقة لبحثك'
+      : showArchived
+        ? 'لا توجد محادثات مؤرشفة'
+        : 'لا توجد محادثات نشطة';
+    list.appendChild(empty);
+    return;
+  }
 
-    row.append(btn, del);
-    list.appendChild(row);
-  });
+  const renderGroup = (label, items) => {
+    if (!items.length) return;
+    if (label) {
+      const lbl = document.createElement('div');
+      lbl.className = 'threads-group-label';
+      lbl.textContent = label;
+      list.appendChild(lbl);
+    }
+    items.forEach(({ thread: t, snippet }) => {
+      const row = document.createElement('div');
+      row.className = `thread-item ${t.id === activeThreadId ? 'active' : ''} ${t.pinned ? 'is-pinned' : ''}`;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'thread-title-btn';
+      const titleSpan = document.createElement('span');
+      titleSpan.className = 'thread-title-text';
+      titleSpan.textContent = t.title || 'محادثة';
+      btn.appendChild(titleSpan);
+      if (snippet) {
+        const sn = document.createElement('span');
+        sn.className = 'thread-snippet';
+        sn.textContent = snippet;
+        btn.appendChild(sn);
+      }
+      btn.onclick = () => {
+        const chosen = selectThread(t.id);
+        if (onSelectCb) onSelectCb(chosen);
+      };
+
+      const actions = document.createElement('div');
+      actions.className = 'thread-row-actions';
+
+      if (!t.archived) {
+        const pinBtn = document.createElement('button');
+        pinBtn.type = 'button';
+        pinBtn.className = `thread-act-btn ${t.pinned ? 'is-on' : ''}`;
+        pinBtn.title = t.pinned ? 'إلغاء التثبيت' : 'تثبيت فوق';
+        pinBtn.innerHTML =
+          '<svg class="ico" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
+        pinBtn.onclick = (e) => {
+          e.stopPropagation();
+          togglePinThread(t.id);
+        };
+        actions.appendChild(pinBtn);
+      }
+
+      const archAct = document.createElement('button');
+      archAct.type = 'button';
+      archAct.className = 'thread-act-btn';
+      archAct.title = t.archived ? 'إرجاع للنشطة' : 'أرشفة';
+      archAct.innerHTML =
+        '<svg class="ico" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="5" rx="2"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/></svg>';
+      archAct.onclick = (e) => {
+        e.stopPropagation();
+        toggleArchiveThread(t.id);
+      };
+      actions.appendChild(archAct);
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'thread-act-btn danger';
+      del.title = 'حذف المحادثة';
+      del.innerHTML =
+        '<svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+      del.onclick = (e) => {
+        e.stopPropagation();
+        const next = deleteThread(t.id);
+        if (onSelectCb) onSelectCb(next);
+      };
+      actions.appendChild(del);
+
+      row.append(btn, actions);
+      list.appendChild(row);
+    });
+  };
+
+  if (searchQuery || showArchived) {
+    renderGroup(searchQuery ? `نتائج البحث (${matched.length})` : `المؤرشفة (${matched.length})`, matched);
+  } else {
+    const pinnedItems = matched.filter((x) => x.thread.pinned);
+    const recentItems = matched.filter((x) => !x.thread.pinned);
+    renderGroup(pinnedItems.length ? 'مثبّتة' : '', pinnedItems);
+    renderGroup(pinnedItems.length ? 'الأخيرة' : '', recentItems);
+  }
 }

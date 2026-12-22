@@ -104,6 +104,55 @@
   padding: 8px 10px 2px;
 }
 
+.threads-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.threads-arch-toggle {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.threads-arch-toggle:hover,
+.threads-arch-toggle.active {
+  background: var(--bg-active);
+  color: var(--brand-blue);
+}
+
+.thread-search-wrap {
+  padding: 2px 4px 4px;
+}
+
+.thread-search-input {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+.thread-search-input:focus {
+  border-color: var(--brand-blue);
+}
+
+.threads-group-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 6px 8px 2px;
+}
+
 .nav-list {
   display: flex;
   flex-direction: column;
@@ -174,26 +223,66 @@
   color: var(--text-secondary);
   padding: 7px 6px;
   cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.thread-title-text {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  width: 100%;
+}
+.thread-snippet {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
 }
 .thread-item.active .thread-title-btn { color: var(--brand-blue); }
 
-.thread-del-btn {
+.thread-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.14s;
+}
+.thread-item:hover .thread-row-actions,
+.thread-item.is-pinned .thread-row-actions {
+  opacity: 1;
+}
+
+.thread-act-btn {
+  width: 24px;
+  height: 24px;
   border: none;
   background: transparent;
   color: var(--text-muted);
-  font-size: 16px;
-  line-height: 1;
-  padding: 4px 6px;
   border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s, color 0.15s;
 }
-.thread-item:hover .thread-del-btn { opacity: 1; }
-.thread-del-btn:hover { color: var(--brand-danger); }
+.thread-act-btn svg.ico {
+  width: 13px;
+  height: 13px;
+}
+.thread-act-btn:hover {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+.thread-act-btn.is-on {
+  color: var(--brand-blue);
+}
+.thread-act-btn.danger:hover {
+  color: var(--brand-danger);
+}
 
 .nav-badge {
   margin-right: auto;

@@ -13,7 +13,7 @@ import {
 import { bindChatComposer, renderWelcomeAndHistory, setDynamicSuggestions } from './chat.js';
 import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailLinked, setTelegramLinked } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
-import { getActiveThread, initThreads, mergeCloudThreads, renderThreadsSidebar, setThreadSelectHandler } from './threads.js';
+import { getActiveThread, initThreads, mergeCloudThreads, renderThreadsSidebar, setThreadSearchQuery, setThreadSelectHandler, toggleShowArchived } from './threads.js';
 import { checkProactiveAlerts, initProactiveFeatures } from './proactive.js';
 import { closeDrawer, initTheme, setConnectionStatus, showToast, switchView, toggleDrawer } from './ui.js';
 import { startAutoUpdateWatcher } from './updater.js';
@@ -300,6 +300,12 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('menu-btn')?.addEventListener('click', toggleDrawer);
   document.getElementById('collapse-sidebar-btn')?.addEventListener('click', toggleDrawer);
   document.getElementById('drawer-backdrop')?.addEventListener('click', closeDrawer);
+  document.getElementById('thread-search-input')?.addEventListener('input', (e) => {
+    setThreadSearchQuery(e.target.value || '');
+  });
+  document.getElementById('toggle-archived-btn')?.addEventListener('click', () => {
+    toggleShowArchived();
+  });
 
   document.getElementById('share-chat-btn')?.addEventListener('click', async () => {
     const cur = getActiveThread();

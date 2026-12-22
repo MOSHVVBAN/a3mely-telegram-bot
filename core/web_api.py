@@ -72,6 +72,7 @@ class ChatRequest(BaseModel):
     user_name: str = "صديقي"
     message: str = ""
     file_id: str | None = None
+    file_ids: list[str] | None = None
     image_base64: str | None = None
     image_mime: str | None = None
     file_base64: str | None = None
@@ -347,8 +348,18 @@ def build_web_api_router() -> APIRouter:
 
         msg = (req.message or "").strip()
         uploaded_b64 = req.file_base64 or req.image_base64
-        preuploaded = get_web_upload(req.file_id or "", auth_uid) if req.file_id else None
-        if not msg and not uploaded_b64 and not preuploaded and not req.audio_base64:
+        req_file_ids: list[str] = []
+        for fid in (req.file_ids or []):
+            if fid and fid not in req_file_ids:
+                req_file_ids.append(fid)
+        if req.file_id and req.file_id not in req_file_ids:
+            req_file_ids.insert(0, req.file_id)
+        preuploads = [
+            item
+            for fid in req_file_ids[:3]
+            if (item := get_web_upload(fid, auth_uid)) is not None
+        ]
+        if not msg and not uploaded_b64 and not preuploads and not req.audio_base64:
             raise HTTPException(status_code=400, detail="Empty message")
 
         from core.agent import run_agent
@@ -359,21 +370,42 @@ def build_web_api_router() -> APIRouter:
         media_mime = None
         transcript = ""
         attached_label = ""
-        if preuploaded:
-            fname, fmime, raw_bytes = preuploaded
-            attached_label = fname or "ملف مرفق"
-            extracted_txt, media_bytes, media_mime = extract_uploaded_file_for_agent(
-                raw_bytes, filename=fname, mime=fmime
-            )
-            if extracted_txt:
-                try:
-                    from features.pdf_editor import save_active_pdf_doc
+        if preuploads:
+            doc_blocks: list[str] = []
+            labels: list[str] = []
+            per_file_cap = 28000 if len(preuploads) == 1 else max(10000, 32000 // len(preuploads))
+            for idx, (fname, fmime, raw_bytes) in enumerate(preuploads, 1):
+                clean_name = fname or f"document_{idx}"
+                labels.append(clean_name)
+                extracted_txt, m_bytes, m_mime = extract_uploaded_file_for_agent(
+                    raw_bytes, filename=clean_name, mime=fmime
+                )
+                if m_bytes and media_bytes is None:
+                    media_bytes = m_bytes
+                    media_mime = m_mime
+                if extracted_txt:
+                    trimmed = extracted_txt[:per_file_cap]
+                    if len(preuploads) == 1:
+                        try:
+                            from features.pdf_editor import save_active_pdf_doc
 
-                    save_active_pdf_doc(auth_uid, extracted_txt, title=fname or "مستند مرفق", filename=fname or "document.pdf")
-                except Exception:
-                    pass
-                header = f"[محتوى الملف المرفق: {fname or 'document'}]\n{extracted_txt}"
-                msg = f"{msg}\n\n{header}".strip() if msg else f"حلّل ولخّص محتوى الملف المرفق:\n\n{header}"
+                            save_active_pdf_doc(auth_uid, extracted_txt, title=clean_name, filename=clean_name)
+                        except Exception:
+                            pass
+                        doc_blocks.append(f"[محتوى الملف المرفق: {clean_name}]\n{trimmed}")
+                    else:
+                        doc_blocks.append(f"[ملف {idx}: {clean_name}]\n{trimmed}")
+            attached_label = " + ".join(labels)[:80]
+            if doc_blocks:
+                combined = "\n\n".join(doc_blocks)
+                if len(preuploads) >= 2:
+                    compare_hint = (
+                        "\n\n(ملاحظة: المستخدم أرفق أكثر من ملف؛ لو طلب مقارنة أو فروقات أعرضها في جدول واضح ومرتب، "
+                        "ولو طلب ملف Excel أو PDF جديد متظبط استخدم أداة generate_excel_or_pdf_file.)"
+                    )
+                    msg = f"{msg}\n\n{combined}{compare_hint}".strip() if msg else f"قارن وحلّل الملفات المرفقة في جدول واضح:\n\n{combined}{compare_hint}"
+                else:
+                    msg = f"{msg}\n\n{combined}".strip() if msg else f"حلّل ولخّص محتوى الملف المرفق:\n\n{combined}"
         elif uploaded_b64:
             try:
                 raw_b64 = uploaded_b64.split(",", 1)[-1]
@@ -612,6 +644,8 @@ def build_web_api_router() -> APIRouter:
                 str(t.get("title") or ""),
                 list(t.get("messages") or []),
                 float(t.get("updatedAt") or time.time()),
+                pinned=bool(t.get("pinned")),
+                archived=bool(t.get("archived")),
             )
             return {"ok": True}
         if act == "bulk_merge" and isinstance(req.threads, list):
@@ -623,6 +657,8 @@ def build_web_api_router() -> APIRouter:
                         str(t.get("title") or ""),
                         list(t.get("messages") or []),
                         float(t.get("updatedAt") or time.time()),
+                        pinned=bool(t.get("pinned")),
+                        archived=bool(t.get("archived")),
                     )
             return {"ok": True}
         return {"ok": False, "error": "Invalid thread sync action"}

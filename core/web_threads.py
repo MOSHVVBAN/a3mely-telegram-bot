@@ -84,10 +84,21 @@ def _threads_db() -> sqlite3.Connection:
             title TEXT NOT NULL,
             messages_json TEXT NOT NULL,
             updated_at REAL NOT NULL,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            archived INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (user_id, thread_id)
         )
         """
     )
+    # Safe lightweight migration for pre-existing tables
+    for col_def in (
+        "ALTER TABLE web_user_threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE web_user_threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
+    ):
+        try:
+            conn.execute(col_def)
+        except sqlite3.OperationalError:
+            pass
     return conn
 
 
@@ -123,16 +134,17 @@ def _compact_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def list_user_threads(user_id: int, limit: int = 30) -> list[dict[str, Any]]:
+def list_user_threads(user_id: int, limit: int = 40) -> list[dict[str, Any]]:
     try:
         with _threads_db() as conn:
             rows = conn.execute(
-                "SELECT thread_id, title, messages_json, updated_at FROM web_user_threads "
-                "WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?",
+                "SELECT thread_id, title, messages_json, updated_at, COALESCE(pinned, 0), COALESCE(archived, 0) "
+                "FROM web_user_threads WHERE user_id = ? "
+                "ORDER BY COALESCE(pinned, 0) DESC, updated_at DESC LIMIT ?",
                 (int(user_id), int(limit)),
             ).fetchall()
             out: list[dict[str, Any]] = []
-            for tid, title, mjson, uat in rows:
+            for tid, title, mjson, uat, pinned, archived in rows:
                 try:
                     msgs = json.loads(mjson or "[]")
                 except Exception:
@@ -143,6 +155,8 @@ def list_user_threads(user_id: int, limit: int = 30) -> list[dict[str, Any]]:
                         "title": str(title or "محادثة"),
                         "messages": msgs,
                         "updatedAt": int(float(uat or 0) * 1000) if float(uat or 0) < 1e12 else int(float(uat or 0)),
+                        "pinned": bool(pinned),
+                        "archived": bool(archived),
                     }
                 )
             return out
@@ -156,6 +170,8 @@ def upsert_user_thread(
     title: str,
     messages: list[dict[str, Any]],
     updated_at: float | int = 0,
+    pinned: bool = False,
+    archived: bool = False,
 ) -> None:
     tid = (thread_id or "").strip()[:64]
     if not tid:
@@ -168,14 +184,24 @@ def upsert_user_thread(
     with _threads_db() as conn:
         conn.execute(
             """
-            INSERT INTO web_user_threads (user_id, thread_id, title, messages_json, updated_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO web_user_threads (user_id, thread_id, title, messages_json, updated_at, pinned, archived)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id, thread_id) DO UPDATE SET
                 title = excluded.title,
                 messages_json = excluded.messages_json,
-                updated_at = excluded.updated_at
+                updated_at = excluded.updated_at,
+                pinned = excluded.pinned,
+                archived = excluded.archived
             """,
-            (int(user_id), tid, clean_title, json.dumps(compact, ensure_ascii=False), uat),
+            (
+                int(user_id),
+                tid,
+                clean_title,
+                json.dumps(compact, ensure_ascii=False),
+                uat,
+                1 if pinned else 0,
+                1 if archived else 0,
+            ),
         )
         conn.commit()
 

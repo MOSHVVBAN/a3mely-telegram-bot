@@ -60,7 +60,13 @@
         </button>
       </nav>
 
-      <div class="nav-section-label">المحادثات الأخيرة</div>
+      <div class="nav-section-label threads-head-row">
+        <span>المحادثات</span>
+        <button type="button" class="threads-arch-toggle" id="toggle-archived-btn" title="عرض المؤرشفة">الأرشيف</button>
+      </div>
+      <div class="thread-search-wrap">
+        <input type="search" id="thread-search-input" class="thread-search-input" placeholder="ابحث في المحادثات..." autocomplete="off" />
+      </div>
       <div class="threads-list" id="threads-list"></div>
 
       <div class="sidebar-footer">
@@ -101,14 +107,7 @@
           <div class="composer-wrap">
             <div class="composer-card" id="composer-card">
               <div class="attach-preview" id="attach-preview">
-                <div class="attach-preview-top">
-                  <span id="attach-name" dir="ltr"></span>
-                  <span class="attach-status" id="attach-status"></span>
-                  <button type="button" class="small-btn danger" id="clear-attach-btn" style="padding:1px 7px;">✕</button>
-                </div>
-                <div class="attach-progress-track" id="attach-progress-track">
-                  <div class="attach-progress-fill" id="attach-progress-fill"></div>
-                </div>
+                <div class="attach-chips" id="attach-chips"></div>
               </div>
               <div class="voice-live-bar" id="voice-live-bar" aria-live="polite">
                 <div class="voice-live-left">
@@ -132,8 +131,8 @@
               <div class="composer-toolbar">
                 <div class="toolbar-group">
                   <input type="file" id="camera-file-input" accept="image/*" capture="environment" hidden />
-                  <input type="file" id="gallery-file-input" accept="image/*" hidden />
-                  <input type="file" id="image-file-input" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.json,application/pdf" hidden />
+                  <input type="file" id="gallery-file-input" accept="image/*" multiple hidden />
+                  <input type="file" id="image-file-input" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.json,application/pdf" multiple hidden />
                   <div class="attach-menu-wrap">
                     <button type="button" class="ghost-icon-btn" id="attach-btn" title="إرفاق صورة أو ملف">
                       <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>

@@ -22,9 +22,10 @@ import { confirmDialog, showToast, switchView } from './ui.js';
 
 const FILE_ACCEPT = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.json';
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+const MAX_ATTACH_FILES = 3;
 
-let pendingFile = null; // { base64, mime, name }
-let readingFile = false;
+let pendingFiles = []; // [{ id, base64, mime, name, size, fileId, statusText, pct }]
+let pendingUploadsCount = 0;
 let sending = false;
 let activeMode = 'chat';
 let activeSuggestions = [...QUICK_PROMPTS];
@@ -461,9 +462,10 @@ function getActiveThreadHistory(limit = 12) {
     .map((m) => ({ role: m.role === 'user' ? 'user' : 'model', content: m.content.slice(0, 3500) }));
 }
 
-async function sendTextWithAttachment(rawText, fileObj) {
-  if (sending || readingFile) return;
-  if (!rawText && !fileObj) return;
+async function sendTextWithAttachment(rawText, filesList = []) {
+  if (sending || pendingUploadsCount > 0) return;
+  const list = Array.isArray(filesList) ? filesList.filter(Boolean) : [];
+  if (!rawText && !list.length) return;
   const input = document.getElementById('chat-input');
   const sendBtn = document.getElementById('send-btn');
 
@@ -472,30 +474,36 @@ async function sendTextWithAttachment(rawText, fileObj) {
 
   const historyPayload = getActiveThreadHistory(12);
   const msgIndex = (getActiveThread()?.messages || []).length;
-  const isImg = Boolean(fileObj?.mime?.startsWith('image/'));
-  const userImages = isImg && fileObj?.base64 ? [{ data_url: fileObj.base64, caption: fileObj.name }] : [];
-  const userFiles =
-    fileObj && !isImg
-      ? [{ filename: fileObj.name, mime: fileObj.mime, data_url: fileObj.base64, size_kb: 0, is_user_chip: true }]
-      : [];
+  const userImages = list
+    .filter((f) => f.mime?.startsWith('image/') && f.base64)
+    .map((f) => ({ data_url: f.base64, caption: f.name }));
+  const userFiles = list
+    .filter((f) => !f.mime?.startsWith('image/'))
+    .map((f) => ({ filename: f.name, mime: f.mime, data_url: f.base64, size_kb: 0, is_user_chip: true }));
+
+  const firstObj = list[0] || null;
+  const firstIsImg = Boolean(firstObj?.mime?.startsWith('image/'));
+  const uploadedIds = list.map((f) => f.fileId).filter(Boolean);
 
   const isFirstTurn = !getActiveThread()?.messages?.length;
   const userBubble = appendBubble('user', rawText, { msgIndex, images: userImages, files: userFiles });
-  appendMessageToActiveThread('user', rawText || `[مرفق: ${fileObj.name}]`, {
+  const fallbackLabel = list.map((f) => f.name).join(' + ');
+  appendMessageToActiveThread('user', rawText || `[مرفق: ${fallbackLabel}]`, {
     images: userImages,
     files: userFiles,
   });
-  const thinkingBubble = appendBubble('model', 'جاري التفكير والتنفيذ...');
+  const thinkingBubble = appendBubble('model', list.length >= 2 ? 'جاري مقارنة وتحليل الملفات...' : 'جاري التفكير والتنفيذ...');
 
   try {
     const res = await sendChatMessage({
       message: rawText,
-      fileId: fileObj?.fileId || null,
-      imageBase64: !fileObj?.fileId && isImg ? fileObj.base64 : null,
-      imageMime: !fileObj?.fileId && isImg ? fileObj.mime : null,
-      fileBase64: !fileObj?.fileId && fileObj ? fileObj.base64 : null,
-      fileMime: fileObj ? fileObj.mime : null,
-      fileName: fileObj ? fileObj.name : null,
+      fileId: uploadedIds.length === 1 ? uploadedIds[0] : null,
+      fileIds: uploadedIds.length ? uploadedIds : null,
+      imageBase64: !uploadedIds.length && firstIsImg ? firstObj.base64 : null,
+      imageMime: !uploadedIds.length && firstIsImg ? firstObj.mime : null,
+      fileBase64: !uploadedIds.length && firstObj ? firstObj.base64 : null,
+      fileMime: firstObj ? firstObj.mime : null,
+      fileName: firstObj ? firstObj.name : null,
       history: historyPayload,
       wantTitle: isFirstTurn,
     });
@@ -518,11 +526,11 @@ async function sendTextWithAttachment(rawText, fileObj) {
 export async function triggerSend(overrideText = null) {
   const input = document.getElementById('chat-input');
   const rawText = (overrideText !== null ? overrideText : input?.value || '').trim();
-  if (!rawText && !pendingFile) return;
+  if (!rawText && !pendingFiles.length) return;
   if (input && overrideText === null) input.value = '';
-  const fileObj = pendingFile;
+  const filesCopy = [...pendingFiles];
   clearAttachment();
-  await sendTextWithAttachment(rawText, fileObj);
+  await sendTextWithAttachment(rawText, filesCopy);
 }
 
 export async function sendVoiceNote(audioBase64, audioMime = 'audio/webm') {
@@ -589,49 +597,109 @@ export function bindChatComposer() {
     }
   });
 
+  const renderAttachChips = () => {
+    const previewEl = document.getElementById('attach-preview');
+    const chipsHost = document.getElementById('attach-chips');
+    if (!previewEl || !chipsHost) return;
+    chipsHost.innerHTML = '';
+    if (!pendingFiles.length) {
+      previewEl.classList.remove('show');
+      return;
+    }
+    pendingFiles.forEach((pf) => {
+      const chip = document.createElement('div');
+      chip.className = 'attach-chip';
+      const top = document.createElement('div');
+      top.className = 'attach-chip-top';
+      const nm = document.createElement('span');
+      nm.className = 'attach-chip-name';
+      nm.dir = 'ltr';
+      nm.textContent = pf.name || 'ملف';
+      const st = document.createElement('span');
+      st.className = 'attach-chip-status';
+      st.textContent = pf.statusText || '';
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'small-btn danger';
+      rm.style.padding = '0 6px';
+      rm.textContent = '✕';
+      rm.onclick = () => {
+        pendingFiles = pendingFiles.filter((x) => x.id !== pf.id);
+        renderAttachChips();
+      };
+      top.append(nm, st, rm);
+      chip.appendChild(top);
+      if (pf.pct < 100) {
+        const track = document.createElement('div');
+        track.className = 'attach-progress-track';
+        const fill = document.createElement('div');
+        fill.className = 'attach-progress-fill';
+        fill.style.width = `${pf.pct}%`;
+        track.appendChild(fill);
+        chip.appendChild(track);
+      }
+      chipsHost.appendChild(chip);
+    });
+    previewEl.classList.add('show');
+  };
+
   const handleSelectedFile = async (rawFile) => {
     if (!rawFile) return;
+    if (pendingFiles.length >= MAX_ATTACH_FILES) {
+      showToast(`يمكن إرفاق حتى ${MAX_ATTACH_FILES} ملفات معاً`);
+      return;
+    }
     attachPop?.classList.remove('open');
-    const previewEl = document.getElementById('attach-preview');
-    const nameEl = document.getElementById('attach-name');
-    const statusEl = document.getElementById('attach-status');
-    const fillEl = document.getElementById('attach-progress-fill');
-
-    readingFile = true;
+    const tempId = `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const entry = {
+      id: tempId,
+      name: rawFile.name || 'ملف مرفق',
+      mime: rawFile.type || '',
+      size: rawFile.size || 0,
+      base64: '',
+      fileId: '',
+      pct: 0,
+      statusText: '0%',
+    };
+    pendingFiles.push(entry);
+    pendingUploadsCount += 1;
     if (sendBtn) sendBtn.disabled = true;
-    if (nameEl) nameEl.textContent = rawFile.name || 'ملف مرفق';
-    if (statusEl) statusEl.textContent = '0%';
-    if (fillEl) fillEl.style.width = '0%';
-    previewEl?.classList.add('show');
+    renderAttachChips();
 
     try {
       const file = await compressImageIfNeeded(rawFile);
       const localObj = await readFileAsDataUrl(file, (pct) => {
-        const scaled = Math.round(pct * 0.25);
-        if (statusEl) statusEl.textContent = `${scaled}%`;
-        if (fillEl) fillEl.style.width = `${scaled}%`;
+        entry.pct = Math.round(pct * 0.25);
+        entry.statusText = `${entry.pct}%`;
+        renderAttachChips();
       });
+      entry.base64 = localObj.base64;
+      entry.mime = localObj.mime;
+      entry.size = localObj.size;
       const up = await uploadAttachmentFile({
         fileBase64: localObj.base64,
         fileMime: localObj.mime,
         fileName: localObj.name,
         onUploadProgress: (pct) => {
           const totalPct = 25 + Math.round(pct * 0.75);
-          if (statusEl) statusEl.textContent = totalPct < 100 ? `جاري الرفع ${totalPct}%` : 'جاهز';
-          if (fillEl) fillEl.style.width = `${totalPct}%`;
+          entry.pct = totalPct;
+          entry.statusText = totalPct < 100 ? `${totalPct}%` : 'جاهز';
+          renderAttachChips();
         },
       });
-      pendingFile = { ...localObj, fileId: up.file_id };
+      entry.fileId = up.file_id;
+      entry.pct = 100;
       const kb = Math.max(1, Math.round((localObj.size || 0) / 1024));
       const sizeTxt = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
-      if (statusEl) statusEl.textContent = `${sizeTxt} · تم الرفع ✓`;
-      if (fillEl) fillEl.style.width = '100%';
+      entry.statusText = `${sizeTxt} ✓`;
+      renderAttachChips();
     } catch (_) {
       showToast('تعذّر رفع الملف — حاول مرة أخرى');
-      clearAttachment();
+      pendingFiles = pendingFiles.filter((x) => x.id !== tempId);
+      renderAttachChips();
     } finally {
-      readingFile = false;
-      if (sendBtn && !sending) sendBtn.disabled = false;
+      pendingUploadsCount = Math.max(0, pendingUploadsCount - 1);
+      if (sendBtn && !sending && pendingUploadsCount === 0) sendBtn.disabled = false;
     }
   };
 
@@ -664,8 +732,9 @@ export function bindChatComposer() {
   clearBtn?.addEventListener('click', clearAttachment);
   [cameraInput, galleryInput, docInput].forEach((inp) => {
     inp?.addEventListener('change', () => {
-      handleSelectedFile(inp.files?.[0]);
+      const files = Array.from(inp.files || []).slice(0, MAX_ATTACH_FILES - pendingFiles.length);
       inp.value = '';
+      files.forEach((f) => handleSelectedFile(f));
     });
   });
 
@@ -684,7 +753,7 @@ export function bindChatComposer() {
     }
   });
 
-  // Drag & drop support for desktop
+  // Drag & drop support for desktop (supports dropping 2-3 files together to compare!)
   if (cardEl) {
     cardEl.addEventListener('dragover', (e) => {
       e.preventDefault();
@@ -694,20 +763,18 @@ export function bindChatComposer() {
     cardEl.addEventListener('drop', (e) => {
       e.preventDefault();
       cardEl.classList.remove('is-dragover');
-      const f = e.dataTransfer?.files?.[0];
-      if (f) handleSelectedFile(f);
+      const files = Array.from(e.dataTransfer?.files || []).slice(0, MAX_ATTACH_FILES - pendingFiles.length);
+      files.forEach((f) => handleSelectedFile(f));
     });
   }
 }
 
 function clearAttachment() {
-  pendingFile = null;
-  readingFile = false;
+  pendingFiles = [];
+  pendingUploadsCount = 0;
   const fileInput = document.getElementById('image-file-input');
   if (fileInput) fileInput.value = '';
-  const fillEl = document.getElementById('attach-progress-fill');
-  if (fillEl) fillEl.style.width = '0%';
-  const statusEl = document.getElementById('attach-status');
-  if (statusEl) statusEl.textContent = '';
+  const chipsHost = document.getElementById('attach-chips');
+  if (chipsHost) chipsHost.innerHTML = '';
   document.getElementById('attach-preview')?.classList.remove('show');
 }
