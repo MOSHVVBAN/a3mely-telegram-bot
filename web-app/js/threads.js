@@ -135,6 +135,17 @@ export function appendMessageToActiveThread(role, content, { images = [], files 
   pushThreadToCloud(cur);
 }
 
+export function setActiveThreadTitle(newTitle) {
+  const cur = getActiveThread();
+  const clean = String(newTitle || '').trim().slice(0, 60);
+  if (!cur || !clean) return;
+  cur.title = clean;
+  cur.updatedAt = Date.now();
+  saveAll();
+  renderThreadsSidebar();
+  pushThreadToCloud(cur);
+}
+
 export function setMessageReactionAt(msgIndex, reaction) {
   const cur = getActiveThread();
   if (!cur || !Array.isArray(cur.messages) || !reaction) return;

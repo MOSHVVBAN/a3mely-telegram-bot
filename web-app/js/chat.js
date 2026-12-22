@@ -13,6 +13,7 @@ import {
   createNewThread,
   deleteMessageAt,
   getActiveThread,
+  setActiveThreadTitle,
   setMessageReactionAt,
   truncateActiveThreadFrom,
 } from './threads.js';
@@ -377,6 +378,9 @@ function renderModelResponse(thinkingBubble, res) {
   const msgIndex = (getActiveThread()?.messages || []).length;
   appendBubble('model', replyText, { ...payload, msgIndex });
   appendMessageToActiveThread('model', replyText, payload);
+  if (res.suggested_title) {
+    setActiveThreadTitle(res.suggested_title);
+  }
   fetchDashboard().then(renderDashboardData).catch(() => {});
 }
 
@@ -407,6 +411,7 @@ async function sendTextWithAttachment(rawText, fileObj) {
       ? [{ filename: fileObj.name, mime: fileObj.mime, data_url: fileObj.base64, size_kb: 0, is_user_chip: true }]
       : [];
 
+  const isFirstTurn = !getActiveThread()?.messages?.length;
   const userBubble = appendBubble('user', rawText, { msgIndex, images: userImages, files: userFiles });
   appendMessageToActiveThread('user', rawText || `[مرفق: ${fileObj.name}]`, {
     images: userImages,
@@ -424,6 +429,7 @@ async function sendTextWithAttachment(rawText, fileObj) {
       fileMime: fileObj ? fileObj.mime : null,
       fileName: fileObj ? fileObj.name : null,
       history: historyPayload,
+      wantTitle: isFirstTurn,
     });
     if (res.reaction) {
       applyReactionToBubble(userBubble, res.reaction);

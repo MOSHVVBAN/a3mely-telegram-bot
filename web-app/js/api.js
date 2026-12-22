@@ -114,6 +114,7 @@ export async function sendChatMessage({
   audioBase64 = null,
   audioMime = null,
   history = null,
+  wantTitle = false,
 }) {
   return requestJson('/api/web/chat', {
     method: 'POST',
@@ -130,6 +131,7 @@ export async function sendChatMessage({
       audio_base64: audioBase64,
       audio_mime: audioMime,
       history,
+      want_title: wantTitle,
     }),
   });
 }

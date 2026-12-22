@@ -5,13 +5,72 @@ Keeps Laptop and Mobile Web App conversations synchronized for the same Telegram
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import sqlite3
 import time
 from pathlib import Path
 from typing import Any
 
 _DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
+_URL_RE = re.compile(r"https?://\S+", re.I)
+
+
+def _fallback_thread_title(user_msg: str, attached_label: str = "") -> str:
+    if attached_label:
+        stem = Path(attached_label).stem.replace("_", " ").replace("-", " ").strip()[:30]
+        if stem:
+            return f"ملف {stem}"
+    raw = _URL_RE.sub("", (user_msg or "").strip())
+    raw = re.sub(r"\[محتوى الملف المرفق:[^\]]*\]", "", raw)
+    raw = re.sub(r"\s+", " ", raw).strip(" .,:-؟?!")
+    if not raw:
+        return "محادثة جديدة"
+    words = raw.split()[:5]
+    return " ".join(words)[:42]
+
+
+def _generate_title_groq_sync(user_msg: str, reply: str, attached_label: str = "") -> str:
+    try:
+        from core.groq_client import groq_chat_sync
+
+        ctx = f"User: {user_msg[:450]}\n"
+        if attached_label:
+            ctx += f"Attached file: {attached_label}\n"
+        if reply:
+            ctx += f"Assistant: {reply[:300]}\n"
+        ans = (
+            groq_chat_sync(
+                user_prompt=ctx,
+                system_prompt=(
+                    "Write a crisp, descriptive conversation title (3 to 5 words max) matching the user's language "
+                    "(natural Arabic for Arabic/bilingual study chats). "
+                    "NO quotes, NO emojis, NO URLs, NO trailing punctuation, NO prefixes like 'Title:'. "
+                    "Focus on the real topic (e.g. 'شرح محاضرة المحددات والمصفوفات', 'جدول امتحانات الفاينل', 'لقطة شاشة متجر elaser')."
+                ),
+                model="llama-3.1-8b-instant",
+                temperature=0.2,
+                max_tokens=24,
+                record_trace=False,
+            )
+            or ""
+        ).strip().strip('"\'«».:،- ')
+        if 2 <= len(ans) <= 55:
+            return ans
+    except Exception:
+        pass
+    return _fallback_thread_title(user_msg, attached_label)
+
+
+async def generate_smart_thread_title(user_msg: str, reply: str = "", attached_label: str = "") -> str:
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(_generate_title_groq_sync, user_msg, reply, attached_label),
+            timeout=2.5,
+        )
+    except Exception:
+        return _fallback_thread_title(user_msg, attached_label)
 
 
 def _threads_db() -> sqlite3.Connection:

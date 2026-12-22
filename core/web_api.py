@@ -80,6 +80,7 @@ class ChatRequest(BaseModel):
     audio_base64: str | None = None
     audio_mime: str | None = None
     history: list[dict[str, str]] | None = None
+    want_title: bool = False
 
 
 class UploadRequest(BaseModel):
@@ -449,11 +450,24 @@ def build_web_api_router() -> APIRouter:
             )
             if reply and reply.strip() != "__SILENT__":
                 await save_message(auth_uid, "model", reply)
+            suggested_title = ""
+            if req.want_title:
+                try:
+                    from core.web_threads import generate_smart_thread_title
+
+                    suggested_title = await generate_smart_thread_title(
+                        (req.message or "").strip() or transcript,
+                        reply if reply != "__SILENT__" else "",
+                        attached_label,
+                    )
+                except Exception:
+                    suggested_title = ""
             return {
                 "ok": True,
                 "reply": "" if reply == "__SILENT__" else reply,
                 "transcript": transcript,
                 "reaction": user_reaction,
+                "suggested_title": suggested_title,
                 **web_bot.to_payload(),
             }
         except Exception as exc:
