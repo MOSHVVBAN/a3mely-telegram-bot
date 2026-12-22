@@ -295,6 +295,55 @@ hr { border: none; border-top: 1px solid #e2e8f0; margin: 8px 0; }
   font-size: 8.8pt;
 }
 .er-arrow { color: #1e293b; font-weight: 700; font-size: 11pt; }
+.pdf-math-block {
+  direction: ltr;
+  text-align: center;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  padding: 8px 12px;
+  margin: 8px 0;
+  font-family: 'DejaVu Sans', serif;
+  font-size: 10.2pt;
+  page-break-inside: avoid;
+}
+.pdf-math-inline {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+  font-family: 'DejaVu Sans', serif;
+  padding: 0 2px;
+}
+table.latex-mat, table.latex-det {
+  display: inline-table;
+  width: auto;
+  margin: 2px 6px;
+  border-collapse: collapse;
+  vertical-align: middle;
+  border-top: none;
+  border-bottom: none;
+  border-left: 2px solid #18181b;
+  border-right: 2px solid #18181b;
+  border-radius: 6px;
+}
+table.latex-det { border-radius: 0; }
+table.latex-mat td, table.latex-det td {
+  border: none;
+  background: transparent !important;
+  padding: 2px 7px;
+  text-align: center;
+  font-size: 9.8pt;
+}
+.frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 2px;
+  font-size: 8.8pt;
+}
+.frac .num { border-bottom: 1px solid #111827; padding: 0 3px; }
+.frac .den { padding: 0 3px; }
 """
 
 
@@ -339,11 +388,14 @@ def _render_weasyprint_pdf(full_text: str, title: str) -> bytes | None:
         from weasyprint import HTML
 
         from features.pdf_markdown_normalizer import (
+            apply_auto_paragraph_bidi,
             isolate_ltr_in_html,
             normalize_pipe_lists_to_markdown_tables,
+            render_latex_math_in_markdown,
         )
 
-        cleaned_text = _clean_latex_symbols(full_text)
+        cleaned_text = render_latex_math_in_markdown(full_text)
+        cleaned_text = _clean_latex_symbols(cleaned_text)
         cleaned_text = normalize_pipe_lists_to_markdown_tables(cleaned_text)
         # Unwrap ```svg ... ``` code fences so WeasyPrint renders inline <svg> as real vector diagrams!
         cleaned_text = re.sub(
@@ -379,6 +431,7 @@ def _render_weasyprint_pdf(full_text: str, title: str) -> bytes | None:
 
         md_body = "\n".join(processed_lines)
         html_body = markdown.markdown(md_body, extensions=["fenced_code", "tables"])
+        html_body = apply_auto_paragraph_bidi(html_body)
         html_body = isolate_ltr_in_html(html_body)
         has_top_h1 = md_body.lstrip().startswith("# ")
         banner_html = "" if has_top_h1 else f'<div class="hero-banner">{html_lib.escape(_clean_latex_symbols(title))}</div>'

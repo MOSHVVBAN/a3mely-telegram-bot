@@ -13,6 +13,12 @@ import re
 _NUM_PREFIX_RE = re.compile(r"^\s*(?:[-•*]\s*|\d+[\.\)\-]\s*)")
 _KV_RE = re.compile(r"^([^:：]{2,28})[:：]\s*(.+)$")
 _TAG_SPLIT_RE = re.compile(r"(<[^>]+>)")
+_ARABIC_CHAR_RE = re.compile(r"[\u0600-\u06FF]")
+_BLOCK_DIR_RE = re.compile(r"<(p|li|h[1-4]|blockquote)(\b[^>]*)>([\s\S]*?)</\1>", re.I)
+_LATEX_ENV_RE = re.compile(
+    r"\\begin\{(pmatrix|bmatrix|vmatrix|matrix)\}([\s\S]*?)\\end\{\1\}",
+    re.I,
+)
 _LTR_RUN_RE = re.compile(
     r"(https?://[^\s<]+|"
     r"\b\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\s*[-–]\s*\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\b|"
@@ -130,3 +136,83 @@ def isolate_ltr_in_html(html_body: str) -> str:
         )
         out.append(wrapped)
     return "".join(out)
+
+
+def _format_math_expr(expr: str) -> str:
+    """Convert inline/block LaTeX math (matrices, fractions, sub/superscripts) into clean HTML."""
+    s = (expr or "").strip()
+
+    def _mat_repl(m: re.Match) -> str:
+        env = m.group(1).lower()
+        body = m.group(2).strip()
+        rows_raw = [r.strip() for r in re.split(r"\\\\", body) if r.strip()]
+        cls = "latex-det" if env == "vmatrix" else "latex-mat"
+        trs = []
+        for r in rows_raw:
+            cells = [c.strip() for c in r.split("&")]
+            tds = "".join(f"<td>{c}</td>" for c in cells)
+            trs.append(f"<tr>{tds}</tr>")
+        return f'<table class="{cls}" dir="ltr"><tbody>{"".join(trs)}</tbody></table>'
+
+    s = _LATEX_ENV_RE.sub(_mat_repl, s)
+    # Fractions \frac{a}{b} -> (a)/(b) or stacked HTML
+    for _ in range(3):
+        s_new = re.sub(
+            r"\\frac\{([^{}]+)\}\{([^{}]+)\}",
+            r'<span class="frac"><span class="num">\1</span><span class="den">\2</span></span>',
+            s,
+        )
+        if s_new == s:
+            break
+        s = s_new
+    # Common LaTeX commands
+    for k, v in (
+        (r"\times", "×"), (r"\cdot", "·"), (r"\pm", "±"), (r"\mp", "∓"),
+        (r"\leq", "≤"), (r"\le", "≤"), (r"\geq", "≥"), (r"\ge", "≥"),
+        (r"\neq", "≠"), (r"\ne", "≠"), (r"\approx", "≈"), (r"\infty", "∞"),
+        (r"\rightarrow", "→"), (r"\leftarrow", "←"), (r"\Rightarrow", "⇒"),
+        (r"\sum", "∑"), (r"\prod", "∏"), (r"\int", "∫"), (r"\sqrt", "√"),
+        (r"\det", "det"), (r"\left", ""), (r"\right", ""), (r"\,", " "), (r"\;", " "),
+    ):
+        s = s.replace(k, v)
+    # Subscripts & superscripts
+    s = re.sub(r"_\{([^{}]+)\}", r"<sub>\1</sub>", s)
+    s = re.sub(r"_([A-Za-z0-9]+)", r"<sub>\1</sub>", s)
+    s = re.sub(r"\^\{([^{}]+)\}", r"<sup>\1</sup>", s)
+    s = re.sub(r"\^([A-Za-z0-9]+)", r"<sup>\1</sup>", s)
+    s = re.sub(r"\\(?:text|mathbf|mathrm)\{([^{}]+)\}", r"\1", s)
+    return s
+
+
+def render_latex_math_in_markdown(text: str) -> str:
+    """Convert `$$...$$` and `$...$` LaTeX blocks into clean LTR HTML before Markdown parsing."""
+    s = text or ""
+
+    def _block_math(m: re.Match) -> str:
+        inner = _format_math_expr(m.group(1))
+        return f'\n\n<div class="pdf-math-block" dir="ltr">{inner}</div>\n\n'
+
+    s = re.sub(r"\$\$([\s\S]*?)\$\$", _block_math, s)
+
+    def _inline_math(m: re.Match) -> str:
+        inner = _format_math_expr(m.group(1))
+        return f'<span class="pdf-math-inline" dir="ltr">{inner}</span>'
+
+    s = re.sub(r"\$(?!\s)([^$\n]+?)(?<!\s)\$", _inline_math, s)
+    return s
+
+
+def apply_auto_paragraph_bidi(html_body: str) -> str:
+    """Set explicit `dir="ltr"` on English-only paragraphs/headings/items inside RTL PDFs."""
+
+    def _repl(m: re.Match) -> str:
+        tag, attrs, inner = m.group(1), m.group(2), m.group(3)
+        if "dir=" in attrs.lower():
+            return m.group(0)
+        plain = re.sub(r"<[^>]+>", "", inner)
+        if not _ARABIC_CHAR_RE.search(plain) and re.search(r"[A-Za-z]", plain):
+            return f'<{tag}{attrs} dir="ltr" style="text-align:left;">{inner}</{tag}>'
+        return f'<{tag}{attrs} dir="rtl" style="text-align:right;">{inner}</{tag}>'
+
+    return _BLOCK_DIR_RE.sub(_repl, html_body or "")
+

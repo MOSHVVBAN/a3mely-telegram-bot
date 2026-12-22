@@ -228,11 +228,11 @@ export function appendBubble(role, text, attachments = {}) {
       const idx = attachments.msgIndex;
       const bar = buildModelActionBar({
         onCopy: () => {
-          navigator.clipboard?.writeText(textBox.innerText || '');
+          navigator.clipboard?.writeText(text || textBox.innerText || '');
           showToast('تم نسخ الرد');
         },
         onExportPdf: async () => {
-          const content = (textBox.innerText || '').trim();
+          const content = String(text || textBox.innerText || '').trim();
           if (!content) return;
           showToast('جاري تجهيز ملف الـ PDF...');
           try {
