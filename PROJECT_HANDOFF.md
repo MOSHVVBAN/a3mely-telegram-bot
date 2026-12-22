@@ -80,6 +80,7 @@
 │   └── distillation/                   # `regression_flywheel.py`, `hard_negative_miner.py`, `exporter.py`, `owner_train_commands.py`
 │
 ├── features/                           # High-level autonomous & productivity capabilities
+│   ├── publication_pdf_builder.py      # Editorial 2–4 page PDF builder (stat cards, inline SVG diagrams, timelines, tables & callouts via WeasyPrint)
 │   ├── docx_maker.py                   # Zero-dependency Arabic RTL Word (`.docx`) generator (stdlib `zipfile` + OOXML)
 │   ├── cloud_web_reader.py             # Zero-Install Cloud-First public web reader (direct HTTP -> Jina Reader -> Lexmount Cloud Browser) for HF Spaces
 │   ├── lexmount_context_store.py       # Persistent SQLite Lexmount Context IDs (`lexmount_contexts`) & warm 90s live session pool per `(user_id, root_host)`

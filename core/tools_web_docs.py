@@ -501,14 +501,30 @@ def build_web_and_doc_tools(
                 body_text = recent_long
 
         resolved_title = (title or "").strip() or "مستند اعملي"
-        try:
-            raw_pdf, resolved_title = await build_full_lecture_pdf_bytes(
-                body_text,
-                title=title or None,
-                allow_ai_structuring=bool(use_recent_user_text or len(body_text) >= 1200),
+        raw_pdf: bytes | None = None
+        is_new_editorial_pdf = (
+            not use_recent_user_text
+            and not export_user_expenses
+            and not is_pdf_transform_or_edit_request(user_message)
+            and len(body_text) < 4000
+        )
+        if is_new_editorial_pdf:
+            from features.publication_pdf_builder import build_editorial_pdf_bytes
+
+            raw_pdf = await build_editorial_pdf_bytes(
+                title=resolved_title,
+                user_request=user_message or resolved_title,
+                draft_text=body_text,
             )
-        except Exception:
-            raw_pdf = await asyncio.to_thread(build_arabic_pdf_bytes, resolved_title, [body_text])
+        if not raw_pdf:
+            try:
+                raw_pdf, resolved_title = await build_full_lecture_pdf_bytes(
+                    body_text,
+                    title=title or None,
+                    allow_ai_structuring=bool(use_recent_user_text or len(body_text) >= 1200),
+                )
+            except Exception:
+                raw_pdf = await asyncio.to_thread(build_arabic_pdf_bytes, resolved_title, [body_text])
 
         pdf_name = _build_descriptive_filename(resolved_title, "pdf")
         save_active_pdf_doc(user_id, body_text, title=resolved_title, filename=pdf_name)
