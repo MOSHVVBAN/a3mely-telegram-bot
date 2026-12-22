@@ -3,6 +3,7 @@ import { exportReplyPdf, fetchDashboard, sendChatMessage, uploadAttachmentFile }
 import { initInlineCamera } from './camera.js';
 import { getUserName, QUICK_PROMPTS } from './config.js';
 import { renderDashboardData } from './dashboard.js';
+import { openPreviewModal } from './preview-modal.js';
 import {
   buildModelActionBar,
   buildUserActionBar,
@@ -608,9 +609,18 @@ export function bindChatComposer() {
     }
     pendingFiles.forEach((pf) => {
       const chip = document.createElement('div');
-      chip.className = 'attach-chip';
+      chip.className = 'attach-chip is-clickable';
+      chip.title = 'اضغط للمعاينة';
+      const isImg = Boolean(pf.mime?.startsWith('image/'));
       const top = document.createElement('div');
       top.className = 'attach-chip-top';
+      if (isImg && pf.base64) {
+        const th = document.createElement('img');
+        th.className = 'attach-chip-thumb';
+        th.src = pf.base64;
+        th.alt = pf.name || 'image';
+        top.appendChild(th);
+      }
       const nm = document.createElement('span');
       nm.className = 'attach-chip-name';
       nm.dir = 'ltr';
@@ -623,12 +633,18 @@ export function bindChatComposer() {
       rm.className = 'small-btn danger';
       rm.style.padding = '0 6px';
       rm.textContent = '✕';
-      rm.onclick = () => {
+      rm.onclick = (e) => {
+        e.stopPropagation();
         pendingFiles = pendingFiles.filter((x) => x.id !== pf.id);
         renderAttachChips();
       };
       top.append(nm, st, rm);
       chip.appendChild(top);
+      chip.onclick = () => {
+        if (pf.base64) {
+          openPreviewModal({ title: pf.name, dataUrl: pf.base64, mime: pf.mime, isImage: isImg });
+        }
+      };
       if (pf.pct < 100) {
         const track = document.createElement('div');
         track.className = 'attach-progress-track';
@@ -643,7 +659,7 @@ export function bindChatComposer() {
     previewEl.classList.add('show');
   };
 
-  const handleSelectedFile = async (rawFile, { autoPrompt = '' } = {}) => {
+  const handleSelectedFile = async (rawFile, { suggestedPrompt = '' } = {}) => {
     if (!rawFile) return;
     if (pendingFiles.length >= MAX_ATTACH_FILES) {
       showToast(`يمكن إرفاق حتى ${MAX_ATTACH_FILES} ملفات معاً`);
@@ -693,12 +709,12 @@ export function bindChatComposer() {
       const sizeTxt = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
       entry.statusText = `${sizeTxt} ✓`;
       renderAttachChips();
-      if (autoPrompt && !sending) {
-        const toSend = [...pendingFiles];
-        clearAttachment();
-        pendingUploadsCount = Math.max(0, pendingUploadsCount - 1);
-        await sendTextWithAttachment(autoPrompt, toSend);
-        return;
+      // NEVER auto-send or overwrite the user's text! Only prefill an editable hint if the user chose a specific mode & box is empty.
+      if (suggestedPrompt && input && !input.value.trim()) {
+        input.value = suggestedPrompt;
+      }
+      if (suggestedPrompt || rawFile.name?.startsWith('lens_')) {
+        input?.focus();
       }
     } catch (_) {
       showToast('تعذّر رفع الملف — حاول مرة أخرى');
@@ -710,15 +726,11 @@ export function bindChatComposer() {
     }
   };
 
-  // Dedicated inline Split-Screen Camera Drawer with Smart Lens auto-capture
+  // Dedicated inline Split-Screen Camera Drawer with Smart Lens capture (always attaches so user can type freely!)
   const inlineCam = initInlineCamera({
     onCapture: (file, meta = {}) => {
-      if (meta.auto && meta.prompt) {
-        showToast('تم الالتقاط تلقائياً — جاري التحليل...');
-        handleSelectedFile(file, { autoPrompt: meta.prompt });
-      } else {
-        handleSelectedFile(file, meta.prompt ? { autoPrompt: meta.prompt } : {});
-      }
+      if (meta.auto) showToast('تم التقاط الصورة — اكتب سؤالك أو اضغط إرسال');
+      handleSelectedFile(file, { suggestedPrompt: meta.prompt || '' });
     },
     fallbackInput: cameraInput,
   });

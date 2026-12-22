@@ -16,12 +16,12 @@ let hardwareZoom = false;
 let pinchStartDist = 0;
 let pinchStartZoom = 1;
 
-// Smart Lens live auto-capture modes
+// Smart Lens live auto-capture modes (only 'solve'/'translate'/'summarize'/'receipt' suggest editable text; 'auto' NEVER forces text)
 const LENS_PROMPTS = {
-  auto: 'اقرأ محتوى الصورة بذكاء، وحدد نوعه (سؤال، نص، فاتورة، ملاحظة، أو مستند) ثم ساعدني فيه مباشرة بشكل واضح ومنظم.',
-  solve: 'اقرأ المسألة أو السؤال الموجود في الصورة وحله لي خطوة بخطوة بطريقة واضحة ومختصرة.',
-  translate: 'ترجم كل النص الموجود في الصورة بدقة وأسلوب طبيعي مع الحفاظ على الترتيب.',
-  summarize: 'لخّص أهم الأفكار والنقاط الأساسية الموجودة في الصورة بشكل مرتب وواضح.',
+  auto: '',
+  solve: 'اقرأ المسألة أو السؤال الموجود في الصورة وحله لي خطوة بخطوة بطريقة واضحة.',
+  translate: 'ترجم كل النص الموجود في الصورة بدقة وأسلوب طبيعي.',
+  summarize: 'لخّص أهم الأفكار والنقاط الأساسية الموجودة في الصورة بشكل مرتب.',
   receipt: 'استخرج تفاصيل الفاتورة أو الجدول الموجود في الصورة (البنود، الكمية، السعر، والإجمالي) في جدول منظم.',
 };
 let activeCamMode = 'auto';
@@ -296,7 +296,7 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
     drawer.classList.add('is-flashing');
     setTimeout(() => drawer.classList.remove('is-flashing'), 160);
 
-    const modePrompt = LENS_PROMPTS[activeCamMode] || LENS_PROMPTS.auto;
+    const modePrompt = LENS_PROMPTS[activeCamMode] || '';
     const chosenMode = activeCamMode;
     canvas.toBlob(
       (blob) => {

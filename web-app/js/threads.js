@@ -221,6 +221,11 @@ export function deleteMessageAt(msgIndex, { includeReply = false } = {}) {
       deleteCount = 2;
     }
     cur.messages.splice(msgIndex, deleteCount);
+    // If deleting the last/only message leaves the chat empty, close & remove the chat itself
+    if (cur.messages.length === 0) {
+      deleteThread(cur.id);
+      return [];
+    }
     cur.updatedAt = Date.now();
     saveAll();
     renderThreadsSidebar();

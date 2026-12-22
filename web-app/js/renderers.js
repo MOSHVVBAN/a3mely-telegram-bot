@@ -1,4 +1,5 @@
-// Single-source-of-truth renderers for BiDi Arabic/English text, files, media, polls & link cards
+// Single-source-of-truth renderers for BiDi Arabic/English text, files, media, previews, sources & polls
+import { openPreviewModal } from './preview-modal.js';
 
 const INLINE_TOKEN_RE =
   /(\$(?!\s)([^$\n]+?)(?<!\s)\$|https?:\/\/[^\s]+|\b\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\s*[-–]\s*\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\b|\b\d{1,4}[\/.-]\d{1,2}(?:[\/.-]\d{1,4})?\b|[A-Za-z][A-Za-z0-9_./:@#+\- ]*[A-Za-z0-9)_\/])/g;
@@ -197,24 +198,36 @@ export function renderFormattedText(container, text) {
   }
 }
 
-function openFilePreview(dataUrl, mime) {
-  try {
-    const b64 = dataUrl.split(',')[1] || '';
-    const bin = atob(b64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-    const blob = new Blob([bytes], { type: mime || 'application/pdf' });
-    const url = URL.createObjectURL(blob);
-    window.open(url, '_blank', 'noopener,noreferrer');
-  } catch (_) {}
+function openFilePreview(dataUrl, mime, filename = 'document.pdf') {
+  openPreviewModal({ title: filename, dataUrl, mime });
+}
+
+function extractSources(rawText) {
+  const re = /https?:\/\/[^\s<>)\]]+/gi;
+  const seen = new Set();
+  const list = [];
+  let m;
+  while ((m = re.exec(String(rawText || ''))) !== null) {
+    const url = m[0].replace(/[.,;:!?،؛]+$/, '');
+    if (seen.has(url)) continue;
+    seen.add(url);
+    try {
+      const u = new URL(url);
+      list.push({ url, host: u.hostname.replace(/^www\./, '') });
+    } catch (_) {}
+    if (list.length >= 8) break;
+  }
+  return list;
 }
 
 export function renderAttachments(bubble, text, { images = [], files = [], polls = [], cards = [] } = {}) {
   images.forEach((img) => {
     const im = document.createElement('img');
-    im.className = 'msg-shot';
+    im.className = 'msg-shot is-clickable';
     im.src = img.data_url;
     im.alt = img.caption || 'Screenshot';
+    im.title = 'اضغط للمعاينة بالحجم الكامل';
+    im.onclick = () => openPreviewModal({ title: img.caption || 'صورة', dataUrl: img.data_url, isImage: true });
     bubble.appendChild(im);
   });
 
@@ -225,8 +238,10 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
       const fname = f.filename || 'document.pdf';
       const ext = (fname.split('.').pop() || 'FILE').toUpperCase().slice(0, 5);
       if (f.is_user_chip) {
-        const chip = document.createElement('div');
-        chip.className = 'user-file-chip';
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'user-file-chip is-clickable';
+        chip.title = 'اضغط للمعاينة';
         const badge = document.createElement('span');
         badge.className = 'file-badge';
         badge.textContent = ext;
@@ -235,6 +250,9 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
         nameEl.setAttribute('dir', 'ltr');
         nameEl.textContent = fname;
         chip.append(badge, nameEl);
+        if (f.data_url) {
+          chip.onclick = () => openPreviewModal({ title: fname, dataUrl: f.data_url, mime: f.mime });
+        }
         filesWrap.appendChild(chip);
         return;
       }
@@ -282,7 +300,7 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
       prevBtn.type = 'button';
       prevBtn.className = 'file-card-btn preview-btn';
       prevBtn.textContent = 'معاينة';
-      prevBtn.onclick = () => openFilePreview(f.data_url, f.mime);
+      prevBtn.onclick = () => openFilePreview(f.data_url, f.mime, fname);
 
       const dl = document.createElement('a');
       dl.className = 'file-card-btn primary';
@@ -367,6 +385,30 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
       bubble.appendChild(linksWrap);
     }
   });
+
+  // Clean collapsible Sources tray whenever a reply cites real web URLs
+  const sources = extractSources(text);
+  if (sources.length) {
+    const wrap = document.createElement('details');
+    wrap.className = 'msg-sources-wrap';
+    const sum = document.createElement('summary');
+    sum.className = 'msg-sources-summary';
+    sum.textContent = `المصادر (${sources.length})`;
+    const list = document.createElement('div');
+    list.className = 'msg-sources-list';
+    sources.forEach((s) => {
+      const a = document.createElement('a');
+      a.className = 'source-pill';
+      a.href = s.url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.dir = 'ltr';
+      a.textContent = s.host;
+      list.appendChild(a);
+    });
+    wrap.append(sum, list);
+    bubble.appendChild(wrap);
+  }
 }
 
 const ICONS = {
