@@ -380,18 +380,21 @@ async function sendTextWithAttachment(rawText, fileObj) {
 
   const historyPayload = getActiveThreadHistory(12);
   const msgIndex = (getActiveThread()?.messages || []).length;
-  const userDisplay = rawText
-    ? fileObj
-      ? `${rawText}\n[مرفق: ${fileObj.name}]`
-      : rawText
-    : `[مرفق: ${fileObj.name}]`;
+  const isImg = Boolean(fileObj?.mime?.startsWith('image/'));
+  const userImages = isImg && fileObj?.base64 ? [{ data_url: fileObj.base64, caption: fileObj.name }] : [];
+  const userFiles =
+    fileObj && !isImg
+      ? [{ filename: fileObj.name, mime: fileObj.mime, data_url: fileObj.base64, size_kb: 0, is_user_chip: true }]
+      : [];
 
-  const userBubble = appendBubble('user', userDisplay, { msgIndex });
-  appendMessageToActiveThread('user', userDisplay);
+  const userBubble = appendBubble('user', rawText, { msgIndex, images: userImages, files: userFiles });
+  appendMessageToActiveThread('user', rawText || `[مرفق: ${fileObj.name}]`, {
+    images: userImages,
+    files: userFiles,
+  });
   const thinkingBubble = appendBubble('model', 'جاري التفكير والتنفيذ...');
 
   try {
-    const isImg = fileObj?.mime?.startsWith('image/');
     const res = await sendChatMessage({
       message: rawText,
       imageBase64: isImg ? fileObj.base64 : null,
