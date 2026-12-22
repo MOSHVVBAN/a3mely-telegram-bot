@@ -13,6 +13,7 @@ import {
   createNewThread,
   deleteMessageAt,
   getActiveThread,
+  setMessageReactionAt,
   truncateActiveThreadFrom,
 } from './threads.js';
 import { showToast, switchView } from './ui.js';
@@ -84,6 +85,7 @@ export function renderWelcomeAndHistory(messages = []) {
       files: m.files || [],
       polls: m.polls || [],
       cards: m.cards || [],
+      reaction: m.reaction || '',
       msgIndex: idx,
     })
   );
@@ -236,6 +238,10 @@ export function appendBubble(role, text, attachments = {}) {
     userWrap.className = 'msg-user-wrap';
     userWrap.appendChild(bubble);
 
+    if (attachments.reaction) {
+      applyReactionToBubble(bubble, attachments.reaction);
+    }
+
     if (typeof attachments.msgIndex === 'number') {
       const idx = attachments.msgIndex;
       const bar = buildUserActionBar({
@@ -259,6 +265,16 @@ export function appendBubble(role, text, attachments = {}) {
   wrap.appendChild(row);
   wrap.scrollTop = wrap.scrollHeight;
   return bubble;
+}
+
+function applyReactionToBubble(bubbleEl, emoji) {
+  if (!bubbleEl || !emoji) return;
+  bubbleEl.querySelector('.msg-reaction-pill')?.remove();
+  const pill = document.createElement('span');
+  pill.className = 'msg-reaction-pill';
+  pill.textContent = emoji;
+  pill.title = 'تفاعل اعملي';
+  bubbleEl.appendChild(pill);
 }
 
 function toggleSpeakText(text) {
@@ -326,7 +342,7 @@ async function sendTextWithAttachment(rawText, fileObj) {
       : rawText
     : `[مرفق: ${fileObj.name}]`;
 
-  appendBubble('user', userDisplay, { msgIndex });
+  const userBubble = appendBubble('user', userDisplay, { msgIndex });
   appendMessageToActiveThread('user', userDisplay);
   const thinkingBubble = appendBubble('model', 'جاري التفكير والتنفيذ...');
 
@@ -341,6 +357,10 @@ async function sendTextWithAttachment(rawText, fileObj) {
       fileName: fileObj ? fileObj.name : null,
       history: historyPayload,
     });
+    if (res.reaction) {
+      applyReactionToBubble(userBubble, res.reaction);
+      setMessageReactionAt(msgIndex, res.reaction);
+    }
     renderModelResponse(thinkingBubble, res);
   } catch (err) {
     if (thinkingBubble) {
@@ -379,6 +399,10 @@ export async function sendVoiceNote(audioBase64, audioMime = 'audio/webm') {
     const spoken = (res.transcript || '').trim() || 'رسالة صوتية';
     if (userBubble) renderFormattedText(userBubble.querySelector('.msg-text') || userBubble, spoken);
     appendMessageToActiveThread('user', spoken);
+    if (res.reaction) {
+      applyReactionToBubble(userBubble, res.reaction);
+      setMessageReactionAt(msgIndex, res.reaction);
+    }
     renderModelResponse(thinkingBubble, res);
   } catch (err) {
     if (thinkingBubble) {

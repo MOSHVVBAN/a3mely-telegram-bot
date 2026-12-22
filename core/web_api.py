@@ -268,6 +268,21 @@ def build_web_api_router() -> APIRouter:
 
         web_bot = WebBotAdapter()
         safe_history = sanitize_client_history(req.history)
+        user_reaction = ""
+        try:
+            from features.smart_reactions import pick_contextual_reaction_text
+
+            raw_for_react = (req.message or "").strip() or transcript
+            user_reaction = pick_contextual_reaction_text(raw_for_react) or ""
+            if not user_reaction:
+                if req.image_base64 or (req.file_mime or "").startswith("image/"):
+                    user_reaction = "👀"
+                elif req.file_base64:
+                    user_reaction = "⚡"
+                elif req.audio_base64:
+                    user_reaction = "👍"
+        except Exception:
+            user_reaction = ""
         try:
             reply, _ = await run_agent(
                 web_bot,  # type: ignore[arg-type]
@@ -290,6 +305,7 @@ def build_web_api_router() -> APIRouter:
                 "ok": True,
                 "reply": "" if reply == "__SILENT__" else reply,
                 "transcript": transcript,
+                "reaction": user_reaction,
                 **web_bot.to_payload(),
             }
         except Exception as exc:
@@ -298,6 +314,7 @@ def build_web_api_router() -> APIRouter:
                 "ok": False,
                 "reply": f"⚠️ حصل خطأ مؤقت: {str(exc)[:180]}",
                 "transcript": "",
+                "reaction": "",
                 "images": [],
                 "files": [],
                 "polls": [],

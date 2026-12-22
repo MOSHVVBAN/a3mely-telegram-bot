@@ -78,6 +78,15 @@ export function appendMessageToActiveThread(role, content, { images = [], files 
   renderThreadsSidebar();
 }
 
+export function setMessageReactionAt(msgIndex, reaction) {
+  const cur = getActiveThread();
+  if (!cur || !Array.isArray(cur.messages) || !reaction) return;
+  if (typeof msgIndex === 'number' && msgIndex >= 0 && msgIndex < cur.messages.length) {
+    cur.messages[msgIndex].reaction = reaction;
+    saveAll();
+  }
+}
+
 export function deleteMessageAt(msgIndex) {
   const cur = getActiveThread();
   if (!cur || !Array.isArray(cur.messages)) return [];
