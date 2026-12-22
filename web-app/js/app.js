@@ -1,12 +1,21 @@
-// Main entrypoint wiring navigation, voice, chat, dashboard & settings
+// Main entrypoint wiring navigation, theme, voice, chat, dashboard & settings
 import { checkHealth, fetchDashboard } from './api.js';
 import { bindChatComposer, renderWelcomeAndHistory } from './chat.js';
 import { getApiBase, getUserId, getUserName, setApiBase, setUserId, setUserName } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
-import { closeDrawer, setConnectionStatus, showToast, switchView, toggleDrawer } from './ui.js';
+import { closeDrawer, initTheme, setConnectionStatus, showToast, switchView, toggleDrawer } from './ui.js';
 import { initVoiceButton } from './voice.js';
 
+function syncUserBadge() {
+  const name = getUserName();
+  const nameEl = document.getElementById('sidebar-user-name');
+  const avEl = document.getElementById('user-avatar');
+  if (nameEl) nameEl.textContent = name;
+  if (avEl) avEl.textContent = (name.trim()[0] || 'A').toUpperCase();
+}
+
 async function loadInitialState() {
+  syncUserBadge();
   try {
     const h = await checkHealth();
     setConnectionStatus(Boolean(h?.ok));
@@ -22,7 +31,7 @@ async function loadInitialState() {
       return;
     }
   } catch (_) {
-    // Offline fallback: still show welcome card cleanly
+    // Offline fallback: still show clean hero composer
   }
   renderWelcomeAndHistory([]);
 }
@@ -40,16 +49,21 @@ function bindSettingsForm() {
     setApiBase(apiEl?.value);
     setUserId(uidEl?.value);
     setUserName(nameEl?.value);
-    showToast('تم حفظ الإعدادات وتحديث الاتصال ✅');
+    showToast('تم حفظ الإعدادات وتحديث الاتصال');
     await loadInitialState();
   });
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  initTheme();
   document.querySelectorAll('[data-nav]').forEach((btn) => {
-    btn.addEventListener('click', () => switchView(btn.dataset.nav));
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      switchView(btn.dataset.nav);
+    });
   });
   document.getElementById('menu-btn')?.addEventListener('click', toggleDrawer);
+  document.getElementById('collapse-sidebar-btn')?.addEventListener('click', toggleDrawer);
   document.getElementById('drawer-backdrop')?.addEventListener('click', closeDrawer);
 
   bindChatComposer();

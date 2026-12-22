@@ -1,42 +1,57 @@
-/* A3MELY | VORA Brand Design Tokens */
+/* A3MELY | VORA — Modern Airy Light (default, Gemini/Claude feel) + Midnight Dark Theme */
 :root {
-  --bg-base: #121822;
-  --bg-surface: #19212E;
-  --bg-inset: #131A25;
-  --bg-hover: #212C3D;
+  --bg-canvas: #FFFFFF;
+  --bg-sidebar: #F7F8FA;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F1F4F8;
+  --bg-hover: #EBEEF4;
+  --bg-active: #E8F1FF;
 
-  --border: #283344;
-  --border-subtle: #202A38;
+  --border: #E5E9F0;
+  --border-strong: #D5DCE6;
 
   --brand-blue: #0A84FF;
   --brand-blue-hover: #0070E0;
-  --brand-teal: #1CC8A0;
+  --brand-teal: #10B981;
   --brand-danger: #EF4444;
-  --brand-warn: #F59E0B;
+
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #64748B;
+
+  --ambient-glow: radial-gradient(640px circle at 50% 42%, rgba(10, 132, 255, 0.08), rgba(28, 200, 160, 0.05) 45%, transparent 72%);
+  --composer-shadow: 0 4px 24px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+
+  --sidebar-w: 268px;
+  --font-main: 'Cairo', system-ui, -apple-system, sans-serif;
+}
+
+[data-theme="dark"] {
+  --bg-canvas: #0E131B;
+  --bg-sidebar: #141B26;
+  --bg-surface: #18212F;
+  --bg-subtle: #1D2738;
+  --bg-hover: #222E42;
+  --bg-active: rgba(10, 132, 255, 0.16);
+
+  --border: #253042;
+  --border-strong: #324158;
 
   --text-primary: #F1F5F9;
   --text-secondary: #CBD5E1;
   --text-muted: #8B9BB4;
 
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --sidebar-w: 272px;
-  --topbar-h: 60px;
-
-  --font-main: 'Cairo', system-ui, -apple-system, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ambient-glow: radial-gradient(640px circle at 50% 42%, rgba(10, 132, 255, 0.13), rgba(28, 200, 160, 0.07) 45%, transparent 72%);
+  --composer-shadow: 0 10px 32px rgba(0, 0, 0, 0.35);
+  --card-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
 }
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
+* { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body {
   height: 100%;
-  background: var(--bg-base);
+  background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-main);
   -webkit-font-smoothing: antialiased;
@@ -48,14 +63,17 @@ button, input, textarea, select {
   color: inherit;
 }
 
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+svg.ico {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
 }
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: #2C394E;
-  border-radius: 99px;
-}
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }

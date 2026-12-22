@@ -17,67 +17,106 @@
 <body>
   <div class="drawer-backdrop" id="drawer-backdrop"></div>
 
-  <div class="app-shell">
-    <!-- Sidebar (Desktop fixed / Mobile drawer) -->
+  <div class="app-shell" id="app-shell">
+    <!-- Clean Sidebar (Gemini / Claude Style) -->
     <aside class="sidebar" id="sidebar">
-      <div class="brand-header">
-        <div class="brand-logo-wrap">
-          <img src="/assets/logo.png" alt="A3MELY" class="brand-logo" />
-          <span class="brand-tagline">say it, done. · VORA</span>
-        </div>
+      <div class="sidebar-top">
+        <a class="brand-mark" href="#" data-nav="chat">
+          <img src="/assets/icon.png" alt="A3MELY" class="brand-icon" />
+          <span class="brand-name">A3MELY</span>
+        </a>
+        <button class="ghost-icon-btn" id="collapse-sidebar-btn" title="طي القائمة">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+        </button>
       </div>
 
+      <button class="new-chat-btn" id="new-chat-btn">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <span>محادثة جديدة</span>
+      </button>
+
+      <div class="nav-section-label">مساحة العمل</div>
       <nav class="nav-list">
-        <button class="nav-item active" data-nav="chat">💬 المحادثة الذكية</button>
+        <button class="nav-item active" data-nav="chat">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>المحادثة الذكية</span>
+        </button>
         <button class="nav-item" data-nav="tasks">
-          ✅ المهام والتذكيرات
+          <svg class="ico" viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          <span>المهام والتذكيرات</span>
           <span class="nav-badge" id="badge-tasks">0</span>
         </button>
         <button class="nav-item" data-nav="monitors">
-          🔔 المراقبات الاستباقية
+          <svg class="ico" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span>المراقبات الاستباقية</span>
           <span class="nav-badge" id="badge-monitors">0</span>
         </button>
-        <button class="nav-item" data-nav="settings">⚙️ الهوية والإعدادات</button>
+        <button class="nav-item" data-nav="settings">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>الهوية والإعدادات</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
-        <div class="status-pill">
-          <span class="status-dot" id="status-dot"></span>
-          <span id="status-text">جاري فحص الاتصال...</span>
+        <div class="user-pill" data-nav="settings">
+          <div class="user-avatar" id="user-avatar">م</div>
+          <div class="user-meta">
+            <strong id="sidebar-user-name">صديقي</strong>
+            <span><i class="status-dot" id="status-dot"></i><em id="status-text" style="font-style:normal;">متصل</em></span>
+          </div>
         </div>
-        <a href="https://vora-portfolio.vercel.app" target="_blank" rel="noopener noreferrer"
-           style="font-size:11.5px;color:var(--text-muted);text-decoration:none;text-align:center;">
-          Powered by VORA
-        </a>
+        <button class="ghost-icon-btn" id="theme-toggle-btn" title="تغيير المظهر">
+          <svg class="ico" id="theme-ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
       </div>
     </aside>
 
     <!-- Main Workspace -->
     <main class="main-area">
       <header class="topbar">
-        <div class="topbar-title-group">
-          <button class="menu-btn" id="menu-btn" aria-label="القائمة">☰</button>
-          <h1 class="topbar-title" id="topbar-title">المحادثة الذكية</h1>
+        <div class="topbar-right">
+          <button class="ghost-icon-btn" id="menu-btn" aria-label="القائمة">
+            <svg class="ico" viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <span class="topbar-title" id="topbar-title">A3MELY | اعملي</span>
         </div>
-        <span style="font-size:12px;color:var(--brand-teal);font-weight:700;">A3MELY Web</span>
+        <a class="vora-pill" href="https://vora-portfolio.vercel.app" target="_blank" rel="noopener noreferrer">VORA · say it, done.</a>
       </header>
 
-      <!-- View 1: Chat -->
+      <!-- View 1: Chat (Centered Hero Composer when empty!) -->
       <section class="view-container active" data-view="chat">
-        <div class="chat-scroll" id="chat-messages"></div>
-        <div class="composer-wrap">
-          <div class="composer-inner">
-            <div class="attach-preview" id="attach-preview">
-              <span>📷 <strong id="attach-name"></strong></span>
-              <button type="button" class="small-btn danger" id="clear-attach-btn">✕</button>
+        <div class="chat-view-body is-empty" id="chat-view-body">
+          <div class="chat-scroll" id="chat-messages"></div>
+
+          <div class="composer-wrap">
+            <div class="composer-card">
+              <div class="attach-preview" id="attach-preview">
+                <span id="attach-name"></span>
+                <button type="button" class="small-btn danger" id="clear-attach-btn" style="padding:1px 7px;">✕</button>
+              </div>
+              <textarea id="chat-input" class="composer-input" rows="2" placeholder="اكتب طلبك أو اتكلم بالمصري..."></textarea>
+              <div class="composer-toolbar">
+                <div class="toolbar-group">
+                  <input type="file" id="image-file-input" accept="image/*" hidden />
+                  <button type="button" class="ghost-icon-btn" id="attach-btn" title="إرفاق صورة">
+                    <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  </button>
+                  <div class="mode-pill">
+                    <button type="button" class="active" data-mode="chat">محادثة</button>
+                    <button type="button" data-mode="agent">وكيل ويب</button>
+                  </div>
+                </div>
+                <div class="toolbar-group">
+                  <button type="button" class="ghost-icon-btn" id="voice-btn" title="تحدث بالمصري">
+                    <svg class="ico" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                  </button>
+                  <button type="button" class="send-circle-btn" id="send-btn" title="إرسال">
+                    <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                  </button>
+                </div>
+              </div>
             </div>
-            <div class="composer-row">
-              <input type="file" id="image-file-input" accept="image/*" hidden />
-              <button type="button" class="icon-btn" id="attach-btn" title="إرفاق صورة">📎</button>
-              <button type="button" class="icon-btn" id="voice-btn" title="تحدث بالمصري">🎙️</button>
-              <textarea id="chat-input" class="composer-input" rows="1" placeholder="اكتب طلبك أو اتكلم بالمصري..."></textarea>
-              <button type="button" class="send-btn" id="send-btn">إرسال</button>
-            </div>
+            <div class="hero-suggestions" id="hero-suggestions"></div>
           </div>
         </div>
       </section>
@@ -86,18 +125,18 @@
       <section class="view-container" data-view="tasks">
         <div class="panel-scroll">
           <div class="card">
-            <h3>➕ إضافة مهمة سريعة</h3>
+            <h3>إضافة مهمة جديدة</h3>
             <form id="add-task-form" class="inline-form">
               <input type="text" id="new-task-input" class="field-input" placeholder="مثال: مراجعة طلبات المتجر..." required />
-              <button type="submit" class="send-btn">إضافة</button>
+              <button type="submit" class="primary-btn">إضافة</button>
             </form>
           </div>
           <div class="card">
-            <h3>✅ مهامك المفتوحة</h3>
+            <h3>مهامك المفتوحة</h3>
             <div class="item-list" id="tasks-list"></div>
           </div>
           <div class="card">
-            <h3>⏰ التذكيرات القادمة</h3>
+            <h3>التذكيرات القادمة</h3>
             <div class="item-list" id="reminders-list"></div>
           </div>
         </div>
@@ -107,16 +146,16 @@
       <section class="view-container" data-view="monitors">
         <div class="panel-scroll">
           <div class="card">
-            <h3>🔔 إضافة مراقب استباقي جديد</h3>
+            <h3>تفعيل مراقب استباقي جديد</h3>
             <form id="add-monitor-form" class="inline-form">
               <input type="url" id="mon-url" class="field-input" placeholder="https://example.com" required />
-              <input type="text" id="mon-label" class="field-input" placeholder="اسم الموقع (مثلاً: متجر العصر)" />
+              <input type="text" id="mon-label" class="field-input" placeholder="اسم الموقع" />
               <input type="text" id="mon-cond" class="field-input" placeholder="الشرط (مثلاً: طلب جديد أو نزول سعر)" />
-              <button type="submit" class="send-btn">تفعيل</button>
+              <button type="submit" class="primary-btn">تفعيل</button>
             </form>
           </div>
           <div class="card">
-            <h3>📡 المراقبات الشغّالة في الخلفية</h3>
+            <h3>المراقبات النشطة</h3>
             <div class="item-list" id="monitors-list"></div>
           </div>
         </div>
@@ -126,27 +165,39 @@
       <section class="view-container" data-view="settings">
         <div class="panel-scroll">
           <div class="card">
-            <h3>🧠 ملفك المركّز عند اعملي (Compact Dossier)</h3>
+            <h3>ملفك المركّز عند اعملي</h3>
             <pre class="dossier-pre" id="dossier-text"></pre>
           </div>
           <div class="card">
-            <h3>⚙️ ربط الحساب والسيرفر</h3>
+            <h3>ربط الحساب والسيرفر</h3>
             <form id="settings-form" class="inline-form" style="flex-direction:column;">
               <input type="text" id="cfg-user-name" class="field-input" placeholder="اسمك" />
               <input type="text" id="cfg-user-id" class="field-input" placeholder="معرف حسابك (Telegram User ID لمزامنة نفس بياناتك)" />
-              <input type="url" id="cfg-api-base" class="field-input" placeholder="رابط سيرفر A3MELY (Hugging Face Space)" />
-              <button type="submit" class="send-btn" style="align-self:flex-start;">حفظ ومزامنة</button>
+              <input type="url" id="cfg-api-base" class="field-input" placeholder="رابط سيرفر A3MELY" />
+              <button type="submit" class="primary-btn" style="align-self:flex-start;">حفظ ومزامنة</button>
             </form>
           </div>
         </div>
       </section>
 
-      <!-- Mobile Bottom Navigation -->
+      <!-- Mobile Bottom Nav -->
       <nav class="mobile-bottom-nav">
-        <button class="mob-tab active" data-nav="chat"><span>💬</span><span>الشات</span></button>
-        <button class="mob-tab" data-nav="tasks"><span>✅</span><span>مهامي</span></button>
-        <button class="mob-tab" data-nav="monitors"><span>🔔</span><span>مراقبة</span></button>
-        <button class="mob-tab" data-nav="settings"><span>⚙️</span><span>حسابي</span></button>
+        <button class="mob-tab active" data-nav="chat">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>الشات</span>
+        </button>
+        <button class="mob-tab" data-nav="tasks">
+          <svg class="ico" viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          <span>مهامي</span>
+        </button>
+        <button class="mob-tab" data-nav="monitors">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span>مراقبة</span>
+        </button>
+        <button class="mob-tab" data-nav="settings">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4"/></svg>
+          <span>حسابي</span>
+        </button>
       </nav>
     </main>
   </div>

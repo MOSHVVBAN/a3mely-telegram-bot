@@ -1,50 +1,71 @@
-// Chat view controller: messages, live status indicator, images & action cards
+// Chat view controller: Gemini/Claude centered hero -> smooth active stream
 import { fetchDashboard, sendChatMessage } from './api.js';
-import { QUICK_PROMPTS } from './config.js';
+import { getUserName, QUICK_PROMPTS } from './config.js';
 import { renderDashboardData } from './dashboard.js';
 import { showToast } from './ui.js';
 
 let pendingImageBase64 = null;
 let pendingImageMime = null;
 let sending = false;
+let activeMode = 'chat';
 
 export function renderWelcomeAndHistory(messages = []) {
+  const body = document.getElementById('chat-view-body');
   const wrap = document.getElementById('chat-messages');
-  if (!wrap) return;
+  const sugWrap = document.getElementById('hero-suggestions');
+  if (!wrap || !body) return;
   wrap.innerHTML = '';
 
-  if (!messages.length) {
-    const card = document.createElement('div');
-    card.className = 'welcome-card';
-    card.innerHTML = `
-      <img src="/assets/logo.png" alt="A3MELY" />
-      <h2>أهلاً بك في A3MELY | اعملي</h2>
-      <p>مساعدك التنفيذي الذكي — اتكلم بالمصري، ابعت صور، أو خلّيه يتعامل على مواقعك أوتوماتيك.</p>
-      <div class="quick-chips" id="quick-chips"></div>
-    `;
-    wrap.appendChild(card);
-    const chipsEl = card.querySelector('#quick-chips');
-    QUICK_PROMPTS.forEach((promptText) => {
+  if (sugWrap) {
+    sugWrap.innerHTML = '';
+    QUICK_PROMPTS.forEach((raw) => {
+      const clean = raw.replace(/^[^\u0600-\u06FFa-zA-Z0-9]+/, '').trim();
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'chip-btn';
-      btn.textContent = promptText;
-      btn.onclick = () => triggerSend(promptText.replace(/^[^\u0600-\u06FFa-zA-Z0-9]+/, '').trim());
-      chipsEl.appendChild(btn);
+      btn.className = 'suggest-pill';
+      btn.textContent = clean;
+      btn.onclick = () => triggerSend(clean);
+      sugWrap.appendChild(btn);
     });
+  }
+
+  if (!messages.length) {
+    body.classList.add('is-empty');
+    const name = getUserName();
+    const hero = document.createElement('div');
+    hero.className = 'hero-greeting';
+    hero.innerHTML = `
+      <img src="/assets/icon.png" alt="A3MELY" class="hero-logo-badge" />
+      <h2>لنبدأ يا ${name}</h2>
+      <p>اطلب أي حاجة بالمصري — بحث، مهام، مصاريف، أو تفاعل مباشر مع مواقعك.</p>
+    `;
+    wrap.appendChild(hero);
     return;
   }
 
+  body.classList.remove('is-empty');
   messages.forEach((m) => appendBubble(m.role === 'user' ? 'user' : 'model', m.content));
 }
 
 export function appendBubble(role, text, { images = [], cards = [] } = {}) {
+  const body = document.getElementById('chat-view-body');
   const wrap = document.getElementById('chat-messages');
   if (!wrap) return null;
-  wrap.querySelector('.welcome-card')?.remove();
+
+  body?.classList.remove('is-empty');
+  wrap.querySelector('.hero-greeting')?.remove();
 
   const row = document.createElement('div');
   row.className = `msg-row ${role}`;
+
+  if (role === 'model') {
+    const av = document.createElement('img');
+    av.className = 'model-avatar';
+    av.src = '/assets/icon.png';
+    av.alt = 'A3MELY';
+    row.appendChild(av);
+  }
+
   const bubble = document.createElement('div');
   bubble.className = 'msg-bubble';
   bubble.textContent = text || '';
@@ -90,15 +111,19 @@ export async function triggerSend(overrideText = null) {
   if (sending) return;
   const input = document.getElementById('chat-input');
   const sendBtn = document.getElementById('send-btn');
-  const text = (overrideText !== null ? overrideText : input?.value || '').trim();
-  if (!text && !pendingImageBase64) return;
+  const rawText = (overrideText !== null ? overrideText : input?.value || '').trim();
+  if (!rawText && !pendingImageBase64) return;
+
+  const text = activeMode === 'agent' && rawText && !rawText.includes('متصفح')
+    ? `${rawText}`
+    : rawText;
 
   sending = true;
   if (sendBtn) sendBtn.disabled = true;
   if (input && overrideText === null) input.value = '';
 
-  appendBubble('user', text || '📷 صورة مرفقة');
-  const thinkingBubble = appendBubble('model', '⚡ شغّال على طلبك دلوقتي...');
+  appendBubble('user', rawText || 'صورة مرفقة');
+  const thinkingBubble = appendBubble('model', 'جاري التفكير والتنفيذ...');
 
   const imgB64 = pendingImageBase64;
   const imgMime = pendingImageMime;
@@ -107,14 +132,14 @@ export async function triggerSend(overrideText = null) {
   try {
     const res = await sendChatMessage({ message: text, imageBase64: imgB64, imageMime: imgMime });
     thinkingBubble?.parentElement?.remove();
-    appendBubble('model', res.reply || (res.images?.length ? '📸 تم التقاط الصورة بنجاح ✅' : 'تم ✅'), {
+    appendBubble('model', res.reply || (res.images?.length ? 'تم التقاط الصورة بنجاح.' : 'تم.'), {
       images: res.images || [],
       cards: res.cards || [],
     });
     fetchDashboard().then(renderDashboardData).catch(() => {});
   } catch (err) {
     if (thinkingBubble) {
-      thinkingBubble.textContent = `⚠️ تعذّر الاتصال بالسيرفر (${err.message}). تأكد إن السبيس شغّال أو راجع الرابط في الإعدادات.`;
+      thinkingBubble.textContent = `تعذّر الاتصال بالسيرفر (${err.message}). تأكد إن السيرفر يعمل من الإعدادات.`;
     }
   } finally {
     sending = false;
@@ -129,6 +154,18 @@ export function bindChatComposer() {
   const fileInput = document.getElementById('image-file-input');
   const attachBtn = document.getElementById('attach-btn');
   const clearBtn = document.getElementById('clear-attach-btn');
+
+  document.querySelectorAll('[data-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeMode = btn.dataset.mode || 'chat';
+      document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  document.getElementById('new-chat-btn')?.addEventListener('click', () => {
+    renderWelcomeAndHistory([]);
+    input?.focus();
+  });
 
   sendBtn?.addEventListener('click', () => triggerSend());
   input?.addEventListener('keydown', (e) => {
@@ -152,10 +189,9 @@ export function bindChatComposer() {
     reader.onload = () => {
       pendingImageBase64 = String(reader.result || '');
       pendingImageMime = file.type || 'image/jpeg';
-      const prev = document.getElementById('attach-preview');
       const nameEl = document.getElementById('attach-name');
       if (nameEl) nameEl.textContent = file.name;
-      prev?.classList.add('show');
+      document.getElementById('attach-preview')?.classList.add('show');
     };
     reader.readAsDataURL(file);
   });
