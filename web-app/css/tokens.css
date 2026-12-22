@@ -1,25 +1,26 @@
 /* A3MELY | VORA — Modern Airy Light (default, Gemini/Claude feel) + Midnight Dark Theme */
 :root {
   --bg-canvas: #FFFFFF;
-  --bg-sidebar: #F7F8FA;
+  --bg-sidebar: #F9F9FB;
   --bg-surface: #FFFFFF;
-  --bg-subtle: #F1F4F8;
-  --bg-hover: #EBEEF4;
-  --bg-active: #E8F1FF;
+  --bg-subtle: #F3F4F6;
+  --bg-hover: #ECEEF2;
+  --bg-active: #E8EAEE;
 
-  --border: #E5E9F0;
-  --border-strong: #D5DCE6;
+  --border: #E5E7EB;
+  --border-strong: #D1D5DB;
 
-  --brand-blue: #0A84FF;
-  --brand-blue-hover: #0070E0;
+  --brand-blue: #18181B;
+  --brand-blue-hover: #27272A;
+  --brand-on-primary: #FFFFFF;
   --brand-teal: #10B981;
   --brand-danger: #EF4444;
 
-  --text-primary: #0F172A;
-  --text-secondary: #475569;
-  --text-muted: #64748B;
+  --text-primary: #111827;
+  --text-secondary: #4B5563;
+  --text-muted: #6B7280;
 
-  --ambient-glow: radial-gradient(640px circle at 50% 42%, rgba(10, 132, 255, 0.08), rgba(28, 200, 160, 0.05) 45%, transparent 72%);
+  --ambient-glow: none;
   --composer-shadow: 0 4px 24px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
   --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 
@@ -28,21 +29,25 @@
 }
 
 [data-theme="dark"] {
-  --bg-canvas: #0E131B;
-  --bg-sidebar: #141B26;
-  --bg-surface: #18212F;
-  --bg-subtle: #1D2738;
-  --bg-hover: #222E42;
-  --bg-active: rgba(10, 132, 255, 0.16);
+  --bg-canvas: #111214;
+  --bg-sidebar: #16171A;
+  --bg-surface: #1B1C20;
+  --bg-subtle: #222429;
+  --bg-hover: #282A30;
+  --bg-active: rgba(255, 255, 255, 0.09);
 
-  --border: #253042;
-  --border-strong: #324158;
+  --border: #2A2C33;
+  --border-strong: #383B44;
 
-  --text-primary: #F1F5F9;
+  --brand-blue: #F4F4F5;
+  --brand-blue-hover: #E4E4E7;
+  --brand-on-primary: #09090B;
+
+  --text-primary: #F4F4F5;
   --text-secondary: #CBD5E1;
-  --text-muted: #8B9BB4;
+  --text-muted: #9CA3AF;
 
-  --ambient-glow: radial-gradient(640px circle at 50% 42%, rgba(10, 132, 255, 0.13), rgba(28, 200, 160, 0.07) 45%, transparent 72%);
+  --ambient-glow: none;
   --composer-shadow: 0 10px 32px rgba(0, 0, 0, 0.35);
   --card-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
 }

@@ -328,7 +328,7 @@
 .file-card-btn.primary {
   background: var(--brand-blue);
   border-color: var(--brand-blue);
-  color: #FFFFFF;
+  color: var(--brand-on-primary);
 }
 .file-card-btn.primary:hover { background: var(--brand-blue-hover); }
 
@@ -346,7 +346,7 @@
   padding: 8px 15px;
   border-radius: 10px;
   background: var(--brand-blue);
-  color: #FFFFFF;
+  color: var(--brand-on-primary);
   font-size: 13px;
   font-weight: 700;
   text-decoration: none;
@@ -446,7 +446,7 @@
   border-radius: 50%;
   border: none;
   background: var(--brand-blue);
-  color: #FFFFFF;
+  color: var(--brand-on-primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -565,7 +565,7 @@
 .voice-ctrl-btn.confirm {
   background: var(--brand-blue);
   border-color: var(--brand-blue);
-  color: #FFFFFF;
+  color: var(--brand-on-primary);
 }
 .voice-ctrl-btn.confirm:hover {
   background: var(--brand-blue-hover);
@@ -651,7 +651,7 @@
   border-radius: 11px;
   border: none;
   background: var(--brand-blue);
-  color: #FFFFFF;
+  color: var(--brand-on-primary);
   font-size: 13.5px;
   font-weight: 700;
   cursor: pointer;

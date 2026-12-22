@@ -231,8 +231,8 @@
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--brand-blue), var(--brand-teal));
-  color: #FFFFFF;
+  background: var(--brand-blue);
+  color: var(--brand-on-primary);
   font-size: 13px;
   font-weight: 800;
   display: flex;

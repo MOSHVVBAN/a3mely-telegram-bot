@@ -1,11 +1,11 @@
 {
   "name": "A3MELY | اعملي",
   "short_name": "A3MELY",
-  "description": "مساعدك التنفيذي الذكي — say it, done. Powered by VORA.",
+  "description": "مساعدك التنفيذي الذكي من VORA.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#121822",
-  "theme_color": "#0A84FF",
+  "background_color": "#111214",
+  "theme_color": "#18181B",
   "dir": "rtl",
   "lang": "ar",
   "icons": [
