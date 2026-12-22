@@ -175,6 +175,13 @@ export async function exportReplyPdf({ title = '', content = '' }) {
   });
 }
 
+export async function exportReplyExcel({ title = '', content = '' }) {
+  return requestJson('/api/web/export-excel', {
+    method: 'POST',
+    body: JSON.stringify({ title, content }),
+  });
+}
+
 export async function shareConversation({ title = '', messages = [] }) {
   return requestJson('/api/web/share', {
     method: 'POST',

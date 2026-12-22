@@ -1075,6 +1075,31 @@
   flex-direction: column;
   gap: 8px;
 }
+.preview-editor-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.preview-editor-ta {
+  width: 100%;
+  min-height: 54dvh;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.75;
+  resize: vertical;
+  outline: none;
+}
+.preview-editor-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
 
 /* Dynamic Context-Aware Thinking Indicator */
 .thinking-row {

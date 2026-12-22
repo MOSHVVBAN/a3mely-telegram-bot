@@ -358,7 +358,39 @@ def _generate_via_groq_sync(prompt: str) -> str | None:
     return None
 
 
+def _extract_requested_pages(text: str) -> int:
+    m = re.search(r"(\d{1,2})\s*(?:صفح|ورق|pages?)", str(text or ""), re.I)
+    if not m:
+        return 0
+    return max(0, min(15, int(m.group(1))))
+
+
 def _generate_editorial_html_sync(title: str, user_request: str, draft_text: str) -> str | None:
+    req_pages = _extract_requested_pages(f"{title} {user_request}")
+    if req_pages >= 5:
+        p1_prompt = (
+            f"Title: {title}\nUser request: {user_request or title}\n"
+            f"Write PART 1 OF 2 (first half of a comprehensive {req_pages}-page publication): "
+            "include `.doc-header`, `.exec-summary`, `.stat-grid`, and Chapters 1–4 with deep paragraphs, "
+            "bullet lists, `.timeline-item` or `.two-col`, and at least 1 rich `<table>`. "
+            "Do NOT write a conclusion yet.\n"
+            f"Reference notes:\n{(draft_text or '')[:4000]}"
+        )
+        p2_prompt = (
+            f"Title: {title}\nUser request: {user_request or title}\n"
+            f"Write PART 2 OF 2 (second half continuing directly from Chapter 5 onward of the {req_pages}-page publication): "
+            "NO `.doc-header`! Start immediately with `<div class=\"page-break\"></div>` then Chapters 5–8 "
+            "with deep detailed sections, at least 1 rich `<table>`, `.callout` boxes, practical steps/examples, "
+            "and a thorough closing summary.\n"
+            f"Reference notes:\n{(draft_text or '')[:3000]}"
+        )
+        r1 = _generate_via_gemini_sync(p1_prompt) or _generate_via_groq_sync(p1_prompt)
+        r2 = _generate_via_gemini_sync(p2_prompt) or _generate_via_groq_sync(p2_prompt)
+        if r1 and r2:
+            frag = f"{_strip_html_fences(r1)}\n{_strip_html_fences(r2)}"
+            if len(frag) >= 1500:
+                return frag
+
     prompt = (
         f"Title: {title}\n"
         f"User request: {user_request or title}\n"

@@ -91,20 +91,6 @@ class UploadRequest(BaseModel):
     file_name: str = "file"
 
 
-class TaskRequest(BaseModel):
-    user_id: int = 1001
-    action: str = "add"
-    title: str = ""
-    due_date: str = ""
-    priority: str = ""
-    task_id: int = 0
-
-
-class ReminderRequest(BaseModel):
-    action: str = "delete"
-    reminder_id: int = 0
-
-
 class ExportPdfRequest(BaseModel):
     title: str = ""
     content: str = ""
@@ -120,16 +106,6 @@ class ThreadSyncRequest(BaseModel):
     thread_id: str = ""
     thread: dict[str, Any] | None = None
     threads: list[dict[str, Any]] | None = None
-
-
-class MonitorRequest(BaseModel):
-    user_id: int = 1001
-    action: str = "create"
-    url: str = ""
-    label: str = ""
-    condition: str = ""
-    interval_min: int = 15
-    monitor_id: int = 0
 
 
 def _build_personalized_suggestions(
@@ -612,28 +588,6 @@ def build_web_api_router() -> APIRouter:
         if not data:
             raise HTTPException(status_code=404, detail="Shared conversation not found")
         return {"ok": True, **data}
-
-    @router.post("/monitors")
-    async def web_monitors(req: MonitorRequest, request: Request) -> dict[str, Any]:
-        auth_uid = require_authenticated_user(request)
-        enforce_rate_limit(f"mon:{auth_uid}", max_hits=20, window_sec=60)
-        from features.proactive_web_monitor import create_proactive_monitor, delete_proactive_monitor
-
-        act = req.action.strip().lower()
-        if act == "create" and req.url.strip():
-            mid = create_proactive_monitor(
-                auth_uid,
-                auth_uid,
-                req.url.strip(),
-                label=req.label or req.url[:45],
-                condition_text=req.condition,
-                interval_min=req.interval_min,
-            )
-            return {"ok": True, "id": mid}
-        if act == "delete" and req.monitor_id:
-            ok = delete_proactive_monitor(auth_uid, req.monitor_id)
-            return {"ok": ok}
-        return {"ok": False, "error": "Invalid monitor action"}
 
     @router.get("/threads")
     async def web_threads_list(request: Request) -> dict[str, Any]:

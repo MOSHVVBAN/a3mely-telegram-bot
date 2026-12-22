@@ -1,5 +1,5 @@
 // Slim Chat view controller: multi-file upload (Images/PDF/Word/Excel) + inline Edit & Resend
-import { exportReplyPdf, fetchDashboard, sendChatMessage, uploadAttachmentFile } from './api.js';
+import { exportReplyExcel, exportReplyPdf, fetchDashboard, mutateTask, sendChatMessage, uploadAttachmentFile } from './api.js';
 import { initInlineCamera } from './camera.js';
 import { getUserName, QUICK_PROMPTS } from './config.js';
 import { renderDashboardData } from './dashboard.js';
@@ -358,6 +358,47 @@ export function appendBubble(role, text, attachments = {}) {
             showToast('تعذّر تصدير الـ PDF حالياً');
           }
         },
+        onExportExcel: /\|[^|\n]+\|/.test(String(text || ''))
+          ? async () => {
+              const content = String(text || '').trim();
+              showToast('جاري تجهيز ملف Excel...');
+              try {
+                const res = await exportReplyExcel({ content });
+                if (res?.ok && res.data_url) {
+                  const a = document.createElement('a');
+                  a.href = res.data_url;
+                  a.download = res.filename || 'A3MELY_Table.xlsx';
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  showToast('تم تحميل ملف Excel');
+                }
+              } catch (_) {
+                showToast('تعذّر تصدير الجدول');
+              }
+            }
+          : null,
+        onAddToTasks:
+          (String(text || '').match(/^(?:\s*(?:[-*•]|\d+[.)]))\s+\S+/gm) || []).length >= 2
+            ? async () => {
+                const lines = String(text || '')
+                  .split('\n')
+                  .map((l) => l.trim())
+                  .filter((l) => /^(?:[-*•]|\d+[.)])\s+\S+/.test(l))
+                  .map((l) => l.replace(/^(?:[-*•]|\d+[.)])\s+/, '').replace(/\*\*/g, '').trim())
+                  .filter(Boolean)
+                  .slice(0, 8);
+                if (!lines.length) return;
+                showToast(`جاري إضافة ${lines.length} مهام...`);
+                try {
+                  await Promise.all(lines.map((title) => mutateTask({ action: 'add', title })));
+                  fetchDashboard().then(renderDashboardData).catch(() => {});
+                  showToast(`تمت إضافة ${lines.length} مهام إلى قائمتك`);
+                } catch (_) {
+                  showToast('تعذّر إضافة المهام');
+                }
+              }
+            : null,
         onSpeak: () => toggleSpeakText(textBox.innerText || ''),
         onLike: () => showToast('شكراً لتقييمك'),
         onDislike: () => showToast('تم تسجيل ملاحظتك لتحسين الرد'),
@@ -422,7 +463,13 @@ export function appendBubble(role, text, attachments = {}) {
     row.appendChild(userWrap);
   }
 
-  renderAttachments(bubble, text, attachments);
+  renderAttachments(bubble, text, {
+    ...attachments,
+    onUpdatePdf: async (nextText, docTitle) => {
+      const res = await exportReplyPdf({ title: docTitle || '', content: nextText });
+      return res;
+    },
+  });
   const host = attachments.targetWrap || wrap;
   host.appendChild(row);
   if (attachments.autoScroll !== false) {

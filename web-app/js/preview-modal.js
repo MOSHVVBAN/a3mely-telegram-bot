@@ -8,6 +8,7 @@ let pdfjsLoadPromise = null;
 let activePdfDoc = null;
 let activeScale = 1.15;
 let renderSeq = 0;
+let activeEditCtx = null; // { title, sourceText, onUpdatePdf }
 
 function loadPdfJs() {
   if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
@@ -115,6 +116,7 @@ function ensureModal() {
             <span class="pz-label" id="pz-label">100%</span>
             <button type="button" class="pz-btn" id="pz-in" title="تكبير">+</button>
           </div>
+          <button type="button" class="small-btn" id="preview-edit-btn" style="display:none;">تعديل النص</button>
           <a class="small-btn" id="preview-open-tab" target="_blank" rel="noopener noreferrer">فتح</a>
           <a class="small-btn" id="preview-download" download>تحميل</a>
           <button type="button" class="sm-close-btn" id="preview-close-btn" title="إغلاق">
@@ -146,6 +148,51 @@ function ensureModal() {
     activeScale = Math.min(2.0, Math.round((activeScale + 0.15) * 100) / 100);
     renderPdfPages(backdrop.querySelector('#preview-pages'), backdrop.querySelector('#pz-label'));
   });
+  backdrop.querySelector('#preview-edit-btn')?.addEventListener('click', () => {
+    if (!activeEditCtx) return;
+    const bodyEl = backdrop.querySelector('#preview-body');
+    if (!bodyEl) return;
+    bodyEl.innerHTML = '';
+    const wrap = document.createElement('div');
+    wrap.className = 'preview-editor-wrap';
+    const ta = document.createElement('textarea');
+    ta.className = 'preview-editor-ta';
+    ta.value = activeEditCtx.sourceText || '';
+    const foot = document.createElement('div');
+    foot.className = 'preview-editor-foot';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'small-btn';
+    cancelBtn.textContent = 'إلغاء';
+    cancelBtn.onclick = () => openPreviewModal({ ...activeEditCtx, isImage: false });
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'primary-btn';
+    saveBtn.textContent = 'تحديث الـ PDF';
+    saveBtn.onclick = async () => {
+      const nextText = ta.value.trim();
+      if (!nextText || typeof activeEditCtx.onUpdatePdf !== 'function') return;
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'جاري التحديث...';
+      try {
+        const updated = await activeEditCtx.onUpdatePdf(nextText, activeEditCtx.title);
+        if (updated?.data_url) {
+          openPreviewModal({
+            title: updated.filename || activeEditCtx.title,
+            dataUrl: updated.data_url,
+            mime: 'application/pdf',
+            sourceText: nextText,
+            onUpdatePdf: activeEditCtx.onUpdatePdf,
+          });
+        }
+      } finally {
+        saveBtn.disabled = false;
+      }
+    };
+    foot.append(cancelBtn, saveBtn);
+    wrap.append(ta, foot);
+    bodyEl.appendChild(wrap);
+  });
   backdrop.querySelector('#preview-close-btn')?.addEventListener('click', close);
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) close();
@@ -158,7 +205,14 @@ function ensureModal() {
   return modalEl;
 }
 
-export async function openPreviewModal({ title = 'معاينة', dataUrl = '', mime = '', isImage = false } = {}) {
+export async function openPreviewModal({
+  title = 'معاينة',
+  dataUrl = '',
+  mime = '',
+  isImage = false,
+  sourceText = '',
+  onUpdatePdf = null,
+} = {}) {
   if (!dataUrl) return;
   const { backdrop } = ensureModal();
   revokeActiveUrl();
@@ -170,6 +224,7 @@ export async function openPreviewModal({ title = 'معاينة', dataUrl = '', m
   const countEl = backdrop.querySelector('#preview-page-count');
   const zoomBar = backdrop.querySelector('#preview-zoom-bar');
   const zoomLabel = backdrop.querySelector('#pz-label');
+  const editBtn = backdrop.querySelector('#preview-edit-btn');
   const bodyEl = backdrop.querySelector('#preview-body');
   const dlEl = backdrop.querySelector('#preview-download');
   const tabEl = backdrop.querySelector('#preview-open-tab');
@@ -180,6 +235,8 @@ export async function openPreviewModal({ title = 'معاينة', dataUrl = '', m
   const resolvedMime = String(mime || '').toLowerCase();
   const isPdf = resolvedMime.includes('pdf') || /\.pdf$/i.test(title);
   const imgMode = isImage || resolvedMime.startsWith('image/') || /^data:image\//i.test(dataUrl);
+  activeEditCtx = isPdf && sourceText && typeof onUpdatePdf === 'function' ? { title, dataUrl, mime, sourceText, onUpdatePdf } : null;
+  if (editBtn) editBtn.style.display = activeEditCtx ? '' : 'none';
 
   let viewUrl = dataUrl;
   try {

@@ -220,7 +220,7 @@ function extractSources(rawText) {
   return list;
 }
 
-export function renderAttachments(bubble, text, { images = [], files = [], polls = [], cards = [] } = {}) {
+export function renderAttachments(bubble, text, { images = [], files = [], polls = [], cards = [], onUpdatePdf = null } = {}) {
   images.forEach((img) => {
     const im = document.createElement('img');
     im.className = 'msg-shot is-clickable';
@@ -300,7 +300,14 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
       prevBtn.type = 'button';
       prevBtn.className = 'file-card-btn preview-btn';
       prevBtn.textContent = 'معاينة';
-      prevBtn.onclick = () => openFilePreview(f.data_url, f.mime, fname);
+      prevBtn.onclick = () =>
+        openPreviewModal({
+          title: fname,
+          dataUrl: f.data_url,
+          mime: f.mime,
+          sourceText: text || '',
+          onUpdatePdf,
+        });
 
       const dl = document.createElement('a');
       dl.className = 'file-card-btn primary';
@@ -420,6 +427,8 @@ const ICONS = {
   thumbDown: '<svg class="ico" viewBox="0 0 24 24"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22h0a3.13 3.13 0 0 1-3-3.88Z"/></svg>',
   regen: '<svg class="ico" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>',
   pdf: '<svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>',
+  excel: '<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="9" x2="9" y2="21"/></svg>',
+  tasks: '<svg class="ico" viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
 };
 
 function makeIconBtn(svgHtml, title, onClick, extraClass = '') {
@@ -442,11 +451,23 @@ export function buildUserActionBar({ onEdit, onCopy, onDelete }) {
   return bar;
 }
 
-export function buildModelActionBar({ onCopy, onExportPdf, onSpeak, onLike, onDislike, onRegenerate, onDelete }) {
+export function buildModelActionBar({
+  onCopy,
+  onExportPdf,
+  onExportExcel,
+  onAddToTasks,
+  onSpeak,
+  onLike,
+  onDislike,
+  onRegenerate,
+  onDelete,
+}) {
   const bar = document.createElement('div');
   bar.className = 'msg-actions-bar model-actions';
   if (onCopy) bar.appendChild(makeIconBtn(ICONS.copy, 'نسخ الرد', onCopy));
   if (onExportPdf) bar.appendChild(makeIconBtn(ICONS.pdf, 'تصدير PDF', onExportPdf));
+  if (onExportExcel) bar.appendChild(makeIconBtn(ICONS.excel, 'تصدير Excel', onExportExcel));
+  if (onAddToTasks) bar.appendChild(makeIconBtn(ICONS.tasks, 'أضف للمهام', onAddToTasks));
   if (onSpeak) bar.appendChild(makeIconBtn(ICONS.speak, 'قراءة صوتية', onSpeak));
   if (onLike || onDislike) {
     let upBtn = null;
