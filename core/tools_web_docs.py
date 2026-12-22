@@ -384,7 +384,7 @@ def build_web_and_doc_tools(
 - Set `export_user_expenses=True` to export the user's logged expenses report (`file_format='xlsx'` or `'pdf'`).
 - Set `use_recent_user_text=True` when the user wants their recently pasted lecture/text turned into a PDF so 100% of their original content is preserved verbatim across all pages!
 - Otherwise:
-  - For `file_format='pdf'`: pass full report/summary text in `content_or_table_json`.
+  - For `file_format='pdf'`: pass full report/summary text in `content_or_table_json`. For ANY schedule, comparison, or tabular data (e.g. exam schedules, products, prices), ALWAYS format it as a clean Markdown table (`| Col1 | Col2 | Col3 |` with `|---|---|---|` header) so it renders as a real styled grid!
   - For `file_format='xlsx'`: pass JSON string `{"headers": ["Col1", "Col2"], "rows": [["A", 100]], "sum_col": 2}` in `content_or_table_json`."""
         _mark(
             "generate_excel_or_pdf_file",

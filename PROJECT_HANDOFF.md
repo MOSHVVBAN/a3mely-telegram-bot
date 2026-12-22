@@ -98,7 +98,7 @@
 │   ├── job_apply_engine.py             # Backward-compatible facade over `features/job_apply/` (`constants`, `storage`, `skills_and_pricing`, `proposal_and_gates`)
 │   ├── price_watchdog.py               # Universal any-site price/keyword/event/job watchdog (Edge-First residential IP + ±3m jitter + domain pacing)
 │   ├── photo_workflows.py              # 5-Pipeline photo router (includes Vision UI Reasoning)
-│   ├── pdf_structurer.py / rich_pdf_maker.py / pdf_editor.py / exam_coach.py / smart_profile.py / memory_migration.py / ...
+│   ├── pdf_structurer.py / pdf_markdown_normalizer.py (auto pipe-to-table + HTML BiDi isolation) / rich_pdf_maker.py / pdf_editor.py / exam_coach.py / smart_profile.py / memory_migration.py / ...
 │
 ├── phone/                              # Server-side Android bridge & modular phone tools
 │   ├── android_bridge.py               # `LATEST_APK_VERSION = 54`, FastAPI device routes, Firebase dispatch, APK binary verification

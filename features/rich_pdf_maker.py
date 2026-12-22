@@ -153,29 +153,30 @@ body {
   word-wrap: break-word;
 }
 .hero-banner {
-  background: linear-gradient(135deg, #1e40af, #2563eb);
+  background: #18181b;
   color: #ffffff;
-  padding: 10px 16px;
+  padding: 12px 18px;
   border-radius: 10px;
-  font-size: 14pt;
+  font-size: 13.5pt;
   font-weight: 700;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
+  text-align: center;
 }
 h1 {
-  background: linear-gradient(135deg, #1d4ed8, #2563eb);
+  background: #18181b;
   color: #ffffff;
-  padding: 7px 13px;
+  padding: 8px 14px;
   border-radius: 8px;
-  font-size: 12pt;
-  margin: 12px 0 7px 0;
+  font-size: 11.8pt;
+  margin: 12px 0 8px 0;
   page-break-after: avoid;
 }
 h2 {
-  color: #1d4ed8;
+  color: #18181b;
   font-size: 10.8pt;
-  border-right: 4px solid #2563eb;
-  padding-right: 8px;
-  margin: 10px 0 5px 0;
+  border-right: 3.5px solid #18181b;
+  padding-right: 9px;
+  margin: 12px 0 6px 0;
   page-break-after: avoid;
 }
 h3 {
@@ -236,23 +237,30 @@ blockquote, .callout-note {
 table {
   width: 100%;
   border-collapse: collapse;
-  margin: 7px 0 10px 0;
-  font-size: 8.8pt;
-  page-break-inside: avoid;
+  margin: 10px 0 14px 0;
+  font-size: 8.7pt;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  overflow: hidden;
 }
+thead { display: table-header-group; }
+tr { page-break-inside: avoid; }
 th {
-  background: #1d4ed8;
+  background: #18181b;
   color: #ffffff;
-  padding: 6px 8px;
+  padding: 8px 10px;
   text-align: right;
   font-weight: 700;
+  border: 1px solid #27272a;
 }
 td {
-  border: 1px solid #cbd5e1;
-  padding: 5px 8px;
-  vertical-align: top;
+  border: 1px solid #e5e7eb;
+  padding: 7px 10px;
+  vertical-align: middle;
+  line-height: 1.5;
+  color: #111827;
 }
-tr:nth-child(even) td { background: #f8fafc; }
+tr:nth-child(even) td { background: #f9fafb; }
 hr { border: none; border-top: 1px solid #e2e8f0; margin: 8px 0; }
 .er-row {
   direction: ltr;
@@ -330,7 +338,13 @@ def _render_weasyprint_pdf(full_text: str, title: str) -> bytes | None:
         import markdown
         from weasyprint import HTML
 
+        from features.pdf_markdown_normalizer import (
+            isolate_ltr_in_html,
+            normalize_pipe_lists_to_markdown_tables,
+        )
+
         cleaned_text = _clean_latex_symbols(full_text)
+        cleaned_text = normalize_pipe_lists_to_markdown_tables(cleaned_text)
         # Unwrap ```svg ... ``` code fences so WeasyPrint renders inline <svg> as real vector diagrams!
         cleaned_text = re.sub(
             r"```(?:svg|xml|html)?\s*\n?(<svg[\s\S]*?</svg>)\s*\n?```",
@@ -365,6 +379,7 @@ def _render_weasyprint_pdf(full_text: str, title: str) -> bytes | None:
 
         md_body = "\n".join(processed_lines)
         html_body = markdown.markdown(md_body, extensions=["fenced_code", "tables"])
+        html_body = isolate_ltr_in_html(html_body)
         has_top_h1 = md_body.lstrip().startswith("# ")
         banner_html = "" if has_top_h1 else f'<div class="hero-banner">{html_lib.escape(_clean_latex_symbols(title))}</div>'
         full_html = (
