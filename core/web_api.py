@@ -503,9 +503,15 @@ def build_web_api_router() -> APIRouter:
             }
         except Exception as exc:
             logging.exception("Web API chat failed")
+            err_detail = str(exc).strip() or type(exc).__name__
+            friendly = (
+                "الطلب أخذ وقتاً أطول من المعتاد — جرّب تقسيمه أو إعادة الإرسال."
+                if isinstance(exc, TimeoutError)
+                else f"حصل خطأ مؤقت: {err_detail[:180]}"
+            )
             return {
                 "ok": False,
-                "reply": f"⚠️ حصل خطأ مؤقت: {str(exc)[:180]}",
+                "reply": friendly,
                 "transcript": "",
                 "reaction": "",
                 "images": [],

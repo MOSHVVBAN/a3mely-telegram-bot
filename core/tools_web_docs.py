@@ -381,10 +381,11 @@ def build_web_and_doc_tools(
         export_user_expenses: bool = False,
         use_recent_user_text: bool = False,
     ) -> str:
-        """Create and send a REAL `.xlsx` Excel spreadsheet (with =SUM formulas) or multi-page RTL+LTR `.pdf` document right into Telegram!
+        """Create and send a REAL `.xlsx` Excel spreadsheet (with =SUM formulas), `.docx` Word document (Arabic RTL styled), or multi-page RTL+LTR `.pdf` document!
 - Set `export_user_expenses=True` to export the user's logged expenses report (`file_format='xlsx'` or `'pdf'`).
 - Set `use_recent_user_text=True` when the user wants their recently pasted lecture/text turned into a PDF so 100% of their original content is preserved verbatim across all pages!
 - Otherwise:
+  - For `file_format='docx'` (or `'word'`): pass structured Markdown text (`#`, `##`, `-`, `**bold**`) in `content_or_table_json`.
   - For `file_format='pdf'`: pass full report/summary text in `content_or_table_json`. For ANY schedule, comparison, or tabular data (e.g. exam schedules, products, prices), ALWAYS format it as a clean Markdown table (`| Col1 | Col2 | Col3 |` with `|---|---|---|` header) so it renders as a real styled grid!
   - For `file_format='xlsx'`: pass JSON string `{"headers": ["Col1", "Col2"], "rows": [["A", 100]], "sum_col": 2}` in `content_or_table_json`."""
         _mark(
@@ -404,12 +405,28 @@ def build_web_and_doc_tools(
         from features.rich_pdf_maker import build_full_lecture_pdf_bytes
 
         fmt = file_format.strip().lower()
-        norm_fmt = "xlsx" if fmt in ("xlsx", "excel") else "pdf"
+        if fmt in ("docx", "word", "doc"):
+            norm_fmt = "docx"
+        elif fmt in ("xlsx", "excel"):
+            norm_fmt = "xlsx"
+        else:
+            norm_fmt = "pdf"
         if norm_fmt in _sent_doc_formats:
             return (
                 f"DOCUMENT_ALREADY_SENT_DONE: تم إنشاء وإرسال ملف الـ {norm_fmt.upper()} للمستخدم بالفعل في هذا الدور — "
                 "لا تُنشئ نسخة مكررة وتوقف هنا ورد بجملة قصيرة!"
             )
+        if norm_fmt == "docx":
+            from features.docx_maker import build_docx_bytes
+
+            doc_title = (title or "").strip() or "مستند_A3MELY"
+            raw_docx = await asyncio.to_thread(build_docx_bytes, doc_title, content_or_table_json or "")
+            if bot is not None:
+                docx_name = _build_descriptive_filename(doc_title, "docx")
+                doc = BufferedInputFile(raw_docx, filename=docx_name)
+                await bot.send_document(chat_id=chat_id, document=doc, caption=doc_title)
+            _sent_doc_formats.add("docx")
+            return "Word (.docx) document generated and sent!"
         if export_user_expenses:
             doc = (
                 await export_user_expenses_excel(user_id, 30)
