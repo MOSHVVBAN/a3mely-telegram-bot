@@ -118,6 +118,7 @@ async def run_agent(
     user_first_name: str = "",
     media_bytes: bytes | None = None,
     media_mime_type: str | None = None,
+    history_override: list[dict] | None = None,
 ) -> tuple[str, int | None]:
     """Run agent (with optional Student Shadow/Hybrid/Primary routing) and distill new knowledge.
     Returns (clean_reply, optional_kb_cache_id_for_voting)."""
@@ -142,7 +143,17 @@ async def run_agent(
     _groq_chat = getattr(_agent_mod, "groq_chat_sync", groq_chat_sync)
     _aio = getattr(_agent_mod, "asyncio", asyncio)
 
-    history = await get_recent_messages(user_id, limit=14)
+    if history_override is not None:
+        history = [
+            {
+                "role": "user" if str(m.get("role", "")).lower() == "user" else "model",
+                "content": str(m.get("content") or "")[:4000],
+            }
+            for m in history_override[-14:]
+            if isinstance(m, dict) and str(m.get("content") or "").strip()
+        ]
+    else:
+        history = await get_recent_messages(user_id, limit=14)
     try:
         system_instruction = await _build_sys(
             user_id,

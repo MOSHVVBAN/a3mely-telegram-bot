@@ -3,7 +3,7 @@ import { fetchDashboard, sendChatMessage } from './api.js';
 import { getUserName, QUICK_PROMPTS } from './config.js';
 import { renderDashboardData } from './dashboard.js';
 import { renderAttachments, renderFormattedText } from './renderers.js';
-import { appendMessageToActiveThread, createNewThread } from './threads.js';
+import { appendMessageToActiveThread, createNewThread, getActiveThread } from './threads.js';
 import { showToast, switchView } from './ui.js';
 
 let pendingImageBase64 = null;
@@ -133,6 +133,15 @@ function renderModelResponse(thinkingBubble, res) {
   fetchDashboard().then(renderDashboardData).catch(() => {});
 }
 
+function getActiveThreadHistory(limit = 12) {
+  const cur = getActiveThread();
+  if (!cur || !Array.isArray(cur.messages)) return [];
+  return cur.messages
+    .slice(-limit)
+    .filter((m) => m && typeof m.content === 'string' && m.content.trim())
+    .map((m) => ({ role: m.role === 'user' ? 'user' : 'model', content: m.content.slice(0, 3500) }));
+}
+
 export async function triggerSend(overrideText = null) {
   if (sending) return;
   const input = document.getElementById('chat-input');
@@ -144,6 +153,7 @@ export async function triggerSend(overrideText = null) {
   if (sendBtn) sendBtn.disabled = true;
   if (input && overrideText === null) input.value = '';
 
+  const historyPayload = getActiveThreadHistory(12);
   const userDisplay = rawText || 'صورة مرفقة';
   appendBubble('user', userDisplay);
   appendMessageToActiveThread('user', userDisplay);
@@ -154,7 +164,12 @@ export async function triggerSend(overrideText = null) {
   clearAttachment();
 
   try {
-    const res = await sendChatMessage({ message: rawText, imageBase64: imgB64, imageMime: imgMime });
+    const res = await sendChatMessage({
+      message: rawText,
+      imageBase64: imgB64,
+      imageMime: imgMime,
+      history: historyPayload,
+    });
     renderModelResponse(thinkingBubble, res);
   } catch (err) {
     if (thinkingBubble) {
@@ -173,11 +188,12 @@ export async function sendVoiceNote(audioBase64, audioMime = 'audio/webm') {
   sending = true;
   if (sendBtn) sendBtn.disabled = true;
 
+  const historyPayload = getActiveThreadHistory(12);
   const userBubble = appendBubble('user', 'رسالة صوتية...');
   const thinkingBubble = appendBubble('model', 'جاري سماع رسالتك وتنفيذها...');
 
   try {
-    const res = await sendChatMessage({ message: '', audioBase64, audioMime });
+    const res = await sendChatMessage({ message: '', audioBase64, audioMime, history: historyPayload });
     const spoken = (res.transcript || '').trim() || 'رسالة صوتية';
     if (userBubble) renderFormattedText(userBubble.querySelector('.msg-text') || userBubble, spoken);
     appendMessageToActiveThread('user', spoken);

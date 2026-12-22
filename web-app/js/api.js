@@ -37,6 +37,7 @@ export async function sendChatMessage({
   imageMime = null,
   audioBase64 = null,
   audioMime = null,
+  history = null,
 }) {
   return requestJson('/api/web/chat', {
     method: 'POST',
@@ -48,6 +49,7 @@ export async function sendChatMessage({
       image_mime: imageMime,
       audio_base64: audioBase64,
       audio_mime: audioMime,
+      history,
     }),
   });
 }

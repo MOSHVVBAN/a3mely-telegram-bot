@@ -2,6 +2,7 @@
 import asyncio
 import ipaddress
 import json
+import re
 import socket
 from datetime import datetime, timedelta
 from urllib.parse import urljoin, urlparse
@@ -39,6 +40,18 @@ _SESSION_SENSITIVE_DOMAINS = (
     "linkedin.com",
     "wuzzuf.net",
 )
+
+
+_UNSAFE_FILENAME_RE = re.compile(r'[\\/:*?"<>|\r\n\t]+')
+
+
+def _build_descriptive_filename(title: str, ext: str) -> str:
+    clean_ext = (ext or "pdf").lstrip(".").lower()
+    raw = _UNSAFE_FILENAME_RE.sub(" ", (title or "").strip())
+    raw = re.sub(r"\s+", "_", raw).strip("._-")
+    if not raw or raw.lower() in ("a3mely", "document", "مستند_اعملي", "مستند"):
+        raw = "تقرير_منظم" if clean_ext == "pdf" else "جدول_بيانات"
+    return f"{raw[:60]}.{clean_ext}"
 
 
 def _is_safe_public_url(url: str) -> tuple[bool, str]:
@@ -410,10 +423,12 @@ def build_web_and_doc_tools(
                 sum_col = spec.get("sum_col")
             except Exception as exc:
                 return f"Invalid JSON for Excel table: {exc}"
-            raw = await asyncio.to_thread(build_excel_workbook_bytes, title or "جدول بيانات", headers, rows, sum_col)
+            sheet_title = (title or "").strip() or "جدول_بيانات"
+            raw = await asyncio.to_thread(build_excel_workbook_bytes, sheet_title, headers, rows, sum_col)
             if bot is not None:
-                doc = BufferedInputFile(raw, filename="a3mely_sheet.xlsx")
-                await bot.send_document(chat_id=chat_id, document=doc, caption=f"📊 {title}")
+                xlsx_name = _build_descriptive_filename(sheet_title, "xlsx")
+                doc = BufferedInputFile(raw, filename=xlsx_name)
+                await bot.send_document(chat_id=chat_id, document=doc, caption=f"📊 {sheet_title}")
             return "Excel (.xlsx) file generated and sent!"
 
         body_text = (content_or_table_json or "").strip()
@@ -470,9 +485,10 @@ def build_web_and_doc_tools(
         except Exception:
             raw_pdf = await asyncio.to_thread(build_arabic_pdf_bytes, resolved_title, [body_text])
 
-        save_active_pdf_doc(user_id, body_text, title=resolved_title, filename="a3mely_document.pdf")
+        pdf_name = _build_descriptive_filename(resolved_title, "pdf")
+        save_active_pdf_doc(user_id, body_text, title=resolved_title, filename=pdf_name)
         if bot is not None:
-            doc = BufferedInputFile(raw_pdf, filename="a3mely_document.pdf")
+            doc = BufferedInputFile(raw_pdf, filename=pdf_name)
             await bot.send_document(chat_id=chat_id, document=doc, caption=f"📄 {resolved_title}")
         return "PDF (.pdf) file generated and sent!"
 
@@ -528,7 +544,11 @@ def build_web_and_doc_tools(
             return f"PDF_EDIT_FAILED: {status_note}"
 
         resolved_title = (new_title or "").strip() or active_doc["title"]
-        out_filename = active_doc.get("filename") or "A3MELY_Lecture.pdf"
+        out_filename = (
+            _build_descriptive_filename(resolved_title, "pdf")
+            if new_title.strip() or not active_doc.get("filename") or active_doc.get("filename") in ("a3mely_document.pdf", "A3MELY_Lecture.pdf")
+            else active_doc["filename"]
+        )
         # allow_ai_structuring=False guarantees our Egyptian rewrite / surgical deletion is NOT overwritten!
         try:
             raw_pdf, resolved_title = await build_full_lecture_pdf_bytes(

@@ -33,7 +33,7 @@
 │
 ├── core/                               # Bot dispatcher, Agent runtime, routing, safety gates, skills, DOM healing
 │   ├── web_bot_adapter.py              # Full-parity `WebBotAdapter` implementing all 20+ Telegram Bot API methods (`send_document`, `send_photo`, `send_audio`, `send_video`, `send_poll`, `send_location`, etc.) for Web UI
-│   ├── web_api.py                      # Slim FastAPI `/api/web/*` router (CORS-enabled) powering the standalone Vercel PWA (`chat` with unified `faster-whisper` + Gemini audio STT, `dashboard`, `tasks`, `monitors`, 1-click Telegram pairing)
+│   ├── web_api.py                      # Slim FastAPI `/api/web/*` router (CORS-enabled) powering the standalone Vercel PWA (`chat` with active-thread `history_override` & unified STT, `dashboard`, `tasks`, `monitors`, 1-click Telegram pairing)
 │   ├── bot.py                          # Main Telegram dispatcher, clean AI-first `/start` & minimal `/` menu (`/start`, `/phone`, `/pc`) + scheduler startup (DB init #2)
 │   ├── agent.py                        # Backward-compatible Agent facade (re-exports runtime + patchable hooks)
 │   ├── agent_runtime/

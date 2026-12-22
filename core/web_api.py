@@ -66,6 +66,7 @@ class ChatRequest(BaseModel):
     image_mime: str | None = None
     audio_base64: str | None = None
     audio_mime: str | None = None
+    history: list[dict[str, str]] | None = None
 
 
 class TaskRequest(BaseModel):
@@ -217,6 +218,7 @@ def build_web_api_router() -> APIRouter:
                 user_first_name=req.user_name or "صديقي",
                 media_bytes=media_bytes,
                 media_mime_type=media_mime,
+                history_override=req.history,
             )
             await save_message(req.user_id, "user", msg or ("[رسالة صوتية]" if req.audio_base64 else "[صورة]"))
             if reply and reply.strip() != "__SILENT__":
