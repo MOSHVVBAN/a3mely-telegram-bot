@@ -81,6 +81,11 @@ def require_authenticated_user(request: Request) -> int:
     return uid
 
 
+def optional_authenticated_user(request: Request) -> int | None:
+    """Return verified `user_id` if a valid Bearer token is present, otherwise None."""
+    return verify_web_session_token(request.headers.get("authorization", ""))
+
+
 def client_ip(request: Request) -> str:
     fwd = request.headers.get("x-forwarded-for", "")
     if fwd:

@@ -19,12 +19,17 @@ class FlagToggleRequest(BaseModel):
     enabled: bool = True
 
 
-def _is_admin_user(user_id: int) -> bool:
+async def _is_admin_user(user_id: int) -> bool:
     raw = os.getenv("OWNER_USER_ID", "") + "," + os.getenv("ADMIN_USER_IDS", "")
     ids = {int(x.strip()) for x in raw.split(",") if x.strip().isdigit()}
-    if not ids:
-        return True  # Fallback when no explicit owner env is configured in dev
-    return int(user_id) in ids
+    if int(user_id) in ids:
+        return True
+    try:
+        from features.owner_bridge import is_verified_owner_async
+
+        return bool(await is_verified_owner_async(int(user_id), None))
+    except Exception:
+        return False
 
 
 def build_web_telemetry_router() -> APIRouter:
@@ -48,7 +53,7 @@ def build_web_telemetry_router() -> APIRouter:
     @router.get("/telemetry/admin")
     async def telemetry_admin(request: Request) -> dict[str, Any]:
         uid = require_authenticated_user(request)
-        if not _is_admin_user(uid):
+        if not await _is_admin_user(uid):
             raise HTTPException(status_code=403, detail="Admin access required")
         from core.web_telemetry import get_telemetry_summary
 
@@ -57,7 +62,7 @@ def build_web_telemetry_router() -> APIRouter:
     @router.post("/telemetry/flag")
     async def toggle_flag(req: FlagToggleRequest, request: Request) -> dict[str, Any]:
         uid = require_authenticated_user(request)
-        if not _is_admin_user(uid):
+        if not await _is_admin_user(uid):
             raise HTTPException(status_code=403, detail="Admin access required")
         from core.web_telemetry import set_feature_flag
 
