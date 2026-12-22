@@ -5,7 +5,8 @@
   max-height: 0;
   overflow: hidden;
   background: #09090B;
-  border-bottom: 0 solid var(--border);
+  border-top: 0 solid var(--border);
+  border-radius: 20px 20px 0 0;
   transition: max-height 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
   opacity: 0;
   flex-shrink: 0;
@@ -13,7 +14,7 @@
 .camera-drawer.open {
   max-height: 44dvh;
   opacity: 1;
-  border-bottom-width: 1px;
+  border-top-width: 1px;
 }
 .camera-drawer.is-flashing::after {
   content: '';
