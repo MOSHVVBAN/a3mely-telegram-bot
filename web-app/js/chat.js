@@ -101,16 +101,24 @@ export function renderWelcomeAndHistory(messages = []) {
   }
 
   body.classList.remove('is-empty');
-  messages.forEach((m, idx) =>
-    appendBubble(m.role === 'user' ? 'user' : 'model', m.content, {
+  const frag = document.createDocumentFragment();
+  messages.forEach((m, idx) => {
+    const rowEl = appendBubble(m.role === 'user' ? 'user' : 'model', m.content, {
       images: m.images || [],
       files: m.files || [],
       polls: m.polls || [],
       cards: m.cards || [],
       reaction: m.reaction || '',
       msgIndex: idx,
-    })
-  );
+      autoScroll: false,
+      targetWrap: frag,
+    });
+    return rowEl;
+  });
+  wrap.appendChild(frag);
+  requestAnimationFrame(() => {
+    wrap.scrollTop = wrap.scrollHeight;
+  });
 }
 
 function openInlineEdit(row, origText, msgIndex) {
@@ -315,8 +323,11 @@ export function appendBubble(role, text, attachments = {}) {
   }
 
   renderAttachments(bubble, text, attachments);
-  wrap.appendChild(row);
-  wrap.scrollTop = wrap.scrollHeight;
+  const host = attachments.targetWrap || wrap;
+  host.appendChild(row);
+  if (attachments.autoScroll !== false) {
+    wrap.scrollTop = wrap.scrollHeight;
+  }
   return bubble;
 }
 

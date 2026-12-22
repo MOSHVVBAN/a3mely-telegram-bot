@@ -13,19 +13,30 @@ function loadAll() {
   }
 }
 
+function compactMessagesForStorage(msgs) {
+  return (msgs || []).map((m) => ({
+    ...m,
+    images: (m.images || []).map((im) =>
+      String(im.data_url || '').length > 48000 ? { ...im, data_url: '' } : im
+    ),
+    files: (m.files || []).map((f) =>
+      String(f.data_url || '').length > 48000 ? { ...f, data_url: '' } : f
+    ),
+  }));
+}
+
 function saveAll() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(threads.slice(0, 40)));
+    const compact = threads.slice(0, 30).map((t) => ({
+      ...t,
+      messages: compactMessagesForStorage(t.messages),
+    }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
   } catch (_) {
     try {
-      // Fallback: strip heavy base64 blobs if storage quota exceeded
-      const slim = threads.slice(0, 25).map((t) => ({
+      const slim = threads.slice(0, 15).map((t) => ({
         ...t,
-        messages: (t.messages || []).map((m) => ({
-          ...m,
-          images: [],
-          files: [],
-        })),
+        messages: (t.messages || []).map((m) => ({ ...m, images: [], files: [] })),
       }));
       localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
     } catch (__) {}

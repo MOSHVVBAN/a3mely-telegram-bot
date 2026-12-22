@@ -372,3 +372,12 @@
   }
   .mob-tab.active { color: var(--brand-blue); }
 }
+
+@media (max-width: 600px) {
+  .topbar {
+    padding: 0 12px;
+    height: 50px;
+  }
+  .topbar-title { font-size: 13.5px; }
+  .vora-pill { display: none; }
+}

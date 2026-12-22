@@ -940,6 +940,57 @@
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+@media (max-width: 600px) {
+  .chat-scroll {
+    padding: 14px 12px 18px;
+    gap: 14px;
+  }
+  .composer-wrap {
+    padding: 8px 10px 10px;
+  }
+  .composer-card {
+    padding: 10px 12px 8px;
+    border-radius: 18px;
+  }
+  .composer-input,
+  .field-input {
+    font-size: 16px;
+  }
+  .msg-row.model {
+    gap: 8px;
+  }
+  .model-avatar {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+  }
+  .msg-user-wrap {
+    max-width: 92%;
+  }
+  .msg-row.model .msg-bubble {
+    padding: 11px 12px;
+  }
+  .hero-suggestions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    justify-content: flex-start;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .suggest-pill {
+    flex-shrink: 0;
+    font-size: 12px;
+    padding: 6px 11px;
+  }
+  .panel-scroll {
+    padding: 12px 12px 24px;
+  }
+  .toast {
+    max-width: calc(100vw - 28px);
+    text-align: center;
+  }
+}
+
 /* Clean Confirmation Modal */
 .modal-backdrop {
   position: fixed;

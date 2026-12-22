@@ -32,42 +32,42 @@ function syncUserBadge() {
 
 async function loadInitialState() {
   syncUserBadge();
-  try {
-    const h = await checkHealth();
-    setConnectionStatus(Boolean(h?.ok));
-  } catch (_) {
-    setConnectionStatus(false);
-  }
-
-  try {
-    const shareId = new URLSearchParams(window.location.search).get('share');
-    if (shareId) {
+  const shareId = new URLSearchParams(window.location.search).get('share');
+  if (shareId) {
+    try {
       const shared = await fetchSharedConversation(shareId);
       if (shared?.ok && Array.isArray(shared.messages)) {
         renderWelcomeAndHistory(shared.messages);
         showToast(`عرض محادثة مشتركة: ${shared.title || ''}`);
         return;
       }
-    }
-  } catch (_) {}
-
-  try {
-    const dash = await fetchDashboard();
-    if (dash?.ok) {
-      renderDashboardData(dash);
-      if (dash.suggestions?.length) setDynamicSuggestions(dash.suggestions);
-      const localThread = getActiveThread();
-      if (localThread?.messages?.length) {
-        renderWelcomeAndHistory(localThread.messages);
-      } else {
-        renderWelcomeAndHistory(dash.messages || []);
-      }
-      return;
-    }
-  } catch (_) {
-    // Offline fallback
+    } catch (_) {}
   }
-  renderWelcomeAndHistory(getActiveThread()?.messages || []);
+
+  // Render cached local thread IMMEDIATELY so mobile UI opens with zero network wait
+  const localThread = getActiveThread();
+  if (localThread?.messages?.length) {
+    renderWelcomeAndHistory(localThread.messages);
+  } else {
+    renderWelcomeAndHistory([]);
+  }
+
+  // Run health + dashboard sync in parallel in the background
+  const [healthRes, dashRes] = await Promise.allSettled([checkHealth(), fetchDashboard()]);
+  if (healthRes.status === 'fulfilled') {
+    setConnectionStatus(Boolean(healthRes.value?.ok));
+  } else {
+    setConnectionStatus(false);
+  }
+
+  if (dashRes.status === 'fulfilled' && dashRes.value?.ok) {
+    const dash = dashRes.value;
+    renderDashboardData(dash);
+    if (dash.suggestions?.length) setDynamicSuggestions(dash.suggestions);
+    if (!localThread?.messages?.length && dash.messages?.length) {
+      renderWelcomeAndHistory(dash.messages);
+    }
+  }
 }
 
 function bindTelegramLink() {

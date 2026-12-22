@@ -187,6 +187,13 @@
     grid-template-columns: 1fr;
     gap: 4px;
   }
+  .dp-popover {
+    width: min(300px, calc(100vw - 36px));
+    right: 0;
+  }
+  .settings-header-card {
+    padding: 16px;
+  }
 }
 
 /* Structured Tasks & Reminders Form/Rows */
