@@ -129,10 +129,12 @@ def get_ai_semaphore() -> asyncio.Semaphore:
     return _ai_semaphore
 
 
-def _clean_telegram_text(text: str) -> str:
+def _clean_telegram_text(text: str, *, preserve_markdown: bool = False) -> str:
     import re as _re
 
     raw = redact_sensitive_output((text or "").strip())
+    if preserve_markdown:
+        return _re.sub(r"\n{3,}", "\n\n", raw).strip()
     # Strip raw Markdown formatting that renders as ugly literal symbols in plain-text Telegram messages
     raw = raw.replace("**", "")
     raw = _re.sub(r"```[a-zA-Z0-9_-]*\n?", "", raw)

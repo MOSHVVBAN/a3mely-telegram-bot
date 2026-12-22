@@ -45,6 +45,21 @@ async def _build_dynamic_system_prompt(
     _get_rems = getattr(_agent_mod, "get_user_active_reminders", get_user_active_reminders)
     now_dt = _dt_cls.now(tz)
 
+    is_long_doc_or_prompt = len(user_query or "") > 600 or "[محتوى الملف المرفق:" in (user_query or "")
+    if is_long_doc_or_prompt:
+        focused_sections: list[str] = [
+            "You are A3MELY, a smart, helpful AI assistant. "
+            "The user sent a detailed custom prompt and/or an uploaded document. "
+            "Follow ALL of the user's explicit instructions, language preferences, chunking rules, "
+            "and formatting requirements (including Markdown headings and fenced code blocks) faithfully. "
+            "Do NOT inject unrelated topics (such as freelance radars, autonomous goals, reminders, or phone actions) "
+            "unless the user explicitly asks about them in this message.",
+            build_time_header(now_dt),
+        ]
+        if user_first_name:
+            focused_sections.append(f"Current User Name: {user_first_name}")
+        return "\n\n".join(focused_sections)
+
     style = await get_user_style(user_id)
     lang_decision = resolve_target_language(
         user_query, has_image=has_image, stored_dialect=style.get("dialect", "ar_eg")

@@ -34,7 +34,7 @@
 ├── core/                               # Bot dispatcher, Agent runtime, routing, safety gates, skills, DOM healing
 │   ├── web_security.py                 # HMAC-SHA256 signed session tokens (anti-IDOR), sliding-window rate limiter, 12MB upload cap & client history sanitizer for `/api/web/*`
 │   ├── web_bot_adapter.py              # Full-parity `WebBotAdapter` implementing all 20+ Telegram Bot API methods (`send_document`, `send_photo`, `send_audio`, `send_video`, `send_poll`, `send_location`, etc.) for Web UI
-│   ├── web_file_parser.py              # Single-source parser for Web App uploaded files (Images, PDF via `pypdf`/Vision, Word `.docx` stdlib XML, Excel `.xlsx`, CSV/TXT)
+│   ├── web_file_parser.py              # Single-source parser for Web App uploaded files (Images, PDF via `pypdf`/Vision, Word `.docx` stdlib XML, Excel `.xlsx`, CSV/TXT — 28K char extraction limit)
 │   ├── web_api.py                      # Slim FastAPI `/api/web/*` router (CORS-enabled) powering the standalone Vercel PWA (`chat` with active-thread `history_override`, multi-file upload & unified STT, `dashboard`, `tasks`, `monitors`, 1-click Telegram pairing)
 │   ├── bot.py                          # Main Telegram dispatcher, clean AI-first `/start` & minimal `/` menu (`/start`, `/phone`, `/pc`) + scheduler startup (DB init #2)
 │   ├── agent.py                        # Backward-compatible Agent facade (re-exports runtime + patchable hooks)
@@ -47,7 +47,7 @@
 │   │   ├── helpers.py                  # Gemini client, Smart Model Router (`select_smart_model_for_turn`: `gemini-4-hydrogen` for all real commands/tool turns, `flash-lite` only for casual chitchat), model fallback chain, Telegram sanitizer
 │   │   ├── model_config.py             # Gemini 4 vs 3.x config (`ThinkingConfig`, safe `max_output_tokens`, starvation detector, DB-preserving Groq fallback)
 │   │   ├── groq_fallback.py            # Tool-capable multi-round Groq fallback executor (OpenAI schema bridge + safe async tool execution)
-│   │   ├── post_processors.py          # Post-generation grounding, anti-claim, intent-coherence, language drift & Critic guards
+│   │   ├── post_processors.py          # Post-generation grounding, anti-claim, intent-coherence, language drift & Critic guards (bypassed on long custom prompts & uploaded docs so lecture/PDF prompts run unchoked)
 │   │   ├── distill_hooks.py            # Post-turn shadow eval, LoRA flywheel capture, FTS5 KB storage, Voyager & memory ingestion
 │   │   └── runner.py                   # Slim `run_agent` orchestrator: Voyager -> Student Cascade -> Smart Complexity Gemini/Groq Tools -> Regex Intent Guards -> Distill
 │   ├── skills/                         # Voyager-style multi-step skill distillation & $0 Python replay

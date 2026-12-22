@@ -311,6 +311,33 @@
   display: inline;
 }
 
+.msg-h1, .msg-h2, .msg-h3 {
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.5;
+  margin-top: 10px;
+  margin-bottom: 4px;
+}
+.msg-h1 { font-size: 16.5px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+.msg-h2 { font-size: 15px; }
+.msg-h3 { font-size: 14px; color: var(--text-secondary); }
+
+.msg-code {
+  direction: ltr;
+  text-align: left;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 13px;
+  margin: 8px 0;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  white-space: pre;
+}
+
 .msg-files {
   display: flex;
   flex-direction: column;

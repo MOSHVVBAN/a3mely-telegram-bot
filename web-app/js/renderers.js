@@ -23,16 +23,30 @@ function appendBidiInline(targetEl, rawSegment) {
   }
 }
 
-export function renderFormattedText(container, text) {
-  container.innerHTML = '';
-  const lines = String(text || '').split('\n');
+function renderPlainLines(container, textChunk) {
+  const lines = String(textChunk || '').split('\n');
   lines.forEach((line) => {
+    const trimmed = line.trim();
+    const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const hEl = document.createElement('div');
+      hEl.className = `msg-line msg-h${level}`;
+      const content = headingMatch[2].trim();
+      const hasAr = /[\u0600-\u06FF]/.test(content);
+      const hasLa = /[A-Za-z]/.test(content);
+      hEl.setAttribute('dir', hasAr ? 'rtl' : hasLa ? 'ltr' : 'auto');
+      appendBidiInline(hEl, content);
+      container.appendChild(hEl);
+      return;
+    }
+
     const lineEl = document.createElement('div');
     lineEl.className = 'msg-line';
     const hasArabic = /[\u0600-\u06FF]/.test(line);
     const hasLatin = /[A-Za-z]/.test(line);
     lineEl.setAttribute('dir', hasArabic ? 'rtl' : hasLatin ? 'ltr' : 'auto');
-    if (!line.trim()) {
+    if (!trimmed) {
       lineEl.classList.add('is-blank');
       container.appendChild(lineEl);
       return;
@@ -49,6 +63,30 @@ export function renderFormattedText(container, text) {
     });
     container.appendChild(lineEl);
   });
+}
+
+export function renderFormattedText(container, text) {
+  container.innerHTML = '';
+  const raw = String(text || '');
+  const fenceRe = /```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g;
+  let lastIdx = 0;
+  let match;
+  while ((match = fenceRe.exec(raw)) !== null) {
+    if (match.index > lastIdx) {
+      renderPlainLines(container, raw.slice(lastIdx, match.index));
+    }
+    const pre = document.createElement('pre');
+    pre.className = 'msg-code';
+    pre.setAttribute('dir', 'ltr');
+    const code = document.createElement('code');
+    code.textContent = match[1].replace(/\n$/, '');
+    pre.appendChild(code);
+    container.appendChild(pre);
+    lastIdx = match.index + match[0].length;
+  }
+  if (lastIdx < raw.length) {
+    renderPlainLines(container, raw.slice(lastIdx));
+  }
 }
 
 function openFilePreview(dataUrl, mime) {

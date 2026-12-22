@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-_MAX_EXTRACTED_CHARS = 16_000
+_MAX_EXTRACTED_CHARS = 28_000
 
 
 def _extract_pdf_text(raw_bytes: bytes) -> str:

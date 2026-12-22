@@ -84,6 +84,11 @@ async def run_post_generation_guards(
     _groq_chat = getattr(_agent_mod, "groq_chat_sync", groq_chat_sync)
     _aio = getattr(_agent_mod, "asyncio", asyncio)
 
+    # Long custom prompts & uploaded documents (e.g. university lecture explanations) MUST NEVER
+    # be hijacked by short-command guards (Mostaql radar, reminder claims, or English-drift rewrites).
+    if len(trimmed_msg) > 600 or "[محتوى الملف المرفق:" in trimmed_msg:
+        return clean_reply
+
     # 1. Claimed-without-tool guard
     claimed_without_tool = not tool_tracker["calls"] and (
         explicit_timed_reminder_req

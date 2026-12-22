@@ -98,6 +98,9 @@ def _detect_explicit_turn_requirements(
     has_media: bool,
 ) -> tuple[bool, bool, bool]:
     """Detect whether the turn explicitly demands a reminder tool, conditional goal watch, or live web fact."""
+    # Never hijack long study/custom prompts or uploaded documents with short-command regexes!
+    if len(trimmed_msg) > 500 or "[محتوى الملف المرفق:" in trimmed_msg:
+        return False, False, False
     explicit_timed_reminder = bool(
         _REMINDER_INTENT_RE.search(trimmed_msg) and _REMINDER_TIME_RE.search(trimmed_msg)
     )
@@ -123,12 +126,15 @@ async def run_agent(
     """Run agent (with optional Student Shadow/Hybrid/Primary routing) and distill new knowledge.
     Returns (clean_reply, optional_kb_cache_id_for_voting)."""
     tz = ZoneInfo(os.getenv("DEFAULT_TIMEZONE", "Africa/Cairo"))
-    max_input_chars = int(os.getenv("MAX_INPUT_CHARS", "12000"))
+    max_input_chars = int(os.getenv("MAX_INPUT_CHARS", "40000"))
     configured_max_tokens = int(os.getenv("MAX_OUTPUT_TOKENS", "4096") or "4096")
 
     trimmed_msg = user_message.strip()[:max_input_chars]
+    is_long_doc_or_prompt = len(trimmed_msg) > 600 or "[محتوى الملف المرفق:" in trimmed_msg
     is_compound = _is_compound_request(trimmed_msg)
     max_output_tokens = compute_output_token_budget(configured_max_tokens, is_compound=is_compound)
+    if is_long_doc_or_prompt:
+        max_output_tokens = max(max_output_tokens, 8192)
 
     is_image = bool(media_bytes and media_mime_type and media_mime_type.startswith("image/"))
     if is_image and media_bytes:
@@ -376,7 +382,8 @@ async def run_agent(
                                 history=chat_history,
                                 config=gen_config,
                             )
-                            response = await asyncio.wait_for(chat.send_message(message_parts), timeout=55.0)
+                            chat_timeout = 110.0 if is_long_doc_or_prompt else 55.0
+                            response = await asyncio.wait_for(chat.send_message(message_parts), timeout=chat_timeout)
                             raw_text = _extract_response_text(response)
 
                             # Auto-recover when thinking tokens exhausted max_output_tokens before producing visible text
@@ -507,7 +514,11 @@ async def run_agent(
                 elif needs_retry:
                     resolved = _EMPTY_EXECUTION_FALLBACK_MSG
 
-                clean_reply = "__SILENT__" if resolved == "__SILENT__" else _clean_telegram_text(resolved)
+                clean_reply = (
+                    "__SILENT__"
+                    if resolved == "__SILENT__"
+                    else _clean_telegram_text(resolved, preserve_markdown=is_long_doc_or_prompt)
+                )
 
                 # 4. Post-Generation Verification, Grounding, Language & Critic Refinement Guards
                 clean_reply = await run_post_generation_guards(
