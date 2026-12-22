@@ -224,21 +224,27 @@ export function buildModelActionBar({ onCopy, onSpeak, onLike, onDislike, onRege
   bar.className = 'msg-actions-bar model-actions';
   if (onCopy) bar.appendChild(makeIconBtn(ICONS.copy, 'نسخ الرد', onCopy));
   if (onSpeak) bar.appendChild(makeIconBtn(ICONS.speak, 'قراءة صوتية', onSpeak));
-  if (onLike) {
-    const upBtn = makeIconBtn(ICONS.thumbUp, 'رد ممتاز', () => {
-      upBtn.classList.toggle('active');
-      bar.querySelector('.dislike-btn')?.classList.remove('active');
-      onLike();
-    }, 'like-btn');
-    bar.appendChild(upBtn);
-  }
-  if (onDislike) {
-    const downBtn = makeIconBtn(ICONS.thumbDown, 'رد غير دقيق', () => {
-      downBtn.classList.toggle('active');
-      bar.querySelector('.like-btn')?.classList.remove('active');
-      onDislike();
-    }, 'dislike-btn');
-    bar.appendChild(downBtn);
+  if (onLike || onDislike) {
+    let upBtn = null;
+    let downBtn = null;
+    const hideVoteBtns = () => {
+      upBtn?.remove();
+      downBtn?.remove();
+    };
+    if (onLike) {
+      upBtn = makeIconBtn(ICONS.thumbUp, 'رد ممتاز', () => {
+        hideVoteBtns();
+        onLike();
+      }, 'like-btn');
+      bar.appendChild(upBtn);
+    }
+    if (onDislike) {
+      downBtn = makeIconBtn(ICONS.thumbDown, 'رد غير دقيق', () => {
+        hideVoteBtns();
+        onDislike();
+      }, 'dislike-btn');
+      bar.appendChild(downBtn);
+    }
   }
   if (onRegenerate) bar.appendChild(makeIconBtn(ICONS.regen, 'إعادة التوليد', onRegenerate));
   if (onDelete) bar.appendChild(makeIconBtn(ICONS.trash, 'حذف', onDelete, 'danger'));
