@@ -64,9 +64,6 @@ async function loadInitialState() {
     const dash = dashRes.value;
     renderDashboardData(dash);
     if (dash.suggestions?.length) setDynamicSuggestions(dash.suggestions);
-    if (!localThread?.messages?.length && dash.messages?.length) {
-      renderWelcomeAndHistory(dash.messages);
-    }
   }
 }
 

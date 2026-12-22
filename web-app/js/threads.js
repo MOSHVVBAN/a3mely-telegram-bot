@@ -1,8 +1,16 @@
 // Local multi-conversation thread manager for the sidebar (Gemini / Claude style)
 const STORAGE_KEY = 'a3mely_web_threads_v1';
+const ACTIVE_KEY = 'a3mely_active_thread_id';
 
 let threads = [];
 let activeThreadId = null;
+
+function persistActiveId(id) {
+  activeThreadId = id || null;
+  try {
+    localStorage.setItem(ACTIVE_KEY, activeThreadId || '');
+  } catch (_) {}
+}
 
 function loadAll() {
   try {
@@ -45,8 +53,11 @@ function saveAll() {
 
 export function initThreads() {
   loadAll();
-  if (threads.length) {
-    activeThreadId = threads[0].id;
+  const savedId = localStorage.getItem(ACTIVE_KEY);
+  if (savedId && threads.some((t) => t.id === savedId)) {
+    activeThreadId = savedId;
+  } else {
+    activeThreadId = null;
   }
   return threads;
 }
@@ -56,7 +67,7 @@ export function getActiveThread() {
 }
 
 export function createNewThread() {
-  activeThreadId = null;
+  persistActiveId(null);
   renderThreadsSidebar();
 }
 
@@ -70,7 +81,7 @@ export function ensureActiveThread(firstUserMsg = '') {
       updatedAt: Date.now(),
     };
     threads.unshift(cur);
-    activeThreadId = cur.id;
+    persistActiveId(cur.id);
     saveAll();
     renderThreadsSidebar();
   }
@@ -134,7 +145,7 @@ export function truncateActiveThreadFrom(msgIndex) {
 export function deleteThread(id) {
   threads = threads.filter((t) => t.id !== id);
   if (activeThreadId === id) {
-    activeThreadId = threads[0]?.id || null;
+    persistActiveId(null);
   }
   saveAll();
   renderThreadsSidebar();
@@ -142,7 +153,7 @@ export function deleteThread(id) {
 }
 
 export function selectThread(id) {
-  activeThreadId = id;
+  persistActiveId(id);
   renderThreadsSidebar();
   return getActiveThread();
 }
