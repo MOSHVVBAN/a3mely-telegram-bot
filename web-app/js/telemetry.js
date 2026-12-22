@@ -1,9 +1,10 @@
-// Lightweight Client Telemetry, Global Error Catcher & Live Feature Flags
+// Lightweight Client Telemetry, Global Error Catcher, Perf Metrics & Live Feature Flags
 import { getApiBase, getSessionToken } from './config.js';
 
 let featureFlags = {};
 const eventQueue = [];
 let flushTimer = null;
+let adminBtnsBound = false;
 
 export function isFeatureEnabled(key) {
   if (!(key in featureFlags)) return true;
@@ -26,6 +27,11 @@ export function trackEvent(type, name, detail = '') {
     detail: String(detail || '').slice(0, 300),
   });
   if (eventQueue.length >= 12) flushTelemetry();
+}
+
+export function trackPerf(name, durationMs, ok = true) {
+  const ms = Math.max(0, Math.round(Number(durationMs) || 0));
+  trackEvent('perf', name || 'request', `${ok ? 'ok' : 'err'}:${ms}`);
 }
 
 export function flushTelemetry() {
@@ -84,28 +90,95 @@ export async function initTelemetryAndFlags() {
   loadAdminTelemetryPanel();
 }
 
+function makeKpiCard(label, value) {
+  const box = document.createElement('div');
+  box.className = 'admin-kpi-card';
+  const valEl = document.createElement('strong');
+  valEl.textContent = String(value);
+  const lblEl = document.createElement('span');
+  lblEl.textContent = label;
+  box.append(valEl, lblEl);
+  return box;
+}
+
+function bindAdminActions() {
+  if (adminBtnsBound) return;
+  adminBtnsBound = true;
+  document.getElementById('admin-refresh-btn')?.addEventListener('click', () => {
+    flushTelemetry();
+    loadAdminTelemetryPanel();
+  });
+  document.getElementById('admin-clear-errors-btn')?.addEventListener('click', async () => {
+    const tok = getSessionToken();
+    if (!tok) return;
+    try {
+      const resp = await fetch(`${getApiBase()}/api/web/telemetry/errors/clear`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tok}` },
+      });
+      if (resp.ok) loadAdminTelemetryPanel();
+    } catch (_) {}
+  });
+}
+
+function formatErrTime(tsSec) {
+  const d = new Date((Number(tsSec) || 0) * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
 export async function loadAdminTelemetryPanel() {
   const card = document.getElementById('admin-telemetry-card');
+  const kpiHost = document.getElementById('admin-kpi-grid');
   const flagsHost = document.getElementById('admin-flags-list');
   const statsHost = document.getElementById('admin-stats-grid');
+  const emailBadge = document.getElementById('admin-email-badge');
   const tok = getSessionToken();
-  if (!card || !flagsHost || !statsHost || !tok) return;
+  if (!card || !flagsHost || !statsHost) return;
+  if (!tok) {
+    card.style.display = 'none';
+    return;
+  }
 
   try {
     const resp = await fetch(`${getApiBase()}/api/web/telemetry/admin`, {
       headers: { Authorization: `Bearer ${tok}` },
     });
-    if (!resp.ok) return;
+    if (!resp.ok) {
+      card.style.display = 'none';
+      return;
+    }
     const data = await resp.json();
-    if (!data?.ok) return;
+    if (!data?.ok) {
+      card.style.display = 'none';
+      return;
+    }
 
+    bindAdminActions();
     card.style.display = '';
+    if (emailBadge) emailBadge.textContent = String(data.admin_email || '');
+
+    if (kpiHost) {
+      kpiHost.innerHTML = '';
+      const perf = data.perf || {};
+      const avgMs = Number(perf.avg_latency_ms) || 0;
+      const okRate = perf.chat_ok_rate ?? 100;
+      const err24 = Number(perf.errors_24h) || 0;
+      const users24 = Number(perf.active_users_24h) || 0;
+      kpiHost.append(
+        makeKpiCard('متوسط سرعة الرد', avgMs ? `${avgMs} ms` : '—'),
+        makeKpiCard('نسبة النجاح (24س)', `${okRate}%`),
+        makeKpiCard('الأخطاء (24س)', err24),
+        makeKpiCard('المستخدمون النشطون (24س)', users24)
+      );
+    }
+
     flagsHost.innerHTML = '';
     (data.flags || []).forEach((f) => {
       const row = document.createElement('label');
       row.className = 'admin-flag-row';
       const lbl = document.createElement('span');
-      lbl.textContent = f.label || f.key;
+      lbl.textContent = String(f.label || f.key || '');
       const chk = document.createElement('input');
       chk.type = 'checkbox';
       chk.checked = Boolean(f.enabled);
@@ -124,21 +197,66 @@ export async function loadAdminTelemetryPanel() {
     });
 
     statsHost.innerHTML = '';
-    const clicks = (data.top_clicks || []).slice(0, 6);
-    const errs = (data.recent_errors || []).slice(0, 5);
-    if (clicks.length) {
-      const box = document.createElement('div');
-      box.className = 'admin-stat-box';
-      box.innerHTML = `<strong>أكثر الأزرار استخداماً</strong>` +
-        clicks.map((c) => `<div class="admin-stat-line"><span>${c.name}</span><span>${c.hits}</span></div>`).join('');
-      statsHost.appendChild(box);
+    const clicks = (data.top_clicks || []).slice(0, 8);
+    const errs = (data.recent_errors || []).slice(0, 10);
+
+    const clicksBox = document.createElement('div');
+    clicksBox.className = 'admin-stat-box';
+    const clicksTitle = document.createElement('strong');
+    clicksTitle.textContent = 'أكثر الأزرار استخداماً';
+    clicksBox.appendChild(clicksTitle);
+    if (!clicks.length) {
+      const empty = document.createElement('div');
+      empty.className = 'admin-stat-line';
+      empty.textContent = 'لا توجد نقرات مسجّلة بعد';
+      clicksBox.appendChild(empty);
+    } else {
+      clicks.forEach((c) => {
+        const line = document.createElement('div');
+        line.className = 'admin-stat-line';
+        const nm = document.createElement('span');
+        nm.textContent = String(c.name || '');
+        const hits = document.createElement('span');
+        hits.textContent = String(c.hits ?? 0);
+        line.append(nm, hits);
+        clicksBox.appendChild(line);
+      });
     }
-    if (errs.length) {
-      const box = document.createElement('div');
-      box.className = 'admin-stat-box';
-      box.innerHTML = `<strong>آخر الأخطاء (${errs.length})</strong>` +
-        errs.map((e) => `<div class="admin-stat-line"><span>${e.name}</span></div>`).join('');
-      statsHost.appendChild(box);
+    statsHost.appendChild(clicksBox);
+
+    const errsBox = document.createElement('div');
+    errsBox.className = 'admin-stat-box';
+    const errsTitle = document.createElement('strong');
+    errsTitle.textContent = `آخر الأخطاء (${errs.length})`;
+    errsBox.appendChild(errsTitle);
+    if (!errs.length) {
+      const empty = document.createElement('div');
+      empty.className = 'admin-stat-line';
+      empty.textContent = 'لا توجد أخطاء مسجّلة ✓';
+      errsBox.appendChild(empty);
+    } else {
+      errs.forEach((e) => {
+        const item = document.createElement('div');
+        item.className = 'admin-err-item';
+        const top = document.createElement('div');
+        top.className = 'admin-stat-line';
+        const nm = document.createElement('span');
+        nm.textContent = String(e.name || 'error');
+        const tm = document.createElement('span');
+        tm.textContent = formatErrTime(e.created_at);
+        top.append(nm, tm);
+        item.appendChild(top);
+        if (e.detail) {
+          const det = document.createElement('div');
+          det.className = 'admin-err-detail';
+          det.textContent = String(e.detail).slice(0, 140);
+          item.appendChild(det);
+        }
+        errsBox.appendChild(item);
+      });
     }
-  } catch (_) {}
+    statsHost.appendChild(errsBox);
+  } catch (_) {
+    card.style.display = 'none';
+  }
 }

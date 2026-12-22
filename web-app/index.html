@@ -78,9 +78,14 @@
             <strong id="sidebar-user-name">صديقي</strong>
           </div>
         </div>
-        <button class="ghost-icon-btn" id="theme-toggle-btn" title="تغيير المظهر">
-          <svg class="ico" id="theme-ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-        </button>
+        <div class="sidebar-footer-actions">
+          <button class="ghost-icon-btn" id="sidebar-settings-btn" data-nav="settings" title="الإعدادات" aria-label="الإعدادات">
+            <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+          <button class="ghost-icon-btn" id="theme-toggle-btn" title="تغيير المظهر">
+            <svg class="ico" id="theme-ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+        </div>
       </div>
     </aside>
 
@@ -271,16 +276,7 @@
             </div>
           </div>
 
-          <div class="card settings-card" id="admin-telemetry-card" style="display:none;">
-            <div class="settings-card-head">
-              <h3>إدارة الميزات والتتبع</h3>
-              <span class="settings-sub">تحكم فوري في إظهار أو إخفاء الميزات ومتابعة النقرات والأخطاء</span>
-            </div>
-            <div class="admin-flags-list" id="admin-flags-list"></div>
-            <div class="admin-stats-grid" id="admin-stats-grid"></div>
-          </div>
-
-          <div class="card settings-card" data-feature="proactive_alerts">
+          <div class="card settings-card">
             <div class="settings-card-head">
               <h3>طرق الربط والمزامنة</h3>
               <span class="settings-sub">اختار الطريقة اللي تناسبك — تيليجرام أو البريد الإلكتروني</span>
@@ -323,16 +319,7 @@
             </div>
           </div>
 
-          <div class="card settings-card" id="admin-telemetry-card" style="display:none;">
-            <div class="settings-card-head">
-              <h3>إدارة الميزات والتتبع</h3>
-              <span class="settings-sub">تحكم فوري في إظهار أو إخفاء الميزات ومتابعة النقرات والأخطاء</span>
-            </div>
-            <div class="admin-flags-list" id="admin-flags-list"></div>
-            <div class="admin-stats-grid" id="admin-stats-grid"></div>
-          </div>
-
-          <div class="card settings-card" data-feature="proactive_alerts">
+          <div class="card settings-card">
             <div class="settings-card-head">
               <h3>ملخص حسابك</h3>
               <span class="settings-sub">المعلومات الأساسية المحفوظة لحسابك</span>
@@ -341,10 +328,17 @@
           </div>
 
           <div class="card settings-card" id="admin-telemetry-card" style="display:none;">
-            <div class="settings-card-head">
-              <h3>إدارة الميزات والتتبع</h3>
-              <span class="settings-sub">تحكم فوري في إظهار أو إخفاء الميزات ومتابعة النقرات والأخطاء</span>
+            <div class="admin-head-row">
+              <div class="settings-card-head" style="margin-bottom:0;">
+                <h3>إدارة الميزات والتتبع</h3>
+                <span class="settings-sub">لوحة المالك: <span id="admin-email-badge" dir="ltr"></span></span>
+              </div>
+              <div class="admin-head-actions">
+                <button type="button" class="small-btn" id="admin-refresh-btn">تحديث</button>
+                <button type="button" class="small-btn danger" id="admin-clear-errors-btn">مسح الأخطاء</button>
+              </div>
             </div>
+            <div class="admin-kpi-grid" id="admin-kpi-grid"></div>
             <div class="admin-flags-list" id="admin-flags-list"></div>
             <div class="admin-stats-grid" id="admin-stats-grid"></div>
           </div>
@@ -380,16 +374,7 @@
             </div>
           </div>
 
-          <div class="card settings-card" id="admin-telemetry-card" style="display:none;">
-            <div class="settings-card-head">
-              <h3>إدارة الميزات والتتبع</h3>
-              <span class="settings-sub">تحكم فوري في إظهار أو إخفاء الميزات ومتابعة النقرات والأخطاء</span>
-            </div>
-            <div class="admin-flags-list" id="admin-flags-list"></div>
-            <div class="admin-stats-grid" id="admin-stats-grid"></div>
-          </div>
-
-          <div class="card settings-card" data-feature="proactive_alerts">
+          <div class="card settings-card">
             <div class="settings-card-head">
               <h3>المظهر والتوقيت</h3>
             </div>

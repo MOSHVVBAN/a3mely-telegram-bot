@@ -16,7 +16,7 @@ import { bindDashboardForms, renderDashboardData } from './dashboard.js';
 import { initSearchModal } from './search-modal.js';
 import { getActiveThread, initThreads, mergeCloudThreads, renderThreadsSidebar, setThreadSelectHandler, toggleShowArchived } from './threads.js';
 import { initProactiveFeatures, checkProactiveAlerts } from './proactive.js';
-import { initTelemetryAndFlags } from './telemetry.js';
+import { initTelemetryAndFlags, loadAdminTelemetryPanel } from './telemetry.js';
 import { closeDrawer, initTheme, setConnectionStatus, showToast, switchView, toggleDrawer } from './ui.js';
 import { startAutoUpdateWatcher } from './updater.js';
 import { initVoiceButton } from './voice.js';
@@ -157,6 +157,7 @@ function bindEmailAuthAndPrefs() {
 
 async function loadInitialState() {
   syncUserBadge();
+  loadAdminTelemetryPanel();
   const shareId = new URLSearchParams(window.location.search).get('share');
   if (shareId) {
     try {

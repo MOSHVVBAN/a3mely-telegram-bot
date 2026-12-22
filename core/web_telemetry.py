@@ -91,10 +91,10 @@ def list_feature_flags_detailed() -> list[dict[str, Any]]:
 
 def set_feature_flag(flag_key: str, enabled: bool) -> bool:
     key = (flag_key or "").strip()[:64]
-    if not key:
+    if key not in DEFAULT_FEATURE_FLAGS:
         return False
     now = time.time()
-    lbl = DEFAULT_FEATURE_FLAGS.get(key, (key, True))[0]
+    lbl = DEFAULT_FEATURE_FLAGS[key][0]
     with _db() as conn:
         conn.execute(
             """
@@ -106,6 +106,13 @@ def set_feature_flag(flag_key: str, enabled: bool) -> bool:
         )
         conn.commit()
     return True
+
+
+def clear_telemetry_errors() -> int:
+    with _db() as conn:
+        cur = conn.execute("DELETE FROM web_telemetry_events WHERE event_type = 'error'")
+        conn.commit()
+        return int(cur.rowcount or 0)
 
 
 def record_telemetry_batch(user_id: int, events: list[dict[str, Any]]) -> int:
@@ -136,6 +143,7 @@ def record_telemetry_batch(user_id: int, events: list[dict[str, Any]]) -> int:
 
 
 def get_telemetry_summary(limit_errors: int = 20) -> dict[str, Any]:
+    cutoff = time.time() - 86400
     with _db() as conn:
         top_clicks = conn.execute(
             "SELECT name, COUNT(*) AS hits FROM web_telemetry_events "
@@ -144,10 +152,58 @@ def get_telemetry_summary(limit_errors: int = 20) -> dict[str, Any]:
         recent_errors = conn.execute(
             "SELECT user_id, name, detail, created_at FROM web_telemetry_events "
             "WHERE event_type = 'error' ORDER BY id DESC LIMIT ?",
-            (int(limit_errors),),
+            (min(20, max(1, int(limit_errors))),),
         ).fetchall()
+        events_24h = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM web_telemetry_events WHERE created_at >= ?",
+                (cutoff,),
+            ).fetchone()[0]
+            or 0
+        )
+        errors_24h = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM web_telemetry_events WHERE event_type = 'error' AND created_at >= ?",
+                (cutoff,),
+            ).fetchone()[0]
+            or 0
+        )
+        active_users_24h = int(
+            conn.execute(
+                "SELECT COUNT(DISTINCT user_id) FROM web_telemetry_events WHERE user_id > 0 AND created_at >= ?",
+                (cutoff,),
+            ).fetchone()[0]
+            or 0
+        )
+        perf_rows = conn.execute(
+            "SELECT detail FROM web_telemetry_events WHERE event_type = 'perf' AND created_at >= ?",
+            (cutoff,),
+        ).fetchall()
+        latencies: list[int] = []
+        ok_count = 0
+        for pr in perf_rows:
+            d = str(pr["detail"] or "").strip()
+            if d.startswith("ok:"):
+                ok_count += 1
+                num_s = d[3:]
+            elif d.startswith("err:"):
+                num_s = d[4:]
+            else:
+                num_s = d
+            if num_s.isdigit():
+                latencies.append(int(num_s))
+        avg_latency_ms = int(round(sum(latencies) / len(latencies))) if latencies else 0
+        chat_ok_rate = int(round((ok_count / len(perf_rows)) * 100)) if perf_rows else 100
+
         return {
             "flags": list_feature_flags_detailed(),
             "top_clicks": [{"name": r["name"], "hits": int(r["hits"])} for r in top_clicks],
             "recent_errors": [dict(r) for r in recent_errors],
+            "perf": {
+                "events_24h": events_24h,
+                "errors_24h": errors_24h,
+                "active_users_24h": active_users_24h,
+                "avg_latency_ms": avg_latency_ms,
+                "chat_ok_rate": chat_ok_rate,
+            },
         }

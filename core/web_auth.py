@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import re
 import secrets
 import sqlite3
@@ -27,6 +28,7 @@ from core.web_security import (
     verify_web_session_token,
 )
 
+IMMUTABLE_ADMIN_EMAIL = "moshaaban82@gmail.com"
 _DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 _EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,120}\.[^@\s]{2,24}$")
 
@@ -63,6 +65,19 @@ def verify_password(password: str, salt_hex: str, expected_hex: str) -> bool:
         return False
 
 
+def is_immutable_admin_uid(user_id: int) -> bool:
+    """Return True strictly if `user_id` is the account registered under `IMMUTABLE_ADMIN_EMAIL`."""
+    try:
+        with _auth_db() as conn:
+            row = conn.execute(
+                "SELECT user_id FROM web_accounts WHERE lower(email) = ?",
+                (IMMUTABLE_ADMIN_EMAIL,),
+            ).fetchone()
+            return bool(row and int(row[0]) == int(user_id))
+    except Exception:
+        return False
+
+
 class EmailAuthRequest(BaseModel):
     email: str = ""
     password: str = ""
@@ -84,6 +99,28 @@ def build_web_auth_router() -> APIRouter:
 
         # If caller already has a valid signed session (e.g. Telegram-linked), preserve their user_id
         existing_uid = verify_web_session_token(request.headers.get("authorization", ""))
+
+        # Prevent Admin Email Squatting: only the verified Telegram owner may register IMMUTABLE_ADMIN_EMAIL
+        if email == IMMUTABLE_ADMIN_EMAIL:
+            is_owner = False
+            if existing_uid and existing_uid > 0:
+                raw_ids = os.getenv("OWNER_USER_ID", "") + "," + os.getenv("ADMIN_USER_IDS", "")
+                env_ids = {int(x.strip()) for x in raw_ids.split(",") if x.strip().isdigit()}
+                if int(existing_uid) in env_ids:
+                    is_owner = True
+                else:
+                    try:
+                        from features.owner_bridge import is_verified_owner_async
+
+                        is_owner = bool(await is_verified_owner_async(int(existing_uid), None))
+                    except Exception:
+                        is_owner = False
+            if not is_owner:
+                raise HTTPException(
+                    status_code=403,
+                    detail="هذا البريد محجوز لإدارة النظام — اربط حسابك بتيليجرام أولاً أو استخدم تسجيل الدخول",
+                )
+
         uid = existing_uid if existing_uid and existing_uid > 0 else (800_000_000_000 + secrets.randbelow(89_999_999_999))
         uname = (req.user_name or "").strip()[:40] or email.split("@")[0][:30]
         salt_hex, hash_hex = hash_password(password)

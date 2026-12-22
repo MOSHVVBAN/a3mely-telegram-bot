@@ -7,6 +7,7 @@ import {
   setGuestSession,
   setSessionToken,
 } from './config.js';
+import { trackPerf } from './telemetry.js';
 
 let guestInitPromise = null;
 
@@ -130,26 +131,34 @@ export async function sendChatMessage({
   history = null,
   wantTitle = false,
 }) {
-  return requestJson('/api/web/chat', {
-    method: 'POST',
-    body: JSON.stringify({
-      user_id: getUserId(),
-      user_name: getUserName(),
-      message,
-      thread_id: threadId,
-      file_id: fileId,
-      file_ids: fileIds,
-      image_base64: imageBase64,
-      image_mime: imageMime,
-      file_base64: fileBase64,
-      file_mime: fileMime,
-      file_name: fileName,
-      audio_base64: audioBase64,
-      audio_mime: audioMime,
-      history,
-      want_title: wantTitle,
-    }),
-  });
+  const t0 = performance.now();
+  try {
+    const res = await requestJson('/api/web/chat', {
+      method: 'POST',
+      body: JSON.stringify({
+        user_id: getUserId(),
+        user_name: getUserName(),
+        message,
+        thread_id: threadId,
+        file_id: fileId,
+        file_ids: fileIds,
+        image_base64: imageBase64,
+        image_mime: imageMime,
+        file_base64: fileBase64,
+        file_mime: fileMime,
+        file_name: fileName,
+        audio_base64: audioBase64,
+        audio_mime: audioMime,
+        history,
+        want_title: wantTitle,
+      }),
+    });
+    trackPerf('web_chat', performance.now() - t0, Boolean(res?.ok !== false));
+    return res;
+  } catch (err) {
+    trackPerf('web_chat', performance.now() - t0, false);
+    throw err;
+  }
 }
 
 export async function mutateTask({ action, title = '', dueDate = '', priority = '', taskId = 0 }) {
