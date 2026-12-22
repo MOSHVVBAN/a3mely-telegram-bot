@@ -71,6 +71,27 @@
   transform: scale(1.05);
 }
 
+/* On Laptop/Desktop: show a clean centered floating 4:3 camera card instead of an ultra-wide cropped strip */
+@media (min-width: 861px) {
+  .camera-drawer {
+    width: min(600px, 78%);
+    margin: 0 auto;
+    border-radius: 20px;
+    border: 0 solid var(--border-strong);
+    box-shadow: none;
+  }
+  .camera-drawer.open {
+    max-height: min(60dvh, 460px);
+    margin: 0 auto 24px;
+    border-width: 1px;
+    box-shadow: var(--composer-shadow);
+  }
+  .camera-drawer video {
+    height: min(60dvh, 460px);
+    object-fit: cover;
+  }
+}
+
 .camera-overlay-controls {
   position: absolute;
   bottom: 14px;
