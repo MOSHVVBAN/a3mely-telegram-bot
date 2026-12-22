@@ -1,5 +1,5 @@
 // Slim Chat view controller: multi-file upload (Images/PDF/Word/Excel) + inline Edit & Resend
-import { exportReplyPdf, fetchDashboard, sendChatMessage } from './api.js';
+import { exportReplyPdf, fetchDashboard, sendChatMessage, uploadAttachmentFile } from './api.js';
 import { getUserName, QUICK_PROMPTS } from './config.js';
 import { renderDashboardData } from './dashboard.js';
 import {
@@ -401,30 +401,18 @@ async function sendTextWithAttachment(rawText, fileObj) {
     images: userImages,
     files: userFiles,
   });
-  const thinkingBubble = appendBubble(
-    'model',
-    fileObj ? 'جاري رفع الملف (0%)...' : 'جاري التفكير والتنفيذ...'
-  );
-  const thinkingTextEl = thinkingBubble?.querySelector('.msg-text') || thinkingBubble;
+  const thinkingBubble = appendBubble('model', 'جاري التفكير والتنفيذ...');
 
   try {
     const res = await sendChatMessage({
       message: rawText,
-      imageBase64: isImg ? fileObj.base64 : null,
-      imageMime: isImg ? fileObj.mime : null,
-      fileBase64: fileObj ? fileObj.base64 : null,
+      fileId: fileObj?.fileId || null,
+      imageBase64: !fileObj?.fileId && isImg ? fileObj.base64 : null,
+      imageMime: !fileObj?.fileId && isImg ? fileObj.mime : null,
+      fileBase64: !fileObj?.fileId && fileObj ? fileObj.base64 : null,
       fileMime: fileObj ? fileObj.mime : null,
       fileName: fileObj ? fileObj.name : null,
       history: historyPayload,
-      onUploadProgress: fileObj
-        ? (pct) => {
-            if (!thinkingTextEl) return;
-            thinkingTextEl.textContent =
-              pct < 100
-                ? `جاري رفع الملف (${pct}%)...`
-                : 'تم رفع الملف — جاري التحليل والتنفيذ...';
-          }
-        : null,
     });
     if (res.reaction) {
       applyReactionToBubble(userBubble, res.reaction);
@@ -531,15 +519,28 @@ export function bindChatComposer() {
     previewEl?.classList.add('show');
 
     try {
-      pendingFile = await readFileAsDataUrl(file, (pct) => {
-        if (statusEl) statusEl.textContent = pct < 100 ? `${pct}%` : 'جاهز';
-        if (fillEl) fillEl.style.width = `${pct}%`;
+      const localObj = await readFileAsDataUrl(file, (pct) => {
+        const scaled = Math.round(pct * 0.25);
+        if (statusEl) statusEl.textContent = `${scaled}%`;
+        if (fillEl) fillEl.style.width = `${scaled}%`;
       });
-      const kb = Math.max(1, Math.round((pendingFile.size || 0) / 1024));
+      const up = await uploadAttachmentFile({
+        fileBase64: localObj.base64,
+        fileMime: localObj.mime,
+        fileName: localObj.name,
+        onUploadProgress: (pct) => {
+          const totalPct = 25 + Math.round(pct * 0.75);
+          if (statusEl) statusEl.textContent = totalPct < 100 ? `جاري الرفع ${totalPct}%` : 'جاهز';
+          if (fillEl) fillEl.style.width = `${totalPct}%`;
+        },
+      });
+      pendingFile = { ...localObj, fileId: up.file_id };
+      const kb = Math.max(1, Math.round((localObj.size || 0) / 1024));
       const sizeTxt = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
-      if (statusEl) statusEl.textContent = `${sizeTxt} · جاهز`;
+      if (statusEl) statusEl.textContent = `${sizeTxt} · تم الرفع ✓`;
       if (fillEl) fillEl.style.width = '100%';
     } catch (_) {
+      showToast('تعذّر رفع الملف — حاول مرة أخرى');
       clearAttachment();
     } finally {
       readingFile = false;

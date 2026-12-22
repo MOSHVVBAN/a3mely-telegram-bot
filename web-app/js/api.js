@@ -70,8 +70,42 @@ export async function fetchDashboard() {
   return requestJson(`/api/web/dashboard?user_name=${name}`);
 }
 
+export async function uploadAttachmentFile({
+  fileBase64,
+  fileMime = '',
+  fileName = 'file',
+  onUploadProgress = null,
+}) {
+  const tok = await ensureSessionToken();
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${getApiBase()}/api/web/upload`);
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    if (tok) xhr.setRequestHeader('Authorization', `Bearer ${tok}`);
+    xhr.upload.onprogress = (e) => {
+      if (typeof onUploadProgress === 'function' && e.lengthComputable && e.total > 0) {
+        onUploadProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText));
+        } catch (err) {
+          reject(err);
+        }
+      } else {
+        reject(new Error(`HTTP ${xhr.status}`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error'));
+    xhr.send(JSON.stringify({ file_base64: fileBase64, file_mime: fileMime, file_name: fileName }));
+  });
+}
+
 export async function sendChatMessage({
   message = '',
+  fileId = null,
   imageBase64 = null,
   imageMime = null,
   fileBase64 = null,
@@ -80,53 +114,23 @@ export async function sendChatMessage({
   audioBase64 = null,
   audioMime = null,
   history = null,
-  onUploadProgress = null,
 }) {
-  const payload = {
-    user_id: getUserId(),
-    user_name: getUserName(),
-    message,
-    image_base64: imageBase64,
-    image_mime: imageMime,
-    file_base64: fileBase64,
-    file_mime: fileMime,
-    file_name: fileName,
-    audio_base64: audioBase64,
-    audio_mime: audioMime,
-    history,
-  };
-
-  if (typeof onUploadProgress === 'function') {
-    const tok = await ensureSessionToken();
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${getApiBase()}/api/web/chat`);
-      xhr.setRequestHeader('Content-Type', 'application/json');
-      if (tok) xhr.setRequestHeader('Authorization', `Bearer ${tok}`);
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable && e.total > 0) {
-          onUploadProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
-        }
-      };
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            resolve(JSON.parse(xhr.responseText));
-          } catch (err) {
-            reject(err);
-          }
-        } else {
-          reject(new Error(`HTTP ${xhr.status}`));
-        }
-      };
-      xhr.onerror = () => reject(new Error('Network error'));
-      xhr.send(JSON.stringify(payload));
-    });
-  }
-
   return requestJson('/api/web/chat', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      user_id: getUserId(),
+      user_name: getUserName(),
+      message,
+      file_id: fileId,
+      image_base64: imageBase64,
+      image_mime: imageMime,
+      file_base64: fileBase64,
+      file_mime: fileMime,
+      file_name: fileName,
+      audio_base64: audioBase64,
+      audio_mime: audioMime,
+      history,
+    }),
   });
 }
 
