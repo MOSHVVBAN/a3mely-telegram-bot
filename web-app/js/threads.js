@@ -87,11 +87,20 @@ export function setMessageReactionAt(msgIndex, reaction) {
   }
 }
 
-export function deleteMessageAt(msgIndex) {
+export function deleteMessageAt(msgIndex, { includeReply = false } = {}) {
   const cur = getActiveThread();
   if (!cur || !Array.isArray(cur.messages)) return [];
   if (typeof msgIndex === 'number' && msgIndex >= 0 && msgIndex < cur.messages.length) {
-    cur.messages.splice(msgIndex, 1);
+    let deleteCount = 1;
+    if (
+      includeReply &&
+      cur.messages[msgIndex]?.role === 'user' &&
+      cur.messages[msgIndex + 1]?.role !== 'user' &&
+      msgIndex + 1 < cur.messages.length
+    ) {
+      deleteCount = 2;
+    }
+    cur.messages.splice(msgIndex, deleteCount);
     cur.updatedAt = Date.now();
     saveAll();
     renderThreadsSidebar();

@@ -16,7 +16,7 @@ import {
   setMessageReactionAt,
   truncateActiveThreadFrom,
 } from './threads.js';
-import { showToast, switchView } from './ui.js';
+import { confirmDialog, showToast, switchView } from './ui.js';
 
 const FILE_ACCEPT = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.json';
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
@@ -223,7 +223,13 @@ export function appendBubble(role, text, attachments = {}) {
           renderWelcomeAndHistory(remaining);
           await sendTextWithAttachment(prevText, null);
         },
-        onDelete: () => {
+        onDelete: async () => {
+          const ok = await confirmDialog({
+            title: 'حذف الرد؟',
+            message: 'سيتم حذف هذا الرد من المحادثة.',
+            confirmText: 'حذف',
+          });
+          if (!ok) return;
           const remaining = deleteMessageAt(idx);
           renderWelcomeAndHistory(remaining);
           showToast('تم حذف الرد');
@@ -250,10 +256,16 @@ export function appendBubble(role, text, attachments = {}) {
           navigator.clipboard?.writeText(textBox.innerText || '');
           showToast('تم نسخ الرسالة');
         },
-        onDelete: () => {
-          const remaining = deleteMessageAt(idx);
+        onDelete: async () => {
+          const ok = await confirmDialog({
+            title: 'حذف الرسالة؟',
+            message: 'سيتم حذف هذه الرسالة والرد المرتبط بها نهائياً.',
+            confirmText: 'حذف',
+          });
+          if (!ok) return;
+          const remaining = deleteMessageAt(idx, { includeReply: true });
           renderWelcomeAndHistory(remaining);
-          showToast('تم حذف الرسالة');
+          showToast('تم حذف الرسالة والرد');
         },
       });
       userWrap.appendChild(bar);

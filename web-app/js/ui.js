@@ -17,6 +17,51 @@ export function showToast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
 }
 
+export function confirmDialog({ title = 'تأكيد الحذف', message = '', confirmText = 'حذف', cancelText = 'إلغاء' } = {}) {
+  return new Promise((resolve) => {
+    document.getElementById('a3mely-confirm-backdrop')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.id = 'a3mely-confirm-backdrop';
+    backdrop.className = 'modal-backdrop';
+
+    const card = document.createElement('div');
+    card.className = 'modal-card';
+
+    const h3 = document.createElement('h3');
+    h3.textContent = title;
+    const p = document.createElement('p');
+    p.textContent = message;
+
+    const actions = document.createElement('div');
+    actions.className = 'modal-actions';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'small-btn';
+    cancelBtn.textContent = cancelText;
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'modal-danger-btn';
+    okBtn.textContent = confirmText;
+
+    const close = (val) => {
+      backdrop.remove();
+      resolve(val);
+    };
+    cancelBtn.onclick = () => close(false);
+    okBtn.onclick = () => close(true);
+    backdrop.onclick = (e) => {
+      if (e.target === backdrop) close(false);
+    };
+
+    actions.append(cancelBtn, okBtn);
+    card.append(h3, p, actions);
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
+  });
+}
+
 export function switchView(viewName) {
   document.querySelectorAll('.view-container').forEach((v) => {
     v.classList.toggle('active', v.dataset.view === viewName);

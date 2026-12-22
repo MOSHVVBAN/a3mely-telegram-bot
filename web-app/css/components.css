@@ -821,3 +821,58 @@
   z-index: 60;
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* Clean Confirmation Modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(9, 9, 11, 0.45);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 80;
+}
+
+.modal-card {
+  width: min(100%, 360px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  padding: 18px 20px;
+  box-shadow: var(--composer-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.modal-card h3 {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+.modal-card p {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  line-height: 1.65;
+}
+
+.modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.modal-danger-btn {
+  padding: 7px 16px;
+  border-radius: 9px;
+  border: none;
+  background: var(--brand-danger);
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.modal-danger-btn:hover { opacity: 0.9; }
