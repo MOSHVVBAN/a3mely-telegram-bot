@@ -47,7 +47,7 @@
 │   │   ├── helpers.py                  # Gemini client, Smart Model Router (`select_smart_model_for_turn`: `gemini-4-hydrogen` for all real commands/tool turns, `flash-lite` only for casual chitchat), model fallback chain, Telegram sanitizer
 │   │   ├── model_config.py             # Gemini 4 vs 3.x config (`ThinkingConfig`, safe `max_output_tokens`, starvation detector, DB-preserving Groq fallback)
 │   │   ├── groq_fallback.py            # Tool-capable multi-round Groq fallback executor (OpenAI schema bridge + safe async tool execution)
-│   │   ├── post_processors.py          # Post-generation grounding, anti-claim, intent-coherence, language drift & Critic guards (bypassed on long custom prompts & uploaded docs so lecture/PDF prompts run unchoked)
+│   │   ├── post_processors.py          # Post-generation grounding, anti-claim (reply-only, zero user-keyword hijacking), intent-coherence, language drift & Critic guards
 │   │   ├── distill_hooks.py            # Post-turn shadow eval, LoRA flywheel capture, FTS5 KB storage, Voyager & memory ingestion
 │   │   └── runner.py                   # Slim `run_agent` orchestrator: Voyager -> Student Cascade -> Smart Complexity Gemini/Groq Tools -> Regex Intent Guards -> Distill
 │   ├── skills/                         # Voyager-style multi-step skill distillation & $0 Python replay

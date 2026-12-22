@@ -89,11 +89,13 @@ async def run_post_generation_guards(
     if len(trimmed_msg) > 600 or "[محتوى الملف المرفق:" in trimmed_msg:
         return clean_reply
 
-    # 1. Claimed-without-tool guard
-    claimed_without_tool = not tool_tracker["calls"] and (
-        explicit_timed_reminder_req
-        or explicit_goal_watch_req
-        or any(k in clean_reply.lower() for k in CLAIM_WITHOUT_TOOL_KWS)
+    # 1. Claimed-without-tool guard (triggers ONLY when the model's own reply falsely claims
+    # it executed an action without calling any tool — NEVER from bare keywords in the user's message!)
+    is_short_action_claim = len(clean_reply) <= 320 and "```" not in clean_reply
+    claimed_without_tool = (
+        not tool_tracker["calls"]
+        and is_short_action_claim
+        and any(k in clean_reply.lower() for k in CLAIM_WITHOUT_TOOL_KWS)
     )
     if claimed_without_tool:
         if chat is not None:
