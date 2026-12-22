@@ -151,12 +151,19 @@
             <form id="add-task-form" class="task-form-grid">
               <input type="text" id="new-task-input" class="field-input" placeholder="مثال: إنهاء التقرير أو مراجعة المحاضرة..." required />
               <div class="task-form-row">
-                <input type="datetime-local" id="new-task-due" class="field-input" title="الموعد (اختياري)" />
-                <select id="new-task-prio" class="field-input task-prio-select" title="الأولوية">
-                  <option value="normal">الأولوية: عادي</option>
-                  <option value="high">الأولوية: مهم</option>
-                  <option value="urgent">الأولوية: عاجل</option>
-                </select>
+                <div class="dp-wrap">
+                  <button type="button" class="dp-trigger" id="dp-trigger">
+                    <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                    <span id="dp-trigger-label">الموعد (اختياري)</span>
+                    <span class="dp-clear-x" id="dp-clear-inline" style="display:none;" title="مسح الموعد">✕</span>
+                  </button>
+                  <div class="dp-popover" id="dp-popover"></div>
+                </div>
+                <div class="prio-segmented" id="task-prio-seg" role="group" aria-label="الأولوية">
+                  <button type="button" class="active" data-prio="normal">عادي</button>
+                  <button type="button" data-prio="high">مهم</button>
+                  <button type="button" data-prio="urgent">عاجل</button>
+                </div>
                 <button type="submit" class="primary-btn">إضافة</button>
               </div>
             </form>

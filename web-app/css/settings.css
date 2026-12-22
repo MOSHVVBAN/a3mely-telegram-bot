@@ -251,3 +251,224 @@
   background: rgba(239, 68, 68, 0.12);
   color: #DC2626;
 }
+
+/* Custom Obsidian Date & Time Picker Popover */
+.dp-wrap {
+  position: relative;
+}
+
+.dp-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.dp-trigger:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+.dp-trigger svg.ico {
+  width: 15px;
+  height: 15px;
+  color: var(--text-muted);
+}
+.dp-clear-x {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+}
+.dp-clear-x:hover { color: var(--brand-danger); }
+
+.dp-popover {
+  display: none;
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 50;
+  width: 300px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  box-shadow: var(--composer-shadow);
+  padding: 12px;
+  flex-direction: column;
+  gap: 10px;
+}
+.dp-popover.open { display: flex; }
+
+.dp-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.dp-preset {
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dp-preset:hover {
+  border-color: var(--brand-blue);
+  color: var(--text-primary);
+}
+
+.dp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+}
+.dp-month-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+.dp-nav {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 16px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.dp-nav:hover { background: var(--bg-hover); }
+
+.dp-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+  text-align: center;
+}
+.dp-wd {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 4px 0;
+}
+.dp-day {
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dp-day.empty { cursor: default; }
+.dp-day:not(.empty):hover { background: var(--bg-hover); }
+.dp-day.is-today { border-color: var(--border-strong); }
+.dp-day.is-selected {
+  background: var(--brand-blue);
+  color: var(--brand-on-primary);
+  border-color: var(--brand-blue);
+}
+
+.dp-time-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.dp-time-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.dp-time-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.dp-select {
+  padding: 4px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  outline: none;
+}
+.dp-ampm {
+  display: inline-flex;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 2px;
+  margin-left: 4px;
+}
+.dp-ampm button {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.dp-ampm button.active {
+  background: var(--brand-blue);
+  color: var(--brand-on-primary);
+}
+
+.dp-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 6px;
+}
+.dp-confirm {
+  padding: 6px 14px;
+  font-size: 12.5px;
+}
+
+/* Segmented Priority Pills */
+.prio-segmented {
+  display: inline-flex;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+.prio-segmented button {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.prio-segmented button.active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--card-shadow);
+}

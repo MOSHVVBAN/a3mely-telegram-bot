@@ -1,5 +1,6 @@
 // Dashboard views: Structured Tasks (due/priority), BiDi Reminders, Monitors & Identity Dossier
 import { deleteReminder, fetchDashboard, mutateMonitor, mutateTask } from './api.js';
+import { clearSelectedDue, getSelectedDueISO, initDatePicker } from './datepicker.js';
 import { renderFormattedText } from './renderers.js';
 import { showToast } from './ui.js';
 
@@ -242,23 +243,33 @@ function renderMonitors(monitors) {
 }
 
 export function bindDashboardForms() {
+  initDatePicker();
+
+  let selectedPriority = 'normal';
+  const prioWrap = document.getElementById('task-prio-seg');
+  prioWrap?.querySelectorAll('button[data-prio]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedPriority = btn.dataset.prio || 'normal';
+      prioWrap.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
   const taskForm = document.getElementById('add-task-form');
   taskForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const input = document.getElementById('new-task-input');
-    const dueEl = document.getElementById('new-task-due');
-    const prioEl = document.getElementById('new-task-prio');
     const title = (input?.value || '').trim();
     if (!title) return;
     await mutateTask({
       action: 'add',
       title,
-      dueDate: dueEl?.value || '',
-      priority: prioEl?.value || 'normal',
+      dueDate: getSelectedDueISO(),
+      priority: selectedPriority,
     });
     input.value = '';
-    if (dueEl) dueEl.value = '';
-    if (prioEl) prioEl.value = 'normal';
+    clearSelectedDue();
+    selectedPriority = 'normal';
+    prioWrap?.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.prio === 'normal'));
     showToast('تمت إضافة المهمة');
     renderDashboardData(await fetchDashboard());
   });
