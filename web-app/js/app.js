@@ -3,6 +3,7 @@ import { checkHealth, fetchDashboard } from './api.js';
 import { bindChatComposer, renderWelcomeAndHistory } from './chat.js';
 import { getApiBase, getUserId, getUserName, setApiBase, setUserId, setUserName } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
+import { getActiveThread, initThreads, renderThreadsSidebar, setThreadSelectHandler } from './threads.js';
 import { closeDrawer, initTheme, setConnectionStatus, showToast, switchView, toggleDrawer } from './ui.js';
 import { initVoiceButton } from './voice.js';
 
@@ -27,13 +28,18 @@ async function loadInitialState() {
     const dash = await fetchDashboard();
     if (dash?.ok) {
       renderDashboardData(dash);
-      renderWelcomeAndHistory(dash.messages || []);
+      const localThread = getActiveThread();
+      if (localThread?.messages?.length) {
+        renderWelcomeAndHistory(localThread.messages);
+      } else {
+        renderWelcomeAndHistory(dash.messages || []);
+      }
       return;
     }
   } catch (_) {
-    // Offline fallback: still show clean hero composer
+    // Offline fallback: still show saved local thread or clean hero composer
   }
-  renderWelcomeAndHistory([]);
+  renderWelcomeAndHistory(getActiveThread()?.messages || []);
 }
 
 function bindSettingsForm() {
@@ -56,6 +62,12 @@ function bindSettingsForm() {
 
 document.addEventListener('DOMContentLoaded', () => {
   initTheme();
+  initThreads();
+  setThreadSelectHandler((thread) => {
+    switchView('chat');
+    renderWelcomeAndHistory(thread?.messages || []);
+  });
+  renderThreadsSidebar();
   document.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.preventDefault();

@@ -118,6 +118,7 @@
   padding: 9px 10px;
   border-radius: 10px;
   border: none;
+  outline: none;
   background: transparent;
   color: var(--text-secondary);
   font-size: 13.5px;
@@ -134,6 +135,65 @@
   background: var(--bg-active);
   color: var(--brand-blue);
 }
+
+.threads-list {
+  flex: 1;
+  min-height: 60px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.thread-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 8px 10px;
+}
+
+.thread-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 9px;
+  padding: 2px 4px 2px 6px;
+  transition: background 0.14s;
+}
+.thread-item:hover { background: var(--bg-hover); }
+.thread-item.active { background: var(--bg-active); }
+
+.thread-title-btn {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 7px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.thread-item.active .thread-title-btn { color: var(--brand-blue); }
+
+.thread-del-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+}
+.thread-item:hover .thread-del-btn { opacity: 1; }
+.thread-del-btn:hover { color: var(--brand-danger); }
 
 .nav-badge {
   margin-right: auto;

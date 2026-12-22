@@ -2,7 +2,8 @@
 import { fetchDashboard, sendChatMessage } from './api.js';
 import { getUserName, QUICK_PROMPTS } from './config.js';
 import { renderDashboardData } from './dashboard.js';
-import { showToast } from './ui.js';
+import { appendMessageToActiveThread, createNewThread } from './threads.js';
+import { showToast, switchView } from './ui.js';
 
 let pendingImageBase64 = null;
 let pendingImageMime = null;
@@ -44,7 +45,12 @@ export function renderWelcomeAndHistory(messages = []) {
   }
 
   body.classList.remove('is-empty');
-  messages.forEach((m) => appendBubble(m.role === 'user' ? 'user' : 'model', m.content));
+  messages.forEach((m) =>
+    appendBubble(m.role === 'user' ? 'user' : 'model', m.content, {
+      images: m.images || [],
+      cards: m.cards || [],
+    })
+  );
 }
 
 export function appendBubble(role, text, { images = [], cards = [] } = {}) {
@@ -58,17 +64,40 @@ export function appendBubble(role, text, { images = [], cards = [] } = {}) {
   const row = document.createElement('div');
   row.className = `msg-row ${role}`;
 
+  const bubble = document.createElement('div');
+  bubble.className = 'msg-bubble';
+  bubble.textContent = text || '';
+
   if (role === 'model') {
     const av = document.createElement('img');
     av.className = 'model-avatar';
     av.src = '/assets/icon.png';
     av.alt = 'A3MELY';
-    row.appendChild(av);
-  }
 
-  const bubble = document.createElement('div');
-  bubble.className = 'msg-bubble';
-  bubble.textContent = text || '';
+    const modelWrap = document.createElement('div');
+    modelWrap.className = 'msg-model-wrap';
+
+    const head = document.createElement('div');
+    head.className = 'msg-model-head';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'msg-model-name';
+    nameEl.textContent = 'A3MELY | اعملي';
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'copy-reply-btn';
+    copyBtn.textContent = 'نسخ';
+    copyBtn.onclick = () => {
+      navigator.clipboard?.writeText(bubble.textContent || '');
+      showToast('تم نسخ الرد');
+    };
+
+    head.append(nameEl, copyBtn);
+    modelWrap.append(head, bubble);
+    row.append(av, modelWrap);
+  } else {
+    row.appendChild(bubble);
+  }
 
   images.forEach((img) => {
     const im = document.createElement('img');
@@ -101,7 +130,6 @@ export function appendBubble(role, text, { images = [], cards = [] } = {}) {
     }
   });
 
-  row.appendChild(bubble);
   wrap.appendChild(row);
   wrap.scrollTop = wrap.scrollHeight;
   return bubble;
@@ -122,7 +150,9 @@ export async function triggerSend(overrideText = null) {
   if (sendBtn) sendBtn.disabled = true;
   if (input && overrideText === null) input.value = '';
 
-  appendBubble('user', rawText || 'صورة مرفقة');
+  const userDisplay = rawText || 'صورة مرفقة';
+  appendBubble('user', userDisplay);
+  appendMessageToActiveThread('user', userDisplay);
   const thinkingBubble = appendBubble('model', 'جاري التفكير والتنفيذ...');
 
   const imgB64 = pendingImageBase64;
@@ -131,11 +161,12 @@ export async function triggerSend(overrideText = null) {
 
   try {
     const res = await sendChatMessage({ message: text, imageBase64: imgB64, imageMime: imgMime });
-    thinkingBubble?.parentElement?.remove();
-    appendBubble('model', res.reply || (res.images?.length ? 'تم التقاط الصورة بنجاح.' : 'تم.'), {
-      images: res.images || [],
-      cards: res.cards || [],
-    });
+    thinkingBubble?.closest('.msg-row')?.remove();
+    const replyText = res.reply || (res.images?.length ? 'تم التقاط الصورة بنجاح.' : 'تم.');
+    const imgs = res.images || [];
+    const cards = res.cards || [];
+    appendBubble('model', replyText, { images: imgs, cards });
+    appendMessageToActiveThread('model', replyText, { images: imgs, cards });
     fetchDashboard().then(renderDashboardData).catch(() => {});
   } catch (err) {
     if (thinkingBubble) {
@@ -163,6 +194,8 @@ export function bindChatComposer() {
   });
 
   document.getElementById('new-chat-btn')?.addEventListener('click', () => {
+    createNewThread();
+    switchView('chat');
     renderWelcomeAndHistory([]);
     input?.focus();
   });

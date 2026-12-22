@@ -1,0 +1,129 @@
+// Local multi-conversation thread manager for the sidebar (Gemini / Claude style)
+const STORAGE_KEY = 'a3mely_web_threads_v1';
+
+let threads = [];
+let activeThreadId = null;
+
+function loadAll() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    threads = Array.isArray(raw) ? raw : [];
+  } catch (_) {
+    threads = [];
+  }
+}
+
+function saveAll() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(threads.slice(0, 40)));
+  } catch (_) {}
+}
+
+export function initThreads() {
+  loadAll();
+  if (threads.length) {
+    activeThreadId = threads[0].id;
+  }
+  return threads;
+}
+
+export function getActiveThread() {
+  return threads.find((t) => t.id === activeThreadId) || null;
+}
+
+export function createNewThread() {
+  activeThreadId = null;
+  renderThreadsSidebar();
+}
+
+export function ensureActiveThread(firstUserMsg = '') {
+  let cur = getActiveThread();
+  if (!cur) {
+    cur = {
+      id: `t_${Date.now()}`,
+      title: (firstUserMsg || 'محادثة جديدة').trim().slice(0, 42),
+      messages: [],
+      updatedAt: Date.now(),
+    };
+    threads.unshift(cur);
+    activeThreadId = cur.id;
+    saveAll();
+    renderThreadsSidebar();
+  }
+  return cur;
+}
+
+export function appendMessageToActiveThread(role, content, { images = [], cards = [] } = {}) {
+  const cur = ensureActiveThread(role === 'user' ? content : '');
+  cur.messages.push({ role, content, images, cards, ts: Date.now() });
+  if (cur.messages.length === 1 && role === 'user' && content) {
+    cur.title = content.trim().slice(0, 42);
+  }
+  cur.updatedAt = Date.now();
+  threads = [cur, ...threads.filter((t) => t.id !== cur.id)];
+  saveAll();
+  renderThreadsSidebar();
+}
+
+export function deleteThread(id) {
+  threads = threads.filter((t) => t.id !== id);
+  if (activeThreadId === id) {
+    activeThreadId = threads[0]?.id || null;
+  }
+  saveAll();
+  renderThreadsSidebar();
+  return getActiveThread();
+}
+
+export function selectThread(id) {
+  activeThreadId = id;
+  renderThreadsSidebar();
+  return getActiveThread();
+}
+
+let onSelectCb = null;
+export function setThreadSelectHandler(cb) {
+  onSelectCb = cb;
+}
+
+export function renderThreadsSidebar() {
+  const list = document.getElementById('threads-list');
+  if (!list) return;
+  list.innerHTML = '';
+
+  if (!threads.length) {
+    const empty = document.createElement('div');
+    empty.className = 'thread-empty';
+    empty.textContent = 'ابدأ أول محادثة وهتتحفظ هنا تلقائياً';
+    list.appendChild(empty);
+    return;
+  }
+
+  threads.forEach((t) => {
+    const row = document.createElement('div');
+    row.className = `thread-item ${t.id === activeThreadId ? 'active' : ''}`;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'thread-title-btn';
+    btn.textContent = t.title || 'محادثة';
+    btn.onclick = () => {
+      const chosen = selectThread(t.id);
+      if (onSelectCb) onSelectCb(chosen);
+    };
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'thread-del-btn';
+    del.title = 'حذف المحادثة';
+    del.textContent = '×';
+    del.onclick = (e) => {
+      e.stopPropagation();
+      const next = deleteThread(t.id);
+      if (onSelectCb) onSelectCb(next);
+    };
+
+    row.append(btn, del);
+    list.appendChild(row);
+  });
+}
