@@ -30,7 +30,6 @@ from core.web_security import (
 
 _DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 _BOT_USERNAME = "A3mely_bot"
-_UPLOAD_CACHE: dict[str, tuple[int, str, str, bytes, float]] = {}
 
 
 def _link_db() -> sqlite3.Connection:
@@ -293,22 +292,13 @@ def build_web_api_router() -> APIRouter:
         if not raw_bytes:
             raise HTTPException(status_code=400, detail="Empty file")
 
-        now = time.time()
-        expired = [k for k, v in _UPLOAD_CACHE.items() if v[4] < now]
-        for k in expired:
-            _UPLOAD_CACHE.pop(k, None)
-        if len(_UPLOAD_CACHE) >= 60:
-            oldest = min(_UPLOAD_CACHE.items(), key=lambda kv: kv[1][4])[0]
-            _UPLOAD_CACHE.pop(oldest, None)
+        from core.web_uploads import store_web_upload
 
-        file_id = secrets.token_urlsafe(12)
-        fname = (req.file_name or "file").strip()[:120]
-        fmime = (req.file_mime or "application/octet-stream").strip()[:80]
-        _UPLOAD_CACHE[file_id] = (auth_uid, fname, fmime, raw_bytes, now + 1800)
+        file_id = store_web_upload(auth_uid, req.file_name, req.file_mime, raw_bytes)
         return {
             "ok": True,
             "file_id": file_id,
-            "filename": fname,
+            "filename": (req.file_name or "file").strip()[:120],
             "size_kb": max(1, round(len(raw_bytes) / 1024)),
         }
 
@@ -320,10 +310,12 @@ def build_web_api_router() -> APIRouter:
         validate_base64_limit(req.image_base64)
         validate_base64_limit(req.audio_base64)
 
+        from core.web_uploads import get_web_upload
+
         msg = (req.message or "").strip()
         uploaded_b64 = req.file_base64 or req.image_base64
-        has_preuploaded = bool(req.file_id and req.file_id in _UPLOAD_CACHE)
-        if not msg and not uploaded_b64 and not has_preuploaded and not req.audio_base64:
+        preuploaded = get_web_upload(req.file_id or "", auth_uid) if req.file_id else None
+        if not msg and not uploaded_b64 and not preuploaded and not req.audio_base64:
             raise HTTPException(status_code=400, detail="Empty message")
 
         from core.agent import run_agent
@@ -334,23 +326,21 @@ def build_web_api_router() -> APIRouter:
         media_mime = None
         transcript = ""
         attached_label = ""
-        if has_preuploaded and req.file_id:
-            entry = _UPLOAD_CACHE.get(req.file_id)
-            if entry and entry[0] == auth_uid and entry[4] >= time.time():
-                _, fname, fmime, raw_bytes, _ = entry
-                attached_label = fname or "ملف مرفق"
-                extracted_txt, media_bytes, media_mime = extract_uploaded_file_for_agent(
-                    raw_bytes, filename=fname, mime=fmime
-                )
-                if extracted_txt:
-                    try:
-                        from features.pdf_editor import save_active_pdf_doc
+        if preuploaded:
+            fname, fmime, raw_bytes = preuploaded
+            attached_label = fname or "ملف مرفق"
+            extracted_txt, media_bytes, media_mime = extract_uploaded_file_for_agent(
+                raw_bytes, filename=fname, mime=fmime
+            )
+            if extracted_txt:
+                try:
+                    from features.pdf_editor import save_active_pdf_doc
 
-                        save_active_pdf_doc(auth_uid, extracted_txt, title=fname or "مستند مرفق", filename=fname or "document.pdf")
-                    except Exception:
-                        pass
-                    header = f"[محتوى الملف المرفق: {fname or 'document'}]\n{extracted_txt}"
-                    msg = f"{msg}\n\n{header}".strip() if msg else f"حلّل ولخّص محتوى الملف المرفق:\n\n{header}"
+                    save_active_pdf_doc(auth_uid, extracted_txt, title=fname or "مستند مرفق", filename=fname or "document.pdf")
+                except Exception:
+                    pass
+                header = f"[محتوى الملف المرفق: {fname or 'document'}]\n{extracted_txt}"
+                msg = f"{msg}\n\n{header}".strip() if msg else f"حلّل ولخّص محتوى الملف المرفق:\n\n{header}"
         elif uploaded_b64:
             try:
                 raw_b64 = uploaded_b64.split(",", 1)[-1]
