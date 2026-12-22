@@ -161,6 +161,7 @@ async def run_agent(
             has_image=is_image,
         )
     tool_tracker: dict = {"called": False, "calls": []}
+    turn_started_at = _time.time()
     progress = LiveProgressTracker(bot, chat_id)
     try:
         tools = _build_tools(
@@ -512,6 +513,16 @@ async def run_agent(
                     explicit_goal_watch_req=explicit_goal_watch_req,
                     needs_live_web_fact=needs_live_web_fact,
                 )
+
+                # Deterministic guarantee: if user explicitly requested a website screenshot and LLM skipped it
+                try:
+                    from features.lexmount_agent_tool import maybe_fulfill_missed_screenshot
+
+                    await maybe_fulfill_missed_screenshot(
+                        user_id, trimmed_msg, turn_started_at, bot=bot, chat_id=chat_id, history=history
+                    )
+                except Exception:
+                    pass
     finally:
         await progress.finish_all(delete_message=True)
 

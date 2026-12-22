@@ -10,10 +10,19 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
 from typing import Any
+
+_LAST_SCREENSHOT_TS: dict[int, float] = {}
+_URL_RE = re.compile(r"https?://[^\s<>'\"()]+", re.I)
+_SHOT_CUES = (
+    "اسكرين شوت", "سكرين شوت", "اسكرين", "سكرين",
+    "لقطة شاشة", "لقطه شاشه", "صور الموقع", "صور الصفحه", "صور الصفحة", "screenshot",
+)
+_DEVICE_SHOT_CUES = ("موبايل", "فون", "تليفون", "لاب", "لابتوب", "كمبيوتر", "الكمبيوتر", "phone", "laptop")
 
 
 async def _extract_react_snapshot(sid: str, run_cli_fn, *, max_chars: int = 6000) -> str:
@@ -218,6 +227,7 @@ async def execute_browser_interact(
                             photo=BufferedInputFile(img_bytes, filename="page_screenshot.png"),
                             caption=cap,
                         )
+                        _LAST_SCREENSHOT_TS[user_id] = time.time()
                         return (
                             "SCREENSHOT_SENT_TO_USER_DONE: تم التقاط وإرسال لقطة الشاشة الحية من "
                             f"{active_url[:90]} للمستخدم في الشات بنجاح ✅ — "
@@ -274,3 +284,63 @@ def build_lexmount_interact_tools(user_id: int, _mark, *, bot: Any = None, chat_
         )
 
     return [browser_interact]
+
+
+async def maybe_fulfill_missed_screenshot(
+    user_id: int,
+    user_message: str,
+    turn_started_at: float,
+    *,
+    bot: Any = None,
+    chat_id: int = 0,
+    history: list[dict[str, Any]] | None = None,
+) -> bool:
+    """Deterministic safety net: if the user explicitly asked for a website screenshot
+    and the LLM forgot to call `browser_interact(action='screenshot')`, capture & send it now."""
+    if bot is None or not chat_id:
+        return False
+    if _LAST_SCREENSHOT_TS.get(user_id, 0.0) >= turn_started_at:
+        return False
+    low = (user_message or "").strip().lower()
+    if not low or not any(c in low for c in _SHOT_CUES):
+        return False
+    if any(d in low for d in _DEVICE_SHOT_CUES) and "http" not in low:
+        return False
+
+    target_url = ""
+    m = _URL_RE.search(user_message or "")
+    if m:
+        target_url = m.group(0).rstrip(".,!?)»]\"'")
+    if not target_url:
+        try:
+            from core.web_session_memory import get_last_web_url
+
+            target_url = get_last_web_url(user_id) or ""
+        except Exception:
+            pass
+    if not target_url:
+        try:
+            from features.lexmount_context_store import get_active_warm_host_for_user
+
+            host = get_active_warm_host_for_user(user_id)
+            if host:
+                target_url = f"https://{host}"
+        except Exception:
+            pass
+    if not target_url and history:
+        for item in reversed(history[-8:]):
+            hm = _URL_RE.search(str(item.get("content") or ""))
+            if hm:
+                target_url = hm.group(0).rstrip(".,!?)»]\"'")
+                break
+    if not target_url:
+        return False
+
+    res = await execute_browser_interact(
+        user_id,
+        action="screenshot",
+        url=target_url,
+        bot=bot,
+        chat_id=chat_id,
+    )
+    return res.startswith("SCREENSHOT_SENT_TO_USER_DONE")
