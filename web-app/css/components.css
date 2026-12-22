@@ -677,6 +677,8 @@
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 }
+.poll-opt-btn[dir="ltr"] { text-align: left; }
+.poll-opt-btn[dir="rtl"] { text-align: right; }
 .poll-opt-btn:hover:not(:disabled) { border-color: var(--brand-blue); background: var(--bg-active); }
 .poll-opt-btn.is-correct { border-color: #10B981; background: rgba(16, 185, 129, 0.14); color: #059669; font-weight: 700; }
 .poll-opt-btn.is-wrong { border-color: #EF4444; background: rgba(239, 68, 68, 0.12); color: #DC2626; }

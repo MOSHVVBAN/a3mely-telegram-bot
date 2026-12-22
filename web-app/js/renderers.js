@@ -2,7 +2,14 @@
 import { openPreviewModal } from './preview-modal.js';
 
 const INLINE_TOKEN_RE =
-  /(\$(?!\s)([^$\n]+?)(?<!\s)\$|https?:\/\/[^\s]+|\b\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\s*[-–]\s*\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\b|\b\d{1,4}[\/.-]\d{1,2}(?:[\/.-]\d{1,4})?\b|[A-Za-z][A-Za-z0-9_./:@#+\- ]*[A-Za-z0-9)_\/])/g;
+  /(\$(?!\s)([^$\n]+?)(?<!\s)\$|https?:\/\/[^\s]+|\b\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\s*[-–]\s*\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\b|\b\d{1,4}[\/.-]\d{1,2}(?:[\/.-]\d{1,4})?\b|[A-Za-z][A-Za-z0-9_./:@#+\-,;?!'"()\[\]|=^*% ]*[A-Za-z0-9)_\/?!.\]'"])/g;
+
+function detectDir(text) {
+  const s = String(text || '');
+  const hasAr = /[\u0600-\u06FF]/.test(s);
+  const hasLa = /[A-Za-z]/.test(s);
+  return hasAr ? 'rtl' : hasLa ? 'ltr' : 'auto';
+}
 
 function appendBidiInline(targetEl, rawSegment) {
   let lastIdx = 0;
@@ -111,9 +118,7 @@ function renderSingleLine(container, line) {
     const hEl = document.createElement('div');
     hEl.className = `msg-line msg-h${level}`;
     const content = headingMatch[2].trim();
-    const hasAr = /[\u0600-\u06FF]/.test(content);
-    const hasLa = /[A-Za-z]/.test(content);
-    hEl.setAttribute('dir', hasAr ? 'rtl' : hasLa ? 'ltr' : 'auto');
+    hEl.setAttribute('dir', detectDir(content));
     appendBidiInline(hEl, content);
     container.appendChild(hEl);
     return;
@@ -121,9 +126,7 @@ function renderSingleLine(container, line) {
 
   const lineEl = document.createElement('div');
   lineEl.className = 'msg-line';
-  const hasArabic = /[\u0600-\u06FF]/.test(line);
-  const hasLatin = /[A-Za-z]/.test(line);
-  lineEl.setAttribute('dir', hasArabic ? 'rtl' : hasLatin ? 'ltr' : 'auto');
+  lineEl.setAttribute('dir', detectDir(line));
   if (!trimmed) {
     lineEl.classList.add('is-blank');
     container.appendChild(lineEl);
@@ -346,7 +349,8 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'poll-opt-btn';
-        btn.textContent = optText;
+        btn.setAttribute('dir', detectDir(optText));
+        appendBidiInline(btn, optText);
         btn.onclick = () => {
           optsWrap.querySelectorAll('.poll-opt-btn').forEach((b, i) => {
             b.disabled = true;
@@ -356,7 +360,7 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
             }
           });
           if (p.explanation) {
-            expEl.textContent = p.explanation;
+            renderFormattedText(expEl, p.explanation);
             expEl.style.display = 'block';
           }
         };
