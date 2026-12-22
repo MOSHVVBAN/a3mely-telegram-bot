@@ -16,7 +16,20 @@ function loadAll() {
 function saveAll() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(threads.slice(0, 40)));
-  } catch (_) {}
+  } catch (_) {
+    try {
+      // Fallback: strip heavy base64 blobs if storage quota exceeded
+      const slim = threads.slice(0, 25).map((t) => ({
+        ...t,
+        messages: (t.messages || []).map((m) => ({
+          ...m,
+          images: [],
+          files: [],
+        })),
+      }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+    } catch (__) {}
+  }
 }
 
 export function initThreads() {
@@ -53,9 +66,9 @@ export function ensureActiveThread(firstUserMsg = '') {
   return cur;
 }
 
-export function appendMessageToActiveThread(role, content, { images = [], cards = [] } = {}) {
+export function appendMessageToActiveThread(role, content, { images = [], files = [], cards = [] } = {}) {
   const cur = ensureActiveThread(role === 'user' ? content : '');
-  cur.messages.push({ role, content, images, cards, ts: Date.now() });
+  cur.messages.push({ role, content, images, files, cards, ts: Date.now() });
   if (cur.messages.length === 1 && role === 'user' && content) {
     cur.title = content.trim().slice(0, 42);
   }

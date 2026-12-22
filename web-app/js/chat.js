@@ -48,12 +48,76 @@ export function renderWelcomeAndHistory(messages = []) {
   messages.forEach((m) =>
     appendBubble(m.role === 'user' ? 'user' : 'model', m.content, {
       images: m.images || [],
+      files: m.files || [],
       cards: m.cards || [],
     })
   );
 }
 
-export function appendBubble(role, text, { images = [], cards = [] } = {}) {
+const LTR_RUN_RE =
+  /(https?:\/\/[^\s]+|\b\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\s*[-–]\s*\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\b|\b\d{1,4}[\/.-]\d{1,2}(?:[\/.-]\d{1,4})?\b|[A-Za-z][A-Za-z0-9_./:@#+\- ]*[A-Za-z0-9)_\/])/g;
+
+function appendBidiInline(targetEl, rawSegment) {
+  let lastIdx = 0;
+  LTR_RUN_RE.lastIndex = 0;
+  let match;
+  while ((match = LTR_RUN_RE.exec(rawSegment)) !== null) {
+    if (match.index > lastIdx) {
+      targetEl.appendChild(document.createTextNode(rawSegment.slice(lastIdx, match.index)));
+    }
+    const span = document.createElement('span');
+    span.className = 'ltr-span';
+    span.setAttribute('dir', 'ltr');
+    span.textContent = match[0];
+    targetEl.appendChild(span);
+    lastIdx = match.index + match[0].length;
+  }
+  if (lastIdx < rawSegment.length) {
+    targetEl.appendChild(document.createTextNode(rawSegment.slice(lastIdx)));
+  }
+}
+
+function renderFormattedText(container, text) {
+  container.innerHTML = '';
+  const lines = String(text || '').split('\n');
+  lines.forEach((line) => {
+    const lineEl = document.createElement('div');
+    lineEl.className = 'msg-line';
+    const hasArabic = /[\u0600-\u06FF]/.test(line);
+    const hasLatin = /[A-Za-z]/.test(line);
+    lineEl.setAttribute('dir', hasArabic ? 'rtl' : hasLatin ? 'ltr' : 'auto');
+    if (!line.trim()) {
+      lineEl.classList.add('is-blank');
+      container.appendChild(lineEl);
+      return;
+    }
+    const parts = line.split(/(\*\*[^*]+\*\*)/g);
+    parts.forEach((p) => {
+      if (p.startsWith('**') && p.endsWith('**') && p.length > 4) {
+        const strong = document.createElement('strong');
+        appendBidiInline(strong, p.slice(2, -2));
+        lineEl.appendChild(strong);
+      } else if (p) {
+        appendBidiInline(lineEl, p);
+      }
+    });
+    container.appendChild(lineEl);
+  });
+}
+
+function openFilePreview(dataUrl, mime) {
+  try {
+    const b64 = dataUrl.split(',')[1] || '';
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: mime || 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener,noreferrer');
+  } catch (_) {}
+}
+
+export function appendBubble(role, text, { images = [], files = [], cards = [] } = {}) {
   const body = document.getElementById('chat-view-body');
   const wrap = document.getElementById('chat-messages');
   if (!wrap) return null;
@@ -66,7 +130,10 @@ export function appendBubble(role, text, { images = [], cards = [] } = {}) {
 
   const bubble = document.createElement('div');
   bubble.className = 'msg-bubble';
-  bubble.textContent = text || '';
+  const textBox = document.createElement('div');
+  textBox.className = 'msg-text';
+  renderFormattedText(textBox, text || '');
+  bubble.appendChild(textBox);
 
   if (role === 'model') {
     const av = document.createElement('img');
@@ -106,6 +173,36 @@ export function appendBubble(role, text, { images = [], cards = [] } = {}) {
     im.alt = img.caption || 'Screenshot';
     bubble.appendChild(im);
   });
+
+  if (files.length) {
+    const filesWrap = document.createElement('div');
+    filesWrap.className = 'msg-files';
+    files.forEach((f) => {
+      const card = document.createElement('div');
+      card.className = 'file-card';
+      const isPdf = (f.filename || '').toLowerCase().endsWith('.pdf');
+      card.innerHTML = `
+        <div class="file-card-info">
+          <span class="file-badge">${isPdf ? 'PDF' : 'FILE'}</span>
+          <div class="file-meta">
+            <span class="file-name" dir="ltr"></span>
+            <span class="file-size">${f.size_kb ? `${f.size_kb} KB` : ''}</span>
+          </div>
+        </div>
+        <div class="file-card-actions">
+          <button type="button" class="file-card-btn preview-btn">معاينة</button>
+          <a class="file-card-btn primary" download>تحميل</a>
+        </div>
+      `;
+      card.querySelector('.file-name').textContent = f.filename || 'document.pdf';
+      const dl = card.querySelector('a.file-card-btn');
+      dl.href = f.data_url;
+      dl.download = f.filename || 'document.pdf';
+      card.querySelector('.preview-btn').onclick = () => openFilePreview(f.data_url, f.mime);
+      filesWrap.appendChild(card);
+    });
+    bubble.appendChild(filesWrap);
+  }
 
   cards.forEach((c) => {
     if (c.text && !text.includes(c.text.slice(0, 30))) {
@@ -162,11 +259,14 @@ export async function triggerSend(overrideText = null) {
   try {
     const res = await sendChatMessage({ message: text, imageBase64: imgB64, imageMime: imgMime });
     thinkingBubble?.closest('.msg-row')?.remove();
-    const replyText = res.reply || (res.images?.length ? 'تم التقاط الصورة بنجاح.' : 'تم.');
     const imgs = res.images || [];
+    const files = res.files || [];
     const cards = res.cards || [];
-    appendBubble('model', replyText, { images: imgs, cards });
-    appendMessageToActiveThread('model', replyText, { images: imgs, cards });
+    const replyText =
+      res.reply ||
+      (files.length ? 'تم تجهيز الملف بنجاح.' : imgs.length ? 'تم التقاط الصورة بنجاح.' : 'تم.');
+    appendBubble('model', replyText, { images: imgs, files, cards });
+    appendMessageToActiveThread('model', replyText, { images: imgs, files, cards });
     fetchDashboard().then(renderDashboardData).catch(() => {});
   } catch (err) {
     if (thinkingBubble) {
@@ -191,15 +291,18 @@ export async function sendVoiceNote(audioBase64, audioMime = 'audio/webm') {
   try {
     const res = await sendChatMessage({ message: '', audioBase64, audioMime });
     const spoken = (res.transcript || '').trim() || 'رسالة صوتية';
-    if (userBubble) userBubble.textContent = spoken;
+    if (userBubble) renderFormattedText(userBubble.querySelector('.msg-text') || userBubble, spoken);
     appendMessageToActiveThread('user', spoken);
 
     thinkingBubble?.closest('.msg-row')?.remove();
-    const replyText = res.reply || (res.images?.length ? 'تم التقاط الصورة بنجاح.' : 'تم.');
     const imgs = res.images || [];
+    const files = res.files || [];
     const cards = res.cards || [];
-    appendBubble('model', replyText, { images: imgs, cards });
-    appendMessageToActiveThread('model', replyText, { images: imgs, cards });
+    const replyText =
+      res.reply ||
+      (files.length ? 'تم تجهيز الملف بنجاح.' : imgs.length ? 'تم التقاط الصورة بنجاح.' : 'تم.');
+    appendBubble('model', replyText, { images: imgs, files, cards });
+    appendMessageToActiveThread('model', replyText, { images: imgs, files, cards });
     fetchDashboard().then(renderDashboardData).catch(() => {});
   } catch (err) {
     if (thinkingBubble) {
