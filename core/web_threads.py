@@ -1,0 +1,133 @@
+"""Cloud-synced Web App conversation threads in SQLite (`web_user_threads`).
+
+Keeps Laptop and Mobile Web App conversations synchronized for the same Telegram-linked
+`user_id`, while stripping heavy >48KB base64 media blobs so sync stays sub-50ms.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any
+
+_DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
+
+
+def _threads_db() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(_DB_PATH), timeout=5.0)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS web_user_threads (
+            user_id INTEGER NOT NULL,
+            thread_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            messages_json TEXT NOT NULL,
+            updated_at REAL NOT NULL,
+            PRIMARY KEY (user_id, thread_id)
+        )
+        """
+    )
+    return conn
+
+
+def _compact_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for m in (messages or [])[-60:]:
+        if not isinstance(m, dict):
+            continue
+        item = {
+            "role": "user" if str(m.get("role", "")).lower() == "user" else "model",
+            "content": str(m.get("content") or "")[:14000],
+            "ts": int(m.get("ts") or time.time() * 1000),
+        }
+        if m.get("reaction"):
+            item["reaction"] = str(m["reaction"])[:12]
+        if isinstance(m.get("cards"), list) and m["cards"]:
+            item["cards"] = m["cards"][:6]
+        if isinstance(m.get("polls"), list) and m["polls"]:
+            item["polls"] = m["polls"][:10]
+        if isinstance(m.get("files"), list) and m["files"]:
+            item["files"] = [
+                {k: v for k, v in f.items() if k != "data_url" or len(str(v or "")) <= 48000}
+                for f in m["files"][:4]
+                if isinstance(f, dict)
+            ]
+        if isinstance(m.get("images"), list) and m["images"]:
+            item["images"] = [
+                {k: v for k, v in im.items() if k != "data_url" or len(str(v or "")) <= 48000}
+                for im in m["images"][:4]
+                if isinstance(im, dict)
+            ]
+        out.append(item)
+    return out
+
+
+def list_user_threads(user_id: int, limit: int = 30) -> list[dict[str, Any]]:
+    try:
+        with _threads_db() as conn:
+            rows = conn.execute(
+                "SELECT thread_id, title, messages_json, updated_at FROM web_user_threads "
+                "WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?",
+                (int(user_id), int(limit)),
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for tid, title, mjson, uat in rows:
+                try:
+                    msgs = json.loads(mjson or "[]")
+                except Exception:
+                    msgs = []
+                out.append(
+                    {
+                        "id": str(tid),
+                        "title": str(title or "محادثة"),
+                        "messages": msgs,
+                        "updatedAt": int(float(uat or 0) * 1000) if float(uat or 0) < 1e12 else int(float(uat or 0)),
+                    }
+                )
+            return out
+    except Exception:
+        return []
+
+
+def upsert_user_thread(
+    user_id: int,
+    thread_id: str,
+    title: str,
+    messages: list[dict[str, Any]],
+    updated_at: float | int = 0,
+) -> None:
+    tid = (thread_id or "").strip()[:64]
+    if not tid:
+        return
+    uat = float(updated_at or time.time())
+    if uat > 1e12:
+        uat = uat / 1000.0
+    clean_title = (title or "محادثة جديدة").strip()[:80]
+    compact = _compact_messages(messages)
+    with _threads_db() as conn:
+        conn.execute(
+            """
+            INSERT INTO web_user_threads (user_id, thread_id, title, messages_json, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, thread_id) DO UPDATE SET
+                title = excluded.title,
+                messages_json = excluded.messages_json,
+                updated_at = excluded.updated_at
+            """,
+            (int(user_id), tid, clean_title, json.dumps(compact, ensure_ascii=False), uat),
+        )
+        conn.commit()
+
+
+def delete_user_thread(user_id: int, thread_id: str) -> None:
+    tid = (thread_id or "").strip()[:64]
+    if not tid:
+        return
+    with _threads_db() as conn:
+        conn.execute(
+            "DELETE FROM web_user_threads WHERE user_id = ? AND thread_id = ?",
+            (int(user_id), tid),
+        )
+        conn.commit()

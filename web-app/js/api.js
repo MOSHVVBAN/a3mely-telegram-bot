@@ -173,6 +173,17 @@ export async function fetchSharedConversation(shareId) {
   return requestJson(`/api/web/share/${encodeURIComponent(shareId)}`, {}, { requireAuth: false });
 }
 
+export async function fetchCloudThreads() {
+  return requestJson('/api/web/threads');
+}
+
+export async function syncCloudThread({ action = 'upsert', thread = null, threadId = '', threads = null }) {
+  return requestJson('/api/web/threads/sync', {
+    method: 'POST',
+    body: JSON.stringify({ action, thread, thread_id: threadId, threads }),
+  });
+}
+
 export async function mutateMonitor({ action, url = '', label = '', condition = '', intervalMin = 15, monitorId = 0 }) {
   return requestJson('/api/web/monitors', {
     method: 'POST',

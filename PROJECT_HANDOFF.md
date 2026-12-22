@@ -33,6 +33,9 @@
 │
 ├── core/                               # Bot dispatcher, Agent runtime, routing, safety gates, skills, DOM healing
 │   ├── web_security.py                 # HMAC-SHA256 signed session tokens (anti-IDOR), sliding-window rate limiter, 12MB upload cap & client history sanitizer for `/api/web/*`
+│   ├── web_uploads.py                  # Authenticated temporary upload store for `/api/web/upload` -> `/api/web/chat`
+│   ├── web_threads.py                  # Cloud-synced Web App conversation threads (`web_user_threads`) across Laptop & Mobile
+│   ├── web_share.py                    # SQLite store for shareable read-only Web App conversations (`/api/web/share`)
 │   ├── web_bot_adapter.py              # Full-parity `WebBotAdapter` implementing all 20+ Telegram Bot API methods (`send_document`, `send_photo`, `send_audio`, `send_video`, `send_poll`, `send_location`, etc.) for Web UI
 │   ├── web_file_parser.py              # Single-source parser for Web App uploaded files (Images, PDF via `pypdf`/Vision, Word `.docx` stdlib XML, Excel `.xlsx`, CSV/TXT — 28K char extraction limit)
 │   ├── web_api.py                      # Slim FastAPI `/api/web/*` router (CORS-enabled) powering the standalone Vercel PWA (`chat` with active-thread `history_override`, multi-file upload & unified STT, `dashboard`, `tasks`, `monitors`, 1-click Telegram pairing)

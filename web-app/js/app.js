@@ -1,9 +1,9 @@
 // Main entrypoint wiring navigation, theme, 1-click Telegram link, voice, chat & dashboard
-import { checkHealth, fetchDashboard, fetchSharedConversation, pollTelegramLink, shareConversation, startTelegramLink } from './api.js';
+import { checkHealth, fetchCloudThreads, fetchDashboard, fetchSharedConversation, pollTelegramLink, shareConversation, startTelegramLink } from './api.js';
 import { bindChatComposer, renderWelcomeAndHistory, setDynamicSuggestions } from './chat.js';
 import { getUserName, isTelegramLinked, setTelegramLinked } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
-import { getActiveThread, initThreads, renderThreadsSidebar, setThreadSelectHandler } from './threads.js';
+import { getActiveThread, initThreads, mergeCloudThreads, renderThreadsSidebar, setThreadSelectHandler } from './threads.js';
 import { closeDrawer, initTheme, setConnectionStatus, showToast, switchView, toggleDrawer } from './ui.js';
 import { initVoiceButton } from './voice.js';
 
@@ -52,8 +52,12 @@ async function loadInitialState() {
     renderWelcomeAndHistory([]);
   }
 
-  // Run health + dashboard sync in parallel in the background
-  const [healthRes, dashRes] = await Promise.allSettled([checkHealth(), fetchDashboard()]);
+  // Run health + dashboard + cloud threads sync in parallel in the background
+  const [healthRes, dashRes, cloudRes] = await Promise.allSettled([
+    checkHealth(),
+    fetchDashboard(),
+    fetchCloudThreads(),
+  ]);
   if (healthRes.status === 'fulfilled') {
     setConnectionStatus(Boolean(healthRes.value?.ok));
   } else {
@@ -64,6 +68,14 @@ async function loadInitialState() {
     const dash = dashRes.value;
     renderDashboardData(dash);
     if (dash.suggestions?.length) setDynamicSuggestions(dash.suggestions);
+  }
+
+  if (cloudRes.status === 'fulfilled' && cloudRes.value?.ok && Array.isArray(cloudRes.value.threads)) {
+    mergeCloudThreads(cloudRes.value.threads);
+    const updatedActive = getActiveThread();
+    if (updatedActive?.messages?.length) {
+      renderWelcomeAndHistory(updatedActive.messages);
+    }
   }
 }
 

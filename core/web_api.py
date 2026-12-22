@@ -112,6 +112,13 @@ class ShareThreadRequest(BaseModel):
     messages: list[dict[str, Any]] = []
 
 
+class ThreadSyncRequest(BaseModel):
+    action: str = "upsert"
+    thread_id: str = ""
+    thread: dict[str, Any] | None = None
+    threads: list[dict[str, Any]] | None = None
+
+
 class MonitorRequest(BaseModel):
     user_id: int = 1001
     action: str = "create"
@@ -539,5 +546,46 @@ def build_web_api_router() -> APIRouter:
             ok = delete_proactive_monitor(auth_uid, req.monitor_id)
             return {"ok": ok}
         return {"ok": False, "error": "Invalid monitor action"}
+
+    @router.get("/threads")
+    async def web_threads_list(request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"threads_get:{auth_uid}", max_hits=40, window_sec=60)
+        from core.web_threads import list_user_threads
+
+        return {"ok": True, "threads": list_user_threads(auth_uid)}
+
+    @router.post("/threads/sync")
+    async def web_threads_sync(req: ThreadSyncRequest, request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"threads_sync:{auth_uid}", max_hits=60, window_sec=60)
+        from core.web_threads import delete_user_thread, upsert_user_thread
+
+        act = req.action.strip().lower()
+        if act == "delete" and req.thread_id:
+            delete_user_thread(auth_uid, req.thread_id)
+            return {"ok": True}
+        if act == "upsert" and isinstance(req.thread, dict):
+            t = req.thread
+            upsert_user_thread(
+                auth_uid,
+                str(t.get("id") or ""),
+                str(t.get("title") or ""),
+                list(t.get("messages") or []),
+                float(t.get("updatedAt") or time.time()),
+            )
+            return {"ok": True}
+        if act == "bulk_merge" and isinstance(req.threads, list):
+            for t in req.threads[:20]:
+                if isinstance(t, dict) and t.get("id"):
+                    upsert_user_thread(
+                        auth_uid,
+                        str(t.get("id") or ""),
+                        str(t.get("title") or ""),
+                        list(t.get("messages") or []),
+                        float(t.get("updatedAt") or time.time()),
+                    )
+            return {"ok": True}
+        return {"ok": False, "error": "Invalid thread sync action"}
 
     return router

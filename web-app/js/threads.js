@@ -1,9 +1,43 @@
-// Local multi-conversation thread manager for the sidebar (Gemini / Claude style)
+// Cloud-synced multi-conversation thread manager (Laptop + Mobile via Telegram link)
+import { syncCloudThread } from './api.js';
+
 const STORAGE_KEY = 'a3mely_web_threads_v1';
 const ACTIVE_KEY = 'a3mely_active_thread_id';
 
 let threads = [];
 let activeThreadId = null;
+
+function pushThreadToCloud(thread) {
+  if (!thread || !thread.id) return;
+  syncCloudThread({ action: 'upsert', thread }).catch(() => {});
+}
+
+export function mergeCloudThreads(cloudThreads = []) {
+  if (!Array.isArray(cloudThreads) || !cloudThreads.length) {
+    if (threads.length) {
+      syncCloudThread({ action: 'bulk_merge', threads: threads.slice(0, 15) }).catch(() => {});
+    }
+    return;
+  }
+  const byId = new Map();
+  threads.forEach((t) => byId.set(t.id, t));
+  const localOnly = [];
+  cloudThreads.forEach((ct) => {
+    const loc = byId.get(ct.id);
+    if (!loc || (ct.updatedAt || 0) > (loc.updatedAt || 0) || (ct.messages?.length || 0) > (loc.messages?.length || 0)) {
+      byId.set(ct.id, ct);
+    }
+  });
+  threads.forEach((t) => {
+    if (!cloudThreads.some((ct) => ct.id === t.id)) localOnly.push(t);
+  });
+  threads = Array.from(byId.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  saveAll();
+  renderThreadsSidebar();
+  if (localOnly.length) {
+    syncCloudThread({ action: 'bulk_merge', threads: localOnly.slice(0, 10) }).catch(() => {});
+  }
+}
 
 function persistActiveId(id) {
   activeThreadId = id || null;
@@ -98,6 +132,7 @@ export function appendMessageToActiveThread(role, content, { images = [], files 
   threads = [cur, ...threads.filter((t) => t.id !== cur.id)];
   saveAll();
   renderThreadsSidebar();
+  pushThreadToCloud(cur);
 }
 
 export function setMessageReactionAt(msgIndex, reaction) {
@@ -106,6 +141,7 @@ export function setMessageReactionAt(msgIndex, reaction) {
   if (typeof msgIndex === 'number' && msgIndex >= 0 && msgIndex < cur.messages.length) {
     cur.messages[msgIndex].reaction = reaction;
     saveAll();
+    pushThreadToCloud(cur);
   }
 }
 
@@ -126,6 +162,7 @@ export function deleteMessageAt(msgIndex, { includeReply = false } = {}) {
     cur.updatedAt = Date.now();
     saveAll();
     renderThreadsSidebar();
+    pushThreadToCloud(cur);
   }
   return cur.messages;
 }
@@ -138,6 +175,7 @@ export function truncateActiveThreadFrom(msgIndex) {
     cur.updatedAt = Date.now();
     saveAll();
     renderThreadsSidebar();
+    pushThreadToCloud(cur);
   }
   return cur.messages;
 }
@@ -149,6 +187,7 @@ export function deleteThread(id) {
   }
   saveAll();
   renderThreadsSidebar();
+  syncCloudThread({ action: 'delete', threadId: id }).catch(() => {});
   return getActiveThread();
 }
 
