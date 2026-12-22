@@ -55,7 +55,12 @@ async function requestJson(path, options = {}, { requireAuth = true } = {}) {
     resp = await fetch(url, { ...options, headers });
   }
   if (!resp.ok) {
-    throw new Error(`HTTP ${resp.status}`);
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const errJson = await resp.json();
+      if (errJson?.detail) detail = String(errJson.detail);
+    } catch (_) {}
+    throw new Error(detail);
   }
   return resp.json();
 }

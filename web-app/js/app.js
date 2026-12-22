@@ -116,8 +116,8 @@ function bindEmailAuthAndPrefs() {
         showToast(mode === 'login' ? 'تم تسجيل الدخول ومزامنة حسابك' : 'تم ربط البريد الإلكتروني بنجاح');
         await loadInitialState();
       }
-    } catch (_) {
-      if (feedbackEl) feedbackEl.textContent = 'تحقق من البريد أو كلمة المرور وجرب تاني';
+    } catch (err) {
+      if (feedbackEl) feedbackEl.textContent = err?.message || 'تحقق من البريد أو كلمة المرور وجرب تاني';
     } finally {
       if (submitBtn) submitBtn.disabled = false;
     }

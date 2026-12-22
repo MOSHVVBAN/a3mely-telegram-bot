@@ -81,4 +81,64 @@ export async function initTelemetryAndFlags() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') flushTelemetry();
   });
+  loadAdminTelemetryPanel();
+}
+
+export async function loadAdminTelemetryPanel() {
+  const card = document.getElementById('admin-telemetry-card');
+  const flagsHost = document.getElementById('admin-flags-list');
+  const statsHost = document.getElementById('admin-stats-grid');
+  const tok = getSessionToken();
+  if (!card || !flagsHost || !statsHost || !tok) return;
+
+  try {
+    const resp = await fetch(`${getApiBase()}/api/web/telemetry/admin`, {
+      headers: { Authorization: `Bearer ${tok}` },
+    });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (!data?.ok) return;
+
+    card.style.display = '';
+    flagsHost.innerHTML = '';
+    (data.flags || []).forEach((f) => {
+      const row = document.createElement('label');
+      row.className = 'admin-flag-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = f.label || f.key;
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = Boolean(f.enabled);
+      chk.onchange = async () => {
+        const nextVal = chk.checked;
+        featureFlags[f.key] = nextVal;
+        applyFeatureFlagsToDom();
+        await fetch(`${getApiBase()}/api/web/telemetry/flag`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+          body: JSON.stringify({ key: f.key, enabled: nextVal }),
+        }).catch(() => {});
+      };
+      row.append(lbl, chk);
+      flagsHost.appendChild(row);
+    });
+
+    statsHost.innerHTML = '';
+    const clicks = (data.top_clicks || []).slice(0, 6);
+    const errs = (data.recent_errors || []).slice(0, 5);
+    if (clicks.length) {
+      const box = document.createElement('div');
+      box.className = 'admin-stat-box';
+      box.innerHTML = `<strong>أكثر الأزرار استخداماً</strong>` +
+        clicks.map((c) => `<div class="admin-stat-line"><span>${c.name}</span><span>${c.hits}</span></div>`).join('');
+      statsHost.appendChild(box);
+    }
+    if (errs.length) {
+      const box = document.createElement('div');
+      box.className = 'admin-stat-box';
+      box.innerHTML = `<strong>آخر الأخطاء (${errs.length})</strong>` +
+        errs.map((e) => `<div class="admin-stat-line"><span>${e.name}</span></div>`).join('');
+      statsHost.appendChild(box);
+    }
+  } catch (_) {}
 }

@@ -299,10 +299,13 @@ export async function openPreviewModal({
     try {
       const pdfjs = await Promise.race([
         loadPdfJs(),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('pdfjs timeout')), 4500)),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('pdfjs timeout')), 2200)),
       ]);
       const src = dataUrl.startsWith('data:') ? { data: dataUrlToBytes(dataUrl) } : viewUrl;
-      activePdfDoc = await pdfjs.getDocument(src).promise;
+      activePdfDoc = await Promise.race([
+        pdfjs.getDocument(src).promise,
+        new Promise((_, rej) => setTimeout(() => rej(new Error('pdf parse timeout')), 3500)),
+      ]);
       if (countEl) countEl.textContent = `${activePdfDoc.numPages} صفحة`;
       if (zoomBar) zoomBar.style.display = 'inline-flex';
       await renderPdfPages(pagesHost, zoomLabel);
