@@ -32,6 +32,7 @@ export function initInlineCamera({ onCapture, fallbackInput }) {
         audio: false,
       });
       video.srcObject = stream;
+      video.classList.toggle('is-mirrored', facingMode === 'user');
       await video.play();
       drawer.classList.add('open');
       chatSection?.classList.add('is-camera-open');

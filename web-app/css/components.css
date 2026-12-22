@@ -34,6 +34,9 @@
   object-fit: cover;
   display: block;
 }
+.camera-drawer video.is-mirrored {
+  transform: scaleX(-1);
+}
 
 .camera-overlay-controls {
   position: absolute;
