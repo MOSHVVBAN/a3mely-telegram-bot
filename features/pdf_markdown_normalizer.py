@@ -16,7 +16,7 @@ _TAG_SPLIT_RE = re.compile(r"(<[^>]+>)")
 _ARABIC_CHAR_RE = re.compile(r"[\u0600-\u06FF]")
 _BLOCK_DIR_RE = re.compile(r"<(p|li|h[1-4]|blockquote)(\b[^>]*)>([\s\S]*?)</\1>", re.I)
 _LATEX_ENV_RE = re.compile(
-    r"\\begin\{(pmatrix|bmatrix|vmatrix|matrix)\}([\s\S]*?)\\end\{\1\}",
+    r"\\begin\{(pmatrix|bmatrix|vmatrix|matrix|cases)\}([\s\S]*?)\\end\{\1\}",
     re.I,
 )
 _LTR_RUN_RE = re.compile(
@@ -172,25 +172,35 @@ def _format_math_expr(expr: str) -> str:
         (r"\qquad", "   "), (r"\quad", "  "),
         (r"\Rightarrow", "⇒"), (r"\Leftarrow", "⇐"), (r"\Leftrightarrow", "⇔"),
         (r"\rightarrow", "→"), (r"\leftarrow", "←"), (r"\leftrightarrow", "↔"),
-        (r"\times", "×"), (r"\cdot", "·"), (r"\pm", "±"), (r"\mp", "∓"),
+        (r"\notin", "∉"), (r"\in", "∈"), (r"\subseteq", "⊆"), (r"\subset", "⊂"),
+        (r"\cup", "∪"), (r"\cap", "∩"), (r"\forall", "∀"), (r"\exists", "∃"),
+        (r"\times", "×"), (r"\cdot", "·"), (r"\div", "÷"), (r"\pm", "±"), (r"\mp", "∓"),
         (r"\leq", "≤"), (r"\le", "≤"), (r"\geq", "≥"), (r"\ge", "≥"),
-        (r"\neq", "≠"), (r"\ne", "≠"), (r"\approx", "≈"), (r"\infty", "∞"),
+        (r"\neq", "≠"), (r"\ne", "≠"), (r"\approx", "≈"), (r"\equiv", "≡"), (r"\sim", "∼"),
+        (r"\infty", "∞"), (r"\partial", "∂"), (r"\nabla", "∇"),
+        (r"\alpha", "α"), (r"\beta", "β"), (r"\gamma", "γ"), (r"\delta", "δ"),
+        (r"\epsilon", "ε"), (r"\theta", "θ"), (r"\lambda", "λ"), (r"\mu", "μ"),
+        (r"\pi", "π"), (r"\rho", "ρ"), (r"\sigma", "σ"), (r"\phi", "φ"), (r"\omega", "ω"),
+        (r"\Delta", "Δ"), (r"\Sigma", "Σ"), (r"\Omega", "Ω"), (r"\Theta", "Θ"),
         (r"\sum", "∑"), (r"\prod", "∏"), (r"\int", "∫"), (r"\sqrt", "√"),
         (r"\det", "det"), (r"\left", ""), (r"\right", ""), (r"\,", " "), (r"\;", " "),
     ):
         s = s.replace(k, v)
     # Subscripts & superscripts
+    s = re.sub(r"√\{([^{}]+)\}", r"√(\1)", s)
     s = re.sub(r"_\{([^{}]+)\}", r"<sub>\1</sub>", s)
     s = re.sub(r"_([A-Za-z0-9]+)", r"<sub>\1</sub>", s)
     s = re.sub(r"\^\{([^{}]+)\}", r"<sup>\1</sup>", s)
     s = re.sub(r"\^([A-Za-z0-9]+)", r"<sup>\1</sup>", s)
-    s = re.sub(r"\\(?:text|mathbf|mathrm)\{([^{}]+)\}", r"\1", s)
+    s = re.sub(r"\\(?:text|mathbf|mathrm|overline|bar|hat|vec)\{([^{}]+)\}", r"\1", s)
     return s
 
 
 def render_latex_math_in_markdown(text: str) -> str:
-    """Convert `$$...$$` and `$...$` LaTeX blocks into clean LTR HTML before Markdown parsing."""
+    """Convert `$$...$$`, `\\[...\\]`, `$...$`, and `\\(...\\)` LaTeX into clean LTR HTML."""
     s = text or ""
+    s = re.sub(r"\\\[([\s\S]*?)\\\]", lambda m: f"$${m.group(1)}$$", s)
+    s = re.sub(r"\\\(([^\n]+?)\\\)", lambda m: f"${m.group(1)}$", s)
 
     def _block_math(m: re.Match) -> str:
         inner = _format_math_expr(m.group(1))

@@ -35,55 +35,122 @@ function appendBidiInline(targetEl, rawSegment) {
   }
 }
 
+function appendMarkdownTable(container, rows) {
+  if (rows.length < 2) return false;
+  const parseCells = (ln) =>
+    ln
+      .trim()
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
+      .split('|')
+      .map((c) => c.trim());
+
+  const sepCells = parseCells(rows[1]);
+  if (!sepCells.every((c) => /^:?-{2,}:?$/.test(c))) return false;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'msg-table-wrap';
+  const tbl = document.createElement('table');
+  tbl.className = 'msg-table';
+
+  const thead = document.createElement('thead');
+  const htr = document.createElement('tr');
+  parseCells(rows[0]).forEach((h) => {
+    const th = document.createElement('th');
+    appendBidiInline(th, h);
+    htr.appendChild(th);
+  });
+  thead.appendChild(htr);
+  tbl.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  rows.slice(2).forEach((r) => {
+    const tr = document.createElement('tr');
+    parseCells(r).forEach((cell) => {
+      const td = document.createElement('td');
+      appendBidiInline(td, cell);
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  tbl.appendChild(tbody);
+  wrap.appendChild(tbl);
+  container.appendChild(wrap);
+  return true;
+}
+
 function renderPlainLines(container, textChunk) {
   const lines = String(textChunk || '').split('\n');
+  let tableBuf = [];
+  const flushTable = () => {
+    if (!tableBuf.length) return;
+    if (!appendMarkdownTable(container, tableBuf)) {
+      tableBuf.forEach((rawLine) => renderSingleLine(container, rawLine));
+    }
+    tableBuf = [];
+  };
+
   lines.forEach((line) => {
     const trimmed = line.trim();
-    const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
-    if (headingMatch) {
-      const level = headingMatch[1].length;
-      const hEl = document.createElement('div');
-      hEl.className = `msg-line msg-h${level}`;
-      const content = headingMatch[2].trim();
-      const hasAr = /[\u0600-\u06FF]/.test(content);
-      const hasLa = /[A-Za-z]/.test(content);
-      hEl.setAttribute('dir', hasAr ? 'rtl' : hasLa ? 'ltr' : 'auto');
-      appendBidiInline(hEl, content);
-      container.appendChild(hEl);
+    if (trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length >= 3) {
+      tableBuf.push(trimmed);
       return;
     }
-
-    const lineEl = document.createElement('div');
-    lineEl.className = 'msg-line';
-    const hasArabic = /[\u0600-\u06FF]/.test(line);
-    const hasLatin = /[A-Za-z]/.test(line);
-    lineEl.setAttribute('dir', hasArabic ? 'rtl' : hasLatin ? 'ltr' : 'auto');
-    if (!trimmed) {
-      lineEl.classList.add('is-blank');
-      container.appendChild(lineEl);
-      return;
-    }
-    const parts = line.split(/(\*\*[^*]+\*\*)/g);
-    parts.forEach((p) => {
-      if (p.startsWith('**') && p.endsWith('**') && p.length > 4) {
-        const strong = document.createElement('strong');
-        appendBidiInline(strong, p.slice(2, -2));
-        lineEl.appendChild(strong);
-      } else if (p) {
-        appendBidiInline(lineEl, p);
-      }
-    });
-    container.appendChild(lineEl);
+    flushTable();
+    renderSingleLine(container, line);
   });
+  flushTable();
+}
+
+function renderSingleLine(container, line) {
+  const trimmed = line.trim();
+  const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+  if (headingMatch) {
+    const level = headingMatch[1].length;
+    const hEl = document.createElement('div');
+    hEl.className = `msg-line msg-h${level}`;
+    const content = headingMatch[2].trim();
+    const hasAr = /[\u0600-\u06FF]/.test(content);
+    const hasLa = /[A-Za-z]/.test(content);
+    hEl.setAttribute('dir', hasAr ? 'rtl' : hasLa ? 'ltr' : 'auto');
+    appendBidiInline(hEl, content);
+    container.appendChild(hEl);
+    return;
+  }
+
+  const lineEl = document.createElement('div');
+  lineEl.className = 'msg-line';
+  const hasArabic = /[\u0600-\u06FF]/.test(line);
+  const hasLatin = /[A-Za-z]/.test(line);
+  lineEl.setAttribute('dir', hasArabic ? 'rtl' : hasLatin ? 'ltr' : 'auto');
+  if (!trimmed) {
+    lineEl.classList.add('is-blank');
+    container.appendChild(lineEl);
+    return;
+  }
+  const parts = line.split(/(\*\*[^*]+\*\*)/g);
+  parts.forEach((p) => {
+    if (p.startsWith('**') && p.endsWith('**') && p.length > 4) {
+      const strong = document.createElement('strong');
+      appendBidiInline(strong, p.slice(2, -2));
+      lineEl.appendChild(strong);
+    } else if (p) {
+      appendBidiInline(lineEl, p);
+    }
+  });
+  container.appendChild(lineEl);
 }
 
 function renderLinesAndMathBlocks(container, chunk) {
+  const normalizedChunk = String(chunk || '')
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_, inner) => `$$${inner}$$`)
+    .replace(/\\\(([^\n]+?)\\\)/g, (_, inner) => `$${inner}$`);
   const mathBlockRe = /\$\$([\s\S]*?)\$\$/g;
   let lastIdx = 0;
   let m;
-  while ((m = mathBlockRe.exec(chunk)) !== null) {
+  while ((m = mathBlockRe.exec(normalizedChunk)) !== null) {
     if (m.index > lastIdx) {
-      renderPlainLines(container, chunk.slice(lastIdx, m.index));
+      renderPlainLines(container, normalizedChunk.slice(lastIdx, m.index));
     }
     const box = document.createElement('div');
     box.className = 'msg-math-block';
@@ -101,8 +168,8 @@ function renderLinesAndMathBlocks(container, chunk) {
     container.appendChild(box);
     lastIdx = m.index + m[0].length;
   }
-  if (lastIdx < chunk.length) {
-    renderPlainLines(container, chunk.slice(lastIdx));
+  if (lastIdx < normalizedChunk.length) {
+    renderPlainLines(container, normalizedChunk.slice(lastIdx));
   }
 }
 

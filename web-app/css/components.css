@@ -356,6 +356,36 @@
   padding: 0 2px;
 }
 
+.msg-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 8px 0;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+
+.msg-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.msg-table th {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-weight: 700;
+  text-align: right;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.msg-table td {
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  color: var(--text-primary);
+}
+.msg-table tr:nth-child(even) td {
+  background: var(--bg-subtle);
+}
+
 .msg-files {
   display: flex;
   flex-direction: column;
