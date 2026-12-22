@@ -338,6 +338,24 @@
   white-space: pre;
 }
 
+.msg-math-block {
+  direction: ltr;
+  text-align: center;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin: 8px 0;
+  overflow-x: auto;
+}
+
+.math-inline {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+  padding: 0 2px;
+}
+
 .msg-files {
   display: flex;
   flex-direction: column;

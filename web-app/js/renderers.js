@@ -1,21 +1,33 @@
 // Single-source-of-truth renderers for BiDi Arabic/English text, files, media, polls & link cards
 
-const LTR_RUN_RE =
-  /(https?:\/\/[^\s]+|\b\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\s*[-–]\s*\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\b|\b\d{1,4}[\/.-]\d{1,2}(?:[\/.-]\d{1,4})?\b|[A-Za-z][A-Za-z0-9_./:@#+\- ]*[A-Za-z0-9)_\/])/g;
+const INLINE_TOKEN_RE =
+  /(\$(?!\s)([^$\n]+?)(?<!\s)\$|https?:\/\/[^\s]+|\b\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\s*[-–]\s*\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\b|\b\d{1,4}[\/.-]\d{1,2}(?:[\/.-]\d{1,4})?\b|[A-Za-z][A-Za-z0-9_./:@#+\- ]*[A-Za-z0-9)_\/])/g;
 
 function appendBidiInline(targetEl, rawSegment) {
   let lastIdx = 0;
-  LTR_RUN_RE.lastIndex = 0;
+  INLINE_TOKEN_RE.lastIndex = 0;
   let match;
-  while ((match = LTR_RUN_RE.exec(rawSegment)) !== null) {
+  while ((match = INLINE_TOKEN_RE.exec(rawSegment)) !== null) {
     if (match.index > lastIdx) {
       targetEl.appendChild(document.createTextNode(rawSegment.slice(lastIdx, match.index)));
     }
-    const span = document.createElement('span');
-    span.className = 'ltr-span';
-    span.setAttribute('dir', 'ltr');
-    span.textContent = match[0];
-    targetEl.appendChild(span);
+    if (match[2] !== undefined && window.katex) {
+      const mSpan = document.createElement('span');
+      mSpan.className = 'math-inline';
+      mSpan.setAttribute('dir', 'ltr');
+      try {
+        window.katex.render(match[2], mSpan, { displayMode: false, throwOnError: false });
+      } catch (_) {
+        mSpan.textContent = match[0];
+      }
+      targetEl.appendChild(mSpan);
+    } else {
+      const span = document.createElement('span');
+      span.className = 'ltr-span';
+      span.setAttribute('dir', 'ltr');
+      span.textContent = match[0];
+      targetEl.appendChild(span);
+    }
     lastIdx = match.index + match[0].length;
   }
   if (lastIdx < rawSegment.length) {
@@ -65,6 +77,35 @@ function renderPlainLines(container, textChunk) {
   });
 }
 
+function renderLinesAndMathBlocks(container, chunk) {
+  const mathBlockRe = /\$\$([\s\S]*?)\$\$/g;
+  let lastIdx = 0;
+  let m;
+  while ((m = mathBlockRe.exec(chunk)) !== null) {
+    if (m.index > lastIdx) {
+      renderPlainLines(container, chunk.slice(lastIdx, m.index));
+    }
+    const box = document.createElement('div');
+    box.className = 'msg-math-block';
+    box.setAttribute('dir', 'ltr');
+    const tex = m[1].trim();
+    if (window.katex) {
+      try {
+        window.katex.render(tex, box, { displayMode: true, throwOnError: false });
+      } catch (_) {
+        box.textContent = tex;
+      }
+    } else {
+      box.textContent = tex;
+    }
+    container.appendChild(box);
+    lastIdx = m.index + m[0].length;
+  }
+  if (lastIdx < chunk.length) {
+    renderPlainLines(container, chunk.slice(lastIdx));
+  }
+}
+
 export function renderFormattedText(container, text) {
   container.innerHTML = '';
   const raw = String(text || '');
@@ -73,7 +114,7 @@ export function renderFormattedText(container, text) {
   let match;
   while ((match = fenceRe.exec(raw)) !== null) {
     if (match.index > lastIdx) {
-      renderPlainLines(container, raw.slice(lastIdx, match.index));
+      renderLinesAndMathBlocks(container, raw.slice(lastIdx, match.index));
     }
     const pre = document.createElement('pre');
     pre.className = 'msg-code';
@@ -85,7 +126,7 @@ export function renderFormattedText(container, text) {
     lastIdx = match.index + match[0].length;
   }
   if (lastIdx < raw.length) {
-    renderPlainLines(container, raw.slice(lastIdx));
+    renderLinesAndMathBlocks(container, raw.slice(lastIdx));
   }
 }
 

@@ -131,7 +131,7 @@ async def run_agent(
 
     trimmed_msg = user_message.strip()[:max_input_chars]
     is_long_doc_or_prompt = len(trimmed_msg) > 600 or "[محتوى الملف المرفق:" in trimmed_msg
-    is_compound = _is_compound_request(trimmed_msg)
+    is_compound = _is_compound_request(trimmed_msg) or is_long_doc_or_prompt
     max_output_tokens = compute_output_token_budget(configured_max_tokens, is_compound=is_compound)
     if is_long_doc_or_prompt:
         max_output_tokens = max(max_output_tokens, 8192)
