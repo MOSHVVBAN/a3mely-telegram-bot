@@ -28,7 +28,7 @@ const ICONS = {
   image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
   chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
   board: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="7" y1="20" x2="17" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/><line x1="7" y1="9" x2="13" y2="9"/><line x1="7" y1="12" x2="17" y2="12"/></svg>',
-  hangup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>',
+  hangup: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08a.956.956 0 0 1-.29-.7c0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28a11.27 11.27 0 0 0-2.67-1.85.996.996 0 0 1-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/></svg>',
 };
 
 function buildWsUrl(mode, topic) {
@@ -67,7 +67,12 @@ function ensureModal() {
               <span class="dot"></span>
               <span id="sr-state-label">جاري الانضمام...</span>
             </div>
-            <div class="sr-avatar" id="sr-tutor-avatar">A</div>
+            <div class="sr-avatar-ring">
+              <div class="sr-avatar sr-avatar-brand" id="sr-tutor-avatar">
+                <img src="/assets/icon.png" alt="A3MELY" />
+              </div>
+            </div>
+            <div class="sr-tile-role">اعملي · مُدرس خاص</div>
             <div class="sr-tile-footer">
               <span>A3MELY</span>
               <span class="sr-eq" aria-hidden="true"><span></span><span></span><span></span></span>
@@ -76,10 +81,17 @@ function ensureModal() {
 
           <div class="sr-tile student" id="sr-student-tile">
             <div class="sr-avatar">${userInit}</div>
+            <div class="sr-tile-role">أنت</div>
             <div class="sr-tile-footer">
               <span>${userName}</span>
             </div>
           </div>
+        </div>
+
+        <div class="sr-quick-bar" id="sr-quick-bar">
+          <button type="button" class="sr-quick-chip" id="sr-quick-pdf">رفع PDF المحاضرة</button>
+          <button type="button" class="sr-quick-chip" id="sr-quick-screen">مشاركة الشاشة</button>
+          <button type="button" class="sr-quick-chip" id="sr-quick-wb">فتح السبورة الذكية</button>
         </div>
       </div>
 
@@ -306,6 +318,9 @@ function bindEvents(el) {
   };
   chatBtn?.addEventListener('click', () => openDrawer('chat'));
   wbBtn?.addEventListener('click', () => openDrawer('whiteboard'));
+  el.querySelector('#sr-quick-pdf')?.addEventListener('click', () => fileInput?.click());
+  el.querySelector('#sr-quick-screen')?.addEventListener('click', () => el.querySelector('#sr-screen-btn')?.click());
+  el.querySelector('#sr-quick-wb')?.addEventListener('click', () => openDrawer('whiteboard'));
   el.querySelector('#sr-side-close')?.addEventListener('click', () => {
     sidePanel?.classList.remove('open');
     chatBtn?.classList.remove('active');

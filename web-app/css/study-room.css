@@ -98,53 +98,115 @@
   min-height: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
+  max-width: 1280px;
+  width: 100%;
+  margin: 0 auto;
 }
 .sr-stage.presenting .sr-tiles {
-  flex: 0 0 120px;
-  grid-template-columns: repeat(2, 200px);
+  flex: 0 0 118px;
+  grid-template-columns: repeat(2, 220px);
   justify-content: center;
+}
+.sr-stage.presenting .sr-quick-bar,
+.sr-stage.presenting .sr-tile-role {
+  display: none;
 }
 
 .sr-tile {
   position: relative;
-  border-radius: 14px;
-  background: #2b2d30;
-  border: 2px solid transparent;
+  border-radius: 18px;
+  background: linear-gradient(160deg, #2f3237 0%, #26282c 100%);
+  border: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 12px;
   overflow: hidden;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.sr-tile.tutor {
+  background: radial-gradient(circle at 50% 42%, #2c3544 0%, #25282e 72%);
 }
 .sr-tile.speaking {
   border-color: #8ab4f8;
-  box-shadow: 0 0 0 1px rgba(138, 180, 248, 0.35);
+  box-shadow: 0 0 0 2px rgba(138, 180, 248, 0.28);
 }
 
+.sr-avatar-ring {
+  padding: 6px;
+  border-radius: 50%;
+  background: rgba(138, 180, 248, 0.1);
+  transition: box-shadow 0.2s ease;
+}
+.sr-tile.speaking .sr-avatar-ring {
+  box-shadow: 0 0 0 8px rgba(138, 180, 248, 0.14);
+}
 .sr-avatar {
-  width: 92px;
-  height: 92px;
+  width: 108px;
+  height: 108px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 32px;
+  font-size: 38px;
   font-weight: 700;
   color: #fff;
-  background: #1a73e8;
+  background: #3c4043;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
   user-select: none;
+  overflow: hidden;
   transition: transform 0.12s ease;
 }
+.sr-avatar-brand {
+  background: #1a2230;
+}
+.sr-avatar-brand img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .sr-tile.student .sr-avatar {
-  background: #3c4043;
+  background: linear-gradient(145deg, #4b5057, #35393f);
+}
+.sr-stage.presenting .sr-avatar-ring {
+  padding: 3px;
 }
 .sr-stage.presenting .sr-avatar {
   width: 50px;
   height: 50px;
   font-size: 19px;
+}
+
+.sr-tile-role {
+  font-size: 13px;
+  color: #9aa0a6;
+  font-weight: 500;
+}
+
+.sr-quick-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 0 4px;
+}
+.sr-quick-chip {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #2b2d30;
+  color: #e8eaed;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.sr-quick-chip:hover {
+  background: #383b40;
+  border-color: rgba(138, 180, 248, 0.45);
 }
 
 .sr-tile-footer {
