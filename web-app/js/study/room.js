@@ -595,9 +595,23 @@ async function finishAndShowRecap() {
         },
         body: JSON.stringify({ topic, mode: currentMode, transcript }),
       });
-      const data = await resp.json();
-      const text = data.recap || 'تم إنهاء الجلسة.';
-      // Auto-save recap & quiz as a permanent Thread in the sidebar
+      const data = await resp.json().catch(() => ({}));
+      const text = (data?.recap || '').trim();
+      if (!resp.ok || !text) {
+        const errMsg = data?.detail || 'تعذر إنشاء ملخص الجلسة حالياً.';
+        body.innerHTML = `
+          <div class="sr-recap-box">
+            <h3 style="margin-top:0">ملخص جلسة المذاكرة</h3>
+            <p style="margin:0 0 14px;color:#d93025;font-weight:600">${String(errMsg).replace(/</g, '&lt;')}</p>
+            <div class="sr-recap-actions">
+              <button type="button" class="sr-recap-btn primary" id="sr-close-overlay">إغلاق</button>
+            </div>
+          </div>
+        `;
+        body.querySelector('#sr-close-overlay')?.addEventListener('click', closeStudyRoom);
+        return;
+      }
+      // Auto-save real recap & quiz as a permanent Thread in the sidebar
       try {
         const threadTitle = `ملخص مذاكرة: ${topic}`.slice(0, 48);
         const thread = createNewThread();

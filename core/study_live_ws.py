@@ -408,20 +408,50 @@ def build_study_live_router() -> APIRouter:
         transcript = (req.transcript or "").strip()
         if len(transcript) < 12:
             return {"ok": True, "recap": "الجلسة كانت قصيرة ومفيش نص كفاية لتلخيصه."}
+        prompt = build_recap_prompt(req.topic, req.mode, transcript)
+        last_exc: Exception | None = None
+
+        # 1) Try full Gemini model fallback chain (never pin a single model!)
         try:
             from core.agent import get_genai_client
+            from core.agent_runtime.helpers import get_agent_model_chain
 
             client = get_genai_client()
-            prompt = build_recap_prompt(req.topic, req.mode, transcript)
-            model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-            resp = await asyncio.to_thread(
-                lambda: client.models.generate_content(model=model_name, contents=prompt)
-            )
-            text = (getattr(resp, "text", None) or "").strip()
-            return {"ok": True, "recap": text or "تعذر إنشاء الملخص دلوقتي."}
+            primary = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+            for model_name in get_agent_model_chain(primary):
+                try:
+                    resp = await asyncio.to_thread(
+                        lambda m=model_name: client.models.generate_content(model=m, contents=prompt)
+                    )
+                    text = (getattr(resp, "text", None) or "").strip()
+                    if text:
+                        return {"ok": True, "recap": text}
+                except Exception as exc:
+                    last_exc = exc
+                    logger.warning("Study recap Gemini model %s failed: %s", model_name, exc)
         except Exception as exc:
-            logger.warning("Study recap failed: %s", exc)
-            raise HTTPException(status_code=502, detail="تعذر إنشاء ملخص الجلسة حالياً")
+            last_exc = exc
+            logger.warning("Study recap Gemini init failed: %s", exc)
+
+        # 2) Ultimate fallback: Groq text summary
+        try:
+            from core.groq_client import groq_chat_sync
+
+            groq_text = await asyncio.to_thread(
+                lambda: groq_chat_sync(
+                    system_prompt="أنت مدرس خبير بتلخّص جلسات المذاكرة بالعربي بشكل منظم ومختصر.",
+                    user_prompt=prompt,
+                    max_tokens=1400,
+                )
+            )
+            if (groq_text or "").strip():
+                return {"ok": True, "recap": groq_text.strip()}
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Study recap Groq fallback failed: %s", exc)
+
+        logger.warning("Study recap failed on all providers: %s", last_exc)
+        raise HTTPException(status_code=502, detail="تعذر إنشاء ملخص الجلسة حالياً")
 
     @router.websocket("/live")
     async def study_live_ws(websocket: WebSocket) -> None:
