@@ -411,7 +411,39 @@ def build_study_live_router() -> APIRouter:
         prompt = build_recap_prompt(req.topic, req.mode, transcript)
         last_exc: Exception | None = None
 
-        # 1) Try full Gemini model fallback chain (never pin a single model!)
+        # Share recap load across ALL 3 APIs (Groq -> OpenRouter -> Gemini) to preserve Gemini quota
+        try:
+            from core.groq_client import groq_chat_sync
+
+            groq_text = await asyncio.to_thread(
+                lambda: groq_chat_sync(
+                    system_prompt="أنت مدرس خبير بتلخّص جلسات المذاكرة بالعربي بشكل منظم ومختصر.",
+                    user_prompt=prompt,
+                    max_tokens=1600,
+                )
+            )
+            if (groq_text or "").strip():
+                return {"ok": True, "recap": groq_text.strip()}
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Study recap Groq failed: %s", exc)
+
+        try:
+            from core.openrouter_client import openrouter_chat_sync
+
+            or_text = await asyncio.to_thread(
+                lambda: openrouter_chat_sync(
+                    system_prompt="أنت مدرس خبير بتلخّص جلسات المذاكرة بالعربي بشكل منظم ومختصر.",
+                    user_prompt=prompt,
+                    max_tokens=1600,
+                )
+            )
+            if (or_text or "").strip():
+                return {"ok": True, "recap": or_text.strip()}
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Study recap OpenRouter failed: %s", exc)
+
         try:
             from core.agent import get_genai_client
             from core.agent_runtime.helpers import get_agent_model_chain
@@ -432,40 +464,6 @@ def build_study_live_router() -> APIRouter:
         except Exception as exc:
             last_exc = exc
             logger.warning("Study recap Gemini init failed: %s", exc)
-
-        # 2) Fallback: Groq text summary
-        try:
-            from core.groq_client import groq_chat_sync
-
-            groq_text = await asyncio.to_thread(
-                lambda: groq_chat_sync(
-                    system_prompt="أنت مدرس خبير بتلخّص جلسات المذاكرة بالعربي بشكل منظم ومختصر.",
-                    user_prompt=prompt,
-                    max_tokens=1400,
-                )
-            )
-            if (groq_text or "").strip():
-                return {"ok": True, "recap": groq_text.strip()}
-        except Exception as exc:
-            last_exc = exc
-            logger.warning("Study recap Groq fallback failed: %s", exc)
-
-        # 3) Ultimate fallback: OpenRouter text summary
-        try:
-            from core.openrouter_client import openrouter_chat_sync
-
-            or_text = await asyncio.to_thread(
-                lambda: openrouter_chat_sync(
-                    system_prompt="أنت مدرس خبير بتلخّص جلسات المذاكرة بالعربي بشكل منظم ومختصر.",
-                    user_prompt=prompt,
-                    max_tokens=1400,
-                )
-            )
-            if (or_text or "").strip():
-                return {"ok": True, "recap": or_text.strip()}
-        except Exception as exc:
-            last_exc = exc
-            logger.warning("Study recap OpenRouter fallback failed: %s", exc)
 
         logger.warning("Study recap failed on all providers: %s", last_exc)
         raise HTTPException(status_code=502, detail="تعذر إنشاء ملخص الجلسة حالياً")

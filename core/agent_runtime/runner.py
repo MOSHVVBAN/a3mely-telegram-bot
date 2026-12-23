@@ -474,9 +474,9 @@ async def run_agent(
                     if last_exc is None:
                         break
 
-                # Tool-capable + DB-truth-preserving Groq -> OpenRouter fallback when Gemini hits 503/429
+                # Tool-capable + DB-truth-preserving Groq -> OpenRouter fallback whenever Gemini cannot answer
                 if last_exc is not None:
-                    if not media_bytes and trimmed_msg and _is_transient_model_error(last_exc):
+                    if not media_bytes and trimmed_msg:
                         fb_reply, fb_model_lbl = await run_groq_tool_fallback(
                             user_message=trimmed_msg,
                             history=history,

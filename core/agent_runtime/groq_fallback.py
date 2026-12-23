@@ -158,8 +158,8 @@ async def _run_openai_compat_tool_fallback(
 
     _aio = getattr(_agent_mod, "asyncio", asyncio)
 
-    # Cap fallback output tokens reasonably so free-tier Groq/OpenRouter quotas stay healthy
-    effective_max_tokens = min(int(max_output_tokens or 2048), 2048)
+    # Cap fallback output tokens generously so answers stay complete without wasting free-tier quotas
+    effective_max_tokens = min(int(max_output_tokens or 3072), 3072)
 
     if tools:
         tool_map = {getattr(fn, "__name__", ""): fn for fn in tools if getattr(fn, "__name__", "")}
