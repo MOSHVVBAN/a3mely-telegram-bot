@@ -596,6 +596,32 @@ function connectLive() {
   };
 }
 
+function formatRecapHtml(raw) {
+  const esc = String(raw || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return esc
+    .split('\n')
+    .map((line) => {
+      const t = line.trim();
+      if (!t || /^-{3,}$/.test(t)) return '';
+      if (/^#{1,4}\s+/.test(t)) {
+        return `<h4 style="margin:14px 0 6px;font-size:15px;color:#111827">${t.replace(/^#{1,4}\s+/, '')}</h4>`;
+      }
+      const styled = t
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/`([^`]+)`/g, '<code style="background:#f1f3f4;padding:1px 5px;border-radius:4px;font-size:12.5px">$1</code>');
+      if (/^[-•*]\s+/.test(t)) {
+        return `<div style="padding-right:12px;margin:4px 0">• ${styled.replace(/^[-•*]\s+/, '')}</div>`;
+      }
+      return `<p style="margin:6px 0">${styled}</p>`;
+    })
+    .filter(Boolean)
+    .join('');
+}
+
 async function finishAndShowRecap() {
   const transcript = boardCtrl?.getTranscriptText() || '';
   const topic = (currentTopic || 'جلسة مذاكرة').trim();
@@ -653,7 +679,7 @@ async function finishAndShowRecap() {
         <div class="sr-recap-box">
           <h3 style="margin-top:0">ملخص جلسة المذاكرة</h3>
           <p style="margin:0 0 12px;font-size:12.5px;color:#188038;font-weight:600">تم حفظ الملخص والكويز تلقائياً في قائمة المحادثات.</p>
-          <pre style="white-space:pre-wrap;font-family:inherit;margin:0">${text.replace(/</g, '&lt;')}</pre>
+          <div class="sr-recap-content" style="line-height:1.75;font-size:14px">${formatRecapHtml(text)}</div>
           <div class="sr-recap-actions">
             <button type="button" class="sr-recap-btn" id="sr-export-notebook">تصدير Notebook PDF</button>
             <button type="button" class="sr-recap-btn" id="sr-copy-recap">نسخ</button>

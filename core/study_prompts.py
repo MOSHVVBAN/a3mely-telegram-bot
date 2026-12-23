@@ -65,17 +65,21 @@ def build_live_tutor_prompt(mode: str = "explain", topic: str = "", memory_conte
 
 
 def build_recap_prompt(topic: str, mode: str, transcript: str) -> str:
-    """Build the prompt that turns a finished meeting transcript into a concise study recap."""
+    """Build the prompt that turns a finished meeting transcript into a concise, strictly grounded study recap."""
     mode_label = STUDY_MODES.get(mode, STUDY_MODES["explain"])["label"]
     topic_text = (topic or "جلسة مذاكرة").strip()[:140]
     return (
         "أنت مدرس خبير بتلخّص جلسة مذاكرة صوتية انتهت لتوّها.\n"
         f"موضوع الجلسة: {topic_text}\n"
         f"نوع الجلسة: {mode_label}\n\n"
-        "المطلوب — اكتب ملخص منظم وعملي جداً بالعربي (مع الحفاظ على المصطلحات الإنجليزي المهمة) فيه:\n"
-        "1. **أهم اللي اتشرح** (نقط مركزة وواضحة).\n"
-        "2. **النقط اللي وقفت عندها أو احتاجت إعادة** (لو باينة من الحوار).\n"
-        "3. **مراجعة سريعة (5 أسئلة)** بأسئلة اختيار من متعدد أو سؤال قصير مع الإجابات المختصرة في الآخر.\n\n"
+        "قواعد صارمة:\n"
+        "- التزم 100% باللي اتقال في النص التفريغي فقط — ممنوع تماماً تأليف أو إضافة أي مواضيع أو أمثلة مش موجودة في الحوار.\n"
+        "- ممنوع استخدام جداول Markdown (`|---|---|`) أو وسوم HTML زي `<br>`.\n"
+        "- اكتب بعناوين واضحة ونقط مرتبة بسيطة وسهلة القراءة.\n\n"
+        "المطلوب:\n"
+        "1. **أهم اللي اتشرح** (نقط مركزة وواضحة من الجلسة فقط).\n"
+        "2. **النقط اللي وقفت عندها أو احتاجت إعادة** (لو موجودة في الحوار، ولو مفيش اكتب جملة قصيرة).\n"
+        "3. **مراجعة سريعة (3 إلى 5 أسئلة)** بأسئلة قصيرة على اللي اتشرح مع الإجابات المختصرة في الآخر.\n\n"
         "النص التفريغي للجلسة:\n"
         f"{transcript[:12000]}"
     )
