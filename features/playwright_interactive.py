@@ -130,8 +130,10 @@ async def run_playwright_interactive_action(
     try:
         page = await _get_or_create_page(user_id)
     except Exception as exc:
-        logger.warning("Playwright interactive launch failed: %s", exc)
-        return f"BROWSER_ERROR: تعذر تشغيل المتصفح البديل ({str(exc)[:120]})"
+        logger.warning("Playwright interactive launch failed (%s); falling back to HTTP Form Engine", exc)
+        from features.http_form_engine import run_http_form_action
+
+        return await run_http_form_action(user_id, action, url=url, target=target, value=value)
 
     note = ""
     try:
