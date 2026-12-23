@@ -38,6 +38,7 @@ let keydownHandler = null;
 let timerId = null;
 let greetTimerId = null;
 let hasGreeted = false;
+let activePresentation = 'none'; // none | screen | camera | pdf | image | notebook
 let startedAt = 0;
 let currentMode = 'explain';
 let currentTopic = '';
@@ -243,6 +244,7 @@ function cleanupSession() {
   clearTimeout(greetTimerId);
   greetTimerId = null;
   hasGreeted = false;
+  activePresentation = 'none';
   clearTimeout(userSpeakingTimer);
   userSpeakingTimer = null;
   idleGuard?.stop();
@@ -286,7 +288,16 @@ function switchSideTab(tabName) {
   if (tabName === 'whiteboard') el.querySelector('#sr-wb-btn')?.classList.remove('has-unread');
 }
 
-function closePresentation() {
+function syncPresentationButtons(mode) {
+  overlayEl?.querySelector('#sr-screen-btn')?.classList.toggle('active', mode === 'screen');
+  overlayEl?.querySelector('#sr-cam-btn')?.classList.toggle('active', mode === 'camera');
+  overlayEl?.querySelector('#sr-wb-btn')?.classList.toggle('active', mode === 'notebook');
+  overlayEl?.querySelector('#sr-upload-btn')?.classList.toggle('active', mode === 'pdf' || mode === 'image');
+}
+
+function closePresentation({ notify = false } = {}) {
+  const prev = activePresentation;
+  activePresentation = 'none';
   const presentArea = document.getElementById('sr-present-area');
   const media = document.getElementById('sr-board-media');
   pdfViewer?.destroy();
@@ -295,26 +306,33 @@ function closePresentation() {
   canvasBoard?.clear();
   if (media) media.innerHTML = '';
   presentArea?.classList.remove('notebook-bg');
-  overlayEl?.querySelector('#sr-screen-btn')?.classList.remove('active');
-  overlayEl?.querySelector('#sr-cam-btn')?.classList.remove('active');
-  overlayEl?.querySelector('#sr-wb-btn')?.classList.remove('active');
+  syncPresentationButtons('none');
   markPresenting(false);
+  if (notify && prev === 'screen') {
+    sendWs({ type: 'text', text: '[الطالب أوقف مشاركة الشاشة]' });
+  }
 }
 
-function openBlankNotebookBoard() {
-  const presentArea = document.getElementById('sr-present-area');
-  const label = document.getElementById('sr-board-label');
-  const media = document.getElementById('sr-board-media');
+function preparePresentationSlot(nextMode, labelText = '') {
+  // Strictly mutually exclusive: tear down every previous media/canvas before activating the new one
   pdfViewer?.destroy();
   cameraFeed?.stop();
   boardCtrl?.stopScreenShare();
+  canvasBoard?.clear();
+  const presentArea = document.getElementById('sr-present-area');
+  const media = document.getElementById('sr-board-media');
+  const label = document.getElementById('sr-board-label');
   if (media) media.innerHTML = '';
-  if (label) label.textContent = 'سبورة الكتابة والرسم';
-  presentArea?.classList.add('notebook-bg');
-  overlayEl?.querySelector('#sr-screen-btn')?.classList.remove('active');
-  overlayEl?.querySelector('#sr-cam-btn')?.classList.remove('active');
-  overlayEl?.querySelector('#sr-wb-btn')?.classList.add('active');
-  markPresenting(true);
+  presentArea?.classList.toggle('notebook-bg', nextMode === 'notebook');
+  if (label && labelText) label.textContent = labelText;
+  activePresentation = nextMode;
+  syncPresentationButtons(nextMode);
+  markPresenting(nextMode !== 'none');
+}
+
+function openBlankNotebookBoard() {
+  preparePresentationSlot('notebook', 'سبورة الكتابة والرسم');
+  idleGuard?.touch();
 }
 
 function bindEvents(el) {
@@ -339,62 +357,72 @@ function bindEvents(el) {
     idleGuard?.touch();
   });
 
-  el.querySelector('#sr-cam-btn')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    if (cameraFeed?.isActive()) {
+  el.querySelector('#sr-cam-btn')?.addEventListener('click', async () => {
+    idleGuard?.touch();
+    if (activePresentation === 'camera') {
       closePresentation();
       return;
     }
     try {
-      pdfViewer?.destroy();
-      boardCtrl?.stopScreenShare();
-      el.querySelector('#sr-present-area')?.classList.remove('notebook-bg');
-      el.querySelector('#sr-screen-btn')?.classList.remove('active');
-      el.querySelector('#sr-wb-btn')?.classList.remove('active');
+      preparePresentationSlot('camera', 'كاميرا الكشكول المباشرة');
       await cameraFeed?.start();
-      btn.classList.add('active');
-      markPresenting(true);
       sendWs({ type: 'text', text: '[الطالب فتح الكاميرا على الكشكول/الورقة — بص على الصورة وراجع معاه خطوة بخطوة]' });
     } catch (err) {
+      closePresentation();
       showToast(err?.message || 'تعذر تشغيل الكاميرا');
     }
   });
 
-  el.querySelector('#sr-screen-btn')?.addEventListener('click', async (e) => {
+  el.querySelector('#sr-screen-btn')?.addEventListener('click', async () => {
+    idleGuard?.touch();
+    if (activePresentation === 'screen') {
+      closePresentation({ notify: true });
+      return;
+    }
     try {
-      pdfViewer?.destroy();
-      cameraFeed?.stop();
-      el.querySelector('#sr-cam-btn')?.classList.remove('active');
+      preparePresentationSlot('screen', 'مشاركة الشاشة نشطة');
       const active = await boardCtrl?.toggleScreenShare();
-      e.currentTarget.classList.toggle('active', Boolean(active));
-      markPresenting(active);
+      if (!active) {
+        closePresentation();
+        return;
+      }
+      sendWs({
+        type: 'text',
+        text: '[الطالب بدأ مشاركة الشاشة الآن — بص على الصور اللي بتوصلك كل ثانيتين واشرح له وظلّل واكتب فوق الشاشة بـ draw_on_board لما تحتاج]',
+      });
     } catch (err) {
+      closePresentation();
       showToast(err?.message || 'تعذر مشاركة الشاشة');
     }
   });
 
   const fileInput = el.querySelector('#sr-file-input');
-  el.querySelector('#sr-upload-btn')?.addEventListener('click', () => fileInput?.click());
+  el.querySelector('#sr-upload-btn')?.addEventListener('click', () => {
+    idleGuard?.touch();
+    fileInput?.click();
+  });
   fileInput?.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (!file) return;
+    idleGuard?.touch();
     const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
     if (isPdf) {
-      boardCtrl?.stopScreenShare();
-      el.querySelector('#sr-screen-btn')?.classList.remove('active');
-      markPresenting(true);
+      preparePresentationSlot('pdf', file.name || 'ملف المحاضرة');
       try {
         showToast('جاري فتح ملف المحاضرة...');
         await pdfViewer?.openFile(file);
       } catch (err) {
         showToast(err?.message || 'تعذر فتح ملف PDF');
-        markPresenting(false);
+        closePresentation();
       }
     } else {
-      pdfViewer?.destroy();
+      preparePresentationSlot('image', file.name || 'صورة المحاضرة');
       boardCtrl?.showImageFile(file);
-      markPresenting(true);
+      sendWs({
+        type: 'text',
+        text: `[الطالب رفع صورة محاضرة "${file.name || 'slide'}" — بص عليها واشرح له منها وظلّل النقط المهمة بـ draw_on_board]`,
+      });
     }
   });
 
@@ -415,12 +443,10 @@ function bindEvents(el) {
   };
   chatBtn?.addEventListener('click', () => openDrawer('chat'));
   wbBtn?.addEventListener('click', () => {
-    const presentArea = document.getElementById('sr-present-area');
-    const isNotebookOpen = presentArea?.classList.contains('has-media') && presentArea?.classList.contains('notebook-bg');
-    if (isNotebookOpen) closePresentation();
+    if (activePresentation === 'notebook') closePresentation();
     else openBlankNotebookBoard();
   });
-  el.querySelector('#sr-present-close')?.addEventListener('click', () => closePresentation());
+  el.querySelector('#sr-present-close')?.addEventListener('click', () => closePresentation({ notify: true }));
   el.querySelector('#sr-quick-pdf')?.addEventListener('click', () => fileInput?.click());
   el.querySelector('#sr-quick-screen')?.addEventListener('click', () => el.querySelector('#sr-screen-btn')?.click());
   el.querySelector('#sr-quick-wb')?.addEventListener('click', () => openBlankNotebookBoard());
@@ -639,6 +665,7 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   currentMode = mode;
   currentTopic = topic;
   isMuted = false;
+  activePresentation = 'none';
 
   const el = ensureModal();
   el.classList.add('open');
@@ -658,6 +685,11 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
     mediaContainerEl: el.querySelector('#sr-board-media'),
     labelEl: el.querySelector('#sr-board-label'),
     onImageFrame: (base64, mime) => sendWs({ type: 'image', data: base64, mime }),
+    onScreenShareEnded: () => {
+      if (activePresentation === 'screen') {
+        closePresentation({ notify: true });
+      }
+    },
   });
 
   cameraFeed = new StudyCameraFeed({

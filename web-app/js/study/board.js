@@ -3,10 +3,11 @@
 // periodic compressed JPEG frame forwarding, and live transcript collection.
 
 export class StudyBoardController {
-  constructor({ mediaContainerEl, labelEl, onImageFrame }) {
+  constructor({ mediaContainerEl, labelEl, onImageFrame, onScreenShareEnded }) {
     this.mediaEl = mediaContainerEl;
     this.labelEl = labelEl;
     this.onImageFrame = onImageFrame;
+    this.onScreenShareEnded = onScreenShareEnded;
 
     this.screenStream = null;
     this.videoEl = null;
@@ -79,10 +80,19 @@ export class StudyBoardController {
     if (this.labelEl) this.labelEl.textContent = 'مشاركة الشاشة نشطة — اعملي شايف اللي قدامك';
 
     stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+      const hadStream = Boolean(this.screenStream);
       this.stopScreenShare();
+      if (hadStream) this.onScreenShareEnded?.();
     });
 
     await video.play().catch(() => {});
+    if (video.readyState < 2) {
+      await new Promise((resolve) => {
+        const done = () => resolve();
+        video.addEventListener('loadeddata', done, { once: true });
+        setTimeout(done, 1200);
+      });
+    }
     this._captureVideoFrame();
     this.frameTimer = setInterval(() => this._captureVideoFrame(), 2000);
     return true;
