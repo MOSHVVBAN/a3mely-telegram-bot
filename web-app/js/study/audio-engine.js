@@ -2,6 +2,29 @@
 // - Mic input: 16kHz Int16 PCM base64 chunks + live RMS level callback
 // - Playback : 24kHz Int16 PCM gapless queue + instant interruptPlayback() for barge-in
 
+function downsampleBuffer(float32Array, inputSampleRate, targetRate = 16000) {
+  if (!inputSampleRate || inputSampleRate === targetRate) return float32Array;
+  if (inputSampleRate < targetRate) return float32Array;
+  const ratio = inputSampleRate / targetRate;
+  const newLen = Math.round(float32Array.length / ratio);
+  const out = new Float32Array(newLen);
+  let offsetResult = 0;
+  let offsetBuffer = 0;
+  while (offsetResult < newLen) {
+    const nextOffsetBuffer = Math.round((offsetResult + 1) * ratio);
+    let accum = 0;
+    let count = 0;
+    for (let i = offsetBuffer; i < nextOffsetBuffer && i < float32Array.length; i++) {
+      accum += float32Array[i];
+      count++;
+    }
+    out[offsetResult] = count > 0 ? accum / count : 0;
+    offsetResult++;
+    offsetBuffer = nextOffsetBuffer;
+  }
+  return out;
+}
+
 function floatTo16BitPCM(float32Array) {
   const out = new Int16Array(float32Array.length);
   for (let i = 0; i < float32Array.length; i++) {
@@ -65,10 +88,11 @@ export class StudyAudioEngine {
 
     this.processor.onaudioprocess = (e) => {
       if (this.muted) return;
-      const input = e.inputBuffer.getChannelData(0);
+      const raw = e.inputBuffer.getChannelData(0);
+      const input = downsampleBuffer(raw, this.inputCtx?.sampleRate || 16000, 16000);
       let sum = 0;
       for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
-      const rms = Math.sqrt(sum / input.length);
+      const rms = Math.sqrt(sum / Math.max(1, input.length));
       this.onLevel?.(rms, 'user');
       const pcm = floatTo16BitPCM(input);
       this.onPcmChunk?.(int16ToBase64(pcm));

@@ -181,6 +181,15 @@ def _build_setup_message(
                 },
             },
             "tools": [_WHITEBOARD_TOOL_DECL],
+            "realtimeInputConfig": {
+                "automaticActivityDetection": {
+                    "disabled": False,
+                    "startOfSpeechSensitivity": "START_OF_SPEECH_SENSITIVITY_HIGH",
+                    "endOfSpeechSensitivity": "END_OF_SPEECH_SENSITIVITY_LOW",
+                    "prefixPaddingMs": 250,
+                    "silenceDurationMs": 900,
+                }
+            },
             "outputAudioTranscription": {},
             "inputAudioTranscription": {},
             "systemInstruction": {
