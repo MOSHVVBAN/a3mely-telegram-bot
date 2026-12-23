@@ -246,3 +246,29 @@ python3 -m compileall -q app.py core features phone pc pc-agent handlers voice k
 # 2. Push to private GitHub (triggers build_apk.yml if android-app/ changed, build_pc_agent.yml if pc-agent/ changed -> sync-to-huggingface.yml)
 env -u GITHUB_TOKEN git push origin main
 ```
+
+---
+
+## 7. Web App & Live Study Room (`web-app/` + `core/study_*`, Latest Dec 2026)
+
+### Recent Milestones (`6117e30` → `52c7de4`)
+- **Chat-First Web App (`6117e30`, `a0e5933`):** Removed separate Tasks/Monitors tabs and mobile bottom nav; added live SSE streaming (`core/web_chat_stream.py`) + Stop cancellation; moved sidebar search trigger to a compact icon button next to the collapse toggle.
+- **Modular Live Study Room (`188d2bd` → `52c7de4`):** Real-time **Google Meet / Zoom / Webex**–style voice & visual tutoring call backed by **Gemini Multimodal Live API** (`WS /api/web/study/live`) and `POST /api/web/study/recap`.
+  - **Backend (`core/`):**
+    - `core/study_prompts.py` — Spoken Egyptian Arabic tutor prompts (keeps English academic terms), 3 modes (`explain`, `quiz`, `review`), recap builder, and instructions for `write_whiteboard` / `draw_on_board`.
+    - `core/study_live_ws.py` — Authenticated WebSocket proxy (`?token=...&mode=...&topic=...`) with `websockets>=12.0`, automatic Live model fallback + `_LAST_GOOD_MODEL` cache (`gemini-2.5-flash-native-audio-preview-12-2025` → `gemini-2.0-flash-live-001` → `gemini-2.0-flash-exp`), strict filtering of internal `thought` parts, `inputAudioTranscription` / `outputAudioTranscription` streaming, and `toolCall` / `toolResponse` bridge for `write_whiteboard` & `draw_on_board`.
+  - **Frontend (`web-app/css/study-room.css` + `web-app/js/study/`):**
+    - `room.js` — Clean Meet/Webex 2-tile call UI (brand avatar ring, speaker equalizer, parallel mic start, student mute badge on user tile, circular bottom dock, phone hangup icon, explicit `إغلاق العرض ×` button, and dedicated blank-whiteboard toggle).
+    - `audio-engine.js` — 16kHz Int16 PCM mic capture + 24kHz gapless playback + instant `interruptPlayback()` for human barge-in.
+    - `board.js` — Image slide upload, `getDisplayMedia` screen share with periodic JPEG frames, and transcript collector.
+    - `pdf-viewer.js` — Lazy-loaded PDF.js lecture viewer with `السابقة / صفحة X من Y / التالية` + keyboard arrows; auto-sends each flipped page to Gemini Live.
+    - `canvas-board.js` — Samsung Notes–style interactive annotation canvas (Pen, Highlighter, Eraser, 4 colors, Undo, Clear; mouse/touch/stylus) + animated AI `draw_on_board` strokes (`circle`, `underline`, `arrow`, `highlight`, `text`) with live moving pen cursor.
+    - `whiteboard.js` — Side-panel **«الملاحظات والمعادلات»** cards rendered with KaTeX math.
+    - `idle-guard.js` — 90s gentle silence check-in nudge + 180s auto-hangup with recap.
+
+### Quick Next Ideas (High Impact)
+1. **Auto-save Meeting Recap & Quiz as a Chat Thread** (persists in sidebar, exportable to PDF).
+2. **Pre-join Lobby** (choose topic, mode, and mic test before entering the call — just like Meet/Zoom).
+3. **Optional Live Camera Feed** (point phone/laptop camera at handwritten notebook solutions for instant step-by-step feedback).
+4. **Weak-Points Study Memory** (save concepts the student struggled with during calls so A3MELY follows up next session).
+5. **Save/Export Annotated Canvas** (download current slide/whiteboard with all drawings as PNG/PDF).
