@@ -6,6 +6,7 @@ import { showToast } from '../ui.js';
 import { StudyAudioEngine } from './audio-engine.js';
 import { StudyBoardController } from './board.js';
 import { StudyCanvasBoard } from './canvas-board.js';
+import { StudyIdleGuard } from './idle-guard.js';
 import { StudyPdfViewer } from './pdf-viewer.js';
 import { StudyWhiteboard } from './whiteboard.js';
 
@@ -14,8 +15,10 @@ let ws = null;
 let audioEngine = null;
 let boardCtrl = null;
 let canvasBoard = null;
+let idleGuard = null;
 let pdfViewer = null;
 let whiteboard = null;
+let micStartPromise = null;
 let keydownHandler = null;
 let timerId = null;
 let startedAt = 0;
@@ -83,6 +86,10 @@ function ensureModal() {
           </div>
 
           <div class="sr-tile student" id="sr-student-tile">
+            <div class="sr-self-mute-badge" aria-label="المايك مكتوم">
+              ${ICONS.micOff}
+              <span>مكتوم</span>
+            </div>
             <div class="sr-avatar">${userInit}</div>
             <div class="sr-tile-role">أنت</div>
             <div class="sr-tile-footer">
@@ -167,8 +174,9 @@ function setStatus(label, kind = 'idle') {
   const errText = document.getElementById('sr-error-text');
   if (txt) txt.textContent = label;
   if (pill) {
-    pill.classList.remove('live', 'err');
+    pill.classList.remove('live', 'err', 'connecting');
     if (kind === 'live' || kind === 'speaking') pill.classList.add('live');
+    if (kind === 'connecting') pill.classList.add('connecting');
     if (kind === 'err') pill.classList.add('err');
   }
   if (errBar) {
@@ -215,6 +223,9 @@ function startTimer() {
 function cleanupSession() {
   clearInterval(timerId);
   timerId = null;
+  idleGuard?.stop();
+  idleGuard = null;
+  micStartPromise = null;
   if (keydownHandler) {
     document.removeEventListener('keydown', keydownHandler);
     keydownHandler = null;
@@ -292,7 +303,8 @@ function bindEvents(el) {
     e.currentTarget.classList.toggle('muted', isMuted);
     e.currentTarget.innerHTML = isMuted ? ICONS.micOff : ICONS.mic;
     e.currentTarget.title = isMuted ? 'تشغيل المايك' : 'كتم المايك';
-    setStatus(isMuted ? 'المايك مكتوم' : 'متصل', isMuted ? 'idle' : 'live');
+    el.querySelector('#sr-student-tile')?.classList.toggle('is-muted', isMuted);
+    idleGuard?.touch();
   });
 
   el.querySelector('#sr-screen-btn')?.addEventListener('click', async (e) => {
@@ -395,7 +407,10 @@ function connectLive() {
     } catch (_) {}
     ws = null;
   }
-  setStatus('جاري الانضمام للمكالمة...', 'idle');
+  setStatus('جاري الانضمام للمكالمة...', 'connecting');
+  if (!micStartPromise && audioEngine) {
+    micStartPromise = audioEngine.startMic().catch(() => null);
+  }
   try {
     ws = new WebSocket(buildWsUrl(currentMode, currentTopic));
   } catch (_) {
@@ -412,12 +427,9 @@ function connectLive() {
     }
     if (msg.type === 'ready') {
       startTimer();
-      try {
-        await audioEngine.startMic();
-        setStatus('متصل الآن', 'live');
-      } catch (_) {
-        setStatus('متصل بدون مايك', 'live');
-      }
+      idleGuard?.start();
+      const micRes = micStartPromise ? await micStartPromise : null;
+      setStatus(micRes === null ? 'متصل بدون مايك' : 'متصل الآن', 'live');
       return;
     }
     if (msg.type === 'audio' && msg.data) {
@@ -559,14 +571,32 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   });
 
   const avatarEl = el.querySelector('#sr-tutor-avatar');
+  idleGuard = new StudyIdleGuard({
+    warnMs: 90_000,
+    endMs: 180_000,
+    onWarn: () => {
+      showToast('لسه موجود؟ اتكلم أو اكتب عشان نكمل المذاكرة');
+      sendWs({
+        type: 'text',
+        text: '[الطالب ساكت بقاله فترة — اسأله بود واختصار هو لسه موجود ولا نكمل أو نقفل المكالمة؟]',
+      });
+    },
+    onTimeout: () => {
+      showToast('تم إنهاء المكالمة تلقائياً بسبب عدم التفاعل');
+      finishAndShowRecap();
+    },
+  });
+
   audioEngine = new StudyAudioEngine({
     onPcmChunk: (b64) => sendWs({ type: 'audio', data: b64 }),
-    onLevel: (rms) => {
+    onLevel: (rms, who) => {
+      if (who === 'user' && rms > 0.035) idleGuard?.touch();
       if (!avatarEl) return;
       const scale = 1 + Math.min(0.14, rms * 1.1);
       avatarEl.style.transform = `scale(${scale.toFixed(3)})`;
     },
     onSpeakingChange: (speaking) => {
+      if (!speaking) idleGuard?.touch();
       setStatus(speaking ? 'يتحدث الآن' : 'متصل الآن', speaking ? 'speaking' : 'live');
     },
   });

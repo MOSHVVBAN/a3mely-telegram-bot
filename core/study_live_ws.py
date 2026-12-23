@@ -31,6 +31,7 @@ _FALLBACK_LIVE_MODELS = [
     "models/gemini-2.0-flash-live-001",
     "models/gemini-2.0-flash-exp",
 ]
+_LAST_GOOD_MODEL: str | None = None
 _GEMINI_WS_URL = (
     "wss://generativelanguage.googleapis.com/ws/"
     "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
@@ -327,20 +328,26 @@ def build_study_live_router() -> APIRouter:
             await websocket.close(code=1011)
             return
 
+        global _LAST_GOOD_MODEL
         gemini_url = f"{_GEMINI_WS_URL}?key={api_key}"
+        ordered_models = ([_LAST_GOOD_MODEL] if _LAST_GOOD_MODEL else []) + _FALLBACK_LIVE_MODELS
         seen_models: list[str] = []
         last_err: Exception | None = None
-        candidates = [m for m in _FALLBACK_LIVE_MODELS if m and not (m in seen_models or seen_models.append(m))]
+        candidates = [m for m in ordered_models if m and not (m in seen_models or seen_models.append(m))]
         try:
             gem_ws = None
             for model_name in candidates:
                 try:
-                    conn = await websockets.connect(gemini_url, max_size=8 * 1024 * 1024)
+                    conn = await asyncio.wait_for(
+                        websockets.connect(gemini_url, max_size=8 * 1024 * 1024),
+                        timeout=6.0,
+                    )
                     await conn.send(json.dumps(_build_setup_message(mode=mode, topic=topic, model_name=model_name)))
-                    first_raw = await asyncio.wait_for(conn.recv(), timeout=8.0)
+                    first_raw = await asyncio.wait_for(conn.recv(), timeout=4.5)
                     first_events, _ = _parse_gemini_event(first_raw)
                     if any(ev.get("type") == "ready" for ev in first_events):
                         gem_ws = conn
+                        _LAST_GOOD_MODEL = model_name
                         await websocket.send_json({"type": "ready"})
                         break
                     await conn.close()
