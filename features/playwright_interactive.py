@@ -191,6 +191,53 @@ async def run_playwright_interactive_action(
                 [target, value, selector],
             )
             note = f"[تم ملء الحقل «{filled.split(':', 1)[1]}»]" if str(filled).startswith("FILLED:") else f"ACTION_FEEDBACK: لم أجد حقل «{target or selector}» — راجع FORM_FIELDS أدناه."
+        elif action == "fill_form":
+            try:
+                fields_dict = json.loads(value or "{}")
+                if not isinstance(fields_dict, dict):
+                    fields_dict = {}
+            except Exception:
+                fields_dict = {}
+            if not fields_dict:
+                note = "ACTION_FEEDBACK: مرر `value` كـ JSON object فيه الحقول والقيم، مثل `{\"الاسم\": \"...\", \"البريد\": \"...\"}`."
+            else:
+                res = await page.evaluate(
+                    """([pairs, submitLabel]) => {
+                      const norm = s => (s||'').toLowerCase().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').trim();
+                      const els = Array.from(document.querySelectorAll('input, textarea, select')).filter(x =>
+                        x.offsetParent !== null && !x.disabled && !['hidden','submit','button'].includes((x.type||'').toLowerCase()));
+                      const filled = [];
+                      for (const [k, v] of pairs) {
+                        const q = norm(k);
+                        const el = els.find(x => norm([x.placeholder, x.name, x.id, x.getAttribute('aria-label'), x.type].filter(Boolean).join(' ')).includes(q));
+                        if (!el) continue;
+                        el.focus();
+                        if (el.tagName === 'SELECT') {
+                          const opt = Array.from(el.options).find(o => norm(o.text).includes(norm(v)) || norm(o.value).includes(norm(v)));
+                          if (opt) el.value = opt.value;
+                        } else {
+                          const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                          const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                          if (desc && desc.set) desc.set.call(el, String(v)); else el.value = String(v);
+                        }
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                        el.dispatchEvent(new Event('change', { bubbles: true }));
+                        filled.push(k);
+                      }
+                      let submitted = '';
+                      if (submitLabel) {
+                        const btns = Array.from(document.querySelectorAll('button[type="submit"], input[type="submit"], button')).filter(b => b.offsetParent !== null);
+                        const hit = btns.find(b => norm(b.innerText || b.value).includes(norm(submitLabel))) || btns.find(b => b.type === 'submit');
+                        if (hit) { hit.click(); submitted = (hit.innerText || hit.value || 'submit').trim().slice(0, 40); }
+                      }
+                      return { filled, submitted };
+                    }""",
+                    [list(fields_dict.items()), target or ""],
+                )
+                await asyncio.sleep(1.8 if res.get("submitted") else 0.5)
+                note = f"[تم ملء {len(res.get('filled') or [])} حقول: {', '.join(res.get('filled') or [])}]"
+                if res.get("submitted"):
+                    note += f" [تم الإرسال: {res['submitted']}]"
         elif action == "submit":
             sub = await page.evaluate(
                 """(q) => {

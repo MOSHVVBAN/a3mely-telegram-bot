@@ -189,6 +189,24 @@ async def execute_browser_interact(
                 note = f"[تم ملء الحقل «{res.split(':', 1)[1]}»]"
             else:
                 note = f"ACTION_FEEDBACK: لم أجد حقل الإدخال «{target or selector}» — راجع FORM_FIELDS أدناه وجرب اسم الحقل الظاهر."
+        elif act == "fill_form":
+            try:
+                fields_dict = json.loads(value or "{}")
+                if not isinstance(fields_dict, dict):
+                    fields_dict = {}
+            except Exception:
+                fields_dict = {}
+            filled_names: list[str] = []
+            for k, v in fields_dict.items():
+                r_f = await _eval_fill_field(sid, _run_cli, str(k), str(v), "")
+                if r_f.startswith("FILLED:"):
+                    filled_names.append(str(k))
+            note = f"[تم ملء {len(filled_names)} حقول: {', '.join(filled_names)}]"
+            if target.strip():
+                hit = await _click_in_page_text(sid, target.strip())
+                if hit:
+                    await asyncio.sleep(1.8)
+                    note += f" [تم الإرسال: {hit}]"
         elif act == "submit":
             hit = await _click_in_page_text(sid, target or "حفظ")
             if not hit:
@@ -276,7 +294,8 @@ def build_lexmount_interact_tools(user_id: int, _mark, *, bot: Any = None, chat_
         - action='open': open `url` and see TEXT, FORM_FIELDS, BUTTONS, LINKS.
         - action='snapshot': inspect the current open tab without reloading.
         - action='click': click a button/tab/link by visible Arabic/English text (`target`) or CSS `selector`.
-        - action='fill': fill an input/textarea by label/placeholder/name (`target`) or `selector` with `value`.
+        - action='fill': fill a single input/textarea by label/placeholder/name (`target`) or `selector` with `value`.
+        - action='fill_form': FAST batch fill! Pass ALL form fields at once as a JSON object in `value` (e.g. `{"الاسم": "...", "email": "...", "password": "..."}`) and optional submit button text in `target` (e.g. `"تسجيل"`) to fill & submit in ONE call!
         - action='submit': click submit/save button (optional `target`) and see the updated page.
         - action='screenshot': capture a live PNG screenshot of the open page and send it directly to the user in Telegram!
         - action='scroll' | 'back': scroll down or go back.
