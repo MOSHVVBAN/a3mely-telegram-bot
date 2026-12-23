@@ -1,0 +1,126 @@
+// Shared visual board controller for the A3MELY Live Study Room.
+// Supports: uploading a lecture slide/image, screen sharing (getDisplayMedia),
+// periodic compressed JPEG frame forwarding, and live transcript collection.
+
+export class StudyBoardController {
+  constructor({ mediaContainerEl, labelEl, onImageFrame }) {
+    this.mediaEl = mediaContainerEl;
+    this.labelEl = labelEl;
+    this.onImageFrame = onImageFrame;
+
+    this.screenStream = null;
+    this.videoEl = null;
+    this.frameTimer = null;
+    this.transcript = [];
+  }
+
+  addTranscript(role, text) {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    const last = this.transcript[this.transcript.length - 1];
+    if (last && last.role === role && role === 'tutor') {
+      last.text += clean;
+    } else {
+      this.transcript.push({ role, text: clean });
+    }
+  }
+
+  getTranscriptText() {
+    return this.transcript
+      .map((item) => `${item.role === 'user' ? 'الطالب' : 'اعملي'}: ${item.text}`)
+      .join('\n');
+  }
+
+  clearTranscript() {
+    this.transcript = [];
+  }
+
+  showImageFile(file) {
+    if (!file) return;
+    this.stopScreenShare();
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (!dataUrl) return;
+      const img = document.createElement('img');
+      img.src = dataUrl;
+      img.alt = file.name || 'slide';
+      this.mediaEl.innerHTML = '';
+      this.mediaEl.appendChild(img);
+      if (this.labelEl) this.labelEl.textContent = `معروض الآن: ${file.name || 'صورة المحاضرة'}`;
+
+      img.onload = () => this._emitCompressedImage(img);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async toggleScreenShare() {
+    if (this.screenStream) {
+      this.stopScreenShare();
+      return false;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      throw new Error('المتصفح لا يدعم مشاركة الشاشة');
+    }
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { max: 5 } },
+      audio: false,
+    });
+    this.screenStream = stream;
+    const video = document.createElement('video');
+    video.srcObject = stream;
+    video.autoplay = true;
+    video.muted = true;
+    video.playsInline = true;
+    this.videoEl = video;
+
+    this.mediaEl.innerHTML = '';
+    this.mediaEl.appendChild(video);
+    if (this.labelEl) this.labelEl.textContent = 'مشاركة الشاشة نشطة — اعملي شايف اللي قدامك';
+
+    stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+      this.stopScreenShare();
+    });
+
+    await video.play().catch(() => {});
+    this._captureVideoFrame();
+    this.frameTimer = setInterval(() => this._captureVideoFrame(), 3000);
+    return true;
+  }
+
+  stopScreenShare() {
+    clearInterval(this.frameTimer);
+    this.frameTimer = null;
+    this.screenStream?.getTracks().forEach((t) => t.stop());
+    this.screenStream = null;
+    this.videoEl = null;
+    if (this.labelEl && !this.mediaEl.querySelector('img')) {
+      this.labelEl.textContent = 'السبورة / صفحة المحاضرة';
+    }
+  }
+
+  _emitCompressedImage(sourceEl) {
+    const w = sourceEl.naturalWidth || sourceEl.videoWidth || 0;
+    const h = sourceEl.naturalHeight || sourceEl.videoHeight || 0;
+    if (!w || !h) return;
+    const maxDim = 960;
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(sourceEl, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    const base64 = dataUrl.split(',')[1] || '';
+    if (base64) this.onImageFrame?.(base64, 'image/jpeg');
+  }
+
+  _captureVideoFrame() {
+    if (!this.videoEl || this.videoEl.readyState < 2) return;
+    this._emitCompressedImage(this.videoEl);
+  }
+
+  destroy() {
+    this.stopScreenShare();
+  }
+}

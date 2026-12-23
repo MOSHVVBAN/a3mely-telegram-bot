@@ -1,0 +1,251 @@
+"""FastAPI WebSocket proxy & recap endpoints for the A3MELY Live Study Room.
+
+Routes:
+- WS   /api/web/study/live   : Authenticated bidirectional bridge to Gemini Multimodal Live API
+- POST /api/web/study/recap  : Generates a structured summary + quiz after the meeting ends
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
+
+from core.study_prompts import STUDY_MODES, build_live_tutor_prompt, build_recap_prompt
+from core.web_security import (
+    client_ip,
+    enforce_rate_limit,
+    require_authenticated_user,
+    verify_web_session_token,
+)
+
+logger = logging.getLogger("a3mely.study_live")
+
+_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "models/gemini-2.0-flash-exp")
+_GEMINI_WS_URL = (
+    "wss://generativelanguage.googleapis.com/ws/"
+    "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+)
+_MAX_SESSION_SECONDS = int(os.getenv("STUDY_LIVE_MAX_SECONDS", "900"))  # 15 min default
+
+
+class RecapRequest(BaseModel):
+    topic: str = Field(default="", max_length=160)
+    mode: str = Field(default="explain", max_length=24)
+    transcript: str = Field(default="", max_length=16000)
+
+
+def _extract_ws_error_msg(exc: Exception) -> str:
+    txt = str(exc)
+    if "403" in txt or "API_KEY" in txt:
+        return "مشكلة في صلاحيات مفتاح Gemini للجلسة الصوتية"
+    if "429" in txt or "quota" in txt.lower():
+        return "تم الوصول للحد المؤقت لخدمة الصوت، جرب بعد شوية"
+    return "تعذر الاتصال بغرفة المذاكرة حالياً"
+
+
+def _build_setup_message(mode: str, topic: str, voice_name: str = "Aoede") -> dict[str, Any]:
+    return {
+        "setup": {
+            "model": _LIVE_MODEL,
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {
+                            "voiceName": voice_name,
+                        }
+                    }
+                },
+            },
+            "systemInstruction": {
+                "parts": [{"text": build_live_tutor_prompt(mode=mode, topic=topic)}]
+            },
+        }
+    }
+
+
+def _client_to_gemini_payload(msg: dict[str, Any]) -> dict[str, Any] | None:
+    kind = msg.get("type")
+    if kind == "audio":
+        data = msg.get("data") or ""
+        if not data:
+            return None
+        return {
+            "realtimeInput": {
+                "mediaChunks": [
+                    {"mimeType": "audio/pcm;rate=16000", "data": data}
+                ]
+            }
+        }
+    if kind == "image":
+        data = msg.get("data") or ""
+        mime = msg.get("mime") or "image/jpeg"
+        if not data:
+            return None
+        return {
+            "realtimeInput": {
+                "mediaChunks": [{"mimeType": mime, "data": data}]
+            }
+        }
+    if kind == "text":
+        text = str(msg.get("text") or "").strip()[:2000]
+        if not text:
+            return None
+        return {
+            "clientContent": {
+                "turns": [{"role": "user", "parts": [{"text": text}]}],
+                "turnComplete": True,
+            }
+        }
+    return None
+
+
+def _parse_gemini_event(raw: str | bytes) -> list[dict[str, Any]]:
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return []
+    out: list[dict[str, Any]] = []
+    if "setupComplete" in data:
+        out.append({"type": "ready"})
+        return out
+    sc = data.get("serverContent") or {}
+    if sc.get("interrupted"):
+        out.append({"type": "interrupted"})
+    model_turn = sc.get("modelTurn") or {}
+    for part in model_turn.get("parts") or []:
+        if "text" in part and part["text"]:
+            out.append({"type": "text", "text": part["text"]})
+        inline = part.get("inlineData") or {}
+        if inline.get("data"):
+            out.append(
+                {
+                    "type": "audio",
+                    "data": inline["data"],
+                    "mime": inline.get("mimeType") or "audio/pcm;rate=24000",
+                }
+            )
+    if sc.get("turnComplete"):
+        out.append({"type": "turn_complete"})
+    return out
+
+
+def build_study_live_router() -> APIRouter:
+    router = APIRouter(prefix="/api/web/study", tags=["web-study-live"])
+
+    @router.get("/modes")
+    async def list_study_modes() -> dict[str, Any]:
+        return {
+            "ok": True,
+            "modes": [{"id": k, "label": v["label"]} for k, v in STUDY_MODES.items()],
+            "max_seconds": _MAX_SESSION_SECONDS,
+        }
+
+    @router.post("/recap")
+    async def generate_study_recap(req: RecapRequest, request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"study_recap:{client_ip(request)}:{auth_uid}", max_hits=10, window_sec=60)
+        transcript = (req.transcript or "").strip()
+        if len(transcript) < 12:
+            return {"ok": True, "recap": "الجلسة كانت قصيرة ومفيش نص كفاية لتلخيصه."}
+        try:
+            from core.agent import get_genai_client
+
+            client = get_genai_client()
+            prompt = build_recap_prompt(req.topic, req.mode, transcript)
+            model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+            resp = await asyncio.to_thread(
+                lambda: client.models.generate_content(model=model_name, contents=prompt)
+            )
+            text = (getattr(resp, "text", None) or "").strip()
+            return {"ok": True, "recap": text or "تعذر إنشاء الملخص دلوقتي."}
+        except Exception as exc:
+            logger.warning("Study recap failed: %s", exc)
+            raise HTTPException(status_code=502, detail="تعذر إنشاء ملخص الجلسة حالياً")
+
+    @router.websocket("/live")
+    async def study_live_ws(websocket: WebSocket) -> None:
+        token = websocket.query_params.get("token", "")
+        uid = verify_web_session_token(token)
+        if uid is None:
+            await websocket.close(code=4401, reason="Unauthorized")
+            return
+
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            await websocket.accept()
+            await websocket.send_json({"type": "error", "message": "مفتاح Gemini غير متوفر على السيرفر"})
+            await websocket.close(code=1011)
+            return
+
+        mode = websocket.query_params.get("mode", "explain")
+        topic = websocket.query_params.get("topic", "")[:160]
+        await websocket.accept()
+
+        try:
+            import websockets
+        except ImportError:
+            await websocket.send_json({"type": "error", "message": "حزمة websockets غير مثبتة على السيرفر"})
+            await websocket.close(code=1011)
+            return
+
+        gemini_url = f"{_GEMINI_WS_URL}?key={api_key}"
+        try:
+            async with websockets.connect(gemini_url, max_size=8 * 1024 * 1024) as gem_ws:
+                await gem_ws.send(json.dumps(_build_setup_message(mode=mode, topic=topic)))
+
+                async def client_to_gemini() -> None:
+                    while True:
+                        raw = await websocket.receive_text()
+                        try:
+                            msg = json.loads(raw)
+                        except Exception:
+                            continue
+                        if msg.get("type") == "ping":
+                            await websocket.send_json({"type": "pong"})
+                            continue
+                        payload = _client_to_gemini_payload(msg)
+                        if payload is not None:
+                            await gem_ws.send(json.dumps(payload))
+
+                async def gemini_to_client() -> None:
+                    async for raw in gem_ws:
+                        for event in _parse_gemini_event(raw):
+                            await websocket.send_json(event)
+
+                tasks = [
+                    asyncio.create_task(client_to_gemini()),
+                    asyncio.create_task(gemini_to_client()),
+                ]
+                done, pending = await asyncio.wait(
+                    tasks,
+                    timeout=_MAX_SESSION_SECONDS,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for p in pending:
+                    p.cancel()
+                if not done:
+                    try:
+                        await websocket.send_json({"type": "timeout", "message": "انتهى وقت الجلسة — جاري تجهيز الملخص"})
+                    except Exception:
+                        pass
+        except WebSocketDisconnect:
+            logger.info("Study live client disconnected (uid=%s)", uid)
+        except Exception as exc:
+            logger.warning("Study live WS error (uid=%s): %s", uid, exc)
+            try:
+                await websocket.send_json({"type": "error", "message": _extract_ws_error_msg(exc)})
+            except Exception:
+                pass
+        finally:
+            try:
+                await websocket.close()
+            except Exception:
+                pass
+
+    return router
