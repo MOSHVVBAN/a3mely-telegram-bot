@@ -185,10 +185,10 @@ def _build_setup_message(
             "realtimeInputConfig": {
                 "automaticActivityDetection": {
                     "disabled": False,
-                    "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
-                    "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+                    "startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
+                    "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
                     "prefixPaddingMs": 150,
-                    "silenceDurationMs": 350,
+                    "silenceDurationMs": 500,
                 }
             },
             "outputAudioTranscription": {},

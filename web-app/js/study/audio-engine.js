@@ -63,10 +63,7 @@ export class StudyAudioEngine {
     this.micStream = null;
     this.processor = null;
     this.source = null;
-    this.hpFilter = null;
     this.muted = false;
-    this.noiseFloor = 0.008;
-    this.voiceOpenUntil = 0;
 
     this.nextPlayTime = 0;
     this.activeSources = new Set();
@@ -87,12 +84,6 @@ export class StudyAudioEngine {
     if (this.inputCtx.state === 'suspended') await this.inputCtx.resume();
 
     this.source = this.inputCtx.createMediaStreamSource(this.micStream);
-    // Cut low-frequency fan/desk/breathing rumble so Gemini focuses on human voice
-    this.hpFilter = this.inputCtx.createBiquadFilter();
-    this.hpFilter.type = 'highpass';
-    this.hpFilter.frequency.value = 110;
-    this.hpFilter.Q.value = 0.7;
-
     this.processor = this.inputCtx.createScriptProcessor(2048, 1, 1);
 
     this.processor.onaudioprocess = (e) => {
@@ -102,35 +93,12 @@ export class StudyAudioEngine {
       let sum = 0;
       for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
       const rms = Math.sqrt(sum / Math.max(1, input.length));
-
-      // Adaptive noise floor + hang-time gate (keeps even soft normal voice, drops dead static)
-      const now = performance.now();
-      const gateThreshold = Math.max(0.006, this.noiseFloor * 1.8);
-      const isVoice = rms >= gateThreshold;
-      if (isVoice) {
-        this.voiceOpenUntil = now + 400;
-      } else if (now > this.voiceOpenUntil) {
-        // Slowly adapt noise floor only during quiet ambient frames
-        this.noiseFloor = this.noiseFloor * 0.94 + Math.min(rms, 0.015) * 0.06;
-      }
-
-      const gateOpen = isVoice || now <= this.voiceOpenUntil;
-      this.onLevel?.(gateOpen ? rms : 0, 'user');
-      if (!gateOpen) {
-        // Send trailing silent PCM for ~1.5s after speech so Gemini's server-side VAD detects end-of-turn!
-        if (now <= this.voiceOpenUntil + 1500) {
-          const silence = new Int16Array(input.length);
-          this.onPcmChunk?.(int16ToBase64(silence));
-        }
-        return;
-      }
-
+      this.onLevel?.(rms, 'user');
       const pcm = floatTo16BitPCM(input);
       this.onPcmChunk?.(int16ToBase64(pcm));
     };
 
-    this.source.connect(this.hpFilter);
-    this.hpFilter.connect(this.processor);
+    this.source.connect(this.processor);
     this.processor.connect(this.inputCtx.destination);
   }
 
@@ -207,12 +175,8 @@ export class StudyAudioEngine {
       this.processor?.disconnect();
     } catch (_) {}
     try {
-      this.hpFilter?.disconnect();
-    } catch (_) {}
-    try {
       this.source?.disconnect();
     } catch (_) {}
-    this.hpFilter = null;
     this.micStream?.getTracks().forEach((t) => t.stop());
     this.micStream = null;
     try {
