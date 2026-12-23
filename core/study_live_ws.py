@@ -124,6 +124,8 @@ def _build_setup_message(mode: str, topic: str, model_name: str = _LIVE_MODEL, v
                 },
             },
             "tools": [_WHITEBOARD_TOOL_DECL],
+            "outputAudioTranscription": {},
+            "inputAudioTranscription": {},
             "systemInstruction": {
                 "parts": [{"text": build_live_tutor_prompt(mode=mode, topic=topic)}]
             },
@@ -233,10 +235,25 @@ def _parse_gemini_event(raw: str | bytes) -> tuple[list[dict[str, Any]], list[di
     sc = data.get("serverContent") or {}
     if sc.get("interrupted"):
         out.append({"type": "interrupted"})
+
+    # Clean spoken transcriptions (never internal model thoughts)
+    in_tx = (sc.get("inputTranscription") or {}).get("text")
+    if in_tx:
+        out.append({"type": "user_text", "text": in_tx})
+    out_tx = (sc.get("outputTranscription") or {}).get("text")
+    if out_tx:
+        out.append({"type": "text", "text": out_tx})
+
     model_turn = sc.get("modelTurn") or {}
     for part in model_turn.get("parts") or []:
+        if part.get("thought"):
+            continue
         if "text" in part and part["text"]:
-            out.append({"type": "text", "text": part["text"]})
+            txt = str(part["text"]).strip()
+            # Guard against models that emit bold English reasoning without `thought: true`
+            if txt.startswith("**") and ("I need to" in txt or "I will" in txt or "The user" in txt):
+                continue
+            out.append({"type": "text", "text": txt})
         inline = part.get("inlineData") or {}
         if inline.get("data"):
             out.append(

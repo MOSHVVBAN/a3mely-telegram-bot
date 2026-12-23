@@ -416,6 +416,9 @@ function connectLive() {
       if (!panelOpen || !wbActive) {
         overlayEl?.querySelector('#sr-wb-btn')?.classList.add('has-unread');
       }
+    } else if (msg.type === 'user_text' && msg.text) {
+      appendCaption('user', msg.text, true);
+      boardCtrl?.addTranscript('user', msg.text);
     } else if (msg.type === 'text' && msg.text) {
       appendCaption('tutor', msg.text, true);
       boardCtrl?.addTranscript('tutor', msg.text);
