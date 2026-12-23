@@ -16,6 +16,7 @@ import requests
 _DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 _DEFAULT_OPENROUTER_MODELS = (
+    "openrouter/free",
     "meta-llama/llama-3.3-70b-instruct:free",
     "qwen/qwen3-coder:free",
     "mistralai/mistral-small-3.1-24b-instruct:free",
