@@ -84,7 +84,7 @@ export class StudyBoardController {
 
     await video.play().catch(() => {});
     this._captureVideoFrame();
-    this.frameTimer = setInterval(() => this._captureVideoFrame(), 3000);
+    this.frameTimer = setInterval(() => this._captureVideoFrame(), 2000);
     return true;
   }
 
@@ -103,14 +103,14 @@ export class StudyBoardController {
     const w = sourceEl.naturalWidth || sourceEl.videoWidth || 0;
     const h = sourceEl.naturalHeight || sourceEl.videoHeight || 0;
     if (!w || !h) return;
-    const maxDim = 960;
+    const maxDim = 1024;
     const scale = Math.min(1, maxDim / Math.max(w, h));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(w * scale);
     canvas.height = Math.round(h * scale);
     const ctx = canvas.getContext('2d');
     ctx.drawImage(sourceEl, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
     const base64 = dataUrl.split(',')[1] || '';
     if (base64) this.onImageFrame?.(base64, 'image/jpeg');
   }

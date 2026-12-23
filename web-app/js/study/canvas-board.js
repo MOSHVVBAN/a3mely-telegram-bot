@@ -217,16 +217,54 @@ export class StudyCanvasBoard {
           ctx.lineTo(x2 - 12 * Math.cos(ang + 0.5), y2 - 12 * Math.sin(ang + 0.5));
           ctx.stroke();
         }
-      } else if (a.shape === 'highlight') {
-        ctx.globalAlpha = 0.3;
-        ctx.fillRect(x, y, bw * progress, bh);
+      } else if (s.data.shape === 'highlight') {
+        const hw = Math.max(12, bw * progress);
+        const hh = Math.max(18, bh);
+        ctx.save();
+        ctx.globalAlpha = 0.36;
+        ctx.fillStyle = a.color || '#eab308';
+        if (ctx.roundRect) {
+          ctx.beginPath();
+          ctx.roundRect(x, y, hw, hh, 6);
+          ctx.fill();
+        } else {
+          ctx.fillRect(x, y, hw, hh);
+        }
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = a.color || '#eab308';
+        ctx.strokeRect(x, y, hw, hh);
+        ctx.restore();
       }
-      if (a.text && progress > 0.72) {
-        ctx.globalAlpha = Math.min(1, (progress - 0.72) / 0.28);
-        ctx.font = 'bold 18px system-ui, -apple-system, sans-serif';
-        const tx = a.shape === 'arrow' ? x2 + 8 : x;
-        const ty = a.shape === 'circle' ? y - r - 8 : y - 8;
-        ctx.fillText(a.text, tx, Math.max(24, ty));
+      if (a.text && progress > 0.65) {
+        const alpha = Math.min(1, (progress - 0.65) / 0.35);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = 'bold 16px system-ui, -apple-system, sans-serif';
+        const tx = Math.max(10, Math.min(w - 160, a.shape === 'arrow' ? x2 + 8 : x));
+        const ty = Math.max(30, Math.min(h - 16, a.shape === 'circle' ? y - r - 10 : y - 10));
+        const metrics = ctx.measureText(a.text);
+        const padX = 10;
+        const boxW = Math.min(w - tx - 8, metrics.width + padX * 2);
+        const boxH = 28;
+        const boxY = ty - 20;
+        ctx.fillStyle = 'rgba(17, 24, 39, 0.88)';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.32)';
+        ctx.shadowBlur = 8;
+        if (ctx.roundRect) {
+          ctx.beginPath();
+          ctx.roundRect(tx - padX / 2, boxY, boxW, boxH, 8);
+          ctx.fill();
+        } else {
+          ctx.fillRect(tx - padX / 2, boxY, boxW, boxH);
+        }
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = a.color || '#eab308';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(a.text, tx + padX / 2, ty - 1);
+        ctx.restore();
       }
     }
     ctx.restore();

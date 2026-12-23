@@ -154,7 +154,11 @@
 }
 .sr-tile.speaking {
   border-color: #8ab4f8;
-  box-shadow: 0 0 0 2px rgba(138, 180, 248, 0.28);
+  box-shadow: 0 0 0 2px rgba(138, 180, 248, 0.28), 0 0 24px rgba(138, 180, 248, 0.22);
+}
+.sr-tile.student.speaking {
+  border-color: #34a853;
+  box-shadow: 0 0 0 2px rgba(52, 168, 83, 0.34), 0 0 26px rgba(52, 168, 83, 0.24);
 }
 
 .sr-avatar-ring {
@@ -165,6 +169,12 @@
 }
 .sr-tile.speaking .sr-avatar-ring {
   box-shadow: 0 0 0 8px rgba(138, 180, 248, 0.14);
+}
+.sr-tile.student .sr-avatar-ring {
+  background: rgba(52, 168, 83, 0.08);
+}
+.sr-tile.student.speaking .sr-avatar-ring {
+  box-shadow: 0 0 0 9px rgba(52, 168, 83, 0.18), 0 0 22px rgba(52, 168, 83, 0.28);
 }
 .sr-avatar {
   width: 108px;
@@ -260,6 +270,9 @@
   border-radius: 2px;
   background: #8ab4f8;
   transition: height 0.12s ease;
+}
+.sr-tile.student .sr-eq span {
+  background: #34a853;
 }
 .sr-tile.speaking .sr-eq span:nth-child(1) { animation: srEq 0.7s infinite ease-in-out; }
 .sr-tile.speaking .sr-eq span:nth-child(2) { animation: srEq 0.7s infinite ease-in-out 0.15s; }

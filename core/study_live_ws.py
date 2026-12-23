@@ -185,9 +185,9 @@ def _build_setup_message(
                 "automaticActivityDetection": {
                     "disabled": False,
                     "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
-                    "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
-                    "prefixPaddingMs": 250,
-                    "silenceDurationMs": 900,
+                    "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+                    "prefixPaddingMs": 200,
+                    "silenceDurationMs": 450,
                 }
             },
             "outputAudioTranscription": {},

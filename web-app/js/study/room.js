@@ -38,6 +38,7 @@ let startedAt = 0;
 let currentMode = 'explain';
 let currentTopic = '';
 let isMuted = false;
+let userSpeakingTimer = null;
 
 const ICONS = {
   mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>',
@@ -104,10 +105,13 @@ function ensureModal() {
               ${ICONS.micOff}
               <span>مكتوم</span>
             </div>
-            <div class="sr-avatar">${userInit}</div>
+            <div class="sr-avatar-ring">
+              <div class="sr-avatar" id="sr-student-avatar">${userInit}</div>
+            </div>
             <div class="sr-tile-role">أنت</div>
             <div class="sr-tile-footer">
               <span>${userName}</span>
+              <span class="sr-eq" aria-hidden="true"><span></span><span></span><span></span></span>
             </div>
           </div>
         </div>
@@ -238,6 +242,8 @@ function startTimer() {
 function cleanupSession() {
   clearInterval(timerId);
   timerId = null;
+  clearTimeout(userSpeakingTimer);
+  userSpeakingTimer = null;
   idleGuard?.stop();
   idleGuard = null;
   micStartPromise = null;
@@ -327,6 +333,12 @@ function bindEvents(el) {
     e.currentTarget.innerHTML = isMuted ? ICONS.micOff : ICONS.mic;
     e.currentTarget.title = isMuted ? 'تشغيل المايك' : 'كتم المايك';
     el.querySelector('#sr-student-tile')?.classList.toggle('is-muted', isMuted);
+    if (isMuted) {
+      clearTimeout(userSpeakingTimer);
+      el.querySelector('#sr-student-tile')?.classList.remove('speaking');
+      const sAv = el.querySelector('#sr-student-avatar');
+      if (sAv) sAv.style.transform = 'scale(1)';
+    }
     idleGuard?.touch();
   });
 
@@ -673,6 +685,8 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   });
 
   const avatarEl = el.querySelector('#sr-tutor-avatar');
+  const studentAvatarEl = el.querySelector('#sr-student-avatar');
+  const studentTileEl = el.querySelector('#sr-student-tile');
   idleGuard = new StudyIdleGuard({
     warnMs: 90_000,
     endMs: 180_000,
@@ -692,7 +706,23 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   audioEngine = new StudyAudioEngine({
     onPcmChunk: (b64) => sendWs({ type: 'audio', data: b64 }),
     onLevel: (rms, who) => {
-      if (who === 'user' && rms > 0.035) idleGuard?.touch();
+      if (who === 'user') {
+        const isTalking = !isMuted && rms > 0.022;
+        if (isTalking) {
+          idleGuard?.touch();
+          studentTileEl?.classList.add('speaking');
+          clearTimeout(userSpeakingTimer);
+          userSpeakingTimer = setTimeout(() => {
+            studentTileEl?.classList.remove('speaking');
+            if (studentAvatarEl) studentAvatarEl.style.transform = 'scale(1)';
+          }, 280);
+        }
+        if (studentAvatarEl) {
+          const scale = isTalking ? 1 + Math.min(0.12, rms * 1.15) : 1;
+          studentAvatarEl.style.transform = `scale(${scale.toFixed(3)})`;
+        }
+        return;
+      }
       if (!avatarEl) return;
       const scale = 1 + Math.min(0.14, rms * 1.1);
       avatarEl.style.transform = `scale(${scale.toFixed(3)})`;
