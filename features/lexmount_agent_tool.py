@@ -165,7 +165,16 @@ async def execute_browser_interact(
                 if sid:
                     opened = await _run_cli("action", "open-url", "--session-id", sid, "--url", active_url, timeout_sec=28.0)
             if not opened.get("ok"):
-                return f"OPEN_FAILED: تعذر فتح {active_url} — جرب رابطاً آخر أو أعد المحاولة."
+                from features.playwright_interactive import run_playwright_interactive_action
+
+                return await run_playwright_interactive_action(
+                    user_id,
+                    act,
+                    url=active_url,
+                    target=target,
+                    value=value,
+                    selector=selector,
+                )
             await asyncio.sleep(2.2)
             note = f"[تم فتح {active_url}]"
 
