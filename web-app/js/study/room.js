@@ -12,10 +12,12 @@ import {
 import { showToast, switchView } from '../ui.js';
 import { StudyAudioEngine } from './audio-engine.js';
 import { StudyBoardController } from './board.js';
+import { captureAnnotatedBoardDataUrl } from './board-export.js';
 import { StudyCameraFeed } from './camera-feed.js';
 import { StudyCanvasBoard } from './canvas-board.js';
 import { StudyIdleGuard } from './idle-guard.js';
 import { StudyLaserPointer } from './laser-pointer.js';
+import { openNotebookSheetPrintView } from './notebook-export.js';
 import { StudyPdfViewer } from './pdf-viewer.js';
 import { StudyWhiteboard } from './whiteboard.js';
 
@@ -523,6 +525,12 @@ function connectLive() {
 async function finishAndShowRecap() {
   const transcript = boardCtrl?.getTranscriptText() || '';
   const topic = (currentTopic || 'جلسة مذاكرة').trim();
+  const savedCards = (whiteboard?.items || []).slice();
+  const presentArea = document.getElementById('sr-present-area');
+  const boardSnapshot =
+    presentArea?.classList.contains('has-media') && canvasBoard?.canvas
+      ? captureAnnotatedBoardDataUrl({ hostEl: presentArea, drawCanvas: canvasBoard.canvas })
+      : '';
   cleanupSession();
 
   const body = document.getElementById('sr-body');
@@ -559,12 +567,22 @@ async function finishAndShowRecap() {
           <p style="margin:0 0 12px;font-size:12.5px;color:#188038;font-weight:600">تم حفظ الملخص والكويز تلقائياً في قائمة المحادثات.</p>
           <pre style="white-space:pre-wrap;font-family:inherit;margin:0">${text.replace(/</g, '&lt;')}</pre>
           <div class="sr-recap-actions">
+            <button type="button" class="sr-recap-btn" id="sr-export-notebook">تصدير Notebook PDF</button>
             <button type="button" class="sr-recap-btn" id="sr-copy-recap">نسخ</button>
             <button type="button" class="sr-recap-btn" id="sr-open-chat">فتح في الشات</button>
             <button type="button" class="sr-recap-btn primary" id="sr-close-overlay">إغلاق</button>
           </div>
         </div>
       `;
+      body.querySelector('#sr-export-notebook')?.addEventListener('click', () => {
+        openNotebookSheetPrintView({
+          topic,
+          dateStr: new Date().toLocaleDateString('ar-EG', { dateStyle: 'medium' }),
+          boardDataUrl: boardSnapshot,
+          cards: savedCards,
+          recap: text,
+        });
+      });
       body.querySelector('#sr-copy-recap')?.addEventListener('click', () => {
         navigator.clipboard?.writeText(text).catch(() => {});
         showToast('تم نسخ ملخص الجلسة');

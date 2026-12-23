@@ -2,8 +2,8 @@
 // Composites the visible background (ruled notebook, PDF canvas, image slide, or live video frame)
 // together with the drawing overlay canvas into a single crisp downloadable PNG.
 
-export function exportAnnotatedBoardPng({ hostEl, drawCanvas, filename = 'a3mely-study-board.png' }) {
-  if (!hostEl || !drawCanvas) return false;
+export function captureAnnotatedBoardDataUrl({ hostEl, drawCanvas }) {
+  if (!hostEl || !drawCanvas) return '';
   const rect = hostEl.getBoundingClientRect();
   const w = Math.max(1, Math.round(rect.width));
   const h = Math.max(1, Math.round(rect.height));
@@ -50,11 +50,19 @@ export function exportAnnotatedBoardPng({ hostEl, drawCanvas, filename = 'a3mely
 
   // 3) Composite the Samsung Notes drawing layer
   ctx.drawImage(drawCanvas, 0, 0, w, h);
+  try {
+    return out.toDataURL('image/png');
+  } catch (_) {
+    return '';
+  }
+}
 
-  // 4) Trigger download
+export function exportAnnotatedBoardPng({ hostEl, drawCanvas, filename = 'a3mely-study-board.png' }) {
+  const dataUrl = captureAnnotatedBoardDataUrl({ hostEl, drawCanvas });
+  if (!dataUrl) return false;
   const link = document.createElement('a');
   link.download = filename;
-  link.href = out.toDataURL('image/png');
+  link.href = dataUrl;
   document.body.appendChild(link);
   link.click();
   link.remove();
