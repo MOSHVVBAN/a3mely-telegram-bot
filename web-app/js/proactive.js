@@ -109,20 +109,59 @@ function bindNotificationToggle() {
       return;
     }
     const perm = Notification.permission;
+    const savedOn = localStorage.getItem('a3mely_notifs_enabled') === '1';
+    if (perm === 'granted' && !savedOn) {
+      localStorage.setItem('a3mely_notifs_enabled', '1');
+    } else if (perm === 'denied') {
+      localStorage.removeItem('a3mely_notifs_enabled');
+    }
     if (badge) {
-      badge.textContent = perm === 'granted' ? 'مفعّلة' : perm === 'denied' ? 'محظورة' : 'غير مفعّلة';
+      badge.textContent = perm === 'granted' ? 'مفعّلة' : perm === 'denied' ? 'محظورة من المتصفح' : 'غير مفعّلة';
       badge.classList.toggle('is-linked', perm === 'granted');
     }
-    btn.textContent = perm === 'granted' ? 'الإشعارات مفعّلة' : 'تفعيل الإشعارات';
+    btn.textContent = perm === 'granted' ? 'اختبار الإشعارات' : perm === 'denied' ? 'مفعّل من الإعدادات فقط' : 'تفعيل الإشعارات';
   };
   sync();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) sync();
+  });
+  window.addEventListener('focus', sync);
 
   btn.addEventListener('click', async () => {
     if (!('Notification' in window)) return;
-    const perm = await Notification.requestPermission();
-    sync();
-    if (perm === 'granted') {
-      showToast('تم تفعيل إشعارات المتصفح والموبايل');
+    if (Notification.permission === 'granted') {
+      showOsNotification({
+        id: `test_${Date.now()}`,
+        title: 'A3MELY | اعملي',
+        body: 'الإشعارات شغّالة تمام وهتوصلك حتى لو التبويب في الخلفية.',
+      });
+      showToast('تم إرسال إشعار تجريبي');
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      showToast('الإشعارات محظورة من المتصفح — اضغط على أيقونة القفل جنب الرابط واسمح بيها');
+      sync();
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      sync();
+      if (perm === 'granted') {
+        localStorage.setItem('a3mely_notifs_enabled', '1');
+        showToast('تم تفعيل إشعارات المتصفح والموبايل');
+        showOsNotification({
+          id: `welcome_${Date.now()}`,
+          title: 'A3MELY | اعملي',
+          body: 'تم تفعيل الإشعارات بنجاح.',
+        });
+      } else if (perm === 'denied') {
+        showToast('تم رفض إذن الإشعارات — تقدر تفعّله من إعدادات المتصفح');
+      } else {
+        showToast('لم يتم تأكيد إذن الإشعارات — جرب تضغط «سماح» لما يظهر الطلب');
+      }
+    } catch (_) {
+      sync();
+      showToast('تعذر طلب إذن الإشعارات في هذا المتصفح');
     }
   });
 }
