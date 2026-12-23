@@ -36,7 +36,7 @@ export class StudyCanvasBoard {
 
     const cursor = document.createElement('div');
     cursor.className = 'sr-pen-cursor';
-    cursor.innerHTML = '✎';
+    cursor.innerHTML = '<span>✎</span><span style="font-size:11px;font-weight:600">اعملي</span>';
     this.cursorEl = cursor;
     this.hostEl.appendChild(cursor);
 
@@ -301,8 +301,9 @@ export class StudyCanvasBoard {
                 px += (annotation.w / 1000) * w * t;
               }
               this.cursorEl.style.opacity = '1';
-              this.cursorEl.style.color = annotation.color || '#ec4899';
-              this.cursorEl.style.transform = `translate(${px}px, ${py - 22}px)`;
+              this.cursorEl.style.borderColor = annotation.color || '#ec4899';
+              this.cursorEl.style.border = `1.5px solid ${annotation.color || '#ec4899'}`;
+              this.cursorEl.style.transform = `translate(${px}px, ${py - 28}px)`;
             }
 
             if (t < 1) {
