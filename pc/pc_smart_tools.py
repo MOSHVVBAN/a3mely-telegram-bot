@@ -130,7 +130,11 @@ def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark, bot=None, chat_id: i
 
         if m == "open":
             if chosen == "none":
-                return "⚠️ مفيش كمبيوتر أو موبايل مربوط حالياً — اربط اللاب من /pc أو الموبايل من /phone."
+                from features.lexmount_agent_tool import execute_browser_interact
+
+                return await execute_browser_interact(
+                    user_id, action="open", url=clean_url, bot=bot, chat_id=chat_id
+                )
             if chosen == "pc":
                 ok, msg, _ = await send_command_to_pc(user_id, "web_open", {"url": clean_url}, timeout_sec=15.0)
                 if ok or not decision["phone_online"]:
