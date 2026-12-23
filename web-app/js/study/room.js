@@ -2,9 +2,17 @@
 // Orchestrates participant tiles, screen/slide presentation, collapsible chat drawer,
 // circular bottom dock, StudyAudioEngine, StudyBoardController, and end-of-call recap.
 import { getApiBase, getSessionToken, getUserName } from '../config.js';
-import { showToast } from '../ui.js';
+import { renderWelcomeAndHistory } from '../chat.js';
+import {
+  appendMessageToActiveThread,
+  createNewThread,
+  renderThreadsSidebar,
+  setActiveThreadTitle,
+} from '../threads.js';
+import { showToast, switchView } from '../ui.js';
 import { StudyAudioEngine } from './audio-engine.js';
 import { StudyBoardController } from './board.js';
+import { StudyCameraFeed } from './camera-feed.js';
 import { StudyCanvasBoard } from './canvas-board.js';
 import { StudyIdleGuard } from './idle-guard.js';
 import { StudyPdfViewer } from './pdf-viewer.js';
@@ -14,6 +22,7 @@ let overlayEl = null;
 let ws = null;
 let audioEngine = null;
 let boardCtrl = null;
+let cameraFeed = null;
 let canvasBoard = null;
 let idleGuard = null;
 let pdfViewer = null;
@@ -30,6 +39,7 @@ const ICONS = {
   mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>',
   micOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>',
   screen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/><polyline points="9 10 12 7 15 10"/><line x1="12" y1="7" x2="12" y2="13"/></svg>',
+  cam: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>',
   image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
   chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
   board: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="7" y1="20" x2="17" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/><line x1="7" y1="9" x2="13" y2="9"/><line x1="7" y1="12" x2="17" y2="12"/></svg>',
@@ -141,6 +151,7 @@ function ensureModal() {
 
       <div class="sr-dock-center">
         <button type="button" class="sr-icon-btn" id="sr-mic-btn" title="كتم المايك">${ICONS.mic}</button>
+        <button type="button" class="sr-icon-btn" id="sr-cam-btn" title="كاميرا لايف للكشكول">${ICONS.cam}</button>
         <button type="button" class="sr-icon-btn" id="sr-screen-btn" title="مشاركة الشاشة">${ICONS.screen}</button>
         <button type="button" class="sr-icon-btn" id="sr-upload-btn" title="رفع PDF أو صورة محاضرة">${ICONS.image}</button>
         <button type="button" class="sr-icon-btn" id="sr-wb-btn" title="فتح / إغلاق السبورة">${ICONS.board}<span class="sr-unread-dot"></span></button>
@@ -240,6 +251,8 @@ function cleanupSession() {
   audioEngine = null;
   pdfViewer?.destroy();
   pdfViewer = null;
+  cameraFeed?.stop();
+  cameraFeed = null;
   canvasBoard?.destroy();
   canvasBoard = null;
   boardCtrl?.destroy();
@@ -262,11 +275,13 @@ function closePresentation() {
   const presentArea = document.getElementById('sr-present-area');
   const media = document.getElementById('sr-board-media');
   pdfViewer?.destroy();
+  cameraFeed?.stop();
   boardCtrl?.stopScreenShare();
   canvasBoard?.clear();
   if (media) media.innerHTML = '';
   presentArea?.classList.remove('notebook-bg');
   overlayEl?.querySelector('#sr-screen-btn')?.classList.remove('active');
+  overlayEl?.querySelector('#sr-cam-btn')?.classList.remove('active');
   overlayEl?.querySelector('#sr-wb-btn')?.classList.remove('active');
   markPresenting(false);
 }
@@ -276,11 +291,13 @@ function openBlankNotebookBoard() {
   const label = document.getElementById('sr-board-label');
   const media = document.getElementById('sr-board-media');
   pdfViewer?.destroy();
+  cameraFeed?.stop();
   boardCtrl?.stopScreenShare();
   if (media) media.innerHTML = '';
   if (label) label.textContent = 'سبورة الكتابة والرسم';
   presentArea?.classList.add('notebook-bg');
   overlayEl?.querySelector('#sr-screen-btn')?.classList.remove('active');
+  overlayEl?.querySelector('#sr-cam-btn')?.classList.remove('active');
   overlayEl?.querySelector('#sr-wb-btn')?.classList.add('active');
   markPresenting(true);
 }
@@ -307,9 +324,32 @@ function bindEvents(el) {
     idleGuard?.touch();
   });
 
+  el.querySelector('#sr-cam-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (cameraFeed?.isActive()) {
+      closePresentation();
+      return;
+    }
+    try {
+      pdfViewer?.destroy();
+      boardCtrl?.stopScreenShare();
+      el.querySelector('#sr-present-area')?.classList.remove('notebook-bg');
+      el.querySelector('#sr-screen-btn')?.classList.remove('active');
+      el.querySelector('#sr-wb-btn')?.classList.remove('active');
+      await cameraFeed?.start();
+      btn.classList.add('active');
+      markPresenting(true);
+      sendWs({ type: 'text', text: '[الطالب فتح الكاميرا على الكشكول/الورقة — بص على الصورة وراجع معاه خطوة بخطوة]' });
+    } catch (err) {
+      showToast(err?.message || 'تعذر تشغيل الكاميرا');
+    }
+  });
+
   el.querySelector('#sr-screen-btn')?.addEventListener('click', async (e) => {
     try {
       pdfViewer?.destroy();
+      cameraFeed?.stop();
+      el.querySelector('#sr-cam-btn')?.classList.remove('active');
       const active = await boardCtrl?.toggleScreenShare();
       e.currentTarget.classList.toggle('active', Boolean(active));
       markPresenting(active);
@@ -489,12 +529,26 @@ async function finishAndShowRecap() {
       });
       const data = await resp.json();
       const text = data.recap || 'تم إنهاء الجلسة.';
+      // Auto-save recap & quiz as a permanent Thread in the sidebar
+      try {
+        const threadTitle = `ملخص مذاكرة: ${topic}`.slice(0, 48);
+        const thread = createNewThread();
+        setActiveThreadTitle(threadTitle);
+        appendMessageToActiveThread('user', `ملخص جلسة المذاكرة (${topic})`);
+        appendMessageToActiveThread('assistant', text);
+        renderThreadsSidebar();
+        renderWelcomeAndHistory(thread?.messages || []);
+        showToast('تم حفظ الملخص والكويز في محادثاتك');
+      } catch (_) {}
+
       body.innerHTML = `
         <div class="sr-recap-box">
           <h3 style="margin-top:0">ملخص جلسة المذاكرة</h3>
+          <p style="margin:0 0 12px;font-size:12.5px;color:#188038;font-weight:600">تم حفظ الملخص والكويز تلقائياً في قائمة المحادثات.</p>
           <pre style="white-space:pre-wrap;font-family:inherit;margin:0">${text.replace(/</g, '&lt;')}</pre>
           <div class="sr-recap-actions">
             <button type="button" class="sr-recap-btn" id="sr-copy-recap">نسخ</button>
+            <button type="button" class="sr-recap-btn" id="sr-open-chat">فتح في الشات</button>
             <button type="button" class="sr-recap-btn primary" id="sr-close-overlay">إغلاق</button>
           </div>
         </div>
@@ -502,6 +556,10 @@ async function finishAndShowRecap() {
       body.querySelector('#sr-copy-recap')?.addEventListener('click', () => {
         navigator.clipboard?.writeText(text).catch(() => {});
         showToast('تم نسخ ملخص الجلسة');
+      });
+      body.querySelector('#sr-open-chat')?.addEventListener('click', () => {
+        closeStudyRoom();
+        switchView('chat');
       });
       body.querySelector('#sr-close-overlay')?.addEventListener('click', closeStudyRoom);
       return;
@@ -543,8 +601,18 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
     onImageFrame: (base64, mime) => sendWs({ type: 'image', data: base64, mime }),
   });
 
+  cameraFeed = new StudyCameraFeed({
+    mediaEl: el.querySelector('#sr-board-media'),
+    labelEl: el.querySelector('#sr-board-label'),
+    onFrame: (base64, mime) => {
+      idleGuard?.touch();
+      sendWs({ type: 'image', data: base64, mime });
+    },
+  });
+
   canvasBoard = new StudyCanvasBoard({
     hostEl: el.querySelector('#sr-present-area'),
+    onExport: () => showToast('تم حفظ صورة السبورة بالرسومات'),
   });
 
   pdfViewer = new StudyPdfViewer({

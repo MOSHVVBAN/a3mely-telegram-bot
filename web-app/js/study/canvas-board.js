@@ -3,9 +3,12 @@
 // 1) User freehand drawing (Pen, Highlighter, Eraser, Colors, Undo, Clear) via Pointer Events (Mouse/Touch/Stylus)
 // 2) Live human-like animated strokes from A3MELY (`draw_on_board` tool): circle, underline, arrow, highlight, text
 
+import { exportAnnotatedBoardPng } from './board-export.js';
+
 export class StudyCanvasBoard {
-  constructor({ hostEl }) {
+  constructor({ hostEl, onExport }) {
     this.hostEl = hostEl;
+    this.onExport = onExport;
     this.canvas = null;
     this.ctx = null;
     this.cursorEl = null;
@@ -50,6 +53,7 @@ export class StudyCanvasBoard {
       <button type="button" class="sr-nb-color" data-color="#16a34a" style="background:#16a34a" aria-label="أخضر"></button>
       <span class="sr-nb-sep"></span>
       <button type="button" class="sr-nb-btn" data-act="undo" title="تراجع">تراجع</button>
+      <button type="button" class="sr-nb-btn" data-act="save" title="حفظ السبورة كصورة">حفظ</button>
       <button type="button" class="sr-nb-btn danger" data-act="clear" title="مسح الكل">تنظيف</button>
     `;
     this.toolbarEl = bar;
@@ -92,6 +96,14 @@ export class StudyCanvasBoard {
       });
     });
     this.toolbarEl.querySelector('[data-act="undo"]')?.addEventListener('click', () => this.undo());
+    this.toolbarEl.querySelector('[data-act="save"]')?.addEventListener('click', () => {
+      const ok = exportAnnotatedBoardPng({
+        hostEl: this.hostEl,
+        drawCanvas: this.canvas,
+        filename: `a3mely-board-${Date.now()}.png`,
+      });
+      if (ok) this.onExport?.();
+    });
     this.toolbarEl.querySelector('[data-act="clear"]')?.addEventListener('click', () => this.clear());
 
     const getPt = (e) => {
