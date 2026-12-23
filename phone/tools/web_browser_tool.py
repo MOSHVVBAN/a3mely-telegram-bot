@@ -94,7 +94,37 @@ def build_web_browser_tool(user_id: int, _mark, bot=None, chat_id: int = 0) -> l
             }
             if job_meta:
                 payload.update(job_meta)
-            _, result_msg = await execute_action_directly(user_id, "web_interact", payload)
+            ok_direct, result_msg = await execute_action_directly(user_id, "web_interact", payload)
+            if not ok_direct:
+                # No paired phone online -> seamlessly execute via cloud/Playwright/HTTP Form Engine!
+                try:
+                    import json as _json
+                    from features.lexmount_agent_tool import execute_browser_interact
+
+                    parsed_list = _json.loads(clean_fields)
+                    batch_map: dict[str, str] = {}
+                    if isinstance(parsed_list, list):
+                        for item in parsed_list:
+                            if isinstance(item, dict) and item.get("target"):
+                                batch_map[str(item["target"])] = str(item.get("value") or "")
+                    elif isinstance(parsed_list, dict):
+                        batch_map = {str(k): str(v) for k, v in parsed_list.items()}
+                    await execute_browser_interact(user_id, action="open", url=clean_url, bot=bot, chat_id=chat_id)
+                    if batch_map:
+                        return await execute_browser_interact(
+                            user_id,
+                            action="fill_form",
+                            url=clean_url,
+                            target=clean_btn,
+                            value=_json.dumps(batch_map, ensure_ascii=False),
+                            bot=bot,
+                            chat_id=chat_id,
+                        )
+                    return await execute_browser_interact(
+                        user_id, action="submit", url=clean_url, target=clean_btn, bot=bot, chat_id=chat_id
+                    )
+                except Exception:
+                    pass
             return result_msg
         from phone.tools.apps_and_sites import resolve_website_homepage_url
 
