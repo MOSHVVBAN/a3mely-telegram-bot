@@ -50,6 +50,11 @@ class _FormPageParser(HTMLParser):
         self._cur_a_href: str | None = None
         self._cur_a_txt: list[str] = []
         self._cur_btn: list[str] | None = None
+        self._cur_select: dict[str, Any] | None = None
+        self._cur_opt_val: str | None = None
+        self._cur_opt_txt: list[str] = []
+        self.labels_by_for: dict[str, str] = {}
+        self._cur_label_for: str = ""
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         t = tag.lower()
@@ -69,29 +74,38 @@ class _FormPageParser(HTMLParser):
             self.forms.append(self._cur_form)
         elif t == "label":
             self._cur_label = []
+            self._cur_label_for = ad.get("for") or ""
         elif t == "a" and ad.get("href"):
             self._cur_a_href = urljoin(self.base_url, ad["href"])
             self._cur_a_txt = []
         elif t == "button":
             self._cur_btn = []
+        elif t == "option" and self._cur_select is not None:
+            self._cur_opt_val = ad.get("value") if "value" in ad else None
+            self._cur_opt_txt = []
         elif t in ("input", "textarea", "select") and self._cur_form is not None:
             ftype = (ad.get("type") or ("textarea" if t == "textarea" else ("select" if t == "select" else "text"))).lower()
             name = ad.get("name") or ""
+            fid = ad.get("id") or ""
             if ftype == "hidden":
                 if name:
                     self._cur_form["hidden"][name] = ad.get("value") or ""
             elif ftype not in ("submit", "button", "image", "reset"):
                 lbl_txt = " ".join(self._cur_label or []).strip() if self._cur_label is not None else ""
-                self._cur_form["fields"].append(
-                    {
-                        "name": name,
-                        "id": ad.get("id") or "",
-                        "type": ftype,
-                        "placeholder": ad.get("placeholder") or "",
-                        "label": lbl_txt,
-                        "value": ad.get("value") or "",
-                    }
-                )
+                if not lbl_txt and fid and fid in self.labels_by_for:
+                    lbl_txt = self.labels_by_for[fid]
+                fld_obj: dict[str, Any] = {
+                    "name": name,
+                    "id": fid,
+                    "type": ftype,
+                    "placeholder": ad.get("placeholder") or "",
+                    "label": lbl_txt,
+                    "value": ad.get("value") or "",
+                    "options": [],
+                }
+                self._cur_form["fields"].append(fld_obj)
+                if t == "select":
+                    self._cur_select = fld_obj
             elif ftype == "submit" and ad.get("value"):
                 self.buttons.append(ad["value"].strip())
 
@@ -105,11 +119,23 @@ class _FormPageParser(HTMLParser):
         elif t == "form":
             self._cur_form = None
         elif t == "label":
-            if self._cur_form and self._cur_form["fields"] and self._cur_label:
-                lbl = " ".join(self._cur_label).strip()
-                if lbl and not self._cur_form["fields"][-1].get("label"):
+            lbl = " ".join(self._cur_label or []).strip()
+            if lbl and self._cur_label_for:
+                self.labels_by_for[self._cur_label_for] = lbl
+            if self._cur_form and self._cur_form["fields"] and lbl:
+                if not self._cur_form["fields"][-1].get("label"):
                     self._cur_form["fields"][-1]["label"] = lbl
             self._cur_label = None
+            self._cur_label_for = ""
+        elif t == "select":
+            self._cur_select = None
+        elif t == "option" and self._cur_select is not None:
+            opt_txt = " ".join(self._cur_opt_txt).strip()
+            opt_val = opt_txt if self._cur_opt_val is None else self._cur_opt_val
+            if opt_val or opt_txt:
+                self._cur_select["options"].append((opt_val, opt_txt or opt_val))
+            self._cur_opt_val = None
+            self._cur_opt_txt = []
         elif t == "a" and self._cur_a_href:
             txt = " ".join(self._cur_a_txt).strip()[:50]
             if txt:
@@ -136,6 +162,8 @@ class _FormPageParser(HTMLParser):
             self._cur_a_txt.append(txt)
         if self._cur_btn is not None:
             self._cur_btn.append(txt)
+        if self._cur_select is not None and self._cur_opt_txt is not None:
+            self._cur_opt_txt.append(txt)
         self.text_parts.append(txt)
 
 
@@ -166,7 +194,11 @@ def _render_snapshot(url: str, p: _FormPageParser) -> str:
         for fld in f["fields"]:
             key = fld["name"] or fld["id"] or fld["placeholder"] or fld["type"]
             lbl = fld["label"][:40]
-            all_fields.append(f"• {key} [{lbl}] ({fld['type']})" if lbl and lbl != key else f"• {key} ({fld['type']})")
+            if fld["type"] == "select" and fld.get("options"):
+                opts = " | ".join(f"{t}={v}" for v, t in fld["options"][:8] if v)
+                all_fields.append(f"• {key} [{lbl}] (select: {opts})")
+            else:
+                all_fields.append(f"• {key} [{lbl}] ({fld['type']})" if lbl and lbl != key else f"• {key} ({fld['type']})")
     if all_fields:
         parts.append("FORM_FIELDS:\n" + "\n".join(all_fields[:22]))
     if p.buttons:
@@ -244,6 +276,15 @@ def _sync_http_action(
                     if str(val_found).lower() not in ("0", "false", "no", "off"):
                         payload[fname] = fld["value"] or "1"
                         matched.append(fname)
+                elif fld["type"] == "select" and fld.get("options"):
+                    nv = _norm(str(val_found))
+                    resolved = str(val_found)
+                    for ov, ot in fld["options"]:
+                        if nv == _norm(ov) or nv in _norm(ot):
+                            resolved = ov
+                            break
+                    payload[fname] = resolved
+                    matched.append(fname)
                 else:
                     payload[fname] = str(val_found)
                     matched.append(fname)

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 _LAST_SCREENSHOT_TS: dict[int, float] = {}
+_FALLBACK_SESSION_TS: dict[int, float] = {}
 _URL_RE = re.compile(r"https?://[^\s<>'\"()]+", re.I)
 _SHOT_CUES = (
     "اسكرين شوت", "سكرين شوت", "اسكرين", "سكرين",
@@ -141,9 +142,17 @@ async def execute_browser_interact(
     if not ok_u:
         return err_u
 
+    # If a previous `open` in this session fell back to Playwright/HTTP, route follow-up actions there directly
+    if act != "open" and (time.time() - _FALLBACK_SESSION_TS.get(user_id, 0.0)) < 180.0:
+        from features.playwright_interactive import run_playwright_interactive_action
+
+        return await run_playwright_interactive_action(
+            user_id, act, url=active_url, target=target, value=value, selector=selector
+        )
+
     sid, reused = await acquire_user_lexmount_session(user_id, active_url, _run_cli)
     if not sid:
-        # Full stateful Playwright fallback for ALL interactive actions (open/snapshot/click/fill/submit/scroll/back)
+        _FALLBACK_SESSION_TS[user_id] = time.time()
         from features.playwright_interactive import run_playwright_interactive_action
 
         return await run_playwright_interactive_action(
@@ -165,6 +174,7 @@ async def execute_browser_interact(
                 if sid:
                     opened = await _run_cli("action", "open-url", "--session-id", sid, "--url", active_url, timeout_sec=28.0)
             if not opened.get("ok"):
+                _FALLBACK_SESSION_TS[user_id] = time.time()
                 from features.playwright_interactive import run_playwright_interactive_action
 
                 return await run_playwright_interactive_action(
@@ -175,6 +185,7 @@ async def execute_browser_interact(
                     value=value,
                     selector=selector,
                 )
+            _FALLBACK_SESSION_TS.pop(user_id, None)
             await asyncio.sleep(2.2)
             note = f"[تم فتح {active_url}]"
 

@@ -32,7 +32,7 @@ _SNAPSHOT_JS = """
     .filter(el => el.offsetParent !== null && !el.disabled && el.tabIndex !== -1 && !el.classList.contains('hidden'))
     .filter(el => !['hidden','submit','button','image','reset'].includes((el.type || '').toLowerCase()))
     .map(el => {
-      const parentLbl = (el.closest('label') && el.closest('label').innerText || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      const parentLbl = (el.closest('label') && el.closest('label').innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 40);
       const key = el.name || el.id || el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.type || 'field';
       const lbl = parentLbl && parentLbl !== key ? `${key} [${parentLbl}]` : key;
       return `${lbl} (${(el.type || el.tagName).toLowerCase()})`;
