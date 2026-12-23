@@ -93,7 +93,7 @@ export class StudyAudioEngine {
     this.hpFilter.frequency.value = 110;
     this.hpFilter.Q.value = 0.7;
 
-    this.processor = this.inputCtx.createScriptProcessor(2048, 1, 1);
+    this.processor = this.inputCtx.createScriptProcessor(4096, 1, 1);
 
     this.processor.onaudioprocess = (e) => {
       if (this.muted) return;

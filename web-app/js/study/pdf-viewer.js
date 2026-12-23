@@ -152,13 +152,13 @@ export class StudyPdfViewer {
     const w = this.canvasEl.width;
     const h = this.canvasEl.height;
     if (!w || !h) return;
-    const maxDim = 960;
+    const maxDim = 768;
     const scale = Math.min(1, maxDim / Math.max(w, h));
     const tmp = document.createElement('canvas');
     tmp.width = Math.round(w * scale);
     tmp.height = Math.round(h * scale);
     tmp.getContext('2d').drawImage(this.canvasEl, 0, 0, tmp.width, tmp.height);
-    const dataUrl = tmp.toDataURL('image/jpeg', 0.72);
+    const dataUrl = tmp.toDataURL('image/jpeg', 0.65);
     const b64 = dataUrl.split(',')[1] || '';
     if (b64) this.onPageFrame?.(b64, 'image/jpeg');
   }

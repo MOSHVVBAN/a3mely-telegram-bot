@@ -12,6 +12,8 @@ export class StudyBoardController {
     this.screenStream = null;
     this.videoEl = null;
     this.frameTimer = null;
+    this.lastFrameSig = '';
+    this.lastFrameSentAt = 0;
     this.transcript = [];
   }
 
@@ -93,8 +95,8 @@ export class StudyBoardController {
         setTimeout(done, 1200);
       });
     }
-    this._captureVideoFrame();
-    this.frameTimer = setInterval(() => this._captureVideoFrame(), 2000);
+    this._captureVideoFrame(true);
+    this.frameTimer = setInterval(() => this._captureVideoFrame(false), 3500);
     return true;
   }
 
@@ -109,25 +111,33 @@ export class StudyBoardController {
     }
   }
 
-  _emitCompressedImage(sourceEl) {
+  _emitCompressedImage(sourceEl, force = true) {
     const w = sourceEl.naturalWidth || sourceEl.videoWidth || 0;
     const h = sourceEl.naturalHeight || sourceEl.videoHeight || 0;
     if (!w || !h) return;
-    const maxDim = 1024;
+    const maxDim = 768;
     const scale = Math.min(1, maxDim / Math.max(w, h));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(w * scale);
     canvas.height = Math.round(h * scale);
     const ctx = canvas.getContext('2d');
     ctx.drawImage(sourceEl, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.62);
     const base64 = dataUrl.split(',')[1] || '';
-    if (base64) this.onImageFrame?.(base64, 'image/jpeg');
+    if (!base64) return;
+    const sig = `${base64.length}:${base64.slice(0, 64)}:${base64.slice(-64)}`;
+    const now = Date.now();
+    if (!force && sig === this.lastFrameSig && now - this.lastFrameSentAt < 12_000) {
+      return;
+    }
+    this.lastFrameSig = sig;
+    this.lastFrameSentAt = now;
+    this.onImageFrame?.(base64, 'image/jpeg');
   }
 
-  _captureVideoFrame() {
+  _captureVideoFrame(force = false) {
     if (!this.videoEl || this.videoEl.readyState < 2) return;
-    this._emitCompressedImage(this.videoEl);
+    this._emitCompressedImage(this.videoEl, force);
   }
 
   destroy() {
