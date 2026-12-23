@@ -122,6 +122,13 @@ def build_web_browser_tool(user_id: int, _mark, bot=None, chat_id: int = 0) -> l
                     return pc_msg
             except Exception:
                 pass
+            # No paired phone/PC online -> seamlessly open via cloud/Playwright browser_interact!
+            try:
+                from features.lexmount_agent_tool import execute_browser_interact
+
+                return await execute_browser_interact(user_id, action="open", url=safe_open_url, bot=bot, chat_id=chat_id)
+            except Exception:
+                pass
             return ph_msg
 
         action = "web_login" if m_norm == "login" else "web_read"
