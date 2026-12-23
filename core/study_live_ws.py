@@ -542,19 +542,27 @@ def build_study_live_router() -> APIRouter:
                             await gem_ws.send(json.dumps(payload))
 
                 async def gemini_to_client() -> None:
-                    async for raw in gem_ws:
-                        events, tool_resps = _parse_gemini_event(raw, user_id=uid, topic=topic)
-                        for event in events:
-                            await websocket.send_json(event)
-                        if tool_resps:
-                            await gem_ws.send(json.dumps({"toolResponse": {"functionResponses": tool_resps}}))
+                    try:
+                        async for raw in gem_ws:
+                            events, tool_resps = _parse_gemini_event(raw, user_id=uid, topic=topic)
+                            for event in events:
+                                await websocket.send_json(event)
+                            if tool_resps:
+                                await gem_ws.send(json.dumps({"toolResponse": {"functionResponses": tool_resps}}))
+                    finally:
+                        close_code = getattr(gem_ws, "close_code", None)
+                        close_reason = getattr(gem_ws, "close_reason", None)
+                        logger.warning(
+                            "Gemini Live upstream stream ended (uid=%s, code=%s, reason=%s)",
+                            uid,
+                            close_code,
+                            close_reason,
+                        )
 
-                tasks = [
-                    asyncio.create_task(client_to_gemini()),
-                    asyncio.create_task(gemini_to_client()),
-                ]
+                c2g = asyncio.create_task(client_to_gemini())
+                g2c = asyncio.create_task(gemini_to_client())
                 done, pending = await asyncio.wait(
-                    tasks,
+                    [c2g, g2c],
                     timeout=_MAX_SESSION_SECONDS,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
@@ -563,6 +571,19 @@ def build_study_live_router() -> APIRouter:
                 if not done:
                     try:
                         await websocket.send_json({"type": "timeout", "message": "انتهى وقت الجلسة — جاري تجهيز الملخص"})
+                    except Exception:
+                        pass
+                elif g2c in done and c2g not in done:
+                    exc = g2c.exception() if not g2c.cancelled() else None
+                    if exc:
+                        logger.warning("Gemini Live task error (uid=%s): %s", uid, exc)
+                    try:
+                        await websocket.send_json(
+                            {
+                                "type": "error",
+                                "message": "انقطع الاتصال الصوتي مؤقتاً — اضغط إعادة المحاولة",
+                            }
+                        )
                     except Exception:
                         pass
         except WebSocketDisconnect:

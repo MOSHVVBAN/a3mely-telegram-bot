@@ -36,7 +36,9 @@ let whiteboard = null;
 let micStartPromise = null;
 let keydownHandler = null;
 let timerId = null;
+let pingTimerId = null;
 let greetTimerId = null;
+let isClosingManually = false;
 let hasGreeted = false;
 let activePresentation = 'none'; // none | screen | camera | pdf | image | notebook
 let startedAt = 0;
@@ -222,7 +224,12 @@ function appendCaption(role, text, appendToLast = false) {
 function sendWs(payload) {
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(payload));
+    return true;
   }
+  if (payload?.type === 'text' && !isClosingManually) {
+    showToast('الاتصال اتقطع — اضغط إعادة المحاولة');
+  }
+  return false;
 }
 
 function startTimer() {
@@ -239,8 +246,11 @@ function startTimer() {
 }
 
 function cleanupSession() {
+  isClosingManually = true;
   clearInterval(timerId);
   timerId = null;
+  clearInterval(pingTimerId);
+  pingTimerId = null;
   clearTimeout(greetTimerId);
   greetTimerId = null;
   hasGreeted = false;
@@ -483,6 +493,9 @@ function bindEvents(el) {
 }
 
 function connectLive() {
+  isClosingManually = false;
+  clearInterval(pingTimerId);
+  pingTimerId = null;
   if (ws) {
     try {
       ws.close();
@@ -510,6 +523,12 @@ function connectLive() {
     if (msg.type === 'ready') {
       startTimer();
       idleGuard?.start();
+      clearInterval(pingTimerId);
+      pingTimerId = setInterval(() => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'ping' }));
+        }
+      }, 20_000);
       const micRes = micStartPromise ? await micStartPromise : null;
       setStatus(micRes === null ? 'متصل بدون مايك' : 'متصل الآن', 'live');
       if (!hasGreeted) {
@@ -567,6 +586,13 @@ function connectLive() {
 
   ws.onerror = () => {
     setStatus('تعذر الاتصال بغرفة المذاكرة حالياً', 'err');
+  };
+
+  ws.onclose = () => {
+    clearInterval(pingTimerId);
+    pingTimerId = null;
+    if (isClosingManually) return;
+    setStatus('انقطع الاتصال بغرفة المذاكرة — اضغط إعادة المحاولة', 'err');
   };
 }
 

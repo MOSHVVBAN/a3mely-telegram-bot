@@ -65,7 +65,7 @@ export class StudyPdfViewer {
       cMapUrl: PDFJS_CMAP_URL,
       cMapPacked: true,
       standardFontDataUrl: PDFJS_STD_FONT_URL,
-      useSystemFonts: false,
+      useSystemFonts: true,
       disableFontFace: false,
       isEvalSupported: false,
     }).promise;
@@ -109,7 +109,7 @@ export class StudyPdfViewer {
     try {
       const page = await this.pdfDoc.getPage(target);
       const baseViewport = page.getViewport({ scale: 1 });
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
       const availW = Math.max(640, (this.mediaEl.clientWidth || 960) - 24);
       const availH = Math.max(420, (this.mediaEl.clientHeight || 580) - 96);
       const fitScale = Math.min(availW / baseViewport.width, availH / baseViewport.height);
@@ -121,7 +121,9 @@ export class StudyPdfViewer {
       this.canvasEl.style.height = `${Math.round(viewport.height / dpr)}px`;
       const ctx = this.canvasEl.getContext('2d');
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      await page.render({ canvasContext: ctx, viewport }).promise;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, this.canvasEl.width, this.canvasEl.height);
+      await page.render({ canvasContext: ctx, viewport, intent: 'display' }).promise;
 
       const info = this.pagerEl?.querySelector('#sr-pager-info');
       if (info) info.textContent = `صفحة ${target} من ${this.numPages}`;
