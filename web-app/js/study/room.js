@@ -60,6 +60,7 @@ function ensureModal() {
 
         <div class="sr-present-area" id="sr-present-area">
           <span class="sr-present-badge" id="sr-board-label">عرض الشاشة</span>
+          <button type="button" class="sr-present-close" id="sr-present-close" title="إغلاق العرض">إغلاق العرض ×</button>
           <div id="sr-board-media" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;"></div>
         </div>
 
@@ -103,13 +104,13 @@ function ensureModal() {
           <button type="button" class="sr-side-close" id="sr-side-close" aria-label="إغلاق">×</button>
         </div>
         <div class="sr-side-tabs">
-          <button type="button" class="sr-side-tab active" data-tab="whiteboard">السبورة الذكية</button>
+          <button type="button" class="sr-side-tab active" data-tab="whiteboard">الملاحظات والمعادلات</button>
           <button type="button" class="sr-side-tab" data-tab="chat">الرسائل والتفريغ</button>
         </div>
         <div class="sr-tab-pane active" data-pane="whiteboard">
           <div class="sr-wb-toolbar">
             <span>تتحدث تلقائي أثناء الشرح</span>
-            <button type="button" class="sr-wb-clear" id="sr-wb-clear">مسح السبورة</button>
+            <button type="button" class="sr-wb-clear" id="sr-wb-clear">مسح الكل</button>
           </div>
           <div class="sr-wb-empty" id="sr-wb-empty">أي معادلة أو قاعدة مهمة أو مقارنة اعملي بيشرحها هتتكتب هنا تلقائي قدامك.</div>
           <div class="sr-wb-list" id="sr-wb-list"></div>
@@ -135,7 +136,7 @@ function ensureModal() {
         <button type="button" class="sr-icon-btn" id="sr-mic-btn" title="كتم المايك">${ICONS.mic}</button>
         <button type="button" class="sr-icon-btn" id="sr-screen-btn" title="مشاركة الشاشة">${ICONS.screen}</button>
         <button type="button" class="sr-icon-btn" id="sr-upload-btn" title="رفع PDF أو صورة محاضرة">${ICONS.image}</button>
-        <button type="button" class="sr-icon-btn" id="sr-wb-btn" title="السبورة الذكية">${ICONS.board}<span class="sr-unread-dot"></span></button>
+        <button type="button" class="sr-icon-btn" id="sr-wb-btn" title="فتح / إغلاق السبورة">${ICONS.board}<span class="sr-unread-dot"></span></button>
         <button type="button" class="sr-icon-btn" id="sr-chat-btn" title="الرسائل والتفريغ">${ICONS.chat}</button>
         <button type="button" class="sr-hangup-btn" id="sr-end-btn" title="إنهاء المكالمة وعرض الملخص">
           ${ICONS.hangup}
@@ -246,6 +247,19 @@ function switchSideTab(tabName) {
   if (tabName === 'whiteboard') el.querySelector('#sr-wb-btn')?.classList.remove('has-unread');
 }
 
+function closePresentation() {
+  const presentArea = document.getElementById('sr-present-area');
+  const media = document.getElementById('sr-board-media');
+  pdfViewer?.destroy();
+  boardCtrl?.stopScreenShare();
+  canvasBoard?.clear();
+  if (media) media.innerHTML = '';
+  presentArea?.classList.remove('notebook-bg');
+  overlayEl?.querySelector('#sr-screen-btn')?.classList.remove('active');
+  overlayEl?.querySelector('#sr-wb-btn')?.classList.remove('active');
+  markPresenting(false);
+}
+
 function openBlankNotebookBoard() {
   const presentArea = document.getElementById('sr-present-area');
   const label = document.getElementById('sr-board-label');
@@ -255,8 +269,9 @@ function openBlankNotebookBoard() {
   if (media) media.innerHTML = '';
   if (label) label.textContent = 'سبورة الكتابة والرسم';
   presentArea?.classList.add('notebook-bg');
+  overlayEl?.querySelector('#sr-screen-btn')?.classList.remove('active');
+  overlayEl?.querySelector('#sr-wb-btn')?.classList.add('active');
   markPresenting(true);
-  canvasBoard?.clear();
 }
 
 function bindEvents(el) {
@@ -325,23 +340,26 @@ function bindEvents(el) {
     if (alreadyOpen && isSameTab) {
       sidePanel?.classList.remove('open');
       chatBtn?.classList.remove('active');
-      wbBtn?.classList.remove('active');
       return;
     }
     sidePanel?.classList.add('open');
     switchSideTab(tabName);
-    chatBtn?.classList.toggle('active', tabName === 'chat');
-    wbBtn?.classList.toggle('active', tabName === 'whiteboard');
+    chatBtn?.classList.toggle('active', tabName === 'chat' || tabName === 'whiteboard');
   };
   chatBtn?.addEventListener('click', () => openDrawer('chat'));
-  wbBtn?.addEventListener('click', () => openDrawer('whiteboard'));
+  wbBtn?.addEventListener('click', () => {
+    const presentArea = document.getElementById('sr-present-area');
+    const isNotebookOpen = presentArea?.classList.contains('has-media') && presentArea?.classList.contains('notebook-bg');
+    if (isNotebookOpen) closePresentation();
+    else openBlankNotebookBoard();
+  });
+  el.querySelector('#sr-present-close')?.addEventListener('click', () => closePresentation());
   el.querySelector('#sr-quick-pdf')?.addEventListener('click', () => fileInput?.click());
   el.querySelector('#sr-quick-screen')?.addEventListener('click', () => el.querySelector('#sr-screen-btn')?.click());
   el.querySelector('#sr-quick-wb')?.addEventListener('click', () => openBlankNotebookBoard());
   el.querySelector('#sr-side-close')?.addEventListener('click', () => {
     sidePanel?.classList.remove('open');
     chatBtn?.classList.remove('active');
-    wbBtn?.classList.remove('active');
   });
 
   keydownHandler = (e) => {
