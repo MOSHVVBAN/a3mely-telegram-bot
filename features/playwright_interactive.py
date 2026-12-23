@@ -32,9 +32,11 @@ _SNAPSHOT_JS = """
     .filter(el => el.offsetParent !== null && !el.disabled && el.tabIndex !== -1 && !el.classList.contains('hidden'))
     .filter(el => !['hidden','submit','button','image','reset'].includes((el.type || '').toLowerCase()))
     .map(el => {
-      const lbl = el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.name || el.id || el.type || 'field';
-      return `${lbl.slice(0, 40)} (${(el.type || el.tagName).toLowerCase()})`;
-    }).slice(0, 18);
+      const parentLbl = (el.closest('label') && el.closest('label').innerText || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      const key = el.name || el.id || el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.type || 'field';
+      const lbl = parentLbl && parentLbl !== key ? `${key} [${parentLbl}]` : key;
+      return `${lbl} (${(el.type || el.tagName).toLowerCase()})`;
+    }).slice(0, 22);
   return { url: location.href, title: document.title, text: txt, buttons: btns, links, fields };
 }
 """
@@ -164,19 +166,21 @@ async def run_playwright_interactive_action(
             filled = await page.evaluate(
                 """([target, val, sel]) => {
                   const norm = s => (s||'').toLowerCase().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').trim();
+                  const getMeta = x => norm([x.name, x.id, x.placeholder, x.getAttribute('aria-label'), x.closest('label') && x.closest('label').innerText, x.type].filter(Boolean).join(' '));
                   let el = sel ? document.querySelector(sel) : null;
                   if (!el) {
                     const q = norm(target);
                     const els = Array.from(document.querySelectorAll('input, textarea, select')).filter(x =>
                       x.offsetParent !== null && !x.disabled && !['hidden','submit','button'].includes((x.type||'').toLowerCase()));
-                    el = els.find(x => {
-                      const meta = norm([x.placeholder, x.name, x.id, x.getAttribute('aria-label'), x.type].filter(Boolean).join(' '));
-                      return q && meta.includes(q);
-                    }) || els[0];
+                    el = els.find(x => q && norm(x.name || '') === q) || els.find(x => q && getMeta(x).includes(q)) || els[0];
                   }
                   if (!el) return 'NOT_FOUND';
                   el.focus();
-                  if (el.tagName === 'SELECT') {
+                  if (el.type === 'checkbox' || el.type === 'radio') {
+                    const want = !['0','false','no','off'].includes(String(val).toLowerCase());
+                    if (el.checked !== want) el.click();
+                    el.checked = want;
+                  } else if (el.tagName === 'SELECT') {
                     const opt = Array.from(el.options).find(o => norm(o.text).includes(norm(val)) || norm(o.value).includes(norm(val)));
                     if (opt) el.value = opt.value;
                   } else {
@@ -206,13 +210,18 @@ async def run_playwright_interactive_action(
                       const norm = s => (s||'').toLowerCase().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').trim();
                       const els = Array.from(document.querySelectorAll('input, textarea, select')).filter(x =>
                         x.offsetParent !== null && !x.disabled && !['hidden','submit','button'].includes((x.type||'').toLowerCase()));
+                      const getMeta = x => norm([x.name, x.id, x.placeholder, x.getAttribute('aria-label'), x.closest('label') && x.closest('label').innerText, x.type].filter(Boolean).join(' '));
                       const filled = [];
                       for (const [k, v] of pairs) {
                         const q = norm(k);
-                        const el = els.find(x => norm([x.placeholder, x.name, x.id, x.getAttribute('aria-label'), x.type].filter(Boolean).join(' ')).includes(q));
+                        const el = els.find(x => q && norm(x.name || '') === q) || els.find(x => q && getMeta(x).includes(q));
                         if (!el) continue;
                         el.focus();
-                        if (el.tagName === 'SELECT') {
+                        if (el.type === 'checkbox' || el.type === 'radio') {
+                          const want = !['0','false','no','off'].includes(String(v).toLowerCase());
+                          if (el.checked !== want) el.click();
+                          el.checked = want;
+                        } else if (el.tagName === 'SELECT') {
                           const opt = Array.from(el.options).find(o => norm(o.text).includes(norm(v)) || norm(o.value).includes(norm(v)));
                           if (opt) el.value = opt.value;
                         } else {
