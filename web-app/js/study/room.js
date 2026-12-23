@@ -1,6 +1,7 @@
-// Main controller for the A3MELY Live Study Room (AI Tutor Meeting).
-// Orchestrates modal UI, WebSocket session, StudyAudioEngine, StudyBoardController, and end-of-call recap.
-import { getApiBase, getSessionToken } from '../config.js';
+// Main controller for the A3MELY Live Meeting Room (Google Meet / Zoom / Webex style).
+// Orchestrates participant tiles, screen/slide presentation, collapsible chat drawer,
+// circular bottom dock, StudyAudioEngine, StudyBoardController, and end-of-call recap.
+import { getApiBase, getSessionToken, getUserName } from '../config.js';
 import { showToast } from '../ui.js';
 import { StudyAudioEngine } from './audio-engine.js';
 import { StudyBoardController } from './board.js';
@@ -15,6 +16,15 @@ let currentMode = 'explain';
 let currentTopic = '';
 let isMuted = false;
 
+const ICONS = {
+  mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>',
+  micOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>',
+  screen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/><polyline points="9 10 12 7 15 10"/><line x1="12" y1="7" x2="12" y2="13"/></svg>',
+  image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  hangup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>',
+};
+
 function buildWsUrl(mode, topic) {
   const base = getApiBase().replace(/^http/i, 'ws');
   const params = new URLSearchParams({
@@ -27,57 +37,86 @@ function buildWsUrl(mode, topic) {
 
 function ensureModal() {
   if (overlayEl) return overlayEl;
+  const userName = (getUserName() || 'أنت').trim();
+  const userInit = (userName[0] || 'أ').toUpperCase();
   const el = document.createElement('div');
   el.className = 'study-room-overlay';
   el.id = 'study-room-overlay';
   el.innerHTML = `
-    <div class="sr-header">
-      <div class="sr-title-group">
-        <span class="sr-live-dot" id="sr-live-dot"></span>
-        <span class="sr-title" id="sr-title">غرفة المذاكرة اللايف</span>
-        <span class="sr-timer" id="sr-timer">00:00</span>
-      </div>
-      <div class="sr-modes" id="sr-modes">
-        <button type="button" class="sr-mode-btn active" data-mode="explain">شرح تفاعلي</button>
-        <button type="button" class="sr-mode-btn" data-mode="quiz">امتحان شفوي</button>
-        <button type="button" class="sr-mode-btn" data-mode="review">مراجعة سريعة</button>
-      </div>
-      <button type="button" class="sr-ctrl-btn danger" id="sr-end-btn">إنهاء والملخص</button>
-    </div>
-
-    <div class="sr-stage" id="sr-stage">
-      <section class="sr-board-panel">
-        <div class="sr-board-head">
-          <span id="sr-board-label">السبورة / صفحة المحاضرة</span>
-          <span>JPG / PNG / Screen</span>
+    <div class="sr-body" id="sr-body">
+      <div class="sr-stage" id="sr-stage">
+        <div class="sr-error-bar" id="sr-error-bar">
+          <span id="sr-error-text">تعذر الاتصال حالياً</span>
+          <button type="button" id="sr-retry-btn">إعادة المحاولة</button>
         </div>
-        <div class="sr-board-media" id="sr-board-media">
-          <div class="sr-board-empty">
-            ارفع صورة صفحة من المحاضرة أو اعمل مشاركة للشاشة، واعملي هيشوفها ويشرحلك منها خطوة بخطوة.
-            <input type="text" class="sr-topic-input" id="sr-topic-input" placeholder="موضوع الجلسة (مثلاً: Algorithms - Lecture 3)" />
+
+        <div class="sr-present-area" id="sr-present-area">
+          <span class="sr-present-badge" id="sr-board-label">عرض الشاشة</span>
+          <div id="sr-board-media" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;"></div>
+        </div>
+
+        <div class="sr-tiles">
+          <div class="sr-tile tutor" id="sr-tutor-tile">
+            <div class="sr-status-pill" id="sr-status-pill">
+              <span class="dot"></span>
+              <span id="sr-state-label">جاري الانضمام...</span>
+            </div>
+            <div class="sr-avatar" id="sr-tutor-avatar">A</div>
+            <div class="sr-tile-footer">
+              <span>A3MELY</span>
+              <span class="sr-eq" aria-hidden="true"><span></span><span></span><span></span></span>
+            </div>
+          </div>
+
+          <div class="sr-tile student" id="sr-student-tile">
+            <div class="sr-avatar">${userInit}</div>
+            <div class="sr-tile-footer">
+              <span>${userName}</span>
+            </div>
           </div>
         </div>
-      </section>
+      </div>
 
-      <section class="sr-tutor-panel">
-        <div class="sr-orb-wrap">
-          <div class="sr-orb" id="sr-orb"></div>
-          <div class="sr-state-label" id="sr-state-label">جاهز نبدأ المذاكرة</div>
+      <aside class="sr-side-panel" id="sr-side-panel">
+        <div class="sr-side-head">
+          <span>الرسائل والتفريغ</span>
+          <button type="button" class="sr-side-close" id="sr-side-close" aria-label="إغلاق">×</button>
         </div>
         <div class="sr-captions" id="sr-captions"></div>
         <div class="sr-quick-text-row">
-          <input type="text" id="sr-text-input" placeholder="أو اكتب سؤال سريع جوه الميتنج..." />
+          <input type="text" id="sr-text-input" placeholder="اكتب سؤال جوه المكالمة..." />
           <button type="button" id="sr-text-send">إرسال</button>
         </div>
-      </section>
+      </aside>
     </div>
 
-    <div class="sr-controls" id="sr-controls">
-      <button type="button" class="sr-ctrl-btn" id="sr-mic-btn">كتم المايك</button>
-      <button type="button" class="sr-ctrl-btn" id="sr-screen-btn">مشاركة الشاشة</button>
-      <button type="button" class="sr-ctrl-btn" id="sr-upload-btn">رفع صورة / سلايد</button>
-      <input type="file" id="sr-file-input" accept="image/*" hidden />
-    </div>
+    <footer class="sr-dock" id="sr-controls">
+      <div class="sr-dock-meta">
+        <span class="sr-timer" id="sr-timer">00:00</span>
+        <span class="sr-sep">|</span>
+        <span class="sr-title" id="sr-title">جلسة مذاكرة</span>
+      </div>
+
+      <div class="sr-dock-center">
+        <button type="button" class="sr-icon-btn" id="sr-mic-btn" title="كتم المايك">${ICONS.mic}</button>
+        <button type="button" class="sr-icon-btn" id="sr-screen-btn" title="مشاركة الشاشة">${ICONS.screen}</button>
+        <button type="button" class="sr-icon-btn" id="sr-upload-btn" title="عرض صورة أو سلايد">${ICONS.image}</button>
+        <button type="button" class="sr-icon-btn" id="sr-chat-btn" title="الرسائل والتفريغ">${ICONS.chat}</button>
+        <button type="button" class="sr-hangup-btn" id="sr-end-btn" title="إنهاء المكالمة وعرض الملخص">
+          ${ICONS.hangup}
+          <span>إنهاء</span>
+        </button>
+        <input type="file" id="sr-file-input" accept="image/*" hidden />
+      </div>
+
+      <div class="sr-dock-right">
+        <select class="sr-mode-select" id="sr-mode-select" aria-label="وضع الجلسة">
+          <option value="explain">شرح تفاعلي</option>
+          <option value="quiz">امتحان شفوي</option>
+          <option value="review">مراجعة سريعة</option>
+        </select>
+      </div>
+    </footer>
   `;
   document.body.appendChild(el);
   overlayEl = el;
@@ -85,20 +124,22 @@ function ensureModal() {
   return el;
 }
 
-function setStatus(label, mode = 'active') {
+function setStatus(label, kind = 'idle') {
   const txt = document.getElementById('sr-state-label');
-  const dot = document.getElementById('sr-live-dot');
-  const orb = document.getElementById('sr-orb');
+  const pill = document.getElementById('sr-status-pill');
+  const errBar = document.getElementById('sr-error-bar');
+  const errText = document.getElementById('sr-error-text');
   if (txt) txt.textContent = label;
-  if (dot) {
-    dot.classList.remove('active', 'speaking');
-    if (mode === 'active') dot.classList.add('active');
-    if (mode === 'speaking') dot.classList.add('speaking');
+  if (pill) {
+    pill.classList.remove('live', 'err');
+    if (kind === 'live' || kind === 'speaking') pill.classList.add('live');
+    if (kind === 'err') pill.classList.add('err');
   }
-  if (orb) {
-    orb.classList.toggle('speaking', mode === 'speaking');
-    orb.classList.toggle('muted', isMuted);
+  if (errBar) {
+    errBar.classList.toggle('show', kind === 'err');
+    if (kind === 'err' && errText) errText.textContent = label;
   }
+  document.getElementById('sr-tutor-tile')?.classList.toggle('speaking', kind === 'speaking');
 }
 
 function appendCaption(role, text, appendToLast = false) {
@@ -149,31 +190,32 @@ function cleanupSession() {
   boardCtrl?.destroy();
 }
 
+function markPresenting(active) {
+  document.getElementById('sr-present-area')?.classList.toggle('has-media', Boolean(active));
+  document.getElementById('sr-stage')?.classList.toggle('presenting', Boolean(active));
+}
+
 function bindEvents(el) {
-  el.querySelectorAll('.sr-mode-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      el.querySelectorAll('.sr-mode-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      currentMode = btn.dataset.mode || 'explain';
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        sendWs({ type: 'text', text: `[تحويل وضع الجلسة إلى: ${btn.textContent}]` });
-      }
-    });
+  el.querySelector('#sr-mode-select')?.addEventListener('change', (e) => {
+    currentMode = e.target.value || 'explain';
+    const label = e.target.options[e.target.selectedIndex]?.text || currentMode;
+    sendWs({ type: 'text', text: `[تحويل وضع الجلسة إلى: ${label}]` });
   });
 
   el.querySelector('#sr-mic-btn')?.addEventListener('click', (e) => {
     isMuted = !isMuted;
     audioEngine?.setMuted(isMuted);
     e.currentTarget.classList.toggle('muted', isMuted);
-    e.currentTarget.textContent = isMuted ? 'تشغيل المايك' : 'كتم المايك';
-    setStatus(isMuted ? 'المايك مكتوم' : 'اسمعك... اتكلم براحتك', isMuted ? 'idle' : 'active');
+    e.currentTarget.innerHTML = isMuted ? ICONS.micOff : ICONS.mic;
+    e.currentTarget.title = isMuted ? 'تشغيل المايك' : 'كتم المايك';
+    setStatus(isMuted ? 'المايك مكتوم' : 'متصل', isMuted ? 'idle' : 'live');
   });
 
   el.querySelector('#sr-screen-btn')?.addEventListener('click', async (e) => {
     try {
       const active = await boardCtrl?.toggleScreenShare();
       e.currentTarget.classList.toggle('active', Boolean(active));
-      e.currentTarget.textContent = active ? 'إيقاف الشاشة' : 'مشاركة الشاشة';
+      markPresenting(active);
     } catch (err) {
       showToast(err?.message || 'تعذر مشاركة الشاشة');
     }
@@ -183,9 +225,22 @@ function bindEvents(el) {
   el.querySelector('#sr-upload-btn')?.addEventListener('click', () => fileInput?.click());
   fileInput?.addEventListener('change', () => {
     const file = fileInput.files?.[0];
-    if (file) boardCtrl?.showImageFile(file);
+    if (file) {
+      boardCtrl?.showImageFile(file);
+      markPresenting(true);
+    }
     fileInput.value = '';
   });
+
+  const sidePanel = el.querySelector('#sr-side-panel');
+  const chatBtn = el.querySelector('#sr-chat-btn');
+  const toggleChat = (force) => {
+    const open = typeof force === 'boolean' ? force : !sidePanel?.classList.contains('open');
+    sidePanel?.classList.toggle('open', open);
+    chatBtn?.classList.toggle('active', open);
+  };
+  chatBtn?.addEventListener('click', () => toggleChat());
+  el.querySelector('#sr-side-close')?.addEventListener('click', () => toggleChat(false));
 
   const sendText = () => {
     const input = el.querySelector('#sr-text-input');
@@ -201,21 +256,73 @@ function bindEvents(el) {
     if (e.key === 'Enter') sendText();
   });
 
+  el.querySelector('#sr-retry-btn')?.addEventListener('click', () => connectLive());
   el.querySelector('#sr-end-btn')?.addEventListener('click', () => finishAndShowRecap());
+}
+
+function connectLive() {
+  if (ws) {
+    try {
+      ws.close();
+    } catch (_) {}
+    ws = null;
+  }
+  setStatus('جاري الانضمام للمكالمة...', 'idle');
+  try {
+    ws = new WebSocket(buildWsUrl(currentMode, currentTopic));
+  } catch (_) {
+    setStatus('تعذر الاتصال بغرفة المذاكرة حالياً', 'err');
+    return;
+  }
+
+  ws.onmessage = async (event) => {
+    let msg;
+    try {
+      msg = JSON.parse(event.data);
+    } catch (_) {
+      return;
+    }
+    if (msg.type === 'ready') {
+      startTimer();
+      try {
+        await audioEngine.startMic();
+        setStatus('متصل الآن', 'live');
+      } catch (_) {
+        setStatus('متصل بدون مايك', 'live');
+      }
+      return;
+    }
+    if (msg.type === 'audio' && msg.data) {
+      audioEngine?.playPcmBase64(msg.data);
+    } else if (msg.type === 'text' && msg.text) {
+      appendCaption('tutor', msg.text, true);
+      boardCtrl?.addTranscript('tutor', msg.text);
+    } else if (msg.type === 'interrupted') {
+      audioEngine?.interruptPlayback();
+      setStatus('متصل الآن', 'live');
+    } else if (msg.type === 'timeout') {
+      showToast(msg.message || 'انتهى وقت الجلسة');
+      finishAndShowRecap();
+    } else if (msg.type === 'error') {
+      setStatus(msg.message || 'انقطع الاتصال بغرفة المذاكرة', 'err');
+    }
+  };
+
+  ws.onerror = () => {
+    setStatus('تعذر الاتصال بغرفة المذاكرة حالياً', 'err');
+  };
 }
 
 async function finishAndShowRecap() {
   const transcript = boardCtrl?.getTranscriptText() || '';
-  const topicInput = document.getElementById('sr-topic-input');
-  const topic = (topicInput?.value || currentTopic || 'جلسة مذاكرة').trim();
+  const topic = (currentTopic || 'جلسة مذاكرة').trim();
   cleanupSession();
 
-  const stage = document.getElementById('sr-stage');
+  const body = document.getElementById('sr-body');
   const controls = document.getElementById('sr-controls');
   if (controls) controls.style.display = 'none';
-  if (stage && transcript.length >= 12) {
-    stage.style.display = 'flex';
-    stage.innerHTML = `<div class="sr-recap-box"><strong>جاري تجهيز ملخص الميتنج والكويز السريع...</strong></div>`;
+  if (body && transcript.length >= 12) {
+    body.innerHTML = `<div class="sr-recap-box"><strong>جاري تجهيز ملخص المكالمة...</strong></div>`;
     try {
       const resp = await fetch(`${getApiBase()}/api/web/study/recap`, {
         method: 'POST',
@@ -227,21 +334,21 @@ async function finishAndShowRecap() {
       });
       const data = await resp.json();
       const text = data.recap || 'تم إنهاء الجلسة.';
-      stage.innerHTML = `
+      body.innerHTML = `
         <div class="sr-recap-box">
           <h3 style="margin-top:0">ملخص جلسة المذاكرة</h3>
           <pre style="white-space:pre-wrap;font-family:inherit;margin:0">${text.replace(/</g, '&lt;')}</pre>
           <div class="sr-recap-actions">
-            <button type="button" class="sr-ctrl-btn" id="sr-copy-recap">نسخ الملخص</button>
-            <button type="button" class="sr-ctrl-btn active" id="sr-close-overlay">إغلاق</button>
+            <button type="button" class="sr-recap-btn" id="sr-copy-recap">نسخ</button>
+            <button type="button" class="sr-recap-btn primary" id="sr-close-overlay">إغلاق</button>
           </div>
         </div>
       `;
-      stage.querySelector('#sr-copy-recap')?.addEventListener('click', () => {
+      body.querySelector('#sr-copy-recap')?.addEventListener('click', () => {
         navigator.clipboard?.writeText(text).catch(() => {});
         showToast('تم نسخ ملخص الجلسة');
       });
-      stage.querySelector('#sr-close-overlay')?.addEventListener('click', closeStudyRoom);
+      body.querySelector('#sr-close-overlay')?.addEventListener('click', closeStudyRoom);
       return;
     } catch (_) {
       showToast('تعذر تجهيز الملخص حالياً');
@@ -261,7 +368,7 @@ export function closeStudyRoom() {
 
 export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   if (!getSessionToken()) {
-    showToast('سجّل أو ابدأ الجلسة الأول عشان تفتح غرفة المذاكرة');
+    showToast('سجّل أو ابدأ الجلسة الأول عشان تنضم للمكالمة');
     return;
   }
   currentMode = mode;
@@ -271,7 +378,9 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   const el = ensureModal();
   el.classList.add('open');
   const titleEl = el.querySelector('#sr-title');
-  if (titleEl) titleEl.textContent = topic ? `مذاكرة: ${topic}` : 'غرفة المذاكرة اللايف';
+  if (titleEl) titleEl.textContent = topic || 'جلسة مذاكرة';
+  const modeSel = el.querySelector('#sr-mode-select');
+  if (modeSel) modeSel.value = currentMode;
 
   boardCtrl = new StudyBoardController({
     mediaContainerEl: el.querySelector('#sr-board-media'),
@@ -279,64 +388,20 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
     onImageFrame: (base64, mime) => sendWs({ type: 'image', data: base64, mime }),
   });
 
-  const orbEl = el.querySelector('#sr-orb');
+  const avatarEl = el.querySelector('#sr-tutor-avatar');
   audioEngine = new StudyAudioEngine({
     onPcmChunk: (b64) => sendWs({ type: 'audio', data: b64 }),
     onLevel: (rms) => {
-      if (!orbEl) return;
-      const scale = 1 + Math.min(0.28, rms * 2.1);
-      orbEl.style.transform = `scale(${scale.toFixed(3)})`;
+      if (!avatarEl) return;
+      const scale = 1 + Math.min(0.14, rms * 1.1);
+      avatarEl.style.transform = `scale(${scale.toFixed(3)})`;
     },
     onSpeakingChange: (speaking) => {
-      setStatus(speaking ? 'اعملي بيشرح...' : 'اسمعك... اتكلم براحتك', speaking ? 'speaking' : 'active');
+      setStatus(speaking ? 'يتحدث الآن' : 'متصل الآن', speaking ? 'speaking' : 'live');
     },
   });
 
-  setStatus('جاري الاتصال بغرفة المذاكرة...', 'idle');
-  try {
-    ws = new WebSocket(buildWsUrl(currentMode, currentTopic));
-  } catch (_) {
-    setStatus('تعذر فتح الاتصال الصوتي', 'idle');
-    return;
-  }
-
-  ws.onmessage = async (event) => {
-    let msg;
-    try {
-      msg = JSON.parse(event.data);
-    } catch (_) {
-      return;
-    }
-    if (msg.type === 'ready') {
-      startTimer();
-      try {
-        await audioEngine.startMic();
-        setStatus('متصل — ابدأ اتكلم أو ارفع صفحة المحاضرة', 'active');
-      } catch (_) {
-        setStatus('متصل بدون مايك (اسمح بالمايك أو اكتب سؤالك)', 'active');
-      }
-      return;
-    }
-    if (msg.type === 'audio' && msg.data) {
-      audioEngine?.playPcmBase64(msg.data);
-    } else if (msg.type === 'text' && msg.text) {
-      appendCaption('tutor', msg.text, true);
-      boardCtrl?.addTranscript('tutor', msg.text);
-    } else if (msg.type === 'interrupted') {
-      audioEngine?.interruptPlayback();
-      setStatus('وقفت — قوللي إيه سؤالك', 'active');
-    } else if (msg.type === 'timeout') {
-      showToast(msg.message || 'انتهى وقت الجلسة');
-      finishAndShowRecap();
-    } else if (msg.type === 'error') {
-      showToast(msg.message || 'مشكلة في الاتصال الصوتي');
-      setStatus(msg.message || 'انقطع الاتصال', 'idle');
-    }
-  };
-
-  ws.onerror = () => {
-    setStatus('تعذر الاتصال بغرفة المذاكرة حالياً', 'idle');
-  };
+  connectLive();
 }
 
 export function initStudyRoomButton(btnId = 'open-study-room-btn') {

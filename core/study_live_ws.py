@@ -25,7 +25,12 @@ from core.web_security import (
 
 logger = logging.getLogger("a3mely.study_live")
 
-_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "models/gemini-2.0-flash-exp")
+_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "models/gemini-2.5-flash-native-audio-preview-12-2025")
+_FALLBACK_LIVE_MODELS = [
+    _LIVE_MODEL,
+    "models/gemini-2.0-flash-live-001",
+    "models/gemini-2.0-flash-exp",
+]
 _GEMINI_WS_URL = (
     "wss://generativelanguage.googleapis.com/ws/"
     "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
@@ -48,10 +53,10 @@ def _extract_ws_error_msg(exc: Exception) -> str:
     return "تعذر الاتصال بغرفة المذاكرة حالياً"
 
 
-def _build_setup_message(mode: str, topic: str, voice_name: str = "Aoede") -> dict[str, Any]:
+def _build_setup_message(mode: str, topic: str, model_name: str = _LIVE_MODEL, voice_name: str = "Aoede") -> dict[str, Any]:
     return {
         "setup": {
-            "model": _LIVE_MODEL,
+            "model": model_name,
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {
@@ -195,10 +200,32 @@ def build_study_live_router() -> APIRouter:
             return
 
         gemini_url = f"{_GEMINI_WS_URL}?key={api_key}"
+        seen_models: list[str] = []
+        last_err: Exception | None = None
+        candidates = [m for m in _FALLBACK_LIVE_MODELS if m and not (m in seen_models or seen_models.append(m))]
         try:
-            async with websockets.connect(gemini_url, max_size=8 * 1024 * 1024) as gem_ws:
-                await gem_ws.send(json.dumps(_build_setup_message(mode=mode, topic=topic)))
+            gem_ws = None
+            for model_name in candidates:
+                try:
+                    conn = await websockets.connect(gemini_url, max_size=8 * 1024 * 1024)
+                    await conn.send(json.dumps(_build_setup_message(mode=mode, topic=topic, model_name=model_name)))
+                    first_raw = await asyncio.wait_for(conn.recv(), timeout=8.0)
+                    first_events = _parse_gemini_event(first_raw)
+                    if any(ev.get("type") == "ready" for ev in first_events):
+                        gem_ws = conn
+                        await websocket.send_json({"type": "ready"})
+                        break
+                    await conn.close()
+                except Exception as exc:
+                    last_err = exc
+                    logger.warning("Gemini Live model %s failed: %s", model_name, exc)
 
+            if gem_ws is None:
+                msg = _extract_ws_error_msg(last_err or RuntimeError("No live model accepted setup"))
+                await websocket.send_json({"type": "error", "message": msg})
+                return
+
+            async with gem_ws:
                 async def client_to_gemini() -> None:
                     while True:
                         raw = await websocket.receive_text()
