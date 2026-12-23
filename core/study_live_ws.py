@@ -76,7 +76,35 @@ _WHITEBOARD_TOOL_DECL = {
                 },
                 "required": ["title", "kind", "content"],
             },
-        }
+        },
+        {
+            "name": "draw_on_board",
+            "description": (
+                "Draw live hand-drawn annotations directly on the student's slide/PDF or notebook board "
+                "like a human tutor using Samsung Notes. All coordinates are normalized 0..1000 "
+                "(0,0 = top-left, 1000,1000 = bottom-right)."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "shape": {
+                        "type": "STRING",
+                        "enum": ["circle", "underline", "arrow", "highlight", "text"],
+                        "description": "Annotation shape to draw with live animation.",
+                    },
+                    "x": {"type": "NUMBER", "description": "Start/center X (0..1000)."},
+                    "y": {"type": "NUMBER", "description": "Start/center Y (0..1000)."},
+                    "x2": {"type": "NUMBER", "description": "End X for arrow/underline (0..1000)."},
+                    "y2": {"type": "NUMBER", "description": "End Y for arrow/underline (0..1000)."},
+                    "r": {"type": "NUMBER", "description": "Radius for circle (0..400)."},
+                    "w": {"type": "NUMBER", "description": "Width for highlight box (0..1000)."},
+                    "h": {"type": "NUMBER", "description": "Height for highlight box (0..500)."},
+                    "color": {"type": "STRING", "description": "Hex color like #ec4899, #eab308, #2563eb, #16a34a."},
+                    "text": {"type": "STRING", "description": "Short label/note to write (optional except for shape=text)."},
+                },
+                "required": ["shape", "x", "y"],
+            },
+        },
     ]
 }
 
@@ -172,6 +200,33 @@ def _parse_gemini_event(raw: str | bytes) -> tuple[list[dict[str, Any]], list[di
                         "id": fc["id"],
                         "name": "write_whiteboard",
                         "response": {"result": "displayed_on_whiteboard"},
+                    }
+                )
+        elif fc.get("name") == "draw_on_board":
+            args = fc.get("args") or {}
+            out.append(
+                {
+                    "type": "draw",
+                    "annotation": {
+                        "shape": str(args.get("shape") or "circle").strip()[:20],
+                        "x": float(args.get("x") or 500),
+                        "y": float(args.get("y") or 500),
+                        "x2": float(args.get("x2") or 650),
+                        "y2": float(args.get("y2") or 500),
+                        "r": float(args.get("r") or 80),
+                        "w": float(args.get("w") or 240),
+                        "h": float(args.get("h") or 55),
+                        "color": str(args.get("color") or "#ec4899").strip()[:24],
+                        "text": str(args.get("text") or "").strip()[:120],
+                    },
+                }
+            )
+            if fc.get("id"):
+                tool_resps.append(
+                    {
+                        "id": fc["id"],
+                        "name": "draw_on_board",
+                        "response": {"result": "drawn_on_board"},
                     }
                 )
 

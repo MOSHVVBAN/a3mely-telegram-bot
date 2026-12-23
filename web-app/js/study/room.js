@@ -5,6 +5,7 @@ import { getApiBase, getSessionToken, getUserName } from '../config.js';
 import { showToast } from '../ui.js';
 import { StudyAudioEngine } from './audio-engine.js';
 import { StudyBoardController } from './board.js';
+import { StudyCanvasBoard } from './canvas-board.js';
 import { StudyPdfViewer } from './pdf-viewer.js';
 import { StudyWhiteboard } from './whiteboard.js';
 
@@ -12,6 +13,7 @@ let overlayEl = null;
 let ws = null;
 let audioEngine = null;
 let boardCtrl = null;
+let canvasBoard = null;
 let pdfViewer = null;
 let whiteboard = null;
 let keydownHandler = null;
@@ -226,6 +228,8 @@ function cleanupSession() {
   audioEngine = null;
   pdfViewer?.destroy();
   pdfViewer = null;
+  canvasBoard?.destroy();
+  canvasBoard = null;
   boardCtrl?.destroy();
 }
 
@@ -240,6 +244,19 @@ function switchSideTab(tabName) {
   el.querySelectorAll('.sr-side-tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tabName));
   el.querySelectorAll('.sr-tab-pane').forEach((p) => p.classList.toggle('active', p.dataset.pane === tabName));
   if (tabName === 'whiteboard') el.querySelector('#sr-wb-btn')?.classList.remove('has-unread');
+}
+
+function openBlankNotebookBoard() {
+  const presentArea = document.getElementById('sr-present-area');
+  const label = document.getElementById('sr-board-label');
+  const media = document.getElementById('sr-board-media');
+  pdfViewer?.destroy();
+  boardCtrl?.stopScreenShare();
+  if (media) media.innerHTML = '';
+  if (label) label.textContent = 'سبورة الكتابة والرسم';
+  presentArea?.classList.add('notebook-bg');
+  markPresenting(true);
+  canvasBoard?.clear();
 }
 
 function bindEvents(el) {
@@ -320,7 +337,7 @@ function bindEvents(el) {
   wbBtn?.addEventListener('click', () => openDrawer('whiteboard'));
   el.querySelector('#sr-quick-pdf')?.addEventListener('click', () => fileInput?.click());
   el.querySelector('#sr-quick-screen')?.addEventListener('click', () => el.querySelector('#sr-screen-btn')?.click());
-  el.querySelector('#sr-quick-wb')?.addEventListener('click', () => openDrawer('whiteboard'));
+  el.querySelector('#sr-quick-wb')?.addEventListener('click', () => openBlankNotebookBoard());
   el.querySelector('#sr-side-close')?.addEventListener('click', () => {
     sidePanel?.classList.remove('open');
     chatBtn?.classList.remove('active');
@@ -387,6 +404,11 @@ function connectLive() {
     }
     if (msg.type === 'audio' && msg.data) {
       audioEngine?.playPcmBase64(msg.data);
+    } else if (msg.type === 'draw' && msg.annotation) {
+      if (!overlayEl?.querySelector('#sr-present-area')?.classList.contains('has-media')) {
+        openBlankNotebookBoard();
+      }
+      canvasBoard?.animateAnnotation(msg.annotation);
     } else if (msg.type === 'whiteboard' && msg.item) {
       whiteboard?.addItem(msg.item);
       const panelOpen = overlayEl?.querySelector('#sr-side-panel')?.classList.contains('open');
@@ -486,6 +508,10 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
     mediaContainerEl: el.querySelector('#sr-board-media'),
     labelEl: el.querySelector('#sr-board-label'),
     onImageFrame: (base64, mime) => sendWs({ type: 'image', data: base64, mime }),
+  });
+
+  canvasBoard = new StudyCanvasBoard({
+    hostEl: el.querySelector('#sr-present-area'),
   });
 
   pdfViewer = new StudyPdfViewer({
