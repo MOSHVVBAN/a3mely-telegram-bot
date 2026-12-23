@@ -17,6 +17,7 @@ import { StudyCameraFeed } from './camera-feed.js';
 import { StudyCanvasBoard } from './canvas-board.js';
 import { StudyIdleGuard } from './idle-guard.js';
 import { StudyLaserPointer } from './laser-pointer.js';
+import { createModeMenuController, getModeLabel } from './mode-menu.js';
 import { openNotebookSheetPrintView } from './notebook-export.js';
 import { StudyPdfViewer } from './pdf-viewer.js';
 import { StudyWhiteboard } from './whiteboard.js';
@@ -29,11 +30,14 @@ let cameraFeed = null;
 let canvasBoard = null;
 let idleGuard = null;
 let laserPointer = null;
+let modeMenuCtrl = null;
 let pdfViewer = null;
 let whiteboard = null;
 let micStartPromise = null;
 let keydownHandler = null;
 let timerId = null;
+let greetTimerId = null;
+let hasGreeted = false;
 let startedAt = 0;
 let currentMode = 'explain';
 let currentTopic = '';
@@ -171,13 +175,7 @@ function ensureModal() {
         <input type="file" id="sr-file-input" accept="image/*,application/pdf,.pdf" hidden />
       </div>
 
-      <div class="sr-dock-right">
-        <select class="sr-mode-select" id="sr-mode-select" aria-label="وضع الجلسة">
-          <option value="explain">شرح تفاعلي</option>
-          <option value="quiz">امتحان شفوي</option>
-          <option value="review">مراجعة سريعة</option>
-        </select>
-      </div>
+      <div class="sr-dock-right" id="sr-mode-slot"></div>
     </footer>
   `;
   document.body.appendChild(el);
@@ -242,10 +240,15 @@ function startTimer() {
 function cleanupSession() {
   clearInterval(timerId);
   timerId = null;
+  clearTimeout(greetTimerId);
+  greetTimerId = null;
+  hasGreeted = false;
   clearTimeout(userSpeakingTimer);
   userSpeakingTimer = null;
   idleGuard?.stop();
   idleGuard = null;
+  modeMenuCtrl?.destroy();
+  modeMenuCtrl = null;
   micStartPromise = null;
   if (keydownHandler) {
     document.removeEventListener('keydown', keydownHandler);
@@ -319,12 +322,6 @@ function bindEvents(el) {
     tab.addEventListener('click', () => switchSideTab(tab.dataset.tab));
   });
   el.querySelector('#sr-wb-clear')?.addEventListener('click', () => whiteboard?.clear());
-
-  el.querySelector('#sr-mode-select')?.addEventListener('change', (e) => {
-    currentMode = e.target.value || 'explain';
-    const label = e.target.options[e.target.selectedIndex]?.text || currentMode;
-    sendWs({ type: 'text', text: `[تحويل وضع الجلسة إلى: ${label}]` });
-  });
 
   el.querySelector('#sr-mic-btn')?.addEventListener('click', (e) => {
     isMuted = !isMuted;
@@ -447,6 +444,7 @@ function bindEvents(el) {
     input.value = '';
     appendCaption('user', val);
     boardCtrl?.addTranscript('user', val);
+    idleGuard?.touch();
     sendWs({ type: 'text', text: val });
   };
   el.querySelector('#sr-text-send')?.addEventListener('click', sendText);
@@ -488,6 +486,18 @@ function connectLive() {
       idleGuard?.start();
       const micRes = micStartPromise ? await micStartPromise : null;
       setStatus(micRes === null ? 'متصل بدون مايك' : 'متصل الآن', 'live');
+      if (!hasGreeted) {
+        hasGreeted = true;
+        clearTimeout(greetTimerId);
+        greetTimerId = setTimeout(() => {
+          if (!ws || ws.readyState !== WebSocket.OPEN) return;
+          const topicHint = currentTopic ? ` وموضوع الجلسة "${currentTopic}"` : '';
+          sendWs({
+            type: 'text',
+            text: `[المكالمة بدأت للتو${topicHint} في وضع "${getModeLabel(currentMode)}" — ابادر أنت بالكلام فوراً: سلّم على الطالب بود وبطبيعية في جملة قصيرة أو جملتين واسأله تحب نبدأ بإيه النهارده]`,
+          });
+        }, 450);
+      }
       return;
     }
     if (msg.type === 'audio' && msg.data) {
@@ -634,8 +644,15 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   el.classList.add('open');
   const titleEl = el.querySelector('#sr-title');
   if (titleEl) titleEl.textContent = topic || 'جلسة مذاكرة';
-  const modeSel = el.querySelector('#sr-mode-select');
-  if (modeSel) modeSel.value = currentMode;
+  modeMenuCtrl = createModeMenuController({
+    containerEl: el.querySelector('#sr-mode-slot'),
+    initialMode: currentMode,
+    onChange: (nextMode, label) => {
+      currentMode = nextMode;
+      idleGuard?.touch();
+      sendWs({ type: 'text', text: `[تحويل وضع الجلسة إلى: ${label}]` });
+    },
+  });
 
   boardCtrl = new StudyBoardController({
     mediaContainerEl: el.querySelector('#sr-board-media'),
@@ -647,7 +664,6 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
     mediaEl: el.querySelector('#sr-board-media'),
     labelEl: el.querySelector('#sr-board-label'),
     onFrame: (base64, mime) => {
-      idleGuard?.touch();
       sendWs({ type: 'image', data: base64, mime });
     },
   });
@@ -688,17 +704,24 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   const studentAvatarEl = el.querySelector('#sr-student-avatar');
   const studentTileEl = el.querySelector('#sr-student-tile');
   idleGuard = new StudyIdleGuard({
-    warnMs: 90_000,
-    endMs: 180_000,
-    onWarn: () => {
-      showToast('لسه موجود؟ اتكلم أو اكتب عشان نكمل المذاكرة');
+    nudgeMs: 25_000,
+    warnMs: 65_000,
+    endMs: 110_000,
+    onNudge: () => {
       sendWs({
         type: 'text',
-        text: '[الطالب ساكت بقاله فترة — اسأله بود واختصار هو لسه موجود ولا نكمل أو نقفل المكالمة؟]',
+        text: '[الطالب ساكت بقاله حوالي 25 ثانية — بادِر أنت بالكلام بلطف واختصار كأنك صاحب شاطر: اسأله لسه معاك ولا تحب أبدأ معاك بسؤال/شرح خفيف؟]',
+      });
+    },
+    onWarn: () => {
+      showToast('لو مفيش تفاعل هقفل المكالمة تلقائياً بعد شوية');
+      sendWs({
+        type: 'text',
+        text: '[الطالب لسه ساكت بقاله دقيقة — فكّره بلطف إن لو مشغول حالياً هتقفل المكالمة كمان شوية عشان ما تفضلش مفتوحة، واسأله لو لسه موجود]',
       });
     },
     onTimeout: () => {
-      showToast('تم إنهاء المكالمة تلقائياً بسبب عدم التفاعل');
+      showToast('تم إنهاء المكالمة تلقائياً لعدم وجود تفاعل');
       finishAndShowRecap();
     },
   });
@@ -728,7 +751,6 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
       avatarEl.style.transform = `scale(${scale.toFixed(3)})`;
     },
     onSpeakingChange: (speaking) => {
-      if (!speaking) idleGuard?.touch();
       setStatus(speaking ? 'يتحدث الآن' : 'متصل الآن', speaking ? 'speaking' : 'live');
     },
   });
