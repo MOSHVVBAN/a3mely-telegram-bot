@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -349,13 +350,17 @@ def _parse_gemini_event(
     if sc.get("interrupted"):
         out.append({"type": "interrupted"})
 
-    # Clean spoken transcriptions (never internal model thoughts)
+    # Clean spoken transcriptions (never internal model thoughts or <ctrlNN> tokens)
     in_tx = (sc.get("inputTranscription") or {}).get("text")
     if in_tx:
-        out.append({"type": "user_text", "text": in_tx})
+        clean_in = re.sub(r"<ctrl\d+>", "", str(in_tx)).strip()
+        if clean_in:
+            out.append({"type": "user_text", "text": clean_in})
     out_tx = (sc.get("outputTranscription") or {}).get("text")
     if out_tx:
-        out.append({"type": "text", "text": out_tx})
+        clean_out = re.sub(r"<ctrl\d+>", "", str(out_tx)).strip()
+        if clean_out:
+            out.append({"type": "text", "text": clean_out})
 
     model_turn = sc.get("modelTurn") or {}
     for part in model_turn.get("parts") or []:
