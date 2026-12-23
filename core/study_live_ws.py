@@ -350,16 +350,16 @@ def _parse_gemini_event(
     if sc.get("interrupted"):
         out.append({"type": "interrupted"})
 
-    # Clean spoken transcriptions (never internal model thoughts or <ctrlNN> tokens)
+    # Clean spoken transcriptions (preserve spaces between streaming chunks; strip <ctrlNN> / <noise>)
     in_tx = (sc.get("inputTranscription") or {}).get("text")
     if in_tx:
-        clean_in = re.sub(r"<ctrl\d+>", "", str(in_tx)).strip()
-        if clean_in:
+        clean_in = re.sub(r"<(?:ctrl\d+|noise)>", "", str(in_tx), flags=re.IGNORECASE)
+        if clean_in.strip():
             out.append({"type": "user_text", "text": clean_in})
     out_tx = (sc.get("outputTranscription") or {}).get("text")
     if out_tx:
-        clean_out = re.sub(r"<ctrl\d+>", "", str(out_tx)).strip()
-        if clean_out:
+        clean_out = re.sub(r"<(?:ctrl\d+|noise)>", "", str(out_tx), flags=re.IGNORECASE)
+        if clean_out.strip():
             out.append({"type": "text", "text": clean_out})
 
     model_turn = sc.get("modelTurn") or {}

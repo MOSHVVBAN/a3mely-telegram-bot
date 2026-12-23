@@ -116,7 +116,14 @@ export class StudyAudioEngine {
 
       const gateOpen = isVoice || now <= this.voiceOpenUntil;
       this.onLevel?.(gateOpen ? rms : 0, 'user');
-      if (!gateOpen) return;
+      if (!gateOpen) {
+        // Send trailing silent PCM for ~1.5s after speech so Gemini's server-side VAD detects end-of-turn!
+        if (now <= this.voiceOpenUntil + 1500) {
+          const silence = new Int16Array(input.length);
+          this.onPcmChunk?.(int16ToBase64(silence));
+        }
+        return;
+      }
 
       const pcm = floatTo16BitPCM(input);
       this.onPcmChunk?.(int16ToBase64(pcm));

@@ -210,12 +210,17 @@ function appendCaption(role, text, appendToLast = false) {
   const box = document.getElementById('sr-captions');
   if (!box || !text) return;
   if (appendToLast && box.lastElementChild?.dataset.role === role) {
-    box.lastElementChild.textContent += text;
+    const prev = box.lastElementChild.textContent || '';
+    const needsSpace =
+      prev &&
+      !/[\s\n]$/.test(prev) &&
+      !/^[\s\n.,،؟?!:;)]/.test(text);
+    box.lastElementChild.textContent = prev + (needsSpace ? ' ' : '') + text;
   } else {
     const line = document.createElement('div');
     line.className = `sr-cap-line ${role}`;
     line.dataset.role = role;
-    line.textContent = text;
+    line.textContent = text.trimStart();
     box.appendChild(line);
   }
   box.scrollTop = box.scrollHeight;
