@@ -143,7 +143,21 @@ async def execute_browser_interact(
 
     sid, reused = await acquire_user_lexmount_session(user_id, active_url, _run_cli)
     if not sid:
-        return "BROWSER_ERROR: تعذر فتح جلسة متصفح سحابية الآن — جرب مرة أخرى."
+        # Graceful fallback to local Playwright reader so open/snapshot still works even if cloud browser is busy
+        if act in ("open", "snapshot"):
+            try:
+                from features.playwright_navigator import playwright_read_page
+
+                pw = await playwright_read_page(active_url, max_chars=5000)
+                if pw and pw.get("ok") and (pw.get("text") or "").strip():
+                    return (
+                        f"[تم فتح {active_url} عبر المتصفح البديل]\n\n"
+                        f"URL: {pw.get('url') or active_url}\n"
+                        f"TEXT:\n{str(pw.get('text') or '')[:5000]}"
+                    )
+            except Exception:
+                pass
+        return "BROWSER_ERROR: تعذر فتح جلسة متصفح سحابية الآن — جرب استخدام `browse_website_via_phone` أو أعد المحاولة."
 
     note = ""
     try:
