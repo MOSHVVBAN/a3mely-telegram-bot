@@ -23,16 +23,26 @@ _EMPTY_EXECUTION_FALLBACK_MSG = (
 )
 
 _DEFAULT_GEMINI_FALLBACK_MODELS = (
-    "gemini-4-hydrogen",
-    "gemini-4-carbon",
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
+    "gemini-4-hydrogen",
+    "gemini-4-carbon",
 )
 
 _CASUAL_CHITCHAT_RE = re.compile(
     r"^(?:ازيك|إزيك|عامل\s+ايه|عامل\s+إيه|اخبارك|أخبارك|السلام\s+عليكم|اهلا|أهلا|مرحبا|"
     r"صباح\s+الخير|مساء\s+الخير|شكرا|شكراً|تسلم|تمام|ماشي|حاضر|اوك|أوك|باي|تصبح\s+على\s+خير|"
     r"hi|hello|hey|thanks|thank\s+you|ok|okay|bye|good\s+morning|good\s+night)[\s!?.؟،]*$",
+    re.IGNORECASE,
+)
+
+_COMPLEX_REASONING_RE = re.compile(
+    r"(?:برمج|كود|خط[ةه]\s+(?:كاملة|تفصيلية|عمل|مذاكرة|تسويق)|تحليل|مقارن[ةه]|"
+    r"تقرير|بحث\s+معمق|استراتيج|مشروع|ملخص\s+شامل|صمم|هندس|خوارزم|"
+    r"اكتبلي\s+(?:مقال|بحث|تقرير|كود|سكريبت|بروجيكت|سيرة|cv)|"
+    r"حل\s+(?:المس[أا]ل[ةه]|الامتحان|الواجب|الكويز)|"
+    r"\b(?:code|debug|refactor|architect|strategy|analyze|analyse|deep\s+research|"
+    r"compare|report|essay|algorithm|database|schema|deploy|full\s+plan)\b)",
     re.IGNORECASE,
 )
 
@@ -43,8 +53,10 @@ def select_smart_model_for_turn(
     is_compound: bool = False,
     has_media: bool = False,
 ) -> str:
-    """Use the strong model (`gemini-4-hydrogen`) for all real commands/tool turns so it executes right the FIRST time;
-    keep `flash-lite` strictly for trivial casual chitchat."""
+    """Cost-aware Smart Router:
+    - Uses fast/low-quota `gemini-3.5-flash-lite` for casual chat, short Q&A, and simple commands.
+    - Escalates to heavy `gemini-4-hydrogen` ONLY for compound, long, or complex reasoning turns.
+    """
     if has_media:
         return os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
 
@@ -53,9 +65,15 @@ def select_smart_model_for_turn(
         return default_fast
 
     msg = (user_message or "").strip()
-    if not msg or (not is_compound and len(msg) <= 40 and _CASUAL_CHITCHAT_RE.match(msg)):
+    if not msg:
         return default_fast
-    return os.getenv("GEMINI_COMPLEX_MODEL", "gemini-4-hydrogen")
+    if not is_compound and len(msg) <= 40 and _CASUAL_CHITCHAT_RE.match(msg):
+        return default_fast
+
+    # Escalate to the strong model only when the task genuinely benefits from deeper reasoning
+    if is_compound or len(msg) > 260 or _COMPLEX_REASONING_RE.search(msg):
+        return os.getenv("GEMINI_COMPLEX_MODEL", "gemini-4-hydrogen")
+    return default_fast
 
 
 _QUOTA_COOLDOWN_UNTIL: dict[str, float] = {}

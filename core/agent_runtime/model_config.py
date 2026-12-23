@@ -39,13 +39,13 @@ def compute_output_token_budget(
     is_compound: bool = False,
     retry_boost: bool = False,
 ) -> int:
-    """Compute a safe `max_output_tokens` budget so reasoning/thinking tokens NEVER starve visible text."""
+    """Compute a balanced `max_output_tokens` budget (saves quota on normal turns while preventing starvation)."""
     base = int(configured_max_tokens or 0)
     if retry_boost:
         return max(base, 8192)
     if is_compound:
-        return max(base, 6144)
-    return max(base, 4096)
+        return max(base, 4096)
+    return max(base, 2048)
 
 
 def _resolve_thinking_level_value(types_mod: Any, level_name: str) -> Any:

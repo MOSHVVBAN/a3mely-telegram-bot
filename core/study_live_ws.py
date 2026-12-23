@@ -417,7 +417,7 @@ def build_study_live_router() -> APIRouter:
             from core.agent_runtime.helpers import get_agent_model_chain
 
             client = get_genai_client()
-            primary = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+            primary = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
             for model_name in get_agent_model_chain(primary):
                 try:
                     resp = await asyncio.to_thread(

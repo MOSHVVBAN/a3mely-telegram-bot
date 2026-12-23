@@ -158,6 +158,9 @@ async def _run_openai_compat_tool_fallback(
 
     _aio = getattr(_agent_mod, "asyncio", asyncio)
 
+    # Cap fallback output tokens reasonably so free-tier Groq/OpenRouter quotas stay healthy
+    effective_max_tokens = min(int(max_output_tokens or 2048), 2048)
+
     if tools:
         tool_map = {getattr(fn, "__name__", ""): fn for fn in tools if getattr(fn, "__name__", "")}
         schemas = [python_tool_to_openai_schema(fn) for fn in tools if getattr(fn, "__name__", "")]
@@ -171,7 +174,7 @@ async def _run_openai_compat_tool_fallback(
                 messages,
                 tools_schema=schemas,
                 temperature=0.25,
-                max_tokens=max_output_tokens,
+                max_tokens=effective_max_tokens,
             )
             if not res:
                 break
