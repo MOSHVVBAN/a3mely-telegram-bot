@@ -2,8 +2,12 @@
 // Renders the current page crisp on <canvas> and forwards compressed JPEG frames to Gemini
 // whenever the user opens a PDF or flips to another page.
 
-const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const PDFJS_VERSION = '3.11.174';
+const PDFJS_BASE = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}`;
+const PDFJS_CDN = `${PDFJS_BASE}/pdf.min.js`;
+const PDFJS_WORKER = `${PDFJS_BASE}/pdf.worker.min.js`;
+const PDFJS_CMAP_URL = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/cmaps/`;
+const PDFJS_STD_FONT_URL = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/standard_fonts/`;
 
 let pdfjsReadyPromise = null;
 
@@ -56,7 +60,15 @@ export class StudyPdfViewer {
     if (!file) return;
     const pdfjsLib = await loadPdfJs();
     const buffer = await file.arrayBuffer();
-    this.pdfDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
+    this.pdfDoc = await pdfjsLib.getDocument({
+      data: buffer,
+      cMapUrl: PDFJS_CMAP_URL,
+      cMapPacked: true,
+      standardFontDataUrl: PDFJS_STD_FONT_URL,
+      useSystemFonts: false,
+      disableFontFace: false,
+      isEvalSupported: false,
+    }).promise;
     this.numPages = this.pdfDoc.numPages || 1;
     this.pageNum = 1;
     this.fileName = file.name || 'محاضرة.pdf';
@@ -97,13 +109,18 @@ export class StudyPdfViewer {
     try {
       const page = await this.pdfDoc.getPage(target);
       const baseViewport = page.getViewport({ scale: 1 });
-      const targetWidth = Math.min(1100, Math.max(640, this.mediaEl.clientWidth || 900));
-      const scale = targetWidth / baseViewport.width;
-      const viewport = page.getViewport({ scale });
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const availW = Math.max(640, (this.mediaEl.clientWidth || 960) - 24);
+      const availH = Math.max(420, (this.mediaEl.clientHeight || 580) - 96);
+      const fitScale = Math.min(availW / baseViewport.width, availH / baseViewport.height);
+      const viewport = page.getViewport({ scale: fitScale * dpr });
 
       this.canvasEl.width = Math.round(viewport.width);
       this.canvasEl.height = Math.round(viewport.height);
+      this.canvasEl.style.width = `${Math.round(viewport.width / dpr)}px`;
+      this.canvasEl.style.height = `${Math.round(viewport.height / dpr)}px`;
       const ctx = this.canvasEl.getContext('2d');
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       await page.render({ canvasContext: ctx, viewport }).promise;
 
       const info = this.pagerEl?.querySelector('#sr-pager-info');
