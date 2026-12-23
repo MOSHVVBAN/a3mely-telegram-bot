@@ -433,7 +433,7 @@ def build_study_live_router() -> APIRouter:
             last_exc = exc
             logger.warning("Study recap Gemini init failed: %s", exc)
 
-        # 2) Ultimate fallback: Groq text summary
+        # 2) Fallback: Groq text summary
         try:
             from core.groq_client import groq_chat_sync
 
@@ -449,6 +449,23 @@ def build_study_live_router() -> APIRouter:
         except Exception as exc:
             last_exc = exc
             logger.warning("Study recap Groq fallback failed: %s", exc)
+
+        # 3) Ultimate fallback: OpenRouter text summary
+        try:
+            from core.openrouter_client import openrouter_chat_sync
+
+            or_text = await asyncio.to_thread(
+                lambda: openrouter_chat_sync(
+                    system_prompt="أنت مدرس خبير بتلخّص جلسات المذاكرة بالعربي بشكل منظم ومختصر.",
+                    user_prompt=prompt,
+                    max_tokens=1400,
+                )
+            )
+            if (or_text or "").strip():
+                return {"ok": True, "recap": or_text.strip()}
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Study recap OpenRouter fallback failed: %s", exc)
 
         logger.warning("Study recap failed on all providers: %s", last_exc)
         raise HTTPException(status_code=502, detail="تعذر إنشاء ملخص الجلسة حالياً")

@@ -30,7 +30,7 @@ from core.agent_runtime.helpers import (
     select_smart_model_for_turn,
     send_chat_message_maybe_streaming,
 )
-from core.agent_runtime.groq_fallback import run_groq_tool_fallback
+from core.agent_runtime.groq_fallback import run_groq_tool_fallback, run_openrouter_tool_fallback
 from core.agent_runtime.model_config import (
     build_gemini_generation_config,
     compute_output_token_budget,
@@ -474,10 +474,10 @@ async def run_agent(
                     if last_exc is None:
                         break
 
-                # Tool-capable + DB-truth-preserving Groq fallback when all Gemini models hit 503/429
+                # Tool-capable + DB-truth-preserving Groq -> OpenRouter fallback when Gemini hits 503/429
                 if last_exc is not None:
                     if not media_bytes and trimmed_msg and _is_transient_model_error(last_exc):
-                        groq_reply, groq_model_lbl = await run_groq_tool_fallback(
+                        fb_reply, fb_model_lbl = await run_groq_tool_fallback(
                             user_message=trimmed_msg,
                             history=history,
                             system_instruction=system_instruction,
@@ -485,14 +485,23 @@ async def run_agent(
                             tool_tracker=tool_tracker,
                             max_output_tokens=max_output_tokens,
                         )
-                        if groq_reply:
+                        if not fb_reply:
+                            fb_reply, fb_model_lbl = await run_openrouter_tool_fallback(
+                                user_message=trimmed_msg,
+                                history=history,
+                                system_instruction=system_instruction,
+                                tools=tools,
+                                tool_tracker=tool_tracker,
+                                max_output_tokens=max_output_tokens,
+                            )
+                        if fb_reply:
                             logging.warning(
                                 "All Gemini models unavailable; answered cleanly via %s (tools_called=%d).",
-                                groq_model_lbl,
+                                fb_model_lbl,
                                 len(tool_tracker["calls"]),
                             )
-                            raw_text = groq_reply
-                            active_model = groq_model_lbl
+                            raw_text = fb_reply
+                            active_model = fb_model_lbl
                             last_exc = None
                             chat = None
                     if last_exc is not None:

@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from core.agent_runtime.model_config import build_groq_fallback_system_prompt
 from core.groq_client import groq_chat_sync, groq_chat_with_tools_sync
+from core.openrouter_client import openrouter_chat_sync, openrouter_chat_with_tools_sync
 
 _MAX_GROQ_TOOL_ROUNDS = 4
 _MAX_TOOL_RESULT_CHARS = 3600
@@ -139,8 +140,11 @@ def _build_groq_messages(
     return messages
 
 
-async def run_groq_tool_fallback(
+async def _run_openai_compat_tool_fallback(
     *,
+    provider_label: str,
+    tools_fn: Callable,
+    text_fn: Callable,
     user_message: str,
     history: list[dict],
     system_instruction: str,
@@ -149,16 +153,9 @@ async def run_groq_tool_fallback(
     max_output_tokens: int = 4096,
     max_rounds: int = _MAX_GROQ_TOOL_ROUNDS,
 ) -> tuple[str | None, str]:
-    """Run a tool-capable Groq fallback when all Gemini models fail with 503/429.
-    Returns `(reply_text_or_None, active_model_label)`.
-    - If `tools` is non-empty: attempts full multi-round OpenAI function calling on Groq.
-    - If `tools` is empty or Groq tool calling is unavailable: gracefully falls back to
-      DB-truth-preserving plain text via `groq_chat_sync` (`allow_tools=False`).
-    """
+    """Shared multi-round OpenAI-compatible function-calling fallback executor."""
     import core.agent as _agent_mod
 
-    _groq_tools_fn = getattr(_agent_mod, "groq_chat_with_tools_sync", groq_chat_with_tools_sync)
-    _groq_text_fn = getattr(_agent_mod, "groq_chat_sync", groq_chat_sync)
     _aio = getattr(_agent_mod, "asyncio", asyncio)
 
     if tools:
@@ -167,10 +164,10 @@ async def run_groq_tool_fallback(
         sys_with_tools = build_groq_fallback_system_prompt(system_instruction, allow_tools=True)
         messages = _build_groq_messages(sys_with_tools, history, user_message)
 
-        used_model = "groq-tools-fallback"
+        used_model = f"{provider_label}-tools-fallback"
         for _round in range(max(1, max_rounds)):
             res = await _aio.to_thread(
-                _groq_tools_fn,
+                tools_fn,
                 messages,
                 tools_schema=schemas,
                 temperature=0.25,
@@ -179,7 +176,7 @@ async def run_groq_tool_fallback(
             if not res:
                 break
 
-            used_model = f"groq-fallback:{res.get('model') or 'tools'}"
+            used_model = f"{provider_label}-fallback:{res.get('model') or 'tools'}"
             tool_calls = res.get("tool_calls") or []
             content = str(res.get("content") or "").strip()
 
@@ -222,7 +219,6 @@ async def run_groq_tool_fallback(
                             out_val = await target_fn(**call_kwargs)
                         else:
                             out_val = await _aio.to_thread(target_fn, **call_kwargs)
-                        # Ensure tracker records execution even for lightweight/mocked tools without `_mark`
                         if len(tool_tracker.get("calls") or []) == prev_count:
                             tool_tracker["called"] = True
                             tool_tracker.setdefault("calls", []).append(
@@ -230,7 +226,7 @@ async def run_groq_tool_fallback(
                             )
                         tool_out = str(out_val or "OK")
                     except Exception as exc:
-                        logging.warning("Groq fallback tool `%s` failed: %s", fn_name, exc)
+                        logging.warning("%s fallback tool `%s` failed: %s", provider_label, fn_name, exc)
                         tool_out = f"ERROR executing {fn_name}: {str(exc)[:220]}"
 
                 messages.append(
@@ -242,31 +238,83 @@ async def run_groq_tool_fallback(
                     }
                 )
 
-    # Plain-text DB-truth-preserving Groq fallback (when tools=[] or tool-calling returned None)
-    groq_history = "\n".join(
+    plain_history = "\n".join(
         f"{'User' if m.get('role') == 'user' else 'Assistant'}: {str(m.get('content') or '')[:400]}"
         for m in history[-6:]
     )
-    groq_prompt = (
-        f"Recent chat context:\n{groq_history}\n\nLatest user message:\n{user_message}"
-        if groq_history
+    plain_prompt = (
+        f"Recent chat context:\n{plain_history}\n\nLatest user message:\n{user_message}"
+        if plain_history
         else user_message
     )
-    groq_sys = build_groq_fallback_system_prompt(system_instruction, allow_tools=False)
-    groq_reply = await _aio.to_thread(
-        _groq_text_fn,
-        groq_prompt,
-        system_prompt=groq_sys,
+    plain_sys = build_groq_fallback_system_prompt(system_instruction, allow_tools=False)
+    plain_reply = await _aio.to_thread(
+        text_fn,
+        plain_prompt,
+        system_prompt=plain_sys,
         temperature=0.3,
         max_tokens=max_output_tokens,
         record_trace=False,
     )
-    if groq_reply:
-        return groq_reply, "groq-fallback"
+    if plain_reply:
+        return plain_reply, f"{provider_label}-fallback"
     return None, ""
+
+
+async def run_groq_tool_fallback(
+    *,
+    user_message: str,
+    history: list[dict],
+    system_instruction: str,
+    tools: list[Callable],
+    tool_tracker: dict,
+    max_output_tokens: int = 4096,
+    max_rounds: int = _MAX_GROQ_TOOL_ROUNDS,
+) -> tuple[str | None, str]:
+    """Run a tool-capable Groq fallback when all Gemini models fail with 503/429."""
+    import core.agent as _agent_mod
+
+    return await _run_openai_compat_tool_fallback(
+        provider_label="groq",
+        tools_fn=getattr(_agent_mod, "groq_chat_with_tools_sync", groq_chat_with_tools_sync),
+        text_fn=getattr(_agent_mod, "groq_chat_sync", groq_chat_sync),
+        user_message=user_message,
+        history=history,
+        system_instruction=system_instruction,
+        tools=tools,
+        tool_tracker=tool_tracker,
+        max_output_tokens=max_output_tokens,
+        max_rounds=max_rounds,
+    )
+
+
+async def run_openrouter_tool_fallback(
+    *,
+    user_message: str,
+    history: list[dict],
+    system_instruction: str,
+    tools: list[Callable],
+    tool_tracker: dict,
+    max_output_tokens: int = 4096,
+    max_rounds: int = _MAX_GROQ_TOOL_ROUNDS,
+) -> tuple[str | None, str]:
+    """Run a tool-capable OpenRouter fallback when Gemini and Groq are unavailable."""
+    return await _run_openai_compat_tool_fallback(
+        provider_label="openrouter",
+        tools_fn=openrouter_chat_with_tools_sync,
+        text_fn=openrouter_chat_sync,
+        user_message=user_message,
+        history=history,
+        system_instruction=system_instruction,
+        tools=tools,
+        tool_tracker=tool_tracker,
+        max_output_tokens=max_output_tokens,
+        max_rounds=max_rounds,
+    )
 
 
 __all__ = [
     "python_tool_to_openai_schema",
     "run_groq_tool_fallback",
+    "run_openrouter_tool_fallback",
 ]
