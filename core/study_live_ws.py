@@ -184,8 +184,8 @@ def _build_setup_message(
             "realtimeInputConfig": {
                 "automaticActivityDetection": {
                     "disabled": False,
-                    "startOfSpeechSensitivity": "START_OF_SPEECH_SENSITIVITY_HIGH",
-                    "endOfSpeechSensitivity": "END_OF_SPEECH_SENSITIVITY_LOW",
+                    "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
+                    "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
                     "prefixPaddingMs": 250,
                     "silenceDurationMs": 900,
                 }
@@ -481,6 +481,11 @@ def build_study_live_router() -> APIRouter:
                         _LAST_GOOD_MODEL = model_name
                         await websocket.send_json({"type": "ready"})
                         break
+                    logger.warning(
+                        "Gemini Live model %s rejected setup: %s",
+                        model_name,
+                        str(first_raw)[:300],
+                    )
                     await conn.close()
                 except Exception as exc:
                     last_err = exc
