@@ -103,15 +103,15 @@ export class StudyAudioEngine {
       for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
       const rms = Math.sqrt(sum / Math.max(1, input.length));
 
-      // Adaptive noise floor + hang-time gate (keeps real voice, drops steady room/mic noise)
+      // Adaptive noise floor + hang-time gate (keeps even soft normal voice, drops dead static)
       const now = performance.now();
-      const gateThreshold = Math.max(0.024, this.noiseFloor * 2.8);
+      const gateThreshold = Math.max(0.006, this.noiseFloor * 1.8);
       const isVoice = rms >= gateThreshold;
       if (isVoice) {
-        this.voiceOpenUntil = now + 320;
+        this.voiceOpenUntil = now + 400;
       } else if (now > this.voiceOpenUntil) {
         // Slowly adapt noise floor only during quiet ambient frames
-        this.noiseFloor = this.noiseFloor * 0.94 + Math.min(rms, 0.03) * 0.06;
+        this.noiseFloor = this.noiseFloor * 0.94 + Math.min(rms, 0.015) * 0.06;
       }
 
       const gateOpen = isVoice || now <= this.voiceOpenUntil;
