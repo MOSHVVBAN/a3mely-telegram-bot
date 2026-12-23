@@ -15,6 +15,7 @@ import { StudyBoardController } from './board.js';
 import { StudyCameraFeed } from './camera-feed.js';
 import { StudyCanvasBoard } from './canvas-board.js';
 import { StudyIdleGuard } from './idle-guard.js';
+import { StudyLaserPointer } from './laser-pointer.js';
 import { StudyPdfViewer } from './pdf-viewer.js';
 import { StudyWhiteboard } from './whiteboard.js';
 
@@ -25,6 +26,7 @@ let boardCtrl = null;
 let cameraFeed = null;
 let canvasBoard = null;
 let idleGuard = null;
+let laserPointer = null;
 let pdfViewer = null;
 let whiteboard = null;
 let micStartPromise = null;
@@ -253,6 +255,8 @@ function cleanupSession() {
   pdfViewer = null;
   cameraFeed?.stop();
   cameraFeed = null;
+  laserPointer?.destroy();
+  laserPointer = null;
   canvasBoard?.destroy();
   canvasBoard = null;
   boardCtrl?.destroy();
@@ -474,6 +478,14 @@ function connectLive() {
     }
     if (msg.type === 'audio' && msg.data) {
       audioEngine?.playPcmBase64(msg.data);
+    } else if (msg.type === 'laser' && msg.point) {
+      if (overlayEl?.querySelector('#sr-present-area')?.classList.contains('has-media')) {
+        laserPointer?.point(msg.point);
+      }
+    } else if (msg.type === 'weak_point' && msg.concept) {
+      showToast(`سجّلت للمراجعة الجاية: ${msg.concept}`);
+    } else if (msg.type === 'mastered' && msg.concept) {
+      showToast(`ممتاز! تم إتقان: ${msg.concept}`);
     } else if (msg.type === 'draw' && msg.annotation) {
       if (!overlayEl?.querySelector('#sr-present-area')?.classList.contains('has-media')) {
         openBlankNotebookBoard();
@@ -613,6 +625,10 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   canvasBoard = new StudyCanvasBoard({
     hostEl: el.querySelector('#sr-present-area'),
     onExport: () => showToast('تم حفظ صورة السبورة بالرسومات'),
+  });
+
+  laserPointer = new StudyLaserPointer({
+    hostEl: el.querySelector('#sr-present-area'),
   });
 
   pdfViewer = new StudyPdfViewer({

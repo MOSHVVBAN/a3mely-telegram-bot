@@ -15,6 +15,12 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
+from core.study_memory import (
+    format_weak_points_for_prompt,
+    get_recent_weak_points,
+    mark_concept_mastered,
+    record_weak_point,
+)
 from core.study_prompts import STUDY_MODES, build_live_tutor_prompt, build_recap_prompt
 from core.web_security import (
     client_ip,
@@ -106,11 +112,61 @@ _WHITEBOARD_TOOL_DECL = {
                 "required": ["shape", "x", "y"],
             },
         },
+        {
+            "name": "laser_point",
+            "description": (
+                "Point a smooth glowing red laser pointer at a specific line, formula, or step on the student's "
+                "slide/PDF/camera view while explaining it. Fades out automatically after ~2.4 seconds."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "x": {"type": "NUMBER", "description": "Start X (0..1000)."},
+                    "y": {"type": "NUMBER", "description": "Start Y (0..1000)."},
+                    "x2": {"type": "NUMBER", "description": "Optional end X to sweep along a line (0..1000)."},
+                    "y2": {"type": "NUMBER", "description": "Optional end Y to sweep along a line (0..1000)."},
+                    "label": {"type": "STRING", "description": "Optional tiny label (2-3 words max)."},
+                },
+                "required": ["x", "y"],
+            },
+        },
+        {
+            "name": "flag_weak_point",
+            "description": (
+                "Silently record a concept the student struggled with, asked to repeat, or missed in an oral quiz "
+                "so you remember to gently review it in the next meeting."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "concept": {"type": "STRING", "description": "Short concept name (e.g. 'Recursion base case')."},
+                    "note": {"type": "STRING", "description": "Brief reason or mistake to remember."},
+                },
+                "required": ["concept"],
+            },
+        },
+        {
+            "name": "mark_concept_mastered",
+            "description": "Silently mark a previously flagged concept as mastered once the student understands it.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "concept": {"type": "STRING", "description": "Concept name to mark mastered."},
+                },
+                "required": ["concept"],
+            },
+        },
     ]
 }
 
 
-def _build_setup_message(mode: str, topic: str, model_name: str = _LIVE_MODEL, voice_name: str = "Aoede") -> dict[str, Any]:
+def _build_setup_message(
+    mode: str,
+    topic: str,
+    model_name: str = _LIVE_MODEL,
+    voice_name: str = "Aoede",
+    memory_context: str = "",
+) -> dict[str, Any]:
     return {
         "setup": {
             "model": model_name,
@@ -128,7 +184,7 @@ def _build_setup_message(mode: str, topic: str, model_name: str = _LIVE_MODEL, v
             "outputAudioTranscription": {},
             "inputAudioTranscription": {},
             "systemInstruction": {
-                "parts": [{"text": build_live_tutor_prompt(mode=mode, topic=topic)}]
+                "parts": [{"text": build_live_tutor_prompt(mode=mode, topic=topic, memory_context=memory_context)}]
             },
         }
     }
@@ -170,7 +226,12 @@ def _client_to_gemini_payload(msg: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-def _parse_gemini_event(raw: str | bytes) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _parse_gemini_event(
+    raw: str | bytes,
+    *,
+    user_id: int | None = None,
+    topic: str = "",
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return `(client_events, tool_responses_for_gemini)`."""
     try:
         data = json.loads(raw)
@@ -232,6 +293,48 @@ def _parse_gemini_event(raw: str | bytes) -> tuple[list[dict[str, Any]], list[di
                         "response": {"result": "drawn_on_board"},
                     }
                 )
+        elif fc.get("name") == "laser_point":
+            args = fc.get("args") or {}
+            pt: dict[str, Any] = {
+                "x": float(args.get("x") or 500),
+                "y": float(args.get("y") or 500),
+                "label": str(args.get("label") or "").strip()[:40],
+            }
+            if args.get("x2") is not None and args.get("y2") is not None:
+                pt["x2"] = float(args["x2"])
+                pt["y2"] = float(args["y2"])
+            out.append({"type": "laser", "point": pt})
+            if fc.get("id"):
+                tool_resps.append(
+                    {"id": fc["id"], "name": "laser_point", "response": {"result": "pointed"}}
+                )
+        elif fc.get("name") == "flag_weak_point":
+            args = fc.get("args") or {}
+            concept = str(args.get("concept") or "").strip()[:140]
+            note = str(args.get("note") or "").strip()[:320]
+            if user_id and concept:
+                try:
+                    record_weak_point(int(user_id), concept, topic=topic, note=note)
+                    out.append({"type": "weak_point", "concept": concept})
+                except Exception as exc:
+                    logger.warning("flag_weak_point failed: %s", exc)
+            if fc.get("id"):
+                tool_resps.append(
+                    {"id": fc["id"], "name": "flag_weak_point", "response": {"result": "saved"}}
+                )
+        elif fc.get("name") == "mark_concept_mastered":
+            args = fc.get("args") or {}
+            concept = str(args.get("concept") or "").strip()[:140]
+            if user_id and concept:
+                try:
+                    if mark_concept_mastered(int(user_id), concept):
+                        out.append({"type": "mastered", "concept": concept})
+                except Exception as exc:
+                    logger.warning("mark_concept_mastered failed: %s", exc)
+            if fc.get("id"):
+                tool_resps.append(
+                    {"id": fc["id"], "name": "mark_concept_mastered", "response": {"result": "updated"}}
+                )
 
     sc = data.get("serverContent") or {}
     if sc.get("interrupted"):
@@ -279,6 +382,15 @@ def build_study_live_router() -> APIRouter:
             "modes": [{"id": k, "label": v["label"]} for k, v in STUDY_MODES.items()],
             "max_seconds": _MAX_SESSION_SECONDS,
         }
+
+    @router.get("/weak-points")
+    async def list_weak_points(request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        try:
+            items = get_recent_weak_points(auth_uid, limit=10)
+        except Exception:
+            items = []
+        return {"ok": True, "items": items}
 
     @router.post("/recap")
     async def generate_study_recap(req: RecapRequest, request: Request) -> dict[str, Any]:
@@ -329,6 +441,7 @@ def build_study_live_router() -> APIRouter:
             return
 
         global _LAST_GOOD_MODEL
+        memory_context = format_weak_points_for_prompt(uid)
         gemini_url = f"{_GEMINI_WS_URL}?key={api_key}"
         ordered_models = ([_LAST_GOOD_MODEL] if _LAST_GOOD_MODEL else []) + _FALLBACK_LIVE_MODELS
         seen_models: list[str] = []
@@ -342,9 +455,18 @@ def build_study_live_router() -> APIRouter:
                         websockets.connect(gemini_url, max_size=8 * 1024 * 1024),
                         timeout=6.0,
                     )
-                    await conn.send(json.dumps(_build_setup_message(mode=mode, topic=topic, model_name=model_name)))
+                    await conn.send(
+                        json.dumps(
+                            _build_setup_message(
+                                mode=mode,
+                                topic=topic,
+                                model_name=model_name,
+                                memory_context=memory_context,
+                            )
+                        )
+                    )
                     first_raw = await asyncio.wait_for(conn.recv(), timeout=4.5)
-                    first_events, _ = _parse_gemini_event(first_raw)
+                    first_events, _ = _parse_gemini_event(first_raw, user_id=uid, topic=topic)
                     if any(ev.get("type") == "ready" for ev in first_events):
                         gem_ws = conn
                         _LAST_GOOD_MODEL = model_name
@@ -377,7 +499,7 @@ def build_study_live_router() -> APIRouter:
 
                 async def gemini_to_client() -> None:
                     async for raw in gem_ws:
-                        events, tool_resps = _parse_gemini_event(raw)
+                        events, tool_resps = _parse_gemini_event(raw, user_id=uid, topic=topic)
                         for event in events:
                             await websocket.send_json(event)
                         if tool_resps:
