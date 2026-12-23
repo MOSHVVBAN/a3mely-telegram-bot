@@ -684,7 +684,7 @@ async function finishAndShowRecap() {
         <div class="sr-recap-box">
           <h3 style="margin-top:0">ملخص جلسة المذاكرة</h3>
           <p style="margin:0 0 12px;font-size:12.5px;color:#188038;font-weight:600">تم حفظ الملخص والكويز تلقائياً في قائمة المحادثات.</p>
-          <div class="sr-recap-content" style="line-height:1.75;font-size:14px">${formatRecapHtml(text)}</div>
+          <div class="sr-recap-content" style="direction:rtl;text-align:right;line-height:1.8;font-size:14px">${formatRecapHtml(text)}</div>
           <div class="sr-recap-actions">
             <button type="button" class="sr-recap-btn" id="sr-export-notebook">تصدير Notebook PDF</button>
             <button type="button" class="sr-recap-btn" id="sr-copy-recap">نسخ</button>
