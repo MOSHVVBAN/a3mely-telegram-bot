@@ -37,6 +37,12 @@
   padding: 4px 6px 8px;
 }
 
+.sidebar-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .brand-mark {
   display: flex;
   align-items: center;
