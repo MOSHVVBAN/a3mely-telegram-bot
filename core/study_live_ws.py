@@ -53,6 +53,34 @@ def _extract_ws_error_msg(exc: Exception) -> str:
     return "تعذر الاتصال بغرفة المذاكرة حالياً"
 
 
+_WHITEBOARD_TOOL_DECL = {
+    "functionDeclarations": [
+        {
+            "name": "write_whiteboard",
+            "description": (
+                "Write a concise visual card onto the student's live whiteboard while speaking. "
+                "Use for formulas/equations (put pure LaTeX in `latex`), rules, definitions, "
+                "comparisons, or short key bullet points."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "title": {"type": "STRING", "description": "Short heading (2-6 words)."},
+                    "kind": {
+                        "type": "STRING",
+                        "enum": ["formula", "rule", "note", "comparison"],
+                        "description": "Type of whiteboard card.",
+                    },
+                    "content": {"type": "STRING", "description": "Concise Arabic/English explanation or bullets."},
+                    "latex": {"type": "STRING", "description": "Optional pure LaTeX equation (no $ delimiters)."},
+                },
+                "required": ["title", "kind", "content"],
+            },
+        }
+    ]
+}
+
+
 def _build_setup_message(mode: str, topic: str, model_name: str = _LIVE_MODEL, voice_name: str = "Aoede") -> dict[str, Any]:
     return {
         "setup": {
@@ -67,6 +95,7 @@ def _build_setup_message(mode: str, topic: str, model_name: str = _LIVE_MODEL, v
                     }
                 },
             },
+            "tools": [_WHITEBOARD_TOOL_DECL],
             "systemInstruction": {
                 "parts": [{"text": build_live_tutor_prompt(mode=mode, topic=topic)}]
             },
@@ -110,15 +139,42 @@ def _client_to_gemini_payload(msg: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-def _parse_gemini_event(raw: str | bytes) -> list[dict[str, Any]]:
+def _parse_gemini_event(raw: str | bytes) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return `(client_events, tool_responses_for_gemini)`."""
     try:
         data = json.loads(raw)
     except Exception:
-        return []
+        return [], []
     out: list[dict[str, Any]] = []
+    tool_resps: list[dict[str, Any]] = []
     if "setupComplete" in data:
         out.append({"type": "ready"})
-        return out
+        return out, tool_resps
+
+    tc = data.get("toolCall") or {}
+    for fc in tc.get("functionCalls") or []:
+        if fc.get("name") == "write_whiteboard":
+            args = fc.get("args") or {}
+            out.append(
+                {
+                    "type": "whiteboard",
+                    "item": {
+                        "title": str(args.get("title") or "ملاحظة").strip()[:100],
+                        "kind": str(args.get("kind") or "note").strip()[:20],
+                        "content": str(args.get("content") or "").strip()[:1200],
+                        "latex": str(args.get("latex") or "").strip()[:600],
+                    },
+                }
+            )
+            if fc.get("id"):
+                tool_resps.append(
+                    {
+                        "id": fc["id"],
+                        "name": "write_whiteboard",
+                        "response": {"result": "displayed_on_whiteboard"},
+                    }
+                )
+
     sc = data.get("serverContent") or {}
     if sc.get("interrupted"):
         out.append({"type": "interrupted"})
@@ -137,7 +193,7 @@ def _parse_gemini_event(raw: str | bytes) -> list[dict[str, Any]]:
             )
     if sc.get("turnComplete"):
         out.append({"type": "turn_complete"})
-    return out
+    return out, tool_resps
 
 
 def build_study_live_router() -> APIRouter:
@@ -210,7 +266,7 @@ def build_study_live_router() -> APIRouter:
                     conn = await websockets.connect(gemini_url, max_size=8 * 1024 * 1024)
                     await conn.send(json.dumps(_build_setup_message(mode=mode, topic=topic, model_name=model_name)))
                     first_raw = await asyncio.wait_for(conn.recv(), timeout=8.0)
-                    first_events = _parse_gemini_event(first_raw)
+                    first_events, _ = _parse_gemini_event(first_raw)
                     if any(ev.get("type") == "ready" for ev in first_events):
                         gem_ws = conn
                         await websocket.send_json({"type": "ready"})
@@ -242,8 +298,11 @@ def build_study_live_router() -> APIRouter:
 
                 async def gemini_to_client() -> None:
                     async for raw in gem_ws:
-                        for event in _parse_gemini_event(raw):
+                        events, tool_resps = _parse_gemini_event(raw)
+                        for event in events:
                             await websocket.send_json(event)
+                        if tool_resps:
+                            await gem_ws.send(json.dumps({"toolResponse": {"functionResponses": tool_resps}}))
 
                 tasks = [
                     asyncio.create_task(client_to_gemini()),

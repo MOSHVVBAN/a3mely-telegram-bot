@@ -5,11 +5,16 @@ import { getApiBase, getSessionToken, getUserName } from '../config.js';
 import { showToast } from '../ui.js';
 import { StudyAudioEngine } from './audio-engine.js';
 import { StudyBoardController } from './board.js';
+import { StudyPdfViewer } from './pdf-viewer.js';
+import { StudyWhiteboard } from './whiteboard.js';
 
 let overlayEl = null;
 let ws = null;
 let audioEngine = null;
 let boardCtrl = null;
+let pdfViewer = null;
+let whiteboard = null;
+let keydownHandler = null;
 let timerId = null;
 let startedAt = 0;
 let currentMode = 'explain';
@@ -22,6 +27,7 @@ const ICONS = {
   screen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/><polyline points="9 10 12 7 15 10"/><line x1="12" y1="7" x2="12" y2="13"/></svg>',
   image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
   chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  board: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="7" y1="20" x2="17" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/><line x1="7" y1="9" x2="13" y2="9"/><line x1="7" y1="12" x2="17" y2="12"/></svg>',
   hangup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>',
 };
 
@@ -79,13 +85,27 @@ function ensureModal() {
 
       <aside class="sr-side-panel" id="sr-side-panel">
         <div class="sr-side-head">
-          <span>الرسائل والتفريغ</span>
+          <span id="sr-side-title">السبورة والرسائل</span>
           <button type="button" class="sr-side-close" id="sr-side-close" aria-label="إغلاق">×</button>
         </div>
-        <div class="sr-captions" id="sr-captions"></div>
-        <div class="sr-quick-text-row">
-          <input type="text" id="sr-text-input" placeholder="اكتب سؤال جوه المكالمة..." />
-          <button type="button" id="sr-text-send">إرسال</button>
+        <div class="sr-side-tabs">
+          <button type="button" class="sr-side-tab active" data-tab="whiteboard">السبورة الذكية</button>
+          <button type="button" class="sr-side-tab" data-tab="chat">الرسائل والتفريغ</button>
+        </div>
+        <div class="sr-tab-pane active" data-pane="whiteboard">
+          <div class="sr-wb-toolbar">
+            <span>تتحدث تلقائي أثناء الشرح</span>
+            <button type="button" class="sr-wb-clear" id="sr-wb-clear">مسح السبورة</button>
+          </div>
+          <div class="sr-wb-empty" id="sr-wb-empty">أي معادلة أو قاعدة مهمة أو مقارنة اعملي بيشرحها هتتكتب هنا تلقائي قدامك.</div>
+          <div class="sr-wb-list" id="sr-wb-list"></div>
+        </div>
+        <div class="sr-tab-pane" data-pane="chat">
+          <div class="sr-captions" id="sr-captions"></div>
+          <div class="sr-quick-text-row">
+            <input type="text" id="sr-text-input" placeholder="اكتب سؤال جوه المكالمة..." />
+            <button type="button" id="sr-text-send">إرسال</button>
+          </div>
         </div>
       </aside>
     </div>
@@ -100,13 +120,14 @@ function ensureModal() {
       <div class="sr-dock-center">
         <button type="button" class="sr-icon-btn" id="sr-mic-btn" title="كتم المايك">${ICONS.mic}</button>
         <button type="button" class="sr-icon-btn" id="sr-screen-btn" title="مشاركة الشاشة">${ICONS.screen}</button>
-        <button type="button" class="sr-icon-btn" id="sr-upload-btn" title="عرض صورة أو سلايد">${ICONS.image}</button>
+        <button type="button" class="sr-icon-btn" id="sr-upload-btn" title="رفع PDF أو صورة محاضرة">${ICONS.image}</button>
+        <button type="button" class="sr-icon-btn" id="sr-wb-btn" title="السبورة الذكية">${ICONS.board}<span class="sr-unread-dot"></span></button>
         <button type="button" class="sr-icon-btn" id="sr-chat-btn" title="الرسائل والتفريغ">${ICONS.chat}</button>
         <button type="button" class="sr-hangup-btn" id="sr-end-btn" title="إنهاء المكالمة وعرض الملخص">
           ${ICONS.hangup}
           <span>إنهاء</span>
         </button>
-        <input type="file" id="sr-file-input" accept="image/*" hidden />
+        <input type="file" id="sr-file-input" accept="image/*,application/pdf,.pdf" hidden />
       </div>
 
       <div class="sr-dock-right">
@@ -179,6 +200,10 @@ function startTimer() {
 function cleanupSession() {
   clearInterval(timerId);
   timerId = null;
+  if (keydownHandler) {
+    document.removeEventListener('keydown', keydownHandler);
+    keydownHandler = null;
+  }
   if (ws) {
     try {
       ws.close();
@@ -187,6 +212,8 @@ function cleanupSession() {
   }
   audioEngine?.destroy();
   audioEngine = null;
+  pdfViewer?.destroy();
+  pdfViewer = null;
   boardCtrl?.destroy();
 }
 
@@ -195,7 +222,20 @@ function markPresenting(active) {
   document.getElementById('sr-stage')?.classList.toggle('presenting', Boolean(active));
 }
 
+function switchSideTab(tabName) {
+  const el = overlayEl;
+  if (!el) return;
+  el.querySelectorAll('.sr-side-tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tabName));
+  el.querySelectorAll('.sr-tab-pane').forEach((p) => p.classList.toggle('active', p.dataset.pane === tabName));
+  if (tabName === 'whiteboard') el.querySelector('#sr-wb-btn')?.classList.remove('has-unread');
+}
+
 function bindEvents(el) {
+  el.querySelectorAll('.sr-side-tab').forEach((tab) => {
+    tab.addEventListener('click', () => switchSideTab(tab.dataset.tab));
+  });
+  el.querySelector('#sr-wb-clear')?.addEventListener('click', () => whiteboard?.clear());
+
   el.querySelector('#sr-mode-select')?.addEventListener('change', (e) => {
     currentMode = e.target.value || 'explain';
     const label = e.target.options[e.target.selectedIndex]?.text || currentMode;
@@ -213,6 +253,7 @@ function bindEvents(el) {
 
   el.querySelector('#sr-screen-btn')?.addEventListener('click', async (e) => {
     try {
+      pdfViewer?.destroy();
       const active = await boardCtrl?.toggleScreenShare();
       e.currentTarget.classList.toggle('active', Boolean(active));
       markPresenting(active);
@@ -223,24 +264,61 @@ function bindEvents(el) {
 
   const fileInput = el.querySelector('#sr-file-input');
   el.querySelector('#sr-upload-btn')?.addEventListener('click', () => fileInput?.click());
-  fileInput?.addEventListener('change', () => {
+  fileInput?.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
-    if (file) {
+    fileInput.value = '';
+    if (!file) return;
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+    if (isPdf) {
+      boardCtrl?.stopScreenShare();
+      el.querySelector('#sr-screen-btn')?.classList.remove('active');
+      markPresenting(true);
+      try {
+        showToast('جاري فتح ملف المحاضرة...');
+        await pdfViewer?.openFile(file);
+      } catch (err) {
+        showToast(err?.message || 'تعذر فتح ملف PDF');
+        markPresenting(false);
+      }
+    } else {
+      pdfViewer?.destroy();
       boardCtrl?.showImageFile(file);
       markPresenting(true);
     }
-    fileInput.value = '';
   });
 
   const sidePanel = el.querySelector('#sr-side-panel');
   const chatBtn = el.querySelector('#sr-chat-btn');
-  const toggleChat = (force) => {
-    const open = typeof force === 'boolean' ? force : !sidePanel?.classList.contains('open');
-    sidePanel?.classList.toggle('open', open);
-    chatBtn?.classList.toggle('active', open);
+  const wbBtn = el.querySelector('#sr-wb-btn');
+  const openDrawer = (tabName) => {
+    const alreadyOpen = sidePanel?.classList.contains('open');
+    const isSameTab = el.querySelector(`.sr-side-tab[data-tab="${tabName}"]`)?.classList.contains('active');
+    if (alreadyOpen && isSameTab) {
+      sidePanel?.classList.remove('open');
+      chatBtn?.classList.remove('active');
+      wbBtn?.classList.remove('active');
+      return;
+    }
+    sidePanel?.classList.add('open');
+    switchSideTab(tabName);
+    chatBtn?.classList.toggle('active', tabName === 'chat');
+    wbBtn?.classList.toggle('active', tabName === 'whiteboard');
   };
-  chatBtn?.addEventListener('click', () => toggleChat());
-  el.querySelector('#sr-side-close')?.addEventListener('click', () => toggleChat(false));
+  chatBtn?.addEventListener('click', () => openDrawer('chat'));
+  wbBtn?.addEventListener('click', () => openDrawer('whiteboard'));
+  el.querySelector('#sr-side-close')?.addEventListener('click', () => {
+    sidePanel?.classList.remove('open');
+    chatBtn?.classList.remove('active');
+    wbBtn?.classList.remove('active');
+  });
+
+  keydownHandler = (e) => {
+    if (!pdfViewer?.isActive()) return;
+    if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    if (e.key === 'ArrowLeft') pdfViewer.goNext();
+    if (e.key === 'ArrowRight') pdfViewer.goPrev();
+  };
+  document.addEventListener('keydown', keydownHandler);
 
   const sendText = () => {
     const input = el.querySelector('#sr-text-input');
@@ -294,6 +372,13 @@ function connectLive() {
     }
     if (msg.type === 'audio' && msg.data) {
       audioEngine?.playPcmBase64(msg.data);
+    } else if (msg.type === 'whiteboard' && msg.item) {
+      whiteboard?.addItem(msg.item);
+      const panelOpen = overlayEl?.querySelector('#sr-side-panel')?.classList.contains('open');
+      const wbActive = overlayEl?.querySelector('.sr-side-tab[data-tab="whiteboard"]')?.classList.contains('active');
+      if (!panelOpen || !wbActive) {
+        overlayEl?.querySelector('#sr-wb-btn')?.classList.add('has-unread');
+      }
     } else if (msg.type === 'text' && msg.text) {
       appendCaption('tutor', msg.text, true);
       boardCtrl?.addTranscript('tutor', msg.text);
@@ -386,6 +471,29 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
     mediaContainerEl: el.querySelector('#sr-board-media'),
     labelEl: el.querySelector('#sr-board-label'),
     onImageFrame: (base64, mime) => sendWs({ type: 'image', data: base64, mime }),
+  });
+
+  pdfViewer = new StudyPdfViewer({
+    mediaEl: el.querySelector('#sr-board-media'),
+    labelEl: el.querySelector('#sr-board-label'),
+    onPageFrame: (base64, mime) => sendWs({ type: 'image', data: base64, mime }),
+    onPageNudge: (page, total, fileName) => {
+      sendWs({
+        type: 'text',
+        text: `[الطالب فتح صفحة ${page} من ${total} في ملف المحاضرة "${fileName}" — بص على الصورة المرفقة واشرح الصفحة دي]`,
+      });
+    },
+  });
+
+  whiteboard = new StudyWhiteboard({
+    listEl: el.querySelector('#sr-wb-list'),
+    emptyEl: el.querySelector('#sr-wb-empty'),
+    onFirstWrite: () => {
+      el.querySelector('#sr-side-panel')?.classList.add('open');
+      switchSideTab('whiteboard');
+      el.querySelector('#sr-wb-btn')?.classList.add('active');
+      el.querySelector('#sr-chat-btn')?.classList.remove('active');
+    },
   });
 
   const avatarEl = el.querySelector('#sr-tutor-avatar');

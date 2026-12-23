@@ -1,0 +1,167 @@
+// Lazy-loaded PDF.js lecture viewer with page navigation for the A3MELY Live Study Room.
+// Renders the current page crisp on <canvas> and forwards compressed JPEG frames to Gemini
+// whenever the user opens a PDF or flips to another page.
+
+const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+let pdfjsReadyPromise = null;
+
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (pdfjsReadyPromise) return pdfjsReadyPromise;
+  pdfjsReadyPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = PDFJS_CDN;
+    s.async = true;
+    s.onload = () => {
+      if (window.pdfjsLib) {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+        resolve(window.pdfjsLib);
+      } else {
+        reject(new Error('PDF.js failed to load'));
+      }
+    };
+    s.onerror = () => {
+      pdfjsReadyPromise = null;
+      reject(new Error('تعذر تحميل عارض ملفات PDF'));
+    };
+    document.head.appendChild(s);
+  });
+  return pdfjsReadyPromise;
+}
+
+export class StudyPdfViewer {
+  constructor({ mediaEl, labelEl, onPageFrame, onPageNudge }) {
+    this.mediaEl = mediaEl;
+    this.labelEl = labelEl;
+    this.onPageFrame = onPageFrame;
+    this.onPageNudge = onPageNudge;
+
+    this.pdfDoc = null;
+    this.pageNum = 1;
+    this.numPages = 0;
+    this.fileName = '';
+    this.canvasEl = null;
+    this.pagerEl = null;
+    this.rendering = false;
+    this.pendingPage = null;
+  }
+
+  isActive() {
+    return Boolean(this.pdfDoc);
+  }
+
+  async openFile(file) {
+    if (!file) return;
+    const pdfjsLib = await loadPdfJs();
+    const buffer = await file.arrayBuffer();
+    this.pdfDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
+    this.numPages = this.pdfDoc.numPages || 1;
+    this.pageNum = 1;
+    this.fileName = file.name || 'محاضرة.pdf';
+
+    this._mountUi();
+    await this.renderPage(1, { notifyTutor: true });
+  }
+
+  _mountUi() {
+    this.mediaEl.innerHTML = '';
+    const canvas = document.createElement('canvas');
+    canvas.className = 'sr-pdf-canvas';
+    this.canvasEl = canvas;
+    this.mediaEl.appendChild(canvas);
+
+    const pager = document.createElement('div');
+    pager.className = 'sr-pdf-pager';
+    pager.innerHTML = `
+      <button type="button" class="sr-pager-btn" data-act="prev" aria-label="الصفحة السابقة">السابقة</button>
+      <span class="sr-pager-info" id="sr-pager-info">1 / ${this.numPages}</span>
+      <button type="button" class="sr-pager-btn" data-act="next" aria-label="الصفحة التالية">التالية</button>
+    `;
+    pager.querySelector('[data-act="prev"]')?.addEventListener('click', () => this.goPrev());
+    pager.querySelector('[data-act="next"]')?.addEventListener('click', () => this.goNext());
+    this.pagerEl = pager;
+    this.mediaEl.appendChild(pager);
+  }
+
+  async renderPage(num, { notifyTutor = true } = {}) {
+    if (!this.pdfDoc || !this.canvasEl) return;
+    const target = Math.max(1, Math.min(this.numPages, num));
+    if (this.rendering) {
+      this.pendingPage = target;
+      return;
+    }
+    this.rendering = true;
+    this.pageNum = target;
+    try {
+      const page = await this.pdfDoc.getPage(target);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const targetWidth = Math.min(1100, Math.max(640, this.mediaEl.clientWidth || 900));
+      const scale = targetWidth / baseViewport.width;
+      const viewport = page.getViewport({ scale });
+
+      this.canvasEl.width = Math.round(viewport.width);
+      this.canvasEl.height = Math.round(viewport.height);
+      const ctx = this.canvasEl.getContext('2d');
+      await page.render({ canvasContext: ctx, viewport }).promise;
+
+      const info = this.pagerEl?.querySelector('#sr-pager-info');
+      if (info) info.textContent = `صفحة ${target} من ${this.numPages}`;
+      const prevBtn = this.pagerEl?.querySelector('[data-act="prev"]');
+      const nextBtn = this.pagerEl?.querySelector('[data-act="next"]');
+      if (prevBtn) prevBtn.disabled = target <= 1;
+      if (nextBtn) nextBtn.disabled = target >= this.numPages;
+      if (this.labelEl) this.labelEl.textContent = `${this.fileName} — صفحة ${target}/${this.numPages}`;
+
+      this._emitCanvasFrame();
+      if (notifyTutor) {
+        this.onPageNudge?.(target, this.numPages, this.fileName);
+      }
+    } finally {
+      this.rendering = false;
+      if (this.pendingPage !== null) {
+        const next = this.pendingPage;
+        this.pendingPage = null;
+        await this.renderPage(next, { notifyTutor: true });
+      }
+    }
+  }
+
+  _emitCanvasFrame() {
+    if (!this.canvasEl) return;
+    const w = this.canvasEl.width;
+    const h = this.canvasEl.height;
+    if (!w || !h) return;
+    const maxDim = 960;
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    const tmp = document.createElement('canvas');
+    tmp.width = Math.round(w * scale);
+    tmp.height = Math.round(h * scale);
+    tmp.getContext('2d').drawImage(this.canvasEl, 0, 0, tmp.width, tmp.height);
+    const dataUrl = tmp.toDataURL('image/jpeg', 0.72);
+    const b64 = dataUrl.split(',')[1] || '';
+    if (b64) this.onPageFrame?.(b64, 'image/jpeg');
+  }
+
+  goPrev() {
+    if (this.pageNum > 1) this.renderPage(this.pageNum - 1, { notifyTutor: true });
+  }
+
+  goNext() {
+    if (this.pageNum < this.numPages) this.renderPage(this.pageNum + 1, { notifyTutor: true });
+  }
+
+  destroy() {
+    if (this.pdfDoc) {
+      try {
+        this.pdfDoc.destroy();
+      } catch (_) {}
+      this.pdfDoc = null;
+    }
+    this.canvasEl = null;
+    this.pagerEl = null;
+    this.numPages = 0;
+    this.pageNum = 1;
+  }
+}
