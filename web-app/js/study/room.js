@@ -39,6 +39,8 @@ let timerId = null;
 let pingTimerId = null;
 let greetTimerId = null;
 let isClosingManually = false;
+let reconnectAttempts = 0;
+let reconnectTimerId = null;
 let hasGreeted = false;
 let activePresentation = 'none'; // none | screen | camera | pdf | image | notebook
 let startedAt = 0;
@@ -260,6 +262,9 @@ function startTimer() {
 
 function cleanupSession() {
   isClosingManually = true;
+  reconnectAttempts = 0;
+  clearTimeout(reconnectTimerId);
+  reconnectTimerId = null;
   clearInterval(timerId);
   timerId = null;
   clearInterval(pingTimerId);
@@ -585,6 +590,9 @@ function connectLive() {
       return;
     }
     if (msg.type === 'ready') {
+      reconnectAttempts = 0;
+      clearTimeout(reconnectTimerId);
+      reconnectTimerId = null;
       startTimer();
       idleGuard?.start();
       clearInterval(pingTimerId);
@@ -656,6 +664,16 @@ function connectLive() {
     clearInterval(pingTimerId);
     pingTimerId = null;
     if (isClosingManually) return;
+    if (reconnectAttempts < 3) {
+      reconnectAttempts += 1;
+      const delayMs = 1200 * reconnectAttempts;
+      setStatus(`جاري إعادة الاتصال تلقائياً (${reconnectAttempts}/3)...`, 'connecting');
+      clearTimeout(reconnectTimerId);
+      reconnectTimerId = setTimeout(() => {
+        if (!isClosingManually) connectLive();
+      }, delayMs);
+      return;
+    }
     setStatus('انقطع الاتصال بغرفة المذاكرة — اضغط إعادة المحاولة', 'err');
   };
 }
