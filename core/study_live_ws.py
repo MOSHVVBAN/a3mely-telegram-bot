@@ -630,17 +630,33 @@ def build_study_live_router() -> APIRouter:
                         pass
                 elif g2c in done and c2g not in done:
                     exc = g2c.exception() if not g2c.cancelled() else None
+                    close_code = getattr(gem_ws, "close_code", None)
+                    close_reason = str(getattr(gem_ws, "close_reason", "") or "").strip()
                     if exc:
                         logger.warning("Gemini Live task error (uid=%s): %s", uid, exc)
+                    detail = f" ({close_code}: {close_reason[:90]})" if (close_code or close_reason) else ""
                     try:
                         await websocket.send_json(
                             {
                                 "type": "error",
-                                "message": "انقطع الاتصال الصوتي مؤقتاً — اضغط إعادة المحاولة",
+                                "message": f"انقطع الاتصال الصوتي مؤقتاً{detail}",
                             }
                         )
                     except Exception:
                         pass
+                elif c2g in done and g2c not in done:
+                    exc = c2g.exception() if not c2g.cancelled() else None
+                    if exc:
+                        logger.warning("Study Live c2g error (uid=%s): %s", uid, exc)
+                        try:
+                            await websocket.send_json(
+                                {
+                                    "type": "error",
+                                    "message": f"خطأ في إرسال البيانات ({type(exc).__name__}: {str(exc)[:80]})",
+                                }
+                            )
+                        except Exception:
+                            pass
         except WebSocketDisconnect:
             logger.info("Study live client disconnected (uid=%s)", uid)
         except Exception as exc:
