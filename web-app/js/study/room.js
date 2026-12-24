@@ -176,6 +176,14 @@ function ensureModal() {
           <span>إنهاء</span>
         </button>
         <input type="file" id="sr-file-input" accept="image/*,application/pdf,.pdf" hidden />
+        <input type="file" id="sr-file-img" accept="image/*" hidden />
+        <input type="file" id="sr-file-cam" accept="image/*" capture="environment" hidden />
+        <input type="file" id="sr-file-pdf" accept="application/pdf,.pdf" hidden />
+        <div class="sr-attach-menu" id="sr-attach-menu" hidden>
+          <button type="button" data-pick="cam">📸 تصوير بكاميرا</button>
+          <button type="button" data-pick="img">🖼️ معرض الصور</button>
+          <button type="button" data-pick="pdf">📄 ملف PDF</button>
+        </div>
       </div>
 
       <div class="sr-dock-right" id="sr-mode-slot"></div>
@@ -412,13 +420,11 @@ function bindEvents(el) {
   });
 
   const fileInput = el.querySelector('#sr-file-input');
-  el.querySelector('#sr-upload-btn')?.addEventListener('click', () => {
-    idleGuard?.touch();
-    fileInput?.click();
-  });
-  fileInput?.addEventListener('change', async () => {
-    const file = fileInput.files?.[0];
-    fileInput.value = '';
+  const attachMenu = el.querySelector('#sr-attach-menu');
+  const fileImg = el.querySelector('#sr-file-img');
+  const fileCam = el.querySelector('#sr-file-cam');
+  const filePdf = el.querySelector('#sr-file-pdf');
+  const handleSelectedFile = async (file) => {
     if (!file) return;
     idleGuard?.touch();
     const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
@@ -439,6 +445,31 @@ function bindEvents(el) {
         text: `[الطالب رفع صورة محاضرة "${file.name || 'slide'}" — بص عليها واشرح له منها وظلّل النقط المهمة بـ draw_on_board]`,
       });
     }
+  };
+  el.querySelector('#sr-upload-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    idleGuard?.touch();
+    if (attachMenu) attachMenu.hidden = !attachMenu.hidden;
+  });
+  attachMenu?.addEventListener('click', (e) => {
+    const pick = e.target.closest('button')?.dataset?.pick;
+    if (!pick) return;
+    attachMenu.hidden = true;
+    if (pick === 'cam') fileCam?.click();
+    else if (pick === 'img') fileImg?.click();
+    else if (pick === 'pdf') filePdf?.click();
+  });
+  el.addEventListener('click', (e) => {
+    if (attachMenu && !attachMenu.hidden && !e.target.closest('#sr-attach-menu, #sr-upload-btn')) {
+      attachMenu.hidden = true;
+    }
+  });
+  [fileInput, fileImg, fileCam, filePdf].forEach((inp) => {
+    inp?.addEventListener('change', async () => {
+      const f = inp.files?.[0];
+      inp.value = '';
+      await handleSelectedFile(f);
+    });
   });
 
   const sidePanel = el.querySelector('#sr-side-panel');

@@ -1056,7 +1056,8 @@
   .sr-dock-center::-webkit-scrollbar {
     display: none;
   }
-  .sr-ctrl {
+  .sr-ctrl,
+  .sr-icon-btn {
     width: 42px;
     height: 42px;
     flex: 0 0 42px;
@@ -1065,4 +1066,38 @@
   .sr-dock-right {
     display: none;
   }
+}
+
+.sr-attach-menu {
+  position: fixed;
+  bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  min-width: 170px;
+  background: var(--sr-surface, #1a1b1f);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  z-index: 40;
+}
+.sr-attach-menu[hidden] {
+  display: none;
+}
+.sr-attach-menu button {
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 13.5px;
+  text-align: right;
+  padding: 9px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.sr-attach-menu button:hover {
+  background: rgba(255, 255, 255, 0.1);
 }
