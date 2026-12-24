@@ -559,6 +559,19 @@ def build_study_live_router() -> APIRouter:
 
             async with gem_ws:
                 last_frame: dict[str, str] = {}
+                vision_state: dict[str, str] = {"hash": "", "desc": ""}
+
+                async def _ensure_vision_desc(b64_data: str, mime: str) -> str:
+                    from core.study_vision_sync import _frame_hash, describe_study_frame_sync
+
+                    fh = _frame_hash(b64_data)
+                    if fh == vision_state["hash"] and vision_state["desc"]:
+                        return vision_state["desc"]
+                    desc = await asyncio.to_thread(describe_study_frame_sync, b64_data, mime)
+                    if desc:
+                        vision_state["hash"] = fh
+                        vision_state["desc"] = desc
+                    return desc
 
                 async def client_to_gemini() -> None:
                     while True:
@@ -572,26 +585,31 @@ def build_study_live_router() -> APIRouter:
                             await websocket.send_json({"type": "pong"})
                             continue
                         if kind == "image" and msg.get("data"):
-                            last_frame["data"] = str(msg["data"])
-                            last_frame["mime"] = str(msg.get("mime") or "image/jpeg")
+                            b64 = str(msg["data"])
+                            mime = str(msg.get("mime") or "image/jpeg")
+                            last_frame["data"] = b64
+                            last_frame["mime"] = mime
+                            # Analyze via Gemini Vision REST (never send raw video/inlineData into native-audio preview)
+                            await _ensure_vision_desc(b64, mime)
+                            continue
                         elif kind == "clear_media":
                             last_frame.clear()
+                            vision_state["hash"] = ""
+                            vision_state["desc"] = ""
                             continue
-                        # Refresh the latest frame via `realtimeInput.video` right BEFORE any text turn
-                        # (avoids `1011 Internal error` caused by inlineData inside native-audio clientContent).
                         if kind == "text" and last_frame.get("data"):
-                            await gem_ws.send(
-                                json.dumps(
-                                    {
-                                        "realtimeInput": {
-                                            "video": {
-                                                "mimeType": last_frame.get("mime") or "image/jpeg",
-                                                "data": last_frame["data"],
-                                            }
-                                        }
-                                    }
-                                )
+                            desc = await _ensure_vision_desc(
+                                last_frame["data"],
+                                last_frame.get("mime") or "image/jpeg",
                             )
+                            if desc:
+                                msg = {
+                                    **msg,
+                                    "text": (
+                                        "[محتوى الشاشة الحالي الفعلي (التزم به حرفياً ولا تخمن أي مادة أخرى):\n"
+                                        f"{desc}]\n\n{msg.get('text') or ''}"
+                                    ),
+                                }
                         payload = _client_to_gemini_payload(msg)
                         if payload is not None:
                             await gem_ws.send(json.dumps(payload))
