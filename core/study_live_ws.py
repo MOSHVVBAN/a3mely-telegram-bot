@@ -662,8 +662,14 @@ def build_study_live_router() -> APIRouter:
                     exc = g2c.exception() if not g2c.cancelled() else None
                     close_code = getattr(gem_ws, "close_code", None)
                     close_reason = str(getattr(gem_ws, "close_reason", "") or "").strip()
-                    if exc:
-                        logger.warning("Gemini Live task error (uid=%s): %s", uid, exc)
+                    logger.error(
+                        "STUDY_LIVE_DROP uid=%s model=%s code=%s reason=%r exc=%r",
+                        uid,
+                        _LAST_GOOD_MODEL,
+                        close_code,
+                        close_reason,
+                        exc,
+                    )
                     detail = f" ({close_code}: {close_reason[:90]})" if (close_code or close_reason) else ""
                     try:
                         await websocket.send_json(
@@ -676,8 +682,13 @@ def build_study_live_router() -> APIRouter:
                         pass
                 elif c2g in done and g2c not in done:
                     exc = c2g.exception() if not c2g.cancelled() else None
+                    logger.error(
+                        "STUDY_LIVE_C2G_EXIT uid=%s model=%s exc=%r",
+                        uid,
+                        _LAST_GOOD_MODEL,
+                        exc,
+                    )
                     if exc:
-                        logger.warning("Study Live c2g error (uid=%s): %s", uid, exc)
                         try:
                             await websocket.send_json(
                                 {
