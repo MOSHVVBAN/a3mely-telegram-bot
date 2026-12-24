@@ -23,21 +23,31 @@
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(37, 99, 235, 0.25);
-  background: rgba(37, 99, 235, 0.08);
-  color: #2563eb;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: #111215;
+  color: #fff;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
-  transition: background 0.16s ease, transform 0.12s ease;
+  transition: background 0.15s ease, opacity 0.15s ease;
 }
 .study-header-btn:hover {
-  background: rgba(37, 99, 235, 0.15);
+  background: #27272a;
+}
+[data-theme="dark"] .study-header-btn,
+.dark .study-header-btn {
+  background: #f4f4f5;
+  color: #111215;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+[data-theme="dark"] .study-header-btn:hover,
+.dark .study-header-btn:hover {
+  background: #e4e4e7;
 }
 .study-header-btn .sr-call-ico {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   flex-shrink: 0;
 }
 
