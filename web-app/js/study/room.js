@@ -675,9 +675,13 @@ function formatRecapHtml(raw) {
       }
       const styled = t
         .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/`([^`]+)`/g, '<code style="background:#f1f3f4;padding:1px 5px;border-radius:4px;font-size:12.5px">$1</code>');
+        .replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>')
+        .replace(/`([^`]+)`/g, '<code style="background:#f3f4f6;padding:1px 6px;border-radius:5px;font-size:12.5px;direction:ltr;display:inline-block">$1</code>');
       if (/^[-•*]\s+/.test(t)) {
-        return `<div style="padding-right:12px;margin:4px 0">• ${styled.replace(/^[-•*]\s+/, '')}</div>`;
+        return `<div class="sr-recap-bullet">${styled.replace(/^[-•*]\s+/, '')}</div>`;
+      }
+      if (/^\d+\.\s+/.test(t)) {
+        return `<div class="sr-recap-num">${styled}</div>`;
       }
       return `<p style="margin:6px 0">${styled}</p>`;
     })

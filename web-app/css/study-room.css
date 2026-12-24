@@ -651,40 +651,96 @@
   opacity: 1;
 }
 
-/* Recap box */
+/* Recap box — clean Monochrome Obsidian sheet */
 .sr-recap-box {
   width: 100%;
-  max-width: 720px;
+  max-width: 680px;
   margin: auto;
-  max-height: 78vh;
-  overflow-y: auto;
-  padding: 22px;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 22px 16px;
   border-radius: 16px;
-  background: #fff;
-  color: #202124;
+  background: #ffffff;
+  color: #18181b;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
   line-height: 1.75;
   font-size: 14px;
+  direction: rtl;
+  text-align: right;
+}
+.sr-recap-box h3 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #111215;
+}
+.sr-recap-content {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 12px 2px 12px 8px;
+  margin-top: 8px;
+  border-top: 1px solid #f1f5f9;
+  border-bottom: 1px solid #f1f5f9;
+}
+.sr-recap-content h4 {
+  margin: 14px 0 6px;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #111215;
+}
+.sr-recap-bullet {
+  position: relative;
+  padding-right: 14px;
+  margin: 5px 0;
+  color: #27272a;
+}
+.sr-recap-bullet::before {
+  content: '';
+  position: absolute;
+  right: 2px;
+  top: 11px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #18181b;
+}
+.sr-recap-num {
+  margin: 10px 0 4px;
+  font-weight: 600;
+  color: #111215;
 }
 .sr-recap-actions {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  justify-content: flex-start;
   gap: 8px;
-  margin-top: 16px;
+  margin-top: 14px;
+  padding-top: 2px;
 }
 .sr-recap-btn {
-  border: 1px solid #dadce0;
-  background: #fff;
-  color: #202124;
-  padding: 8px 16px;
+  border: 1px solid #e4e4e7;
+  background: #ffffff;
+  color: #18181b;
+  padding: 8px 14px;
   border-radius: 8px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  transition: background 0.14s ease;
+}
+.sr-recap-btn:hover {
+  background: #f4f4f5;
 }
 .sr-recap-btn.primary {
-  background: #1a73e8;
-  border-color: #1a73e8;
-  color: #fff;
+  background: #111215;
+  border-color: #111215;
+  color: #ffffff;
+  margin-right: auto;
+}
+.sr-recap-btn.primary:hover {
+  background: #27272a;
 }
 
 /* PDF lecture viewer inside presentation stage */
