@@ -290,6 +290,14 @@ env -u GITHUB_TOKEN git push origin main
   - Fixed mobile Study Room layout (`100dvh`, `safe-area-inset-bottom`, icon-only `42×42` hangup button, `40×40` dock buttons with zero clipping, smartboard `.sr-notes-bar` below `إغلاق العرض ×`, hidden cramped status pill in mini tile).
   - Added mobile attach menu (`📸 تصوير بكاميرا` / `🖼️ معرض الصور` / `📄 ملف PDF`), end-call confirmation modal, and hid unsupported screen-share buttons on mobile / browsers without `getDisplayMedia`.
   - Fixed PDF page-flip (`audioEngine.interruptPlayback()` + `activePresentation === 'pdf'` guard), raised VAD `silenceDurationMs` to `900ms`, strictly enforced `laser_point`/`draw_on_board` calls, stopped leaking past `weak_points` into topicless sessions, and removed the `Probability / Statistics` example from `core/study_prompts.py` that caused subject hallucination.
+- **Study Room Vision Grounding, Media-Rect Alignment & Silent 1011 Failover (`3be85d5` → `595778e`):**
+  - Redesigned post-call recap sheet (`web-app/css/study-room.css`, `web-app/js/study/room.js`) in Monochrome Obsidian with fixed `*italic*` markdown rendering.
+  - Added `web-app/js/study/media-rect.js` to map AI laser/highlight coordinates (`0..1000`) strictly inside the actual rendered `<img>`/`<video>`/`<canvas>` rectangle (ignoring `object-fit: contain` letterboxing) and clamped highlight boxes in `canvas-board.js`.
+  - Created `core/study_vision_sync.py` (Vision-to-Live-Tutor bridge using `GEMINI_VISION_MODEL`=`gemini-3.5-flash-lite` -> `gemini-3.8-flash` -> `gemini-4-hydrogen`, AFC disabled, SHA-1 cache, `REGIONS:` `0..1000` bounding boxes, explicit no-guessing guard).
+  - Runs Vision OCR in a non-blocking background task (`asyncio.create_task` + `busy` guard + 10s throttle) so audio/pings NEVER freeze during screen share.
+  - Hardened `core/study_live_ws.py` with `contextWindowCompression.slidingWindow`, upstream WS ping keepalive, transparent silent server-side reconnect on Google Preview `code=1011` (up to 4x, 15s cooldown rotating between `09-2025` & `12-2025`), and dropped dead `2.0-flash-live-001` / `2.0-flash-exp` (`1008`).
+  - Hardened `web-app/js/study/room.js` with auto-reconnect (up to 3x), stale WebSocket handler isolation (`if (socket !== ws) return;`), and relaxed `idleGuard` (`90s/180s/300s`).
+  - Added clear negative-number Arabic pronunciation & sign-verification rules in `core/study_prompts.py`.
 
 ### Quick Next Ideas (High Impact)
 1. **Pre-join Lobby** (choose topic, mode, and mic test before entering the call — just like Meet/Zoom).

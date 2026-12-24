@@ -717,6 +717,9 @@ def build_study_live_router() -> APIRouter:
                             break
                     elif c2g in done and g2c not in done:
                         exc = c2g.exception() if not c2g.cancelled() else None
+                        if isinstance(exc, WebSocketDisconnect):
+                            logger.info("Study live client disconnected (uid=%s)", uid)
+                            break
                         logger.error(
                             "STUDY_LIVE_C2G_EXIT uid=%s model=%s exc=%r",
                             uid,
