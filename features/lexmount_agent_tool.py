@@ -160,7 +160,13 @@ async def execute_browser_interact(
             user_id, act, url=active_url, target=target, value=value, selector=selector
         )
 
-    sid, reused = await acquire_user_lexmount_session(user_id, active_url, _run_cli)
+    try:
+        sid, reused = await asyncio.wait_for(
+            acquire_user_lexmount_session(user_id, active_url, _run_cli),
+            timeout=14.0 if act != "screenshot" else 22.0,
+        )
+    except Exception:
+        sid, reused = "", False
     if not sid:
         _FALLBACK_SESSION_TS[user_id] = time.time()
         from features.playwright_interactive import run_playwright_interactive_action
@@ -177,12 +183,15 @@ async def execute_browser_interact(
     note = ""
     try:
         if act == "open" or not reused or (act == "screenshot" and (url or "").strip()):
-            opened = await _run_cli("action", "open-url", "--session-id", sid, "--url", active_url, timeout_sec=28.0)
+            opened = await _run_cli("action", "open-url", "--session-id", sid, "--url", active_url, timeout_sec=14.0)
             if not opened.get("ok") and reused:
                 await touch_or_close_session(user_id, active_url, sid, _run_cli, force_close=True)
-                sid, _ = await acquire_user_lexmount_session(user_id, active_url, _run_cli)
+                sid, _ = await asyncio.wait_for(
+                    acquire_user_lexmount_session(user_id, active_url, _run_cli),
+                    timeout=12.0,
+                )
                 if sid:
-                    opened = await _run_cli("action", "open-url", "--session-id", sid, "--url", active_url, timeout_sec=28.0)
+                    opened = await _run_cli("action", "open-url", "--session-id", sid, "--url", active_url, timeout_sec=14.0)
             if not opened.get("ok"):
                 _FALLBACK_SESSION_TS[user_id] = time.time()
                 from features.playwright_interactive import run_playwright_interactive_action

@@ -139,8 +139,8 @@ async def run_playwright_interactive_action(
     try:
         cur_url = page.url or ""
         if action == "open" or (url and (not cur_url or cur_url == "about:blank")):
-            await page.goto(url, wait_until="domcontentloaded", timeout=25000)
-            await asyncio.sleep(1.5)
+            await page.goto(url, wait_until="domcontentloaded", timeout=12000)
+            await asyncio.sleep(0.8)
             note = f"[تم فتح {url}]"
 
         if action == "click":
