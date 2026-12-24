@@ -396,6 +396,10 @@ function bindEvents(el) {
     }
   });
 
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    el.querySelector('#sr-screen-btn')?.style.setProperty('display', 'none', 'important');
+    el.querySelector('#sr-quick-screen')?.style.setProperty('display', 'none', 'important');
+  }
   el.querySelector('#sr-screen-btn')?.addEventListener('click', async () => {
     idleGuard?.touch();
     if (activePresentation === 'screen') {

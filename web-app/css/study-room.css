@@ -1033,8 +1033,10 @@
     height: 34px;
     font-size: 14px;
   }
-  .sr-stage.presenting .sr-status-pill {
-    display: none;
+  .sr-stage.presenting .sr-status-pill,
+  #sr-screen-btn,
+  #sr-quick-screen {
+    display: none !important;
   }
   .sr-present-close {
     top: 6px;
