@@ -188,7 +188,7 @@ def _build_setup_message(
                     "startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
                     "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
                     "prefixPaddingMs": 150,
-                    "silenceDurationMs": 500,
+                    "silenceDurationMs": 900,
                 }
             },
             "outputAudioTranscription": {},
