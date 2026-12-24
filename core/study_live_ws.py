@@ -500,7 +500,7 @@ def build_study_live_router() -> APIRouter:
             return
 
         global _LAST_GOOD_MODEL
-        memory_context = format_weak_points_for_prompt(uid)
+        memory_context = format_weak_points_for_prompt(uid) if topic.strip() else ""
         gemini_url = f"{_GEMINI_WS_URL}?key={api_key}"
         ordered_models = ([_LAST_GOOD_MODEL] if _LAST_GOOD_MODEL else []) + _FALLBACK_LIVE_MODELS
         seen_models: list[str] = []
