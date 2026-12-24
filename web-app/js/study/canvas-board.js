@@ -220,22 +220,26 @@ export class StudyCanvasBoard {
           ctx.stroke();
         }
       } else if (s.data.shape === 'highlight') {
-        const hw = Math.max(12, bw * progress);
-        const hh = Math.max(18, bh);
+        const clampedX = Math.max(mr.left, Math.min(x, mr.left + mr.width - 12));
+        const clampedY = Math.max(mr.top, Math.min(y, mr.top + mr.height - 18));
+        const maxW = Math.max(12, mr.left + mr.width - clampedX);
+        const maxH = Math.max(18, mr.top + mr.height - clampedY);
+        const hw = Math.min(maxW, Math.max(12, bw * progress));
+        const hh = Math.min(maxH, Math.max(18, bh));
         ctx.save();
-        ctx.globalAlpha = 0.36;
+        ctx.globalAlpha = 0.32;
         ctx.fillStyle = a.color || '#eab308';
         if (ctx.roundRect) {
           ctx.beginPath();
-          ctx.roundRect(x, y, hw, hh, 6);
+          ctx.roundRect(clampedX, clampedY, hw, hh, 6);
           ctx.fill();
         } else {
-          ctx.fillRect(x, y, hw, hh);
+          ctx.fillRect(clampedX, clampedY, hw, hh);
         }
         ctx.globalAlpha = 0.85;
         ctx.lineWidth = 2;
         ctx.strokeStyle = a.color || '#eab308';
-        ctx.strokeRect(x, y, hw, hh);
+        ctx.strokeRect(clampedX, clampedY, hw, hh);
         ctx.restore();
       }
       if (a.text && progress > 0.65) {
