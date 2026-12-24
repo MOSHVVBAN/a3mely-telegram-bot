@@ -1,3 +1,5 @@
+import { getRenderedMediaRect } from './media-rect.js';
+
 // Live glowing red laser pointer overlay for the A3MELY Study Room.
 // Smoothly glides across the slide/PDF/camera view like a professor's laser pointer,
 // with an optional short floating label, and fades out automatically after ~2.4s.
@@ -28,15 +30,12 @@ export class StudyLaserPointer {
     clearTimeout(this.fadeTimer);
     cancelAnimationFrame(this.rafId);
 
-    const r = this.hostEl.getBoundingClientRect();
-    const w = Math.max(1, r.width);
-    const h = Math.max(1, r.height);
-
-    const sx = (Math.max(0, Math.min(1000, Number(x) || 500)) / 1000) * w;
-    const sy = (Math.max(0, Math.min(1000, Number(y) || 500)) / 1000) * h;
+    const mr = getRenderedMediaRect(this.hostEl);
+    const sx = mr.left + (Math.max(0, Math.min(1000, Number(x) || 500)) / 1000) * mr.width;
+    const sy = mr.top + (Math.max(0, Math.min(1000, Number(y) || 500)) / 1000) * mr.height;
     const hasSweep = x2 !== null && x2 !== undefined && y2 !== null && y2 !== undefined;
-    const ex = hasSweep ? (Math.max(0, Math.min(1000, Number(x2) || x)) / 1000) * w : sx;
-    const ey = hasSweep ? (Math.max(0, Math.min(1000, Number(y2) || y)) / 1000) * h : sy;
+    const ex = hasSweep ? mr.left + (Math.max(0, Math.min(1000, Number(x2) || x)) / 1000) * mr.width : sx;
+    const ey = hasSweep ? mr.top + (Math.max(0, Math.min(1000, Number(y2) || y)) / 1000) * mr.height : sy;
 
     if (this.labelEl) {
       this.labelEl.textContent = label || '';

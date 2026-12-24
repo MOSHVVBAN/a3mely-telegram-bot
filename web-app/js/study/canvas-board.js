@@ -4,6 +4,7 @@
 // 2) Live human-like animated strokes from A3MELY (`draw_on_board` tool): circle, underline, arrow, highlight, text
 
 import { exportAnnotatedBoardPng } from './board-export.js';
+import { getRenderedMediaRect } from './media-rect.js';
 
 export class StudyCanvasBoard {
   constructor({ hostEl, onExport }) {
@@ -179,13 +180,14 @@ export class StudyCanvasBoard {
       ctx.stroke();
     } else if (s.type === 'ai') {
       const a = s.data;
-      const x = (a.x / 1000) * w;
-      const y = (a.y / 1000) * h;
-      const x2 = (a.x2 / 1000) * w;
-      const y2 = (a.y2 / 1000) * h;
-      const r = (a.r / 1000) * Math.min(w, h);
-      const bw = (a.w / 1000) * w;
-      const bh = (a.h / 1000) * h;
+      const mr = getRenderedMediaRect(this.hostEl);
+      const x = mr.left + (a.x / 1000) * mr.width;
+      const y = mr.top + (a.y / 1000) * mr.height;
+      const x2 = mr.left + (a.x2 / 1000) * mr.width;
+      const y2 = mr.top + (a.y2 / 1000) * mr.height;
+      const r = (a.r / 1000) * Math.min(mr.width, mr.height);
+      const bw = (a.w / 1000) * mr.width;
+      const bh = (a.h / 1000) * mr.height;
       ctx.strokeStyle = a.color || '#ec4899';
       ctx.fillStyle = a.color || '#ec4899';
 
