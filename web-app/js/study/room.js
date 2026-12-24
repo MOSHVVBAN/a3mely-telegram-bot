@@ -874,20 +874,20 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   const studentAvatarEl = el.querySelector('#sr-student-avatar');
   const studentTileEl = el.querySelector('#sr-student-tile');
   idleGuard = new StudyIdleGuard({
-    nudgeMs: 25_000,
-    warnMs: 65_000,
-    endMs: 110_000,
+    nudgeMs: 90_000,
+    warnMs: 180_000,
+    endMs: 300_000,
     onNudge: () => {
       sendWs({
         type: 'text',
-        text: '[الطالب ساكت بقاله حوالي 25 ثانية — بادِر أنت بالكلام بلطف واختصار كأنك صاحب شاطر: اسأله لسه معاك ولا تحب أبدأ معاك بسؤال/شرح خفيف؟]',
+        text: '[الطالب ساكت بقاله حوالي دقيقة ونصف — اسأله بلطف واختصار لسه معاك ولا تحب أكمّل معاك؟]',
       });
     },
     onWarn: () => {
-      showToast('لو مفيش تفاعل هقفل المكالمة تلقائياً بعد شوية');
+      showToast('لو مفيش تفاعل هقفل المكالمة تلقائياً بعد دقيقتين');
       sendWs({
         type: 'text',
-        text: '[الطالب لسه ساكت بقاله دقيقة — فكّره بلطف إن لو مشغول حالياً هتقفل المكالمة كمان شوية عشان ما تفضلش مفتوحة، واسأله لو لسه موجود]',
+        text: '[الطالب لسه ساكت — فكّره بلطف إن لو مشغول هتقفل المكالمة بعد شوية، واسأله لو لسه موجود]',
       });
     },
     onTimeout: () => {

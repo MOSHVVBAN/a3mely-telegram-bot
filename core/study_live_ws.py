@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 import re
 from typing import Any
 
@@ -575,10 +576,20 @@ def build_study_live_router() -> APIRouter:
                         if kind == "image" and msg.get("data"):
                             last_frame["data"] = str(msg["data"])
                             last_frame["mime"] = str(msg.get("mime") or "image/jpeg")
+                            last_frame["ts"] = str(time.time())
                         elif kind == "clear_media":
                             last_frame.clear()
                             continue
-                        payload = _client_to_gemini_payload(msg, last_frame=last_frame if last_frame else None)
+                        attach_frame = None
+                        if kind == "text" and last_frame.get("data"):
+                            try:
+                                age = time.time() - float(last_frame.get("ts") or 0.0)
+                            except Exception:
+                                age = 999.0
+                            # Only attach inlineData if frame wasn't just pushed <1.5s ago (avoids double-sending huge payloads)
+                            if age > 1.5:
+                                attach_frame = last_frame
+                        payload = _client_to_gemini_payload(msg, last_frame=attach_frame)
                         if payload is not None:
                             await gem_ws.send(json.dumps(payload))
 
