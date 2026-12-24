@@ -232,20 +232,9 @@ def _client_to_gemini_payload(
         text = str(msg.get("text") or "").strip()[:2000]
         if not text:
             return None
-        parts: list[dict[str, Any]] = []
-        if last_frame and last_frame.get("data"):
-            parts.append(
-                {
-                    "inlineData": {
-                        "mimeType": last_frame.get("mime") or "image/jpeg",
-                        "data": last_frame["data"],
-                    }
-                }
-            )
-        parts.append({"text": text})
         return {
             "clientContent": {
-                "turns": [{"role": "user", "parts": parts}],
+                "turns": [{"role": "user", "parts": [{"text": text}]}],
                 "turnComplete": True,
             }
         }
@@ -585,14 +574,25 @@ def build_study_live_router() -> APIRouter:
                         if kind == "image" and msg.get("data"):
                             last_frame["data"] = str(msg["data"])
                             last_frame["mime"] = str(msg.get("mime") or "image/jpeg")
-                            last_frame["ts"] = str(time.time())
                         elif kind == "clear_media":
                             last_frame.clear()
                             continue
-                        # Always attach the latest visual frame as inlineData on every text turn
-                        # so Gemini Live sees the exact pixels (no blind subject/question guessing).
-                        attach_frame = last_frame if last_frame.get("data") else None
-                        payload = _client_to_gemini_payload(msg, last_frame=attach_frame)
+                        # Refresh the latest frame via `realtimeInput.video` right BEFORE any text turn
+                        # (avoids `1011 Internal error` caused by inlineData inside native-audio clientContent).
+                        if kind == "text" and last_frame.get("data"):
+                            await gem_ws.send(
+                                json.dumps(
+                                    {
+                                        "realtimeInput": {
+                                            "video": {
+                                                "mimeType": last_frame.get("mime") or "image/jpeg",
+                                                "data": last_frame["data"],
+                                            }
+                                        }
+                                    }
+                                )
+                            )
+                        payload = _client_to_gemini_payload(msg)
                         if payload is not None:
                             await gem_ws.send(json.dumps(payload))
 
