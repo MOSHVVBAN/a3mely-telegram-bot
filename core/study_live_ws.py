@@ -512,203 +512,227 @@ def build_study_live_router() -> APIRouter:
         seen_models: list[str] = []
         last_err: Exception | None = None
         now_ts = time.time()
-        candidates = [
-            m for m in ordered_models
-            if m and not (m in seen_models or seen_models.append(m)) and _MODEL_COOLDOWN.get(m, 0.0) <= now_ts
-        ]
-        if not candidates:
-            candidates = [m for m in seen_models if m]
+        last_frame: dict[str, str] = {}
+        vision_state: dict[str, Any] = {"hash": "", "desc": "", "ts": 0.0}
+        session_deadline = time.monotonic() + _MAX_SESSION_SECONDS
+        silent_retries = 0
+        max_silent_retries = 4
         try:
-            gem_ws = None
-            for model_name in candidates:
-                try:
-                    conn = await asyncio.wait_for(
-                        websockets.connect(
-                            gemini_url,
-                            max_size=8 * 1024 * 1024,
-                            ping_interval=20,
-                            ping_timeout=20,
-                            close_timeout=5,
-                        ),
-                        timeout=6.0,
-                    )
-                    await conn.send(
-                        json.dumps(
-                            _build_setup_message(
-                                mode=mode,
-                                topic=topic,
-                                model_name=model_name,
-                                memory_context=memory_context,
+            while True:
+                remaining_sec = max(5.0, session_deadline - time.monotonic())
+                now_ts = time.time()
+                ordered_models = ([_LAST_GOOD_MODEL] if _LAST_GOOD_MODEL else []) + _FALLBACK_LIVE_MODELS
+                seen_models = []
+                candidates = [
+                    m for m in ordered_models
+                    if m and not (m in seen_models or seen_models.append(m)) and _MODEL_COOLDOWN.get(m, 0.0) <= now_ts
+                ]
+                if not candidates:
+                    candidates = [m for m in seen_models if m]
+                gem_ws = None
+                for model_name in candidates:
+                    try:
+                        conn = await asyncio.wait_for(
+                            websockets.connect(
+                                gemini_url,
+                                max_size=8 * 1024 * 1024,
+                                ping_interval=20,
+                                ping_timeout=20,
+                                close_timeout=5,
+                            ),
+                            timeout=6.0,
+                        )
+                        await conn.send(
+                            json.dumps(
+                                _build_setup_message(
+                                    mode=mode,
+                                    topic=topic,
+                                    model_name=model_name,
+                                    memory_context=memory_context,
+                                )
                             )
                         )
-                    )
-                    first_raw = await asyncio.wait_for(conn.recv(), timeout=4.5)
-                    first_events, _ = _parse_gemini_event(first_raw, user_id=uid, topic=topic)
-                    if any(ev.get("type") == "ready" for ev in first_events):
-                        gem_ws = conn
-                        _LAST_GOOD_MODEL = model_name
-                        await websocket.send_json({"type": "ready"})
-                        break
-                    logger.warning(
-                        "Gemini Live model %s rejected setup: %s",
-                        model_name,
-                        str(first_raw)[:300],
-                    )
-                    await conn.close()
-                except Exception as exc:
-                    last_err = exc
-                    logger.warning("Gemini Live model %s failed: %s", model_name, exc)
-
-            if gem_ws is None:
-                msg = _extract_ws_error_msg(last_err or RuntimeError("No live model accepted setup"))
-                await websocket.send_json({"type": "error", "message": msg})
-                return
-
-            async with gem_ws:
-                last_frame: dict[str, str] = {}
-                vision_state: dict[str, Any] = {"hash": "", "desc": "", "ts": 0.0}
-
-                async def _ensure_vision_desc(b64_data: str, mime: str, *, force: bool = False) -> str:
-                    from core.study_vision_sync import _frame_hash, describe_study_frame_sync
-
-                    fh = _frame_hash(b64_data)
-                    if fh == vision_state["hash"] and vision_state["desc"]:
-                        return vision_state["desc"]
-                    # Throttle background screen-share polls (avoid hammering Gemini Vision into 503 spikes)
-                    if not force and vision_state["desc"] and (time.time() - float(vision_state["ts"])) < 10.0:
-                        return vision_state["desc"]
-                    desc = await asyncio.to_thread(describe_study_frame_sync, b64_data, mime)
-                    if desc:
-                        vision_state["hash"] = fh
-                        vision_state["desc"] = desc
-                        vision_state["ts"] = time.time()
-                    return desc
-
-                async def client_to_gemini() -> None:
-                    while True:
-                        raw = await websocket.receive_text()
-                        try:
-                            msg = json.loads(raw)
-                        except Exception:
-                            continue
-                        kind = msg.get("type")
-                        if kind == "ping":
-                            await websocket.send_json({"type": "pong"})
-                            continue
-                        if kind == "image" and msg.get("data"):
-                            b64 = str(msg["data"])
-                            mime = str(msg.get("mime") or "image/jpeg")
-                            last_frame["data"] = b64
-                            last_frame["mime"] = mime
-                            # Analyze via Gemini Vision REST (never send raw video/inlineData into native-audio preview)
-                            await _ensure_vision_desc(b64, mime)
-                            continue
-                        elif kind == "clear_media":
-                            last_frame.clear()
-                            vision_state["hash"] = ""
-                            vision_state["desc"] = ""
-                            continue
-                        if kind == "text" and last_frame.get("data"):
-                            desc = await _ensure_vision_desc(
-                                last_frame["data"],
-                                last_frame.get("mime") or "image/jpeg",
-                            )
-                            if desc:
-                                msg = {
-                                    **msg,
-                                    "text": (
-                                        "[محتوى الشاشة الحالي الفعلي (التزم به حرفياً ولا تخمن أي مادة أخرى):\n"
-                                        f"{desc}]\n\n{msg.get('text') or ''}"
-                                    ),
-                                }
-                            else:
-                                msg = {
-                                    **msg,
-                                    "text": (
-                                        "[تنبيه: لم أستطع قراءة نص الشاشة الآن — ممنوع التخمين! اطلب من الطالب بلطف يقرأ السؤال أو يرفع صورة أوضح.]\n\n"
-                                        f"{msg.get('text') or ''}"
-                                    ),
-                                }
-                        payload = _client_to_gemini_payload(msg)
-                        if payload is not None:
-                            await gem_ws.send(json.dumps(payload))
-
-                async def gemini_to_client() -> None:
-                    try:
-                        async for raw in gem_ws:
-                            events, tool_resps = _parse_gemini_event(raw, user_id=uid, topic=topic)
-                            for event in events:
-                                await websocket.send_json(event)
-                            if tool_resps:
-                                await gem_ws.send(json.dumps({"toolResponse": {"functionResponses": tool_resps}}))
-                    finally:
-                        close_code = getattr(gem_ws, "close_code", None)
-                        close_reason = getattr(gem_ws, "close_reason", None)
+                        first_raw = await asyncio.wait_for(conn.recv(), timeout=4.5)
+                        first_events, _ = _parse_gemini_event(first_raw, user_id=uid, topic=topic)
+                        if any(ev.get("type") == "ready" for ev in first_events):
+                            gem_ws = conn
+                            _LAST_GOOD_MODEL = model_name
+                            if silent_retries == 0:
+                                await websocket.send_json({"type": "ready"})
+                            break
                         logger.warning(
-                            "Gemini Live upstream stream ended (uid=%s, code=%s, reason=%s)",
-                            uid,
-                            close_code,
-                            close_reason,
+                            "Gemini Live model %s rejected setup: %s",
+                            model_name,
+                            str(first_raw)[:300],
                         )
+                        await conn.close()
+                    except Exception as exc:
+                        last_err = exc
+                        logger.warning("Gemini Live model %s failed: %s", model_name, exc)
 
-                c2g = asyncio.create_task(client_to_gemini())
-                g2c = asyncio.create_task(gemini_to_client())
-                done, pending = await asyncio.wait(
-                    [c2g, g2c],
-                    timeout=_MAX_SESSION_SECONDS,
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                for p in pending:
-                    p.cancel()
-                if not done:
-                    try:
-                        await websocket.send_json({"type": "timeout", "message": "انتهى وقت الجلسة — جاري تجهيز الملخص"})
-                    except Exception:
-                        pass
-                elif g2c in done and c2g not in done:
-                    exc = g2c.exception() if not g2c.cancelled() else None
-                    close_code = getattr(gem_ws, "close_code", None)
-                    close_reason = str(getattr(gem_ws, "close_reason", "") or "").strip()
-                    logger.error(
-                        "STUDY_LIVE_DROP uid=%s model=%s code=%s reason=%r exc=%r",
-                        uid,
-                        _LAST_GOOD_MODEL,
-                        close_code,
-                        close_reason,
-                        exc,
-                    )
-                    if close_code == 1011:
-                        if _LAST_GOOD_MODEL:
-                            _MODEL_COOLDOWN[_LAST_GOOD_MODEL] = time.time() + 600.0
-                        _LAST_GOOD_MODEL = None
-                    detail = f" ({close_code}: {close_reason[:90]})" if (close_code or close_reason) else ""
-                    try:
-                        await websocket.send_json(
-                            {
-                                "type": "error",
-                                "message": f"انقطع الاتصال الصوتي مؤقتاً{detail}",
-                            }
-                        )
-                    except Exception:
-                        pass
-                elif c2g in done and g2c not in done:
-                    exc = c2g.exception() if not c2g.cancelled() else None
-                    logger.error(
-                        "STUDY_LIVE_C2G_EXIT uid=%s model=%s exc=%r",
-                        uid,
-                        _LAST_GOOD_MODEL,
-                        exc,
-                    )
-                    if exc:
+                if gem_ws is None:
+                    msg = _extract_ws_error_msg(last_err or RuntimeError("No live model accepted setup"))
+                    await websocket.send_json({"type": "error", "message": msg})
+                    return
+
+                should_silent_retry = False
+                async with gem_ws:
+
+                    async def _ensure_vision_desc(b64_data: str, mime: str, *, force: bool = False) -> str:
+                        from core.study_vision_sync import _frame_hash, describe_study_frame_sync
+
+                        fh = _frame_hash(b64_data)
+                        if fh == vision_state["hash"] and vision_state["desc"]:
+                            return vision_state["desc"]
+                        # Throttle background screen-share polls (avoid hammering Gemini Vision into 503 spikes)
+                        if not force and vision_state["desc"] and (time.time() - float(vision_state["ts"])) < 10.0:
+                            return vision_state["desc"]
+                        desc = await asyncio.to_thread(describe_study_frame_sync, b64_data, mime)
+                        if desc:
+                            vision_state["hash"] = fh
+                            vision_state["desc"] = desc
+                            vision_state["ts"] = time.time()
+                        return desc
+
+                    async def client_to_gemini() -> None:
+                        while True:
+                            raw = await websocket.receive_text()
+                            try:
+                                msg = json.loads(raw)
+                            except Exception:
+                                continue
+                            kind = msg.get("type")
+                            if kind == "ping":
+                                await websocket.send_json({"type": "pong"})
+                                continue
+                            if kind == "image" and msg.get("data"):
+                                b64 = str(msg["data"])
+                                mime = str(msg.get("mime") or "image/jpeg")
+                                last_frame["data"] = b64
+                                last_frame["mime"] = mime
+                                # Analyze via Gemini Vision REST (never send raw video/inlineData into native-audio preview)
+                                await _ensure_vision_desc(b64, mime)
+                                continue
+                            elif kind == "clear_media":
+                                last_frame.clear()
+                                vision_state["hash"] = ""
+                                vision_state["desc"] = ""
+                                continue
+                            if kind == "text" and last_frame.get("data"):
+                                desc = await _ensure_vision_desc(
+                                    last_frame["data"],
+                                    last_frame.get("mime") or "image/jpeg",
+                                )
+                                if desc:
+                                    msg = {
+                                        **msg,
+                                        "text": (
+                                            "[محتوى الشاشة الحالي الفعلي (التزم به حرفياً ولا تخمن أي مادة أخرى):\n"
+                                            f"{desc}]\n\n{msg.get('text') or ''}"
+                                        ),
+                                    }
+                                else:
+                                    msg = {
+                                        **msg,
+                                        "text": (
+                                            "[تنبيه: لم أستطع قراءة نص الشاشة الآن — ممنوع التخمين! اطلب من الطالب بلطف يقرأ السؤال أو يرفع صورة أوضح.]\n\n"
+                                            f"{msg.get('text') or ''}"
+                                        ),
+                                    }
+                            payload = _client_to_gemini_payload(msg)
+                            if payload is not None:
+                                await gem_ws.send(json.dumps(payload))
+
+                    async def gemini_to_client() -> None:
                         try:
-                            await websocket.send_json(
-                                {
-                                    "type": "error",
-                                    "message": f"خطأ في إرسال البيانات ({type(exc).__name__}: {str(exc)[:80]})",
-                                }
+                            async for raw in gem_ws:
+                                events, tool_resps = _parse_gemini_event(raw, user_id=uid, topic=topic)
+                                for event in events:
+                                    await websocket.send_json(event)
+                                if tool_resps:
+                                    await gem_ws.send(json.dumps({"toolResponse": {"functionResponses": tool_resps}}))
+                        finally:
+                            close_code = getattr(gem_ws, "close_code", None)
+                            close_reason = getattr(gem_ws, "close_reason", None)
+                            logger.warning(
+                                "Gemini Live upstream stream ended (uid=%s, code=%s, reason=%s)",
+                                uid,
+                                close_code,
+                                close_reason,
                             )
+
+                    c2g = asyncio.create_task(client_to_gemini())
+                    g2c = asyncio.create_task(gemini_to_client())
+                    done, pending = await asyncio.wait(
+                        [c2g, g2c],
+                        timeout=remaining_sec,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    for p in pending:
+                        p.cancel()
+                    if not done:
+                        try:
+                            await websocket.send_json({"type": "timeout", "message": "انتهى وقت الجلسة — جاري تجهيز الملخص"})
                         except Exception:
                             pass
+                        break
+                    elif g2c in done and c2g not in done:
+                        exc = g2c.exception() if not g2c.cancelled() else None
+                        close_code = getattr(gem_ws, "close_code", None)
+                        close_reason = str(getattr(gem_ws, "close_reason", "") or "").strip()
+                        logger.error(
+                            "STUDY_LIVE_DROP uid=%s model=%s code=%s reason=%r exc=%r retry=%d/%d",
+                            uid,
+                            _LAST_GOOD_MODEL,
+                            close_code,
+                            close_reason,
+                            exc,
+                            silent_retries,
+                            max_silent_retries,
+                        )
+                        if close_code == 1011:
+                            if _LAST_GOOD_MODEL:
+                                _MODEL_COOLDOWN[_LAST_GOOD_MODEL] = time.time() + 600.0
+                            _LAST_GOOD_MODEL = None
+                            if silent_retries < max_silent_retries:
+                                silent_retries += 1
+                                should_silent_retry = True
+                                await asyncio.sleep(0.4)
+                        if not should_silent_retry:
+                            detail = f" ({close_code}: {close_reason[:90]})" if (close_code or close_reason) else ""
+                            try:
+                                await websocket.send_json(
+                                    {
+                                        "type": "error",
+                                        "message": f"انقطع الاتصال الصوتي مؤقتاً{detail}",
+                                    }
+                                )
+                            except Exception:
+                                pass
+                            break
+                    elif c2g in done and g2c not in done:
+                        exc = c2g.exception() if not c2g.cancelled() else None
+                        logger.error(
+                            "STUDY_LIVE_C2G_EXIT uid=%s model=%s exc=%r",
+                            uid,
+                            _LAST_GOOD_MODEL,
+                            exc,
+                        )
+                        if exc:
+                            try:
+                                await websocket.send_json(
+                                    {
+                                        "type": "error",
+                                        "message": f"خطأ في إرسال البيانات ({type(exc).__name__}: {str(exc)[:80]})",
+                                    }
+                                )
+                            except Exception:
+                                pass
+                        break
+                    else:
+                        break
+                    if not should_silent_retry:
+                        break
         except WebSocketDisconnect:
             logger.info("Study live client disconnected (uid=%s)", uid)
         except Exception as exc:
