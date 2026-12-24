@@ -33,14 +33,15 @@ from core.web_security import (
 
 logger = logging.getLogger("a3mely.study_live")
 
-_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "models/gemini-2.5-flash-native-audio-preview-12-2025")
+_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "models/gemini-2.5-flash-native-audio-preview-09-2025")
 _FALLBACK_LIVE_MODELS = [
     _LIVE_MODEL,
-    "models/gemini-2.5-flash-native-audio-preview-09-2025",
     "models/gemini-2.0-flash-live-001",
+    "models/gemini-2.5-flash-native-audio-preview-12-2025",
     "models/gemini-2.0-flash-exp",
 ]
 _LAST_GOOD_MODEL: str | None = None
+_MODEL_COOLDOWN: dict[str, float] = {}
 _GEMINI_WS_URL = (
     "wss://generativelanguage.googleapis.com/ws/"
     "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
@@ -511,7 +512,13 @@ def build_study_live_router() -> APIRouter:
         ordered_models = ([_LAST_GOOD_MODEL] if _LAST_GOOD_MODEL else []) + _FALLBACK_LIVE_MODELS
         seen_models: list[str] = []
         last_err: Exception | None = None
-        candidates = [m for m in ordered_models if m and not (m in seen_models or seen_models.append(m))]
+        now_ts = time.time()
+        candidates = [
+            m for m in ordered_models
+            if m and not (m in seen_models or seen_models.append(m)) and _MODEL_COOLDOWN.get(m, 0.0) <= now_ts
+        ]
+        if not candidates:
+            candidates = [m for m in seen_models if m]
         try:
             gem_ws = None
             for model_name in candidates:
@@ -672,6 +679,8 @@ def build_study_live_router() -> APIRouter:
                         exc,
                     )
                     if close_code == 1011:
+                        if _LAST_GOOD_MODEL:
+                            _MODEL_COOLDOWN[_LAST_GOOD_MODEL] = time.time() + 600.0
                         _LAST_GOOD_MODEL = None
                     detail = f" ({close_code}: {close_reason[:90]})" if (close_code or close_reason) else ""
                     try:
