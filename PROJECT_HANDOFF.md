@@ -234,6 +234,7 @@
    - **Zero Defender False Positives & Modularity Audit:** NEVER use `SetWindowsHookEx`, `WH_KEYBOARD`, `pynput`, `import keyboard`, `WriteProcessMemory`, `CreateRemoteThread`, or UPX (`upx=False`). Every `.py` file under `pc/` and `pc-agent/` MUST stay strictly `< 400` lines (enforced by `test_pc_companion.py`).
 9. **100% Private & Zero Paid Relays:** GitHub repo, HF Space, HF Dataset, HF LoRA model, and Kaggle trainer remain strictly private.
 10. **Zero Bare Login Portal Links in Prompts/Chat:** NEVER put the raw Vercel Secure Login Portal URL (`a3mely-telegram-bot-web-secure-logi.vercel.app`) inside LLM system prompts — the LLM must ALWAYS invoke `secure_website_login_and_read(...)` (or `mode='login'`) so the server sends a real 1-time AES-256-GCM `#s=...&k=...` Telegram inline button non-blockingly (`PORTAL_BUTTON_ALREADY_SENT`).
+11. **Zero Hardcoded Examples / Subject or Site Anchoring Rule:** NEVER put specific sites, subjects, or user-mentioned examples (e.g. `Probability / Statistics`, a specific domain, or a single form name) inside LLM prompts or production logic! When the owner gives an example, always treat it as **one instance of a general class of problems** and build a universal solution that works across ALL websites, subjects, and users — never hardcode or anchor the AI to that single example.
 
 ---
 
@@ -271,6 +272,24 @@ env -u GITHUB_TOKEN git push origin main
     - `notebook-export.js` — 1-click full-session A4 RTL printable **Notebook Sheet / PDF** (annotated board snapshot + KaTeX formula cards + recap & quiz).
     - `whiteboard.js` — Side-panel **«الملاحظات والمعادلات»** cards rendered with KaTeX math.
     - `idle-guard.js` — 90s gentle silence check-in nudge + 180s auto-hangup with recap.
+
+### Latest Session Updates (`7fa9740` → `0ba5c93`, Dec 24, 2026)
+- **Web Agent & Form Automation Fixes (`7fa9740` → `9608e35`):**
+  - Tightened `_is_captcha_screen_vision_result` in `pc/pc_web_auth_helper.py` to stop bare footer/negation false positives (`cloudflare`/`recaptcha`/`لا يوجد كابتشا`).
+  - Added Playwright/HTTP fallback in `features/lexmount_agent_tool.py` when `is_lexmount_available()` is `False` (never dead-end with `BROWSER_UNAVAILABLE`).
+  - Added missing `get_last_web_url(user_id)` in `core/web_session_memory.py` (fixed runtime `ImportError` on server).
+  - Fixed CDP `TypeError: Illegal invocation` in `_eval_fill_field` (`features/lexmount_agent_tool.py`) for `<select>`, `checkbox`, `radio`, `<label for=...>`, and `closest('label')`.
+  - Tuned timeouts (`chat_timeout`: `120s` for web/tool turns & `150s` for long docs; Lexmount acquire/open `14s`; context/session create `8s`/`12s`; Playwright goto `12s`).
+- **Universal CI Integrity & Error Telemetry (`555c77d`, `4a4cfba`):**
+  - Removed retired Groq model `llama-3.1-8b-instant` from `core/web_threads.py`, `features/proactive_alerts_store.py`, and `features/smart_reactions.py` (now `model=None` with automatic failover).
+  - Added zero-dependency repo-wide smoke test `tests/test_repo_integrity.py` + GitHub Actions workflow `.github/workflows/repo_integrity.yml` (syntax, `<400` PC modularity, zero broken internal imports across the entire repo, Vision CAPTCHA filter regression test).
+  - Wired automatic server-side error telemetry logging (`record_telemetry_batch` -> `web_telemetry_events`) into `core/web_chat_stream.py` and `core/web_api.py`.
+- **Web App & Live Study Room Mobile UX + Prompt Hygiene (`3c03d4f` → `0ba5c93`):**
+  - Removed dead unused `[محادثة | وكيل ويب]` pill in `web-app/index.html`.
+  - Restyled header `ميتنج مذاكرة` button to crisp **Monochrome Obsidian** (`web-app/css/study-room.css`).
+  - Fixed mobile Study Room layout (`100dvh`, `safe-area-inset-bottom`, icon-only `42×42` hangup button, `40×40` dock buttons with zero clipping, smartboard `.sr-notes-bar` below `إغلاق العرض ×`, hidden cramped status pill in mini tile).
+  - Added mobile attach menu (`📸 تصوير بكاميرا` / `🖼️ معرض الصور` / `📄 ملف PDF`), end-call confirmation modal, and hid unsupported screen-share buttons on mobile / browsers without `getDisplayMedia`.
+  - Fixed PDF page-flip (`audioEngine.interruptPlayback()` + `activePresentation === 'pdf'` guard), raised VAD `silenceDurationMs` to `900ms`, strictly enforced `laser_point`/`draw_on_board` calls, stopped leaking past `weak_points` into topicless sessions, and removed the `Probability / Statistics` example from `core/study_prompts.py` that caused subject hallucination.
 
 ### Quick Next Ideas (High Impact)
 1. **Pre-join Lobby** (choose topic, mode, and mic test before entering the call — just like Meet/Zoom).
