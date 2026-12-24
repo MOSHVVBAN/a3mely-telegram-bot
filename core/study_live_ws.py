@@ -586,12 +586,18 @@ def build_study_live_router() -> APIRouter:
                         # Throttle background screen-share polls (avoid hammering Gemini Vision into 503 spikes)
                         if not force and vision_state["desc"] and (time.time() - float(vision_state["ts"])) < 10.0:
                             return vision_state["desc"]
-                        desc = await asyncio.to_thread(describe_study_frame_sync, b64_data, mime)
-                        if desc:
-                            vision_state["hash"] = fh
-                            vision_state["desc"] = desc
-                            vision_state["ts"] = time.time()
-                        return desc
+                        if not force and vision_state.get("busy"):
+                            return vision_state["desc"]
+                        vision_state["busy"] = True
+                        try:
+                            desc = await asyncio.to_thread(describe_study_frame_sync, b64_data, mime)
+                            if desc:
+                                vision_state["hash"] = fh
+                                vision_state["desc"] = desc
+                                vision_state["ts"] = time.time()
+                            return desc
+                        finally:
+                            vision_state["busy"] = False
 
                     async def client_to_gemini() -> None:
                         while True:
@@ -609,8 +615,8 @@ def build_study_live_router() -> APIRouter:
                                 mime = str(msg.get("mime") or "image/jpeg")
                                 last_frame["data"] = b64
                                 last_frame["mime"] = mime
-                                # Analyze via Gemini Vision REST (never send raw video/inlineData into native-audio preview)
-                                await _ensure_vision_desc(b64, mime)
+                                # Analyze in background task so audio/pings NEVER freeze during screen share!
+                                asyncio.create_task(_ensure_vision_desc(b64, mime))
                                 continue
                             elif kind == "clear_media":
                                 last_frame.clear()
