@@ -64,7 +64,11 @@ def describe_study_frame_sync(b64_data: str, mime: str = "image/jpeg") -> str:
                         "so a tutor can highlight or laser-point accurately. Be concise and factual (max 220 words)."
                     ),
                 ],
-                config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=320),
+                config=types.GenerateContentConfig(
+                    temperature=0.0,
+                    max_output_tokens=360,
+                    automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                ),
             )
             txt = (getattr(resp, "text", None) or "").strip()
             if txt:
