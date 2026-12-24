@@ -783,11 +783,15 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   pdfViewer = new StudyPdfViewer({
     mediaEl: el.querySelector('#sr-board-media'),
     labelEl: el.querySelector('#sr-board-label'),
-    onPageFrame: (base64, mime) => sendWs({ type: 'image', data: base64, mime }),
+    onPageFrame: (base64, mime) => {
+      if (activePresentation === 'pdf') sendWs({ type: 'image', data: base64, mime });
+    },
     onPageNudge: (page, total, fileName) => {
+      if (activePresentation !== 'pdf') return;
+      audioEngine?.interruptPlayback?.();
       sendWs({
         type: 'text',
-        text: `[الطالب فتح صفحة ${page} من ${total} في ملف المحاضرة "${fileName}" — بص على الصورة المرفقة واشرح الصفحة دي]`,
+        text: `[انتقال فوري للصفحة الجديدة: الطالب قلّب الآن إلى صفحة ${page} من ${total} في ملف المحاضرة "${fileName}" — أوقف كلامك عن الصفحة السابقة وركّز فوراً على الصورة الجديدة المرفقة]`,
       });
     },
   });
