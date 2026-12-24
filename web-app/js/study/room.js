@@ -321,6 +321,7 @@ function syncPresentationButtons(mode) {
 function closePresentation({ notify = false } = {}) {
   const prev = activePresentation;
   activePresentation = 'none';
+  sendWs({ type: 'clear_media' });
   const presentArea = document.getElementById('sr-present-area');
   const media = document.getElementById('sr-board-media');
   pdfViewer?.destroy();

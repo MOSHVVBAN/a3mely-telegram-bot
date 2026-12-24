@@ -200,7 +200,10 @@ def _build_setup_message(
     }
 
 
-def _client_to_gemini_payload(msg: dict[str, Any]) -> dict[str, Any] | None:
+def _client_to_gemini_payload(
+    msg: dict[str, Any],
+    last_frame: dict[str, str] | None = None,
+) -> dict[str, Any] | None:
     kind = msg.get("type")
     if kind == "audio":
         data = msg.get("data") or ""
@@ -208,9 +211,7 @@ def _client_to_gemini_payload(msg: dict[str, Any]) -> dict[str, Any] | None:
             return None
         return {
             "realtimeInput": {
-                "mediaChunks": [
-                    {"mimeType": "audio/pcm;rate=16000", "data": data}
-                ]
+                "audio": {"mimeType": "audio/pcm;rate=16000", "data": data}
             }
         }
     if kind == "image":
@@ -220,16 +221,27 @@ def _client_to_gemini_payload(msg: dict[str, Any]) -> dict[str, Any] | None:
             return None
         return {
             "realtimeInput": {
-                "mediaChunks": [{"mimeType": mime, "data": data}]
+                "video": {"mimeType": mime, "data": data}
             }
         }
     if kind == "text":
         text = str(msg.get("text") or "").strip()[:2000]
         if not text:
             return None
+        parts: list[dict[str, Any]] = []
+        if last_frame and last_frame.get("data"):
+            parts.append(
+                {
+                    "inlineData": {
+                        "mimeType": last_frame.get("mime") or "image/jpeg",
+                        "data": last_frame["data"],
+                    }
+                }
+            )
+        parts.append({"text": text})
         return {
             "clientContent": {
-                "turns": [{"role": "user", "parts": [{"text": text}]}],
+                "turns": [{"role": "user", "parts": parts}],
                 "turnComplete": True,
             }
         }
@@ -547,6 +559,8 @@ def build_study_live_router() -> APIRouter:
                 return
 
             async with gem_ws:
+                last_frame: dict[str, str] = {}
+
                 async def client_to_gemini() -> None:
                     while True:
                         raw = await websocket.receive_text()
@@ -554,10 +568,17 @@ def build_study_live_router() -> APIRouter:
                             msg = json.loads(raw)
                         except Exception:
                             continue
-                        if msg.get("type") == "ping":
+                        kind = msg.get("type")
+                        if kind == "ping":
                             await websocket.send_json({"type": "pong"})
                             continue
-                        payload = _client_to_gemini_payload(msg)
+                        if kind == "image" and msg.get("data"):
+                            last_frame["data"] = str(msg["data"])
+                            last_frame["mime"] = str(msg.get("mime") or "image/jpeg")
+                        elif kind == "clear_media":
+                            last_frame.clear()
+                            continue
+                        payload = _client_to_gemini_payload(msg, last_frame=last_frame if last_frame else None)
                         if payload is not None:
                             await gem_ws.send(json.dumps(payload))
 
