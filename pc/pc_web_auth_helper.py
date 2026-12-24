@@ -32,7 +32,7 @@ def _is_login_screen_vision_result(res: dict) -> bool:
 
 
 def _is_captcha_screen_vision_result(res: dict) -> bool:
-    """Detect whether Vision Co-Pilot reported that the browser is showing a blocking CAPTCHA / WAF screen."""
+    """Detect whether Vision Co-Pilot reported a REAL blocking CAPTCHA / WAF screen (no footer/negation false positives)."""
     report = str(res.get("report") or "")
     analysis = res.get("analysis") or {}
     summary = str(analysis.get("context_summary") or "")
@@ -42,28 +42,25 @@ def _is_captcha_screen_vision_result(res: dict) -> bool:
     if "CAPTCHA_SCREEN_VISIBLE" in upper or "CAPTCHA_CHALLENGE_DETECTED" in upper:
         return True
     low = combined.lower()
+    # Never trigger on explicit negations (e.g. "لا يوجد كابتشا" / "no captcha")
+    if any(neg in low for neg in ("لا يوجد كابتشا", "لا توجد كابتشا", "بدون كابتشا", "لا يوجد تحقق أمني", "no captcha", "not a captcha")):
+        return False
+    # Only genuine blocking challenge phrases — NEVER bare footer/script words like "cloudflare"/"recaptcha"/"turnstile"!
     captcha_markers = (
         "press & hold",
         "press and hold",
         "verify you are human",
-        "human verification",
+        "confirm you are human",
         "i'm not a robot",
         "i am not a robot",
-        "just a moment",
-        "checking your browser",
-        "perimeterx",
-        "cloudflare",
-        "datadome",
-        "recaptcha",
-        "hcaptcha",
-        "turnstile",
-        "captcha",
-        "كابتشا",
-        "تحقق أمني",
-        "تحقق بشري",
-        "التحقق الأمني",
+        "just a moment...",
+        "checking your browser before accessing",
+        "complete the captcha",
+        "px-captcha",
+        "attention required! | cloudflare",
         "اضغط مع الاستمرار",
         "لست روبوت",
+        "أثبت أنك إنسان",
         "تحقق أنك إنسان",
     )
     return any(m in low for m in captcha_markers)

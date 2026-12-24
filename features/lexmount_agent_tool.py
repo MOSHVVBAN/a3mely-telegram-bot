@@ -123,7 +123,17 @@ async def execute_browser_interact(
     from features.web_session_agent import _is_safe_public_url
 
     if not is_lexmount_available():
-        return "BROWSER_UNAVAILABLE: متصفح Lexmount السحابي غير مفعّل حالياً."
+        _FALLBACK_SESSION_TS[user_id] = time.time()
+        from features.playwright_interactive import run_playwright_interactive_action
+
+        return await run_playwright_interactive_action(
+            user_id,
+            (action or "snapshot").strip().lower(),
+            url=(url or get_last_web_url(user_id) or "").strip(),
+            target=target,
+            value=value,
+            selector=selector,
+        )
 
     act = (action or "snapshot").strip().lower()
     active_url = (url or "").strip()
