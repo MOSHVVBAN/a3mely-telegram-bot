@@ -525,7 +525,30 @@ function bindEvents(el) {
   });
 
   el.querySelector('#sr-retry-btn')?.addEventListener('click', () => connectLive());
-  el.querySelector('#sr-end-btn')?.addEventListener('click', () => finishAndShowRecap());
+  el.querySelector('#sr-end-btn')?.addEventListener('click', () => {
+    if (el.querySelector('.sr-confirm-backdrop')) return;
+    const modal = document.createElement('div');
+    modal.className = 'sr-confirm-backdrop';
+    modal.innerHTML = `
+      <div class="sr-confirm-card" role="dialog" aria-modal="true">
+        <h4>إنهاء جلسة المذاكرة؟</h4>
+        <p>هيتم حفظ ملخص الجلسة والأسئلة تلقائياً قبل الخروج.</p>
+        <div class="sr-confirm-actions">
+          <button type="button" class="sr-confirm-cancel">كمّل مذاكرة</button>
+          <button type="button" class="sr-confirm-end">إنهاء الآن</button>
+        </div>
+      </div>
+    `;
+    modal.querySelector('.sr-confirm-cancel')?.addEventListener('click', () => modal.remove());
+    modal.querySelector('.sr-confirm-end')?.addEventListener('click', () => {
+      modal.remove();
+      finishAndShowRecap();
+    });
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) modal.remove();
+    });
+    el.appendChild(modal);
+  });
 }
 
 function connectLive() {
