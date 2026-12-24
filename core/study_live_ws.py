@@ -610,6 +610,14 @@ def build_study_live_router() -> APIRouter:
                                         f"{desc}]\n\n{msg.get('text') or ''}"
                                     ),
                                 }
+                            else:
+                                msg = {
+                                    **msg,
+                                    "text": (
+                                        "[تنبيه: لم أستطع قراءة نص الشاشة الآن — ممنوع التخمين! اطلب من الطالب بلطف يقرأ السؤال أو يرفع صورة أوضح.]\n\n"
+                                        f"{msg.get('text') or ''}"
+                                    ),
+                                }
                         payload = _client_to_gemini_payload(msg)
                         if payload is not None:
                             await gem_ws.send(json.dumps(payload))

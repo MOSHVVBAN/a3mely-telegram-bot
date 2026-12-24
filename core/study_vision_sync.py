@@ -14,7 +14,12 @@ import os
 
 logger = logging.getLogger("a3mely.study_vision")
 
-_VISION_MODEL = os.getenv("STUDY_VISION_MODEL", "gemini-2.5-flash")
+_VISION_MODELS = (
+    os.getenv("STUDY_VISION_MODEL", "").strip(),
+    os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").strip(),
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+)
 _CACHE: dict[str, str] = {}
 _MAX_CACHE = 40
 
@@ -35,31 +40,37 @@ def describe_study_frame_sync(b64_data: str, mime: str = "image/jpeg") -> str:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         return ""
-    try:
-        from google import genai
-        from google.genai import types
+    from google import genai
+    from google.genai import types
 
-        raw = base64.b64decode(clean_b64)
-        client = genai.Client(api_key=api_key)
-        resp = client.models.generate_content(
-            model=_VISION_MODEL,
-            contents=[
-                types.Part.from_bytes(data=raw, mime_type=mime or "image/jpeg"),
-                (
-                    "Read the EXACT visible content of this study screen/slide/page. "
-                    "Transcribe every question, math equation, matrix, code snippet, and multiple-choice option accurately. "
-                    "Identify the exact subject/topic strictly from what is visibly written (do NOT guess if unclear). "
-                    "Be concise and factual (max 180 words)."
-                ),
-            ],
-            config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=320),
-        )
-        txt = (getattr(resp, "text", None) or "").strip()
-        if txt:
-            if len(_CACHE) >= _MAX_CACHE:
-                _CACHE.pop(next(iter(_CACHE)))
-            _CACHE[h] = txt
-        return txt
-    except Exception as exc:
-        logger.warning("Study vision readout failed: %s", exc)
-        return ""
+    raw = base64.b64decode(clean_b64)
+    client = genai.Client(api_key=api_key)
+    seen: list[str] = []
+    for model_name in _VISION_MODELS:
+        if not model_name or model_name in seen:
+            continue
+        seen.append(model_name)
+        try:
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=[
+                    types.Part.from_bytes(data=raw, mime_type=mime or "image/jpeg"),
+                    (
+                        "Read the EXACT visible content of this study screen/slide/page. "
+                        "Transcribe every question, math equation, matrix, code snippet, and multiple-choice option accurately. "
+                        "Identify the exact subject/topic strictly from what is visibly written (do NOT guess if unclear). "
+                        "Be concise and factual (max 180 words)."
+                    ),
+                ],
+                config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=320),
+            )
+            txt = (getattr(resp, "text", None) or "").strip()
+            if txt:
+                if len(_CACHE) >= _MAX_CACHE:
+                    _CACHE.pop(next(iter(_CACHE)))
+                _CACHE[h] = txt
+                logger.info("Study vision OK (model=%s, chars=%d)", model_name, len(txt))
+                return txt
+        except Exception as exc:
+            logger.warning("Study vision model %s failed: %s", model_name, exc)
+    return ""
