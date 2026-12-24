@@ -194,6 +194,9 @@ def _build_setup_message(
             },
             "outputAudioTranscription": {},
             "inputAudioTranscription": {},
+            "contextWindowCompression": {
+                "slidingWindow": {}
+            },
             "systemInstruction": {
                 "parts": [{"text": build_live_tutor_prompt(mode=mode, topic=topic, memory_context=memory_context)}]
             },
@@ -524,7 +527,13 @@ def build_study_live_router() -> APIRouter:
             for model_name in candidates:
                 try:
                     conn = await asyncio.wait_for(
-                        websockets.connect(gemini_url, max_size=8 * 1024 * 1024),
+                        websockets.connect(
+                            gemini_url,
+                            max_size=8 * 1024 * 1024,
+                            ping_interval=20,
+                            ping_timeout=20,
+                            close_timeout=5,
+                        ),
                         timeout=6.0,
                     )
                     await conn.send(
