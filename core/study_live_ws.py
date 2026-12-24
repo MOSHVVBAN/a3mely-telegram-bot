@@ -37,7 +37,6 @@ _LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "models/gemini-2.5-flash-native-aud
 _FALLBACK_LIVE_MODELS = [
     _LIVE_MODEL,
     "models/gemini-2.5-flash-native-audio-preview-12-2025",
-    "models/gemini-2.0-flash-exp",
 ]
 _LAST_GOOD_MODEL: str | None = None
 _MODEL_COOLDOWN: dict[str, float] = {}
@@ -692,7 +691,7 @@ def build_study_live_router() -> APIRouter:
                         )
                         if close_code == 1011:
                             if _LAST_GOOD_MODEL:
-                                _MODEL_COOLDOWN[_LAST_GOOD_MODEL] = time.time() + 600.0
+                                _MODEL_COOLDOWN[_LAST_GOOD_MODEL] = time.time() + 15.0
                             _LAST_GOOD_MODEL = None
                             if silent_retries < max_silent_retries:
                                 silent_retries += 1
