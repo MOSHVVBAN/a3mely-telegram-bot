@@ -221,7 +221,7 @@ def _classify_reaction_groq_sync(text: str) -> tuple[bool, str | None]:
         ans = groq_chat_sync(
             user_prompt=text[:300],
             system_prompt=prompt,
-            model="llama-3.1-8b-instant",
+            model=None,
             temperature=0.0,
             max_tokens=8,
             record_trace=False,

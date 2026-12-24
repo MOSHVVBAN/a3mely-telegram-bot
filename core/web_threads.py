@@ -49,7 +49,7 @@ def _generate_title_groq_sync(user_msg: str, reply: str, attached_label: str = "
                     "NO quotes, NO emojis, NO URLs, NO trailing punctuation, NO prefixes like 'Title:'. "
                     "Focus on the real topic (e.g. 'شرح محاضرة المحددات والمصفوفات', 'جدول امتحانات الفاينل', 'لقطة شاشة متجر elaser')."
                 ),
-                model="llama-3.1-8b-instant",
+                model=None,
                 temperature=0.2,
                 max_tokens=24,
                 record_trace=False,

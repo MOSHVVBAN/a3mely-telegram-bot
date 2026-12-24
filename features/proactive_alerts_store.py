@@ -163,7 +163,7 @@ def _craft_followup_message_sync(item_title: str, timing_note: str) -> tuple[str
                 "Adapt naturally to whatever the item actually is (study, work, errand, health, personal, etc.). "
                 "Output ONLY valid JSON."
             ),
-            model="llama-3.1-8b-instant",
+            model=None,
             temperature=0.3,
             max_tokens=120,
             record_trace=False,
