@@ -580,15 +580,9 @@ def build_study_live_router() -> APIRouter:
                         elif kind == "clear_media":
                             last_frame.clear()
                             continue
-                        attach_frame = None
-                        if kind == "text" and last_frame.get("data"):
-                            try:
-                                age = time.time() - float(last_frame.get("ts") or 0.0)
-                            except Exception:
-                                age = 999.0
-                            # Only attach inlineData if frame wasn't just pushed <1.5s ago (avoids double-sending huge payloads)
-                            if age > 1.5:
-                                attach_frame = last_frame
+                        # Always attach the latest visual frame as inlineData on every text turn
+                        # so Gemini Live sees the exact pixels (no blind subject/question guessing).
+                        attach_frame = last_frame if last_frame.get("data") else None
                         payload = _client_to_gemini_payload(msg, last_frame=attach_frame)
                         if payload is not None:
                             await gem_ws.send(json.dumps(payload))
