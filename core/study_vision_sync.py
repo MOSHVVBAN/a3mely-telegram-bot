@@ -17,8 +17,8 @@ logger = logging.getLogger("a3mely.study_vision")
 _VISION_MODELS = (
     os.getenv("STUDY_VISION_MODEL", "").strip(),
     os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").strip(),
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
 )
 _CACHE: dict[str, str] = {}
 _MAX_CACHE = 40

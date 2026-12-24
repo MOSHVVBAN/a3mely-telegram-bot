@@ -559,18 +559,22 @@ def build_study_live_router() -> APIRouter:
 
             async with gem_ws:
                 last_frame: dict[str, str] = {}
-                vision_state: dict[str, str] = {"hash": "", "desc": ""}
+                vision_state: dict[str, Any] = {"hash": "", "desc": "", "ts": 0.0}
 
-                async def _ensure_vision_desc(b64_data: str, mime: str) -> str:
+                async def _ensure_vision_desc(b64_data: str, mime: str, *, force: bool = False) -> str:
                     from core.study_vision_sync import _frame_hash, describe_study_frame_sync
 
                     fh = _frame_hash(b64_data)
                     if fh == vision_state["hash"] and vision_state["desc"]:
                         return vision_state["desc"]
+                    # Throttle background screen-share polls (avoid hammering Gemini Vision into 503 spikes)
+                    if not force and vision_state["desc"] and (time.time() - float(vision_state["ts"])) < 10.0:
+                        return vision_state["desc"]
                     desc = await asyncio.to_thread(describe_study_frame_sync, b64_data, mime)
                     if desc:
                         vision_state["hash"] = fh
                         vision_state["desc"] = desc
+                        vision_state["ts"] = time.time()
                     return desc
 
                 async def client_to_gemini() -> None:
