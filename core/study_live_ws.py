@@ -36,6 +36,7 @@ logger = logging.getLogger("a3mely.study_live")
 _LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "models/gemini-2.5-flash-native-audio-preview-12-2025")
 _FALLBACK_LIVE_MODELS = [
     _LIVE_MODEL,
+    "models/gemini-2.5-flash-native-audio-preview-09-2025",
     "models/gemini-2.0-flash-live-001",
     "models/gemini-2.0-flash-exp",
 ]
@@ -670,6 +671,8 @@ def build_study_live_router() -> APIRouter:
                         close_reason,
                         exc,
                     )
+                    if close_code == 1011:
+                        _LAST_GOOD_MODEL = None
                     detail = f" ({close_code}: {close_reason[:90]})" if (close_code or close_reason) else ""
                     try:
                         await websocket.send_json(
