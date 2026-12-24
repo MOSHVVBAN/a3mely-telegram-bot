@@ -105,6 +105,15 @@ def build_web_chat_stream_router() -> APIRouter:
                 except Exception as exc:
                     logging.exception("Web API stream chat failed")
                     err_detail = str(exc).strip() or type(exc).__name__
+                    try:
+                        from core.web_telemetry import record_telemetry_batch
+
+                        record_telemetry_batch(
+                            int(auth_uid),
+                            [{"type": "error", "name": f"stream_chat:{type(exc).__name__}", "detail": err_detail[:280]}],
+                        )
+                    except Exception:
+                        pass
                     friendly = (
                         "الطلب أخذ وقتاً أطول من المعتاد — جرّب تقسيمه أو إعادة الإرسال."
                         if isinstance(exc, TimeoutError)
