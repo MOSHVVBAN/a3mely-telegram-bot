@@ -534,7 +534,12 @@ function bindEvents(el) {
     if (e.key === 'Enter') sendText();
   });
 
-  el.querySelector('#sr-retry-btn')?.addEventListener('click', () => connectLive());
+  el.querySelector('#sr-retry-btn')?.addEventListener('click', () => {
+    reconnectAttempts = 0;
+    clearTimeout(reconnectTimerId);
+    reconnectTimerId = null;
+    connectLive();
+  });
   el.querySelector('#sr-end-btn')?.addEventListener('click', () => {
     if (el.querySelector('.sr-confirm-backdrop')) return;
     const modal = document.createElement('div');
@@ -566,23 +571,30 @@ function connectLive() {
   clearInterval(pingTimerId);
   pingTimerId = null;
   if (ws) {
-    try {
-      ws.close();
-    } catch (_) {}
+    const oldWs = ws;
     ws = null;
+    oldWs.onmessage = null;
+    oldWs.onerror = null;
+    oldWs.onclose = null;
+    try {
+      oldWs.close();
+    } catch (_) {}
   }
   setStatus('جاري الانضمام للمكالمة...', 'connecting');
   if (!micStartPromise && audioEngine) {
     micStartPromise = audioEngine.startMic().catch(() => null);
   }
+  let socket;
   try {
-    ws = new WebSocket(buildWsUrl(currentMode, currentTopic));
+    socket = new WebSocket(buildWsUrl(currentMode, currentTopic));
+    ws = socket;
   } catch (_) {
     setStatus('تعذر الاتصال بغرفة المذاكرة حالياً', 'err');
     return;
   }
 
-  ws.onmessage = async (event) => {
+  socket.onmessage = async (event) => {
+    if (socket !== ws) return;
     let msg;
     try {
       msg = JSON.parse(event.data);
@@ -656,11 +668,13 @@ function connectLive() {
     }
   };
 
-  ws.onerror = () => {
+  socket.onerror = () => {
+    if (socket !== ws) return;
     setStatus('تعذر الاتصال بغرفة المذاكرة حالياً', 'err');
   };
 
-  ws.onclose = () => {
+  socket.onclose = (ev) => {
+    if (socket !== ws) return;
     clearInterval(pingTimerId);
     pingTimerId = null;
     if (isClosingManually) return;
@@ -674,7 +688,8 @@ function connectLive() {
       }, delayMs);
       return;
     }
-    setStatus('انقطع الاتصال بغرفة المذاكرة — اضغط إعادة المحاولة', 'err');
+    const code = ev?.code ? ` (${ev.code})` : '';
+    setStatus(`انقطع الاتصال بغرفة المذاكرة${code} — اضغط إعادة المحاولة`, 'err');
   };
 }
 
