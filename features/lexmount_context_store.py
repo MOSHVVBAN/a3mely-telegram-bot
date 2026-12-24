@@ -161,9 +161,9 @@ async def acquire_user_lexmount_session(user_id: int, url: str, run_cli_fn) -> t
             ctx_id = get_saved_lexmount_context_id(int(user_id), rh)
             if not ctx_id:
                 ctx_res = await run_cli_fn(
-                    "context", "create", "--description", f"a3mely:{int(user_id)}:{rh}", timeout_sec=18.0
+                    "context", "create", "--description", f"a3mely:{int(user_id)}:{rh}", timeout_sec=8.0
                 )
-                if "CAPABILITY_NOT_ALLOWED" in str(ctx_res.get("message") or ctx_res.get("error") or ""):
+                if "CAPABILITY_NOT_ALLOWED" in str(ctx_res):
                     _CONTEXT_UNSUPPORTED = True
                 else:
                     ctx_id = str((ctx_res.get("data") or {}).get("context_id") or (ctx_res.get("data") or {}).get("id") or "")
@@ -173,11 +173,11 @@ async def acquire_user_lexmount_session(user_id: int, url: str, run_cli_fn) -> t
         create_args = ["session", "create", "--timeout-seconds", "600"]
         if ctx_id:
             create_args.extend(["--context-id", ctx_id, "--context-mode", "read_write", "--weak-lock"])
-        created = await run_cli_fn(*create_args, timeout_sec=24.0)
+        created = await run_cli_fn(*create_args, timeout_sec=12.0)
         if not created.get("ok") and ctx_id:
             logging.warning("Lexmount context session failed for %s (%s); using warm session.", rh, ctx_id)
             delete_saved_lexmount_context_id(int(user_id), rh)
-            created = await run_cli_fn("session", "create", "--timeout-seconds", "600", timeout_sec=22.0)
+            created = await run_cli_fn("session", "create", "--timeout-seconds", "600", timeout_sec=12.0)
             ctx_id = ""
 
         sid = str((created.get("data") or {}).get("session_id") or "")
