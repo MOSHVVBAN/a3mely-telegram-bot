@@ -701,6 +701,18 @@ def get_last_read_page_snapshot(user_id: int) -> dict | None:
     return max(read_pages.values(), key=lambda s: float(s.get("read_at") or 0.0))
 
 
+def get_last_web_url(user_id: int) -> str:
+    """Return the most recently active/browsed webpage URL for `user_id` (or empty string)."""
+    entry = _prune_if_expired(user_id)
+    if not entry:
+        return ""
+    last = str(entry.get("last_url") or "").strip()
+    if last:
+        return last
+    snap = get_last_read_page_snapshot(user_id)
+    return str((snap or {}).get("url") or "").strip()
+
+
 def _extract_relevant_page_excerpt(body: str, user_query: str = "", max_chars: int = 2800) -> str:
     """Return verbatim page text up to `max_chars`, centering on query-relevant sections if the page is longer."""
     txt = (body or "").strip()
