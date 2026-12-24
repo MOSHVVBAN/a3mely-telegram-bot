@@ -1033,6 +1033,38 @@
     height: 34px;
     font-size: 14px;
   }
+  .sr-stage.presenting .sr-status-pill {
+    display: none;
+  }
+  .sr-present-close {
+    top: 6px;
+    left: 6px;
+    padding: 5px 10px;
+    font-size: 11px;
+    z-index: 8;
+  }
+  .sr-notes-bar {
+    top: 40px;
+    left: 6px;
+    right: 6px;
+    transform: none;
+    max-width: calc(100% - 12px);
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    padding: 4px 6px;
+    gap: 4px;
+    scrollbar-width: none;
+  }
+  .sr-notes-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .sr-nb-btn {
+    padding: 4px 8px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
   .sr-board-toolbar {
     padding: 6px 8px;
     gap: 6px;
