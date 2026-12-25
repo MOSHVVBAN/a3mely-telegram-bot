@@ -22,6 +22,22 @@ _VISION_MODELS = (
 )
 _CACHE: dict[str, str] = {}
 _MAX_CACHE = 40
+_VISION_CLIENT = None
+_VISION_CLIENT_KEY = ""
+
+
+def _get_vision_client():
+    global _VISION_CLIENT, _VISION_CLIENT_KEY
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    if _VISION_CLIENT is not None and _VISION_CLIENT_KEY == api_key:
+        return _VISION_CLIENT
+    from google import genai
+
+    _VISION_CLIENT = genai.Client(api_key=api_key)
+    _VISION_CLIENT_KEY = api_key
+    return _VISION_CLIENT
 
 
 def _frame_hash(b64_data: str) -> str:
@@ -37,14 +53,12 @@ def describe_study_frame_sync(b64_data: str, mime: str = "image/jpeg") -> str:
     if h in _CACHE:
         return _CACHE[h]
 
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key:
+    client = _get_vision_client()
+    if client is None:
         return ""
-    from google import genai
     from google.genai import types
 
     raw = base64.b64decode(clean_b64)
-    client = genai.Client(api_key=api_key)
     seen: list[str] = []
     for model_name in _VISION_MODELS:
         if not model_name or model_name in seen:

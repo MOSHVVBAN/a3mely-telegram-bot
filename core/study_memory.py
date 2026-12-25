@@ -12,29 +12,34 @@ from pathlib import Path
 from typing import Any
 
 _DB_PATH = Path(os.getenv("A3MELY_DB_PATH", str(Path(__file__).resolve().parent.parent / "a3mely.db")))
+_INITIALIZED_DBS: set[str] = set()
 
 
 def _conn() -> sqlite3.Connection:
-    con = sqlite3.connect(str(_DB_PATH), timeout=10.0)
+    db_str = str(_DB_PATH)
+    con = sqlite3.connect(db_str, timeout=10.0)
     con.row_factory = sqlite3.Row
-    con.execute(
-        """
-        CREATE TABLE IF NOT EXISTS study_weak_points (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            topic TEXT NOT NULL DEFAULT '',
-            concept TEXT NOT NULL,
-            note TEXT NOT NULL DEFAULT '',
-            hits INTEGER NOT NULL DEFAULT 1,
-            mastered INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
+    if db_str not in _INITIALIZED_DBS:
+        con.execute(
+            """
+            CREATE TABLE IF NOT EXISTS study_weak_points (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                topic TEXT NOT NULL DEFAULT '',
+                concept TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                hits INTEGER NOT NULL DEFAULT 1,
+                mastered INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """
         )
-        """
-    )
-    con.execute(
-        "CREATE INDEX IF NOT EXISTS idx_study_wp_user ON study_weak_points(user_id, mastered, updated_at DESC)"
-    )
+        con.execute(
+            "CREATE INDEX IF NOT EXISTS idx_study_wp_user ON study_weak_points(user_id, mastered, updated_at DESC)"
+        )
+        con.commit()
+        _INITIALIZED_DBS.add(db_str)
     return con
 
 

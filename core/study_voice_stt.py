@@ -195,7 +195,12 @@ def _transcribe_groq_whisper_sync(wav_bytes: bytes) -> str:
     return ""
 
 
+_STT_GENAI_CLIENT = None
+_STT_GENAI_KEY = ""
+
+
 def _transcribe_gemini_audio_sync(wav_bytes: bytes) -> str:
+    global _STT_GENAI_CLIENT, _STT_GENAI_KEY
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         return ""
@@ -203,7 +208,10 @@ def _transcribe_gemini_audio_sync(wav_bytes: bytes) -> str:
         from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=api_key)
+        if _STT_GENAI_CLIENT is None or _STT_GENAI_KEY != api_key:
+            _STT_GENAI_CLIENT = genai.Client(api_key=api_key)
+            _STT_GENAI_KEY = api_key
+        client = _STT_GENAI_CLIENT
         model_name = os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
         resp = client.models.generate_content(
             model=model_name,

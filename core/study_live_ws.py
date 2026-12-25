@@ -11,18 +11,25 @@ import json
 import logging
 import os
 import time
-import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
-from core.study_memory import (
-    format_weak_points_for_prompt,
-    get_recent_weak_points,
+from core.study_live_protocol import (
+    _FALLBACK_LIVE_MODELS,
+    _GEMINI_WS_URL,
+    _LIVE_MODEL,
+    _MAX_SESSION_SECONDS,
+    _append_recent_turn,
+    _build_setup_message,
+    _client_to_gemini_payload,
+    _extract_ws_error_msg,
+    _parse_gemini_event,
+    generate_study_recap_text,
 )
-from core.study_prompts import STUDY_MODES, build_live_tutor_prompt, build_recap_prompt
-from core.study_tools import STUDY_LIVE_TOOL_DECL, execute_study_tool_call
+from core.study_memory import format_weak_points_for_prompt, get_recent_weak_points
+from core.study_prompts import STUDY_MODES
 from core.web_security import (
     client_ip,
     enforce_rate_limit,
@@ -32,203 +39,14 @@ from core.web_security import (
 
 logger = logging.getLogger("a3mely.study_live")
 
-_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "models/gemini-2.5-flash-native-audio-preview-09-2025")
-_FALLBACK_LIVE_MODELS = [
-    _LIVE_MODEL,
-    "models/gemini-2.5-flash-native-audio-preview-12-2025",
-]
 _LAST_GOOD_MODEL: str | None = None
 _MODEL_COOLDOWN: dict[str, float] = {}
-_GEMINI_WS_URL = (
-    "wss://generativelanguage.googleapis.com/ws/"
-    "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-)
-_MAX_SESSION_SECONDS = int(os.getenv("STUDY_LIVE_MAX_SECONDS", "900"))  # 15 min default
 
 
 class RecapRequest(BaseModel):
     topic: str = Field(default="", max_length=160)
     mode: str = Field(default="explain", max_length=24)
     transcript: str = Field(default="", max_length=16000)
-
-
-def _extract_ws_error_msg(exc: Exception) -> str:
-    txt = str(exc)
-    if "403" in txt or "API_KEY" in txt:
-        return "مشكلة في صلاحيات مفتاح Gemini للجلسة الصوتية"
-    if "429" in txt or "quota" in txt.lower():
-        return "تم الوصول للحد المؤقت لخدمة الصوت، جرب بعد شوية"
-    return "تعذر الاتصال بغرفة المذاكرة حالياً"
-
-
-_WHITEBOARD_TOOL_DECL = STUDY_LIVE_TOOL_DECL
-
-
-def _build_setup_message(
-    mode: str,
-    topic: str,
-    model_name: str = _LIVE_MODEL,
-    voice_name: str = "Aoede",
-    memory_context: str = "",
-    resume_handle: str = "",
-) -> dict[str, Any]:
-    setup: dict[str, Any] = {
-        "model": model_name,
-        "generationConfig": {
-            "responseModalities": ["AUDIO"],
-            "speechConfig": {
-                "voiceConfig": {
-                    "prebuiltVoiceConfig": {
-                        "voiceName": voice_name,
-                    }
-                }
-            },
-        },
-        "tools": [_WHITEBOARD_TOOL_DECL],
-        "realtimeInputConfig": {
-            "automaticActivityDetection": {
-                "disabled": False,
-                "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
-                "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
-                "prefixPaddingMs": 300,
-                "silenceDurationMs": 700,
-            }
-        },
-        "outputAudioTranscription": {},
-        "inputAudioTranscription": {},
-        "sessionResumption": {"handle": resume_handle} if resume_handle else {},
-        "systemInstruction": {
-            "parts": [{"text": build_live_tutor_prompt(mode=mode, topic=topic, memory_context=memory_context)}]
-        },
-    }
-    if os.getenv("STUDY_LIVE_COMPRESSION", "0").strip() == "1":
-        setup["contextWindowCompression"] = {"slidingWindow": {}}
-    return {"setup": setup}
-
-
-def _client_to_gemini_payload(
-    msg: dict[str, Any],
-    last_frame: dict[str, str] | None = None,
-) -> dict[str, Any] | None:
-    kind = msg.get("type")
-    if kind == "audio":
-        data = msg.get("data") or ""
-        if not data:
-            return None
-        return {
-            "realtimeInput": {
-                "audio": {"mimeType": "audio/pcm;rate=16000", "data": data}
-            }
-        }
-    if kind == "image":
-        data = msg.get("data") or ""
-        mime = msg.get("mime") or "image/jpeg"
-        if not data:
-            return None
-        return {
-            "realtimeInput": {
-                "video": {"mimeType": mime, "data": data}
-            }
-        }
-    if kind == "text":
-        text = str(msg.get("text") or "").strip()[:2000]
-        if not text:
-            return None
-        return {
-            "clientContent": {
-                "turns": [{"role": "user", "parts": [{"text": text}]}],
-                "turnComplete": True,
-            }
-        }
-    return None
-
-
-def _parse_gemini_event(
-    raw: str | bytes,
-    *,
-    user_id: int | None = None,
-    topic: str = "",
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Return `(client_events, tool_responses_for_gemini)`."""
-    try:
-        data = json.loads(raw)
-    except Exception:
-        return [], []
-    out: list[dict[str, Any]] = []
-    tool_resps: list[dict[str, Any]] = []
-    if "setupComplete" in data:
-        out.append({"type": "ready"})
-        return out, tool_resps
-
-    tc = data.get("toolCall") or {}
-    for fc in tc.get("functionCalls") or []:
-        ev, resp = execute_study_tool_call(
-            str(fc.get("name") or ""),
-            fc.get("args") or {},
-            call_id=str(fc.get("id") or ""),
-            user_id=user_id,
-            topic=topic,
-        )
-        if ev:
-            out.append(ev)
-        if resp and fc.get("id"):
-            tool_resps.append(resp)
-
-    sc = data.get("serverContent") or {}
-    if sc.get("interrupted"):
-        out.append({"type": "interrupted"})
-
-    # Clean spoken transcriptions (preserve spaces between streaming chunks; strip <ctrlNN> / <noise>)
-    in_tx = (sc.get("inputTranscription") or {}).get("text")
-    if in_tx:
-        clean_in = re.sub(r"<(?:ctrl\d+|noise)>", "", str(in_tx), flags=re.IGNORECASE)
-        if clean_in.strip():
-            out.append({"type": "user_text", "text": clean_in})
-    out_tx = (sc.get("outputTranscription") or {}).get("text")
-    if out_tx:
-        clean_out = re.sub(r"<(?:ctrl\d+|noise)>", "", str(out_tx), flags=re.IGNORECASE)
-        if clean_out.strip():
-            out.append({"type": "text", "text": clean_out})
-
-    model_turn = sc.get("modelTurn") or {}
-    for part in model_turn.get("parts") or []:
-        if part.get("thought"):
-            continue
-        if "text" in part and part["text"]:
-            txt = str(part["text"]).strip()
-            # Guard against models that emit bold English reasoning without `thought: true`
-            if txt.startswith("**") and ("I need to" in txt or "I will" in txt or "The user" in txt):
-                continue
-            out.append({"type": "text", "text": txt})
-        inline = part.get("inlineData") or {}
-        if inline.get("data"):
-            out.append(
-                {
-                    "type": "audio",
-                    "data": inline["data"],
-                    "mime": inline.get("mimeType") or "audio/pcm;rate=24000",
-                }
-            )
-    if sc.get("turnComplete"):
-        out.append({"type": "turn_complete"})
-    return out, tool_resps
-
-
-def _append_recent_turn(recent_turns: list[str], role_lbl: str, chunk: str, *, max_turns: int = 10) -> None:
-    """Append or merge streaming transcription chunks into `recent_turns` cleanly."""
-    clean = str(chunk or "").strip()
-    if not clean:
-        return
-    prefix = f"{role_lbl}: "
-    if recent_turns and recent_turns[-1].startswith(prefix):
-        prev = recent_turns[-1]
-        if len(prev) < 260:
-            sep = "" if prev.endswith((" ", "\n")) or clean[0] in ".,،؟?!:;)" else " "
-            recent_turns[-1] = (prev + sep + clean)[:260]
-            return
-    recent_turns.append(f"{prefix}{clean[:240]}")
-    if len(recent_turns) > max_turns:
-        del recent_turns[:-max_turns]
 
 
 def build_study_live_router() -> APIRouter:
@@ -258,64 +76,9 @@ def build_study_live_router() -> APIRouter:
         transcript = (req.transcript or "").strip()
         if len(transcript) < 12:
             return {"ok": True, "recap": "الجلسة كانت قصيرة ومفيش نص كفاية لتلخيصه."}
-        prompt = build_recap_prompt(req.topic, req.mode, transcript)
-        last_exc: Exception | None = None
-
-        # Share recap load across ALL 3 APIs (Groq -> OpenRouter -> Gemini) to preserve Gemini quota
-        try:
-            from core.groq_client import groq_chat_sync
-
-            groq_text = await asyncio.to_thread(
-                lambda: groq_chat_sync(
-                    system_prompt="أنت مدرس خبير بتلخّص جلسات المذاكرة بالعربي بشكل منظم ومختصر.",
-                    user_prompt=prompt,
-                    max_tokens=1600,
-                )
-            )
-            if (groq_text or "").strip():
-                return {"ok": True, "recap": groq_text.strip()}
-        except Exception as exc:
-            last_exc = exc
-            logger.warning("Study recap Groq failed: %s", exc)
-
-        try:
-            from core.openrouter_client import openrouter_chat_sync
-
-            or_text = await asyncio.to_thread(
-                lambda: openrouter_chat_sync(
-                    system_prompt="أنت مدرس خبير بتلخّص جلسات المذاكرة بالعربي بشكل منظم ومختصر.",
-                    user_prompt=prompt,
-                    max_tokens=1600,
-                )
-            )
-            if (or_text or "").strip():
-                return {"ok": True, "recap": or_text.strip()}
-        except Exception as exc:
-            last_exc = exc
-            logger.warning("Study recap OpenRouter failed: %s", exc)
-
-        try:
-            from core.agent import get_genai_client
-            from core.agent_runtime.helpers import get_agent_model_chain
-
-            client = get_genai_client()
-            primary = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
-            for model_name in get_agent_model_chain(primary):
-                try:
-                    resp = await asyncio.to_thread(
-                        lambda m=model_name: client.models.generate_content(model=m, contents=prompt)
-                    )
-                    text = (getattr(resp, "text", None) or "").strip()
-                    if text:
-                        return {"ok": True, "recap": text}
-                except Exception as exc:
-                    last_exc = exc
-                    logger.warning("Study recap Gemini model %s failed: %s", model_name, exc)
-        except Exception as exc:
-            last_exc = exc
-            logger.warning("Study recap Gemini init failed: %s", exc)
-
-        logger.warning("Study recap failed on all providers: %s", last_exc)
+        recap_text = await generate_study_recap_text(req.topic, req.mode, transcript)
+        if recap_text:
+            return {"ok": True, "recap": recap_text}
         raise HTTPException(status_code=502, detail="تعذر إنشاء ملخص الجلسة حالياً")
 
     @router.websocket("/live")
@@ -347,10 +110,6 @@ def build_study_live_router() -> APIRouter:
         global _LAST_GOOD_MODEL
         memory_context = format_weak_points_for_prompt(uid) if topic.strip() else ""
         gemini_url = f"{_GEMINI_WS_URL}?key={api_key}"
-        ordered_models = ([_LAST_GOOD_MODEL] if _LAST_GOOD_MODEL else []) + _FALLBACK_LIVE_MODELS
-        seen_models: list[str] = []
-        last_err: Exception | None = None
-        now_ts = time.time()
         last_frame: dict[str, str] = {}
         vision_state: dict[str, Any] = {"hash": "", "desc": "", "ts": 0.0, "busy": False}
         recent_turns: list[str] = []
@@ -359,7 +118,7 @@ def build_study_live_router() -> APIRouter:
         silent_retries = 0
         max_silent_retries = 4
 
-        async def _ensure_vision_desc_top(b64_data: str, mime: str, *, force: bool = False) -> str:
+        async def _ensure_vision_desc(b64_data: str, mime: str, *, force: bool = False) -> str:
             from core.study_vision_sync import _frame_hash, describe_study_frame_sync
 
             fh = _frame_hash(b64_data)
@@ -372,14 +131,16 @@ def build_study_live_router() -> APIRouter:
             vision_state["busy"] = True
             try:
                 desc = await asyncio.to_thread(describe_study_frame_sync, b64_data, mime)
-                if desc:
+                # Guard against clear_media racing with an in-flight Vision request
+                if desc and last_frame.get("data") == b64_data:
                     vision_state["hash"] = fh
                     vision_state["desc"] = desc
                     vision_state["ts"] = time.time()
-                return desc
+                return desc if last_frame.get("data") == b64_data else ""
             finally:
                 vision_state["busy"] = False
-        if os.getenv("STUDY_FORCE_FALLBACK", "1").strip() == "1":
+
+        async def _enter_fallback() -> None:
             from core.study_voice_fallback import run_classic_voice_fallback
 
             await run_classic_voice_fallback(
@@ -390,22 +151,25 @@ def build_study_live_router() -> APIRouter:
                 last_frame=last_frame,
                 vision_state=vision_state,
                 recent_turns=recent_turns,
-                ensure_vision_fn=_ensure_vision_desc_top,
+                ensure_vision_fn=_ensure_vision_desc,
                 memory_context=memory_context,
             )
+
+        if os.getenv("STUDY_FORCE_FALLBACK", "1").strip() == "1":
+            await _enter_fallback()
             return
+
         try:
             while True:
                 remaining_sec = max(5.0, session_deadline - time.monotonic())
                 now_ts = time.time()
                 ordered_models = ([_LAST_GOOD_MODEL] if _LAST_GOOD_MODEL else []) + _FALLBACK_LIVE_MODELS
-                seen_models = []
+                seen_models: list[str] = []
                 candidates = [
                     m for m in ordered_models
                     if m and not (m in seen_models or seen_models.append(m)) and _MODEL_COOLDOWN.get(m, 0.0) <= now_ts
-                ]
-                if not candidates:
-                    candidates = [m for m in seen_models if m]
+                ] or [m for m in seen_models if m]
+
                 gem_ws = None
                 for model_name in candidates:
                     try:
@@ -438,7 +202,6 @@ def build_study_live_router() -> APIRouter:
                             if silent_retries == 0:
                                 await websocket.send_json({"type": "ready"})
                             else:
-                                # Silently restore screen + conversation context on the fresh socket (turnComplete=False)
                                 ctx_parts: list[str] = []
                                 if vision_state.get("desc"):
                                     ctx_parts.append(f"[محتوى الشاشة الحالي الفعلي:\n{vision_state['desc']}]")
@@ -460,56 +223,17 @@ def build_study_live_router() -> APIRouter:
                                         )
                                     )
                             break
-                        logger.warning(
-                            "Gemini Live model %s rejected setup: %s",
-                            model_name,
-                            str(first_raw)[:300],
-                        )
+                        logger.warning("Gemini Live model %s rejected setup: %s", model_name, str(first_raw)[:300])
                         await conn.close()
                     except Exception as exc:
-                        last_err = exc
                         logger.warning("Gemini Live model %s failed: %s", model_name, exc)
 
                 if gem_ws is None:
-                    from core.study_voice_fallback import run_classic_voice_fallback
-
-                    await run_classic_voice_fallback(
-                        websocket,
-                        uid=uid,
-                        mode=mode,
-                        topic=topic,
-                        last_frame=last_frame,
-                        vision_state=vision_state,
-                        recent_turns=recent_turns,
-                        ensure_vision_fn=_ensure_vision_desc_top,
-                    )
+                    await _enter_fallback()
                     return
 
                 should_silent_retry = False
                 async with gem_ws:
-
-                    async def _ensure_vision_desc(b64_data: str, mime: str, *, force: bool = False) -> str:
-                        from core.study_vision_sync import _frame_hash, describe_study_frame_sync
-
-                        fh = _frame_hash(b64_data)
-                        if fh == vision_state["hash"] and vision_state["desc"]:
-                            return vision_state["desc"]
-                        # Throttle background screen-share polls (avoid hammering Gemini Vision into 503 spikes)
-                        if not force and vision_state["desc"] and (time.time() - float(vision_state["ts"])) < 10.0:
-                            return vision_state["desc"]
-                        if not force and vision_state.get("busy"):
-                            return vision_state["desc"]
-                        vision_state["busy"] = True
-                        try:
-                            desc = await asyncio.to_thread(describe_study_frame_sync, b64_data, mime)
-                            if desc:
-                                vision_state["hash"] = fh
-                                vision_state["desc"] = desc
-                                vision_state["ts"] = time.time()
-                            return desc
-                        finally:
-                            vision_state["busy"] = False
-
                     async def client_to_gemini() -> None:
                         while True:
                             raw = await websocket.receive_text()
@@ -521,7 +245,6 @@ def build_study_live_router() -> APIRouter:
                             if kind == "ping":
                                 await websocket.send_json({"type": "pong"})
                                 continue
-                            # Official Gemini Live fix: pause realtime audio chunks while a toolCall is in-flight
                             if kind == "audio" and session_state.get("tool_busy"):
                                 continue
                             if kind == "image" and msg.get("data"):
@@ -529,39 +252,26 @@ def build_study_live_router() -> APIRouter:
                                 mime = str(msg.get("mime") or "image/jpeg")
                                 last_frame["data"] = b64
                                 last_frame["mime"] = mime
-                                # Analyze in background task so audio/pings NEVER freeze during screen share!
                                 asyncio.create_task(_ensure_vision_desc(b64, mime))
                                 continue
-                            elif kind == "clear_media":
+                            if kind == "clear_media":
                                 last_frame.clear()
                                 vision_state["hash"] = ""
                                 vision_state["desc"] = ""
                                 continue
                             if kind == "text" and msg.get("text"):
-                                recent_turns.append(f"الطالب: {str(msg['text']).strip()[:240]}")
-                                if len(recent_turns) > 10:
-                                    del recent_turns[:-10]
+                                _append_recent_turn(recent_turns, "الطالب", str(msg["text"]))
                             if kind == "text" and last_frame.get("data"):
                                 desc = await _ensure_vision_desc(
                                     last_frame["data"],
                                     last_frame.get("mime") or "image/jpeg",
                                 )
-                                if desc:
-                                    msg = {
-                                        **msg,
-                                        "text": (
-                                            "[محتوى الشاشة الحالي الفعلي (التزم به حرفياً ولا تخمن أي مادة أخرى):\n"
-                                            f"{desc}]\n\n{msg.get('text') or ''}"
-                                        ),
-                                    }
-                                else:
-                                    msg = {
-                                        **msg,
-                                        "text": (
-                                            "[تنبيه: لم أستطع قراءة نص الشاشة الآن — ممنوع التخمين! اطلب من الطالب بلطف يقرأ السؤال أو يرفع صورة أوضح.]\n\n"
-                                            f"{msg.get('text') or ''}"
-                                        ),
-                                    }
+                                prefix = (
+                                    f"[محتوى الشاشة الحالي الفعلي (التزم به حرفياً ولا تخمن أي مادة أخرى):\n{desc}]"
+                                    if desc
+                                    else "[تنبيه: لم أستطع قراءة نص الشاشة الآن — ممنوع التخمين! اطلب من الطالب بلطف يقرأ السؤال أو يرفع صورة أوضح.]"
+                                )
+                                msg = {**msg, "text": f"{prefix}\n\n{msg.get('text') or ''}"}
                             payload = _client_to_gemini_payload(msg)
                             if payload is not None:
                                 await gem_ws.send(json.dumps(payload))
@@ -583,11 +293,17 @@ def build_study_live_router() -> APIRouter:
                                     ev_type = event.get("type")
                                     ev_text = event.get("text")
                                     if ev_type in ("user_text", "text") and ev_text:
-                                        role_lbl = "الطالب" if ev_type == "user_text" else "اعملي"
-                                        _append_recent_turn(recent_turns, role_lbl, str(ev_text))
+                                        _append_recent_turn(
+                                            recent_turns,
+                                            "الطالب" if ev_type == "user_text" else "اعملي",
+                                            str(ev_text),
+                                        )
                                     elif ev_type == "transcript" and ev_text:
-                                        role_lbl = "الطالب" if event.get("role") == "user" else "اعملي"
-                                        _append_recent_turn(recent_turns, role_lbl, str(ev_text))
+                                        _append_recent_turn(
+                                            recent_turns,
+                                            "الطالب" if event.get("role") == "user" else "اعملي",
+                                            str(ev_text),
+                                        )
                                     await websocket.send_json(event)
                                 if tool_resps:
                                     try:
@@ -597,13 +313,11 @@ def build_study_live_router() -> APIRouter:
                                 elif raw_obj.get("toolCall"):
                                     session_state["tool_busy"] = False
                         finally:
-                            close_code = getattr(gem_ws, "close_code", None)
-                            close_reason = getattr(gem_ws, "close_reason", None)
                             logger.warning(
                                 "Gemini Live upstream stream ended (uid=%s, code=%s, reason=%s)",
                                 uid,
-                                close_code,
-                                close_reason,
+                                getattr(gem_ws, "close_code", None),
+                                getattr(gem_ws, "close_reason", None),
                             )
 
                     c2g = asyncio.create_task(client_to_gemini())
@@ -621,20 +335,14 @@ def build_study_live_router() -> APIRouter:
                         except Exception:
                             pass
                         break
-                    elif g2c in done and c2g not in done:
+                    if g2c in done and c2g not in done:
                         exc = g2c.exception() if not g2c.cancelled() else None
                         close_code = getattr(gem_ws, "close_code", None)
                         close_reason = str(getattr(gem_ws, "close_reason", "") or "").strip()
                         log_fn = logger.info if (close_code == 1011 and silent_retries < max_silent_retries) else logger.error
                         log_fn(
                             "STUDY_LIVE_DROP uid=%s model=%s code=%s reason=%r exc=%r retry=%d/%d",
-                            uid,
-                            _LAST_GOOD_MODEL,
-                            close_code,
-                            close_reason,
-                            exc,
-                            silent_retries,
-                            max_silent_retries,
+                            uid, _LAST_GOOD_MODEL, close_code, close_reason, exc, silent_retries, max_silent_retries,
                         )
                         if close_code == 1011:
                             if _LAST_GOOD_MODEL:
@@ -646,27 +354,11 @@ def build_study_live_router() -> APIRouter:
                                 await asyncio.sleep(0.4)
                         if not should_silent_retry:
                             if close_code == 1011:
-                                from core.study_voice_fallback import run_classic_voice_fallback
-
-                                await run_classic_voice_fallback(
-                                    websocket,
-                                    uid=uid,
-                                    mode=mode,
-                                    topic=topic,
-                                    last_frame=last_frame,
-                                    vision_state=vision_state,
-                                    recent_turns=recent_turns,
-                                    ensure_vision_fn=_ensure_vision_desc_top,
-                                )
+                                await _enter_fallback()
                                 return
                             detail = f" ({close_code}: {close_reason[:90]})" if (close_code or close_reason) else ""
                             try:
-                                await websocket.send_json(
-                                    {
-                                        "type": "error",
-                                        "message": f"انقطع الاتصال الصوتي مؤقتاً{detail}",
-                                    }
-                                )
+                                await websocket.send_json({"type": "error", "message": f"انقطع الاتصال الصوتي مؤقتاً{detail}"})
                             except Exception:
                                 pass
                             break
@@ -675,20 +367,10 @@ def build_study_live_router() -> APIRouter:
                         if isinstance(exc, WebSocketDisconnect):
                             logger.info("Study live client disconnected (uid=%s)", uid)
                             break
-                        logger.error(
-                            "STUDY_LIVE_C2G_EXIT uid=%s model=%s exc=%r",
-                            uid,
-                            _LAST_GOOD_MODEL,
-                            exc,
-                        )
+                        logger.error("STUDY_LIVE_C2G_EXIT uid=%s model=%s exc=%r", uid, _LAST_GOOD_MODEL, exc)
                         if exc:
                             try:
-                                await websocket.send_json(
-                                    {
-                                        "type": "error",
-                                        "message": f"خطأ في إرسال البيانات ({type(exc).__name__}: {str(exc)[:80]})",
-                                    }
-                                )
+                                await websocket.send_json({"type": "error", "message": f"خطأ في إرسال البيانات ({type(exc).__name__}: {str(exc)[:80]})"})
                             except Exception:
                                 pass
                         break
