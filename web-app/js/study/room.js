@@ -231,6 +231,7 @@ function bindEvents(el) {
       connectLive();
     },
     onEndSession: finishAndShowRecap,
+    onQuickExit: closeStudyRoom,
   });
 }
 
@@ -270,6 +271,7 @@ function handleServerMessage(msg) {
     touchIdle: () => idleGuard?.touch(),
     setStatus,
     onEndSession: finishAndShowRecap,
+    onQuickExit: closeStudyRoom,
   });
 }
 

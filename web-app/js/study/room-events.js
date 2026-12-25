@@ -160,13 +160,15 @@ export function bindStudyRoomEvents(el, ctx) {
     modal.innerHTML = `
       <div class="sr-confirm-card" role="dialog" aria-modal="true">
         <h4>إنهاء جلسة المذاكرة؟</h4>
-        <p>هيتم حفظ ملخص الجلسة والأسئلة تلقائياً قبل الخروج.</p>
-        <div class="sr-confirm-actions">
+        <p>تقدر تحفظ ملخص باللي اتشرح فعلاً أو تخرج فوراً بدون حفظ.</p>
+        <div class="sr-confirm-actions" style="flex-wrap:wrap">
           <button type="button" class="sr-confirm-cancel">كمّل مذاكرة</button>
-          <button type="button" class="sr-confirm-end">إنهاء الآن</button>
+          <button type="button" class="sr-confirm-cancel" data-act="quick-exit">خروج بدون ملخص</button>
+          <button type="button" class="sr-confirm-end">إنهاء وحفظ الملخص</button>
         </div>
       </div>`;
-    modal.querySelector('.sr-confirm-cancel')?.addEventListener('click', () => modal.remove());
+    modal.querySelector('.sr-confirm-cancel:not([data-act])')?.addEventListener('click', () => modal.remove());
+    modal.querySelector('[data-act="quick-exit"]')?.addEventListener('click', () => { modal.remove(); ctx.onQuickExit?.(); });
     modal.querySelector('.sr-confirm-end')?.addEventListener('click', () => { modal.remove(); ctx.onEndSession(); });
     modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
     el.appendChild(modal);

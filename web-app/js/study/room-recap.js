@@ -96,7 +96,7 @@ export async function runStudyRecapFlow({
   onClose,
 }) {
   if (controls) controls.style.display = 'none';
-  if (!body || !hasStudentTurn || transcript.length < 40) {
+  if (!body || !hasStudentTurn || transcript.length < 180) {
     onClose();
     return;
   }
@@ -112,6 +112,10 @@ export async function runStudyRecapFlow({
       body: JSON.stringify({ topic, mode, transcript }),
     });
     const data = await resp.json().catch(() => ({}));
+    if (data?.skip) {
+      onClose();
+      return;
+    }
     const text = (data?.recap || '').trim();
     const rawTitle = (data?.title || '').trim();
     const displayTitle = (

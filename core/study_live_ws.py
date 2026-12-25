@@ -76,15 +76,17 @@ def build_study_live_router() -> APIRouter:
         auth_uid = require_authenticated_user(request)
         enforce_rate_limit(f"study_recap:{client_ip(request)}:{auth_uid}", max_hits=10, window_sec=60)
         transcript = (req.transcript or "").strip()
-        if len(transcript) < 12:
-            return {"ok": True, "recap": "الجلسة كانت قصيرة ومفيش نص كفاية لتلخيصه."}
+        if len(transcript) < 120:
+            return {"ok": True, "skip": True, "recap": ""}
         recap_text = await generate_study_recap_text(req.topic, req.mode, transcript)
         if recap_text:
             from core.api_usage_tracker import record_api_call
 
             record_api_call("study_recap", ok=True)
+            if "NO_STUDY_CONTENT" in recap_text.strip().upper():
+                return {"ok": True, "skip": True, "recap": ""}
             title, clean_body = extract_recap_title_and_body(recap_text, fallback_topic=req.topic)
-            return {"ok": True, "title": title, "recap": clean_body}
+            return {"ok": True, "skip": False, "title": title, "recap": clean_body}
         from core.api_usage_tracker import notify_admins_of_error, record_api_call
 
         record_api_call("study_recap", ok=False, detail="all_providers_failed")
