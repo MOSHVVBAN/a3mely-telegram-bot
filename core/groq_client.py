@@ -14,8 +14,8 @@ from core.api_usage_tracker import record_api_call
 
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-_GROQ_MODELS = ("llama-3.3-70b-versatile", "openai/gpt-oss-20b", "openai/gpt-oss-120b")
-_GROQ_TOOL_MODELS = ("llama-3.3-70b-versatile", "openai/gpt-oss-20b", "openai/gpt-oss-120b")
+_GROQ_MODELS = ("openai/gpt-oss-20b", "openai/gpt-oss-120b")
+_GROQ_TOOL_MODELS = ("openai/gpt-oss-20b", "openai/gpt-oss-120b")
 _MODEL_429_COOLDOWN: dict[str, float] = {}
 
 

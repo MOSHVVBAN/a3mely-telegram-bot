@@ -1,16 +1,18 @@
-"""Modular Self-Hosted Model Router (Qwen2.5 LoRA, Qwen2.5-VL, faster-whisper) with Instant Kill-Switches.
+"""Modular Self-Hosted Model Router (ZeroGPU Qwen2.5 LoRA, ZeroGPU Qwen2.5-VL, local faster-whisper).
 
 Design guarantees:
-1. Every self-hosted tier is gated by a live Admin Feature Flag (`self_hosted_llm`,
-   `self_hosted_vision`, `self_hosted_stt`) — default OFF so existing cloud pipelines
-   are 100% untouched until explicitly enabled from the Admin Panel.
-2. Any error, empty output, or timeout falls back immediately to Gemini/Groq with zero
+1. Runs 100% on your own HF Space ZeroGPU / CPU ($0 forever, ZERO paid HF Router billing).
+2. Every self-hosted tier is gated by a live Admin Feature Flag (`self_hosted_llm`,
+   `self_hosted_vision`, `self_hosted_stt`) — default OFF until enabled from the Admin Panel.
+3. Any error, empty output, or missing GPU falls back immediately to Gemini/Groq with zero
    user-visible disruption, while logging calls & latency to `api_usage_tracker`.
-3. Feeds clean cloud responses into `training_traces` (when `auto_distill_training` is ON)
+4. Feeds clean cloud responses into `training_traces` (when `auto_distill_training` is ON)
    so `moshvvban/a3mely-qwen2.5-7b-lora` improves continuously via Kaggle QLoRA.
 """
 from __future__ import annotations
 
+import base64
+import io
 import logging
 import os
 import sqlite3
@@ -18,18 +20,23 @@ import time
 from pathlib import Path
 from typing import Any
 
-import requests
-
 from core.api_usage_tracker import record_api_call
 
 logger = logging.getLogger("a3mely.self_hosted")
 
+try:
+    import spaces
+
+    _vision_gpu = spaces.GPU(duration=45)
+except Exception:
+    def _vision_gpu(fn):
+        return fn
+
 _DB_PATH = Path(os.getenv("A3MELY_DB_PATH", str(Path(__file__).resolve().parent.parent / "a3mely.db")))
-_HF_ROUTER_URL = os.getenv("HF_INFERENCE_ROUTER_URL", "https://router.huggingface.co/v1/chat/completions").strip()
-_SELF_HOSTED_LLM_MODEL = os.getenv("SELF_HOSTED_LLM_MODEL", "Qwen/Qwen2.5-7B-Instruct").strip()
-_SELF_HOSTED_VISION_MODEL = os.getenv("SELF_HOSTED_VISION_MODEL", "Qwen/Qwen2.5-VL-7B-Instruct").strip()
+_ZEROGPU_VISION_MODEL = os.getenv("SELF_HOSTED_VISION_MODEL", "Qwen/Qwen2.5-VL-3B-Instruct").strip()
 
 _FLAGS_CACHE: dict[str, Any] = {"ts": 0.0, "flags": {}}
+_VL_CACHE: dict[str, Any] = {"model": None, "processor": None}
 
 
 def _get_hf_token() -> str:
@@ -54,77 +61,87 @@ def invalidate_self_hosted_flags_cache() -> None:
     _FLAGS_CACHE["ts"] = 0.0
 
 
-def _call_hf_router_sync(
-    messages: list[dict[str, Any]],
-    *,
-    model: str,
-    max_tokens: int = 900,
-    temperature: float = 0.25,
-    timeout: int = 25,
-) -> str:
-    tok = _get_hf_token()
-    if not tok or not _HF_ROUTER_URL:
-        return ""
-    resp = requests.post(
-        _HF_ROUTER_URL,
-        headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
-        json={
-            "model": model,
-            "messages": messages,
-            "max_tokens": int(max_tokens),
-            "temperature": float(temperature),
-        },
-        timeout=timeout,
-    )
-    if resp.ok:
-        choices = (resp.json() or {}).get("choices") or []
-        if choices:
-            return str((choices[0].get("message") or {}).get("content") or "").strip()
-    logger.warning("HF Router (%s) status %s: %s", model, resp.status_code, resp.text[:140])
-    return ""
-
-
 def generate_self_hosted_text_sync(
     user_prompt: str,
     *,
     system_prompt: str = "",
     max_tokens: int = 900,
 ) -> str:
-    """Generate text using A3MELY's fine-tuned LoRA on ZeroGPU (or HF Router Qwen2.5-7B)."""
+    """Generate text using A3MELY's fine-tuned LoRA directly on ZeroGPU ($0, zero API limits)."""
     if not is_self_hosted_enabled("self_hosted_llm", default=False):
         return ""
     t0 = time.monotonic()
     try:
         from core.student.inference import _generate_sync, _has_ml_packages
 
-        if _has_ml_packages():
-            out = (_generate_sync(user_prompt, max_new_tokens=min(max_tokens, 900), system_prompt=system_prompt) or "").strip()
-            ms = int((time.monotonic() - t0) * 1000)
-            if out:
-                record_api_call("self_hosted_llm", ok=True, latency_ms=ms, detail="lora_zerogpu")
-                return out
-    except Exception as exc:
-        logger.warning("Self-hosted LoRA ZeroGPU failed (trying HF Router): %s", exc)
-
-    try:
-        msgs: list[dict[str, Any]] = []
-        if system_prompt:
-            msgs.append({"role": "system", "content": system_prompt})
-        msgs.append({"role": "user", "content": user_prompt})
-        out = _call_hf_router_sync(msgs, model=_SELF_HOSTED_LLM_MODEL, max_tokens=max_tokens)
+        if not _has_ml_packages():
+            return ""
+        out = (
+            _generate_sync(user_prompt, max_new_tokens=min(max_tokens, 900), system_prompt=system_prompt) or ""
+        ).strip()
         ms = int((time.monotonic() - t0) * 1000)
         if out:
-            record_api_call("self_hosted_llm", ok=True, latency_ms=ms, detail="hf_router")
+            record_api_call("self_hosted_llm", ok=True, latency_ms=ms, detail="lora_zerogpu")
             return out
         record_api_call("self_hosted_llm", ok=False, latency_ms=ms, detail="empty")
     except Exception as exc:
         record_api_call("self_hosted_llm", ok=False, latency_ms=int((time.monotonic() - t0) * 1000), detail=str(exc)[:80])
-        logger.warning("Self-hosted HF Router LLM failed: %s", exc)
+        logger.warning("Self-hosted LoRA ZeroGPU failed: %s", exc)
     return ""
 
 
+def _load_vl_model_if_needed():
+    if _VL_CACHE["model"] is not None:
+        return _VL_CACHE["model"], _VL_CACHE["processor"]
+
+    import torch
+    from transformers import AutoProcessor, BitsAndBytesConfig, Qwen2_5_VLForConditionalGeneration
+
+    token = _get_hf_token() or None
+    bnb_cfg = BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_compute_dtype=torch.float16,
+        bnb_4bit_quant_type="nf4",
+    )
+    processor = AutoProcessor.from_pretrained(_ZEROGPU_VISION_MODEL, token=token)
+    model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
+        _ZEROGPU_VISION_MODEL,
+        quantization_config=bnb_cfg,
+        device_map="auto",
+        token=token,
+    )
+    model.eval()
+    _VL_CACHE["model"] = model
+    _VL_CACHE["processor"] = processor
+    return model, processor
+
+
+@_vision_gpu
+def _run_vl_zerogpu_sync(raw_bytes: bytes, prompt: str) -> str:
+    import torch
+    from PIL import Image
+
+    model, processor = _load_vl_model_if_needed()
+    img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "image", "image": img},
+                {"type": "text", "text": prompt},
+            ],
+        }
+    ]
+    text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    inputs = processor(text=[text], images=[img], padding=True, return_tensors="pt").to(model.device)
+    with torch.no_grad():
+        out_ids = model.generate(**inputs, max_new_tokens=320, do_sample=False)
+    trimmed = out_ids[0][inputs["input_ids"].shape[1]:]
+    return processor.decode(trimmed, skip_special_tokens=True).strip()
+
+
 def describe_image_self_hosted_sync(b64_data: str, mime: str, prompt: str) -> str:
-    """Read study slides/screens/equations via `Qwen/Qwen2.5-VL-7B-Instruct` when enabled."""
+    """Read study slides/screens/equations directly on ZeroGPU via `Qwen/Qwen2.5-VL-3B-Instruct` ($0)."""
     if not is_self_hosted_enabled("self_hosted_vision", default=False):
         return ""
     clean_b64 = (b64_data or "").strip()
@@ -132,31 +149,20 @@ def describe_image_self_hosted_sync(b64_data: str, mime: str, prompt: str) -> st
         return ""
     t0 = time.monotonic()
     try:
-        data_uri = f"data:{mime or 'image/jpeg'};base64,{clean_b64}"
-        msgs = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": prompt},
-                    {"type": "image_url", "image_url": {"url": data_uri}},
-                ],
-            }
-        ]
-        out = _call_hf_router_sync(
-            msgs,
-            model=_SELF_HOSTED_VISION_MODEL,
-            max_tokens=360,
-            temperature=0.0,
-            timeout=18,
-        )
+        from core.student.inference import _has_ml_packages
+
+        if not _has_ml_packages():
+            return ""
+        raw_bytes = base64.b64decode(clean_b64)
+        out = _run_vl_zerogpu_sync(raw_bytes, prompt)
         ms = int((time.monotonic() - t0) * 1000)
         if out:
-            record_api_call("self_hosted_vision", ok=True, latency_ms=ms, detail="qwen2.5_vl")
+            record_api_call("self_hosted_vision", ok=True, latency_ms=ms, detail="qwen2.5_vl_zerogpu")
             return out
         record_api_call("self_hosted_vision", ok=False, latency_ms=ms, detail="empty")
     except Exception as exc:
         record_api_call("self_hosted_vision", ok=False, latency_ms=int((time.monotonic() - t0) * 1000), detail=str(exc)[:80])
-        logger.warning("Self-hosted Qwen2.5-VL vision failed: %s", exc)
+        logger.warning("Self-hosted ZeroGPU Vision failed: %s", exc)
     return ""
 
 
