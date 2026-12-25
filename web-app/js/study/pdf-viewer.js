@@ -81,6 +81,8 @@ export class StudyPdfViewer {
     this.mediaEl.innerHTML = '';
     const canvas = document.createElement('canvas');
     canvas.className = 'sr-pdf-canvas';
+    canvas.dir = 'ltr';
+    canvas.style.direction = 'ltr';
     this.canvasEl = canvas;
     this.mediaEl.appendChild(canvas);
 
@@ -120,6 +122,7 @@ export class StudyPdfViewer {
       this.canvasEl.style.width = `${Math.round(viewport.width / dpr)}px`;
       this.canvasEl.style.height = `${Math.round(viewport.height / dpr)}px`;
       const ctx = this.canvasEl.getContext('2d');
+      ctx.direction = 'ltr';
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, this.canvasEl.width, this.canvasEl.height);
