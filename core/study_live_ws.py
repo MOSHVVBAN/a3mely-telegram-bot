@@ -781,7 +781,8 @@ def build_study_live_router() -> APIRouter:
                         exc = g2c.exception() if not g2c.cancelled() else None
                         close_code = getattr(gem_ws, "close_code", None)
                         close_reason = str(getattr(gem_ws, "close_reason", "") or "").strip()
-                        logger.error(
+                        log_fn = logger.info if (close_code == 1011 and silent_retries < max_silent_retries) else logger.error
+                        log_fn(
                             "STUDY_LIVE_DROP uid=%s model=%s code=%s reason=%r exc=%r retry=%d/%d",
                             uid,
                             _LAST_GOOD_MODEL,
