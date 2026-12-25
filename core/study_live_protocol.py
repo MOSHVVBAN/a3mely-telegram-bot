@@ -44,6 +44,8 @@ def _build_setup_message(
     voice_name: str | None = None,
     memory_context: str = "",
     resume_handle: str = "",
+    enable_compression: bool = True,
+    enable_tools: bool = True,
 ) -> dict[str, Any]:
     resolved_voice = (voice_name or os.getenv("STUDY_LIVE_VOICE", "Aoede")).strip() or "Aoede"
     setup: dict[str, Any] = {
@@ -58,7 +60,6 @@ def _build_setup_message(
                 }
             },
         },
-        "tools": [STUDY_LIVE_TOOL_DECL],
         "realtimeInputConfig": {
             "automaticActivityDetection": {
                 "disabled": False,
@@ -75,8 +76,13 @@ def _build_setup_message(
             "parts": [{"text": build_live_tutor_prompt(mode=mode, topic=topic, memory_context=memory_context)}]
         },
     }
-    if os.getenv("STUDY_LIVE_COMPRESSION", "1").strip() == "1":
-        setup["contextWindowCompression"] = {"slidingWindow": {}}
+    if enable_tools:
+        setup["tools"] = [STUDY_LIVE_TOOL_DECL]
+    if enable_compression and os.getenv("STUDY_LIVE_COMPRESSION", "1").strip() == "1":
+        setup["contextWindowCompression"] = {
+            "triggerTokens": "100000",
+            "slidingWindow": {"targetTokens": "30000"},
+        }
     return {"setup": setup}
 
 

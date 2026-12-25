@@ -41,6 +41,7 @@ let timerId = null;
 let pingTimerId = null;
 let greetTimerId = null;
 let isClosingManually = false;
+let isSessionReady = false;
 let currentFallbackAudio = null;
 let reconnectAttempts = 0;
 let reconnectTimerId = null;
@@ -112,6 +113,7 @@ function startTimer() {
 
 function cleanupSession() {
   isClosingManually = true;
+  isSessionReady = false;
   stopFallbackAudio();
   reconnectAttempts = 0;
   clearTimeout(reconnectTimerId);
@@ -277,6 +279,7 @@ function handleServerMessage(msg) {
 
 function connectLive() {
   isClosingManually = false;
+  isSessionReady = false;
   clearInterval(pingTimerId);
   pingTimerId = null;
   if (ws) {
@@ -302,6 +305,7 @@ function connectLive() {
     let msg;
     try { msg = JSON.parse(event.data); } catch (_) { return; }
     if (msg.type === 'ready') {
+      isSessionReady = true;
       reconnectAttempts = 0;
       clearTimeout(reconnectTimerId);
       reconnectTimerId = null;
@@ -333,6 +337,7 @@ function connectLive() {
   socket.onerror = () => { if (socket === ws) setStatus('تعذر الاتصال بغرفة المذاكرة حالياً', 'err'); };
   socket.onclose = (ev) => {
     if (socket !== ws) return;
+    isSessionReady = false;
     clearInterval(pingTimerId);
     pingTimerId = null;
     if (isClosingManually) return;
@@ -462,7 +467,7 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   });
 
   audioEngine = new StudyAudioEngine({
-    onPcmChunk: (b64) => sendWs({ type: 'audio', data: b64 }),
+    onPcmChunk: (b64) => { if (isSessionReady) sendWs({ type: 'audio', data: b64 }); },
     onLevel: (rms, who) => {
       if (who === 'user') {
         const isTalking = !isMuted && rms > 0.022;

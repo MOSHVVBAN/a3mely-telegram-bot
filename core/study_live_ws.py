@@ -122,7 +122,13 @@ def build_study_live_router() -> APIRouter:
         last_frame: dict[str, str] = {}
         vision_state: dict[str, Any] = {"hash": "", "desc": "", "ts": 0.0, "busy": False}
         recent_turns: list[str] = []
-        session_state: dict[str, Any] = {"handle": "", "tool_busy": False, "tool_cooldown_until": 0.0}
+        session_state: dict[str, Any] = {
+            "handle": "",
+            "tool_busy": False,
+            "audio_pause_until": 0.0,
+            "enable_compression": True,
+            "enable_tools": True,
+        }
         session_deadline = time.monotonic() + _MAX_SESSION_SECONDS
         silent_retries = 0
         max_silent_retries = 8
@@ -200,6 +206,8 @@ def build_study_live_router() -> APIRouter:
                                     model_name=model_name,
                                     memory_context=memory_context,
                                     resume_handle=str(session_state.get("handle") or ""),
+                                    enable_compression=bool(session_state.get("enable_compression", True)),
+                                    enable_tools=bool(session_state.get("enable_tools", True)),
                                 )
                             )
                         )
@@ -246,10 +254,13 @@ def build_study_live_router() -> APIRouter:
 
                 should_silent_retry = False
                 conn_started_at = time.monotonic()
+                diag: dict[str, Any] = {"last_sent": "setup", "audio_pkts": 0, "tool_calls": 0}
                 gem_send_lock = asyncio.Lock()
 
-                async def _gem_send(obj: dict[str, Any]) -> None:
+                async def _gem_send(obj: dict[str, Any], tag: str = "") -> None:
                     async with gem_send_lock:
+                        if tag:
+                            diag["last_sent"] = tag
                         await gem_ws.send(json.dumps(obj))
 
                 async with gem_ws:
@@ -266,7 +277,7 @@ def build_study_live_router() -> APIRouter:
                                 continue
                             if kind == "audio" and (
                                 session_state.get("tool_busy")
-                                or time.monotonic() < float(session_state.get("tool_cooldown_until") or 0.0)
+                                or time.monotonic() < float(session_state.get("audio_pause_until") or 0.0)
                             ):
                                 continue
                             if kind == "image" and msg.get("data"):
@@ -283,6 +294,7 @@ def build_study_live_router() -> APIRouter:
                                 continue
                             if kind == "text" and msg.get("text"):
                                 _append_recent_turn(recent_turns, "الطالب", str(msg["text"]))
+                                session_state["audio_pause_until"] = time.monotonic() + 0.25
                             if kind == "text" and last_frame.get("data"):
                                 desc = await _ensure_vision_desc(
                                     last_frame["data"],
@@ -296,7 +308,9 @@ def build_study_live_router() -> APIRouter:
                                 msg = {**msg, "text": f"{prefix}\n\n{msg.get('text') or ''}"}
                             payload = _client_to_gemini_payload(msg)
                             if payload is not None:
-                                await _gem_send(payload)
+                                if kind == "audio":
+                                    diag["audio_pkts"] += 1
+                                await _gem_send(payload, tag=str(kind or "msg"))
 
                     async def gemini_to_client() -> None:
                         try:
@@ -310,6 +324,7 @@ def build_study_live_router() -> APIRouter:
                                     session_state["handle"] = str(sru["newHandle"])
                                 if raw_obj.get("toolCall"):
                                     session_state["tool_busy"] = True
+                                    diag["tool_calls"] += 1
                                 events, tool_resps = _parse_gemini_event(raw, user_id=uid, topic=topic)
                                 for event in events:
                                     ev_type = event.get("type")
@@ -329,18 +344,23 @@ def build_study_live_router() -> APIRouter:
                                     await websocket.send_json(event)
                                 if tool_resps:
                                     try:
-                                        await _gem_send({"toolResponse": {"functionResponses": tool_resps}})
+                                        await _gem_send({"toolResponse": {"functionResponses": tool_resps}}, tag="toolResponse")
                                     finally:
-                                        session_state["tool_cooldown_until"] = time.monotonic() + 0.25
+                                        session_state["audio_pause_until"] = time.monotonic() + 0.30
                                         session_state["tool_busy"] = False
                                 elif raw_obj.get("toolCall"):
                                     session_state["tool_busy"] = False
                         finally:
-                            logger.warning(
-                                "Gemini Live upstream stream ended (uid=%s, code=%s, reason=%s)",
+                            code = getattr(gem_ws, "close_code", None)
+                            log_end = logger.info if (code == 1011 and silent_retries < max_silent_retries) else logger.warning
+                            log_end(
+                                "Gemini Live upstream stream ended (uid=%s, code=%s, alive=%.1fs, last=%s, tools=%d, audio=%d)",
                                 uid,
-                                getattr(gem_ws, "close_code", None),
-                                getattr(gem_ws, "close_reason", None),
+                                code,
+                                time.monotonic() - conn_started_at,
+                                diag["last_sent"],
+                                diag["tool_calls"],
+                                diag["audio_pkts"],
                             )
 
                     c2g = asyncio.create_task(client_to_gemini())
@@ -370,11 +390,15 @@ def build_study_live_router() -> APIRouter:
                         if close_code == 1011:
                             alive_sec = time.monotonic() - conn_started_at
                             if alive_sec >= 25.0:
-                                # Session was healthy; reset retry budget for long calls
                                 silent_retries = 0
-                            elif session_state.get("handle"):
-                                # Drop poisoned server-side resume handle if crash happened quickly
-                                session_state["handle"] = ""
+                            else:
+                                # Self-healing ladder on fast 1011 drops: isolate compression / poisoned handle / tools
+                                if session_state.get("handle"):
+                                    session_state["handle"] = ""
+                                if session_state.get("enable_compression"):
+                                    session_state["enable_compression"] = False
+                                elif diag["tool_calls"] > 0 and session_state.get("enable_tools"):
+                                    session_state["enable_tools"] = False
                             session_state["tool_busy"] = False
                             if _LAST_GOOD_MODEL:
                                 _MODEL_COOLDOWN[_LAST_GOOD_MODEL] = time.time() + 15.0
