@@ -539,6 +539,20 @@ def build_study_live_router() -> APIRouter:
                 return desc
             finally:
                 vision_state["busy"] = False
+        if os.getenv("STUDY_FORCE_FALLBACK", "0").strip() == "1":
+            from core.study_voice_fallback import run_classic_voice_fallback
+
+            await run_classic_voice_fallback(
+                websocket,
+                uid=uid,
+                mode=mode,
+                topic=topic,
+                last_frame=last_frame,
+                vision_state=vision_state,
+                recent_turns=recent_turns,
+                ensure_vision_fn=_ensure_vision_desc_top,
+            )
+            return
         try:
             while True:
                 remaining_sec = max(5.0, session_deadline - time.monotonic())
