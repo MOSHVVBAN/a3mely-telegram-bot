@@ -1,4 +1,9 @@
 """Hugging Face Spaces entrypoint: runs Telegram bot + Gradio status + Google OAuth + Android Device Bridge."""
+try:
+    import spaces
+except Exception:
+    spaces = None
+
 import asyncio
 import logging
 import os
@@ -153,14 +158,13 @@ def _install_graceful_shutdown() -> None:
     except Exception:
         pass
 
-try:
-    import spaces
-
+if spaces is not None:
     @spaces.GPU
     def _zero_gpu_placeholder() -> str:
         return "ok"
-except Exception:
-    pass
+else:
+    def _zero_gpu_placeholder() -> str:
+        return "ok"
 
 
 async def _run_bot() -> None:
@@ -365,6 +369,7 @@ with gr.Blocks(title="A3MELY | اعملي") as demo:
     )
     status_box = gr.Textbox(label="Bot status", interactive=False)
     gr.Button("Refresh").click(lambda: STATE["status"], outputs=status_box)
+    gr.Button("ZeroGPU Health", visible=False).click(_zero_gpu_placeholder, outputs=status_box)
     demo.load(lambda: STATE["status"], outputs=status_box)
 
 _install_graceful_shutdown()
