@@ -298,6 +298,12 @@ env -u GITHUB_TOKEN git push origin main
   - Hardened `core/study_live_ws.py` with `contextWindowCompression.slidingWindow`, upstream WS ping keepalive, transparent silent server-side reconnect on Google Preview `code=1011` (up to 4x, 15s cooldown rotating between `09-2025` & `12-2025`), and dropped dead `2.0-flash-live-001` / `2.0-flash-exp` (`1008`).
   - Hardened `web-app/js/study/room.js` with auto-reconnect (up to 3x), stale WebSocket handler isolation (`if (socket !== ws) return;`), and relaxed `idleGuard` (`90s/180s/300s`).
   - Added clear negative-number Arabic pronunciation & sign-verification rules in `core/study_prompts.py`.
+- **Zero-1011 Study Voice Mode, `sessionResumption` & `Aoede` REST TTS (`ddbdfea` → `e8699c5`, Dec 25, 2026):**
+  - Added `core/study_voice_fallback.py` (`STUDY_FORCE_FALLBACK=1` default in `core/study_live_ws.py`) using `gemini-3.5-flash-lite` REST (failover: `gemini-3.8-flash` -> `gemini-4-hydrogen` -> `Groq`) + natural human Egyptian Arabic **`gemini-2.5-flash-preview-tts` (`Aoede`)** streaming 24kHz PCM directly to `audioEngine.playPcmBase64` (with `edge-tts` `ar-EG-SalmaNeural` emergency fallback). Zero `code=1011` drops!
+  - Implemented official Gemini Live `sessionResumption` (`newHandle`) + `tool_busy` audio-pause gate + silent `recent_turns` & `vision_state["desc"]` context restoration in `core/study_live_ws.py` (when running Gemini Live via `STUDY_FORCE_FALLBACK=0`).
+  - Relaxed VAD start sensitivity (`START_SENSITIVITY_HIGH`, `prefixPaddingMs=300`, `silenceDurationMs=700`) and made `contextWindowCompression` opt-in (`STUDY_LIVE_COMPRESSION=1`).
+  - Added 4s HF Spaces rolling-deploy grace wait before `start_polling` in `app.py` (eliminates startup `TelegramConflictError`).
+  - Fixed `web-app/js/study/room.js` to skip empty recap screens when the student hasn't spoken/typed yet and to stop/prevent overlapping fallback MP3 audio on new messages or hangup.
 
 ### Quick Next Ideas (High Impact)
 1. **Pre-join Lobby** (choose topic, mode, and mic test before entering the call — just like Meet/Zoom).
