@@ -1,0 +1,197 @@
+"""Zero-1011 Classic Voice Fallback for A3MELY Live Study Room.
+
+Only activated automatically inside `core/study_live_ws.py` if all Gemini Live
+native-audio reconnect attempts fail (e.g. prolonged Google `1011` outage).
+Preserves the exact same `vision_state["desc"]`, `recent_turns`, `mode`, and `topic`,
+so the tutoring session continues seamlessly with zero red banner.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import os
+from typing import Any
+
+from fastapi import WebSocket, WebSocketDisconnect
+
+from core.study_prompts import build_live_tutor_prompt
+
+logger = logging.getLogger("a3mely.study_fallback")
+
+_DEFAULT_VOICE = os.getenv("STUDY_FALLBACK_TTS_VOICE", "ar-EG-SalmaNeural")
+_REST_MODELS = (
+    os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").strip(),
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
+)
+
+
+def _generate_tutor_reply_sync(
+    user_text: str,
+    *,
+    mode: str,
+    topic: str,
+    vision_desc: str,
+    recent_turns: list[str],
+) -> str:
+    """Generate a concise spoken Egyptian Arabic tutor reply via Gemini REST (Groq fallback)."""
+    sys_prompt = build_live_tutor_prompt(mode=mode, topic=topic, memory_context="")
+    ctx_blocks: list[str] = []
+    if vision_desc:
+        ctx_blocks.append(f"[محتوى الشاشة الحالي الفعلي (التزم به حرفياً):\n{vision_desc}]")
+    if recent_turns:
+        ctx_blocks.append("[آخر جزء من الحوار:\n" + "\n".join(recent_turns[-8:]) + "]")
+    ctx_blocks.append(f"رسالة الطالب الآن: {user_text}")
+    prompt = "\n\n".join(ctx_blocks)
+
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if api_key:
+        try:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=api_key)
+            for model_name in _REST_MODELS:
+                if not model_name:
+                    continue
+                try:
+                    resp = client.models.generate_content(
+                        model=model_name,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            system_instruction=sys_prompt,
+                            temperature=0.35,
+                            max_output_tokens=360,
+                            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                        ),
+                    )
+                    txt = (getattr(resp, "text", None) or "").strip()
+                    if txt:
+                        return txt
+                except Exception as exc:
+                    logger.warning("Fallback REST model %s failed: %s", model_name, exc)
+        except Exception as exc:
+            logger.warning("Fallback Gemini client init failed: %s", exc)
+
+    try:
+        from core.groq_client import groq_chat_sync
+
+        ans = groq_chat_sync(
+            user_prompt=prompt,
+            system_prompt=sys_prompt,
+            model=None,
+            temperature=0.35,
+            max_tokens=320,
+            record_trace=False,
+        )
+        if ans:
+            return ans.strip()
+    except Exception as exc:
+        logger.warning("Fallback Groq chat failed: %s", exc)
+    return "ثانية واحدة معايا — تقدر تكتب السؤال أو تقوله تاني وأنا هشرحهولك فوراً."
+
+
+async def _synthesize_edge_tts_mp3(text: str, voice: str = _DEFAULT_VOICE) -> bytes:
+    """Synthesize natural Egyptian Arabic speech via edge-tts (returns empty bytes if unavailable)."""
+    try:
+        import edge_tts
+
+        communicate = edge_tts.Communicate(text, voice=voice, rate="+5%")
+        chunks: list[bytes] = []
+        async for chunk in communicate.stream():
+            if chunk.get("type") == "audio" and chunk.get("data"):
+                chunks.append(chunk["data"])
+        return b"".join(chunks)
+    except Exception as exc:
+        logger.warning("Fallback edge-tts synthesis skipped: %s", exc)
+        return b""
+
+
+async def run_classic_voice_fallback(
+    websocket: WebSocket,
+    *,
+    uid: int,
+    mode: str,
+    topic: str,
+    last_frame: dict[str, str],
+    vision_state: dict[str, Any],
+    recent_turns: list[str],
+    ensure_vision_fn,
+) -> None:
+    """Seamless zero-1011 fallback loop over the SAME browser WebSocket."""
+    logger.info("Activating zero-1011 fallback voice mode (uid=%s)", uid)
+    try:
+        await websocket.send_json({"type": "ready", "fallback": True})
+    except Exception:
+        return
+
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            try:
+                msg = json.loads(raw)
+            except Exception:
+                continue
+            kind = msg.get("type")
+            if kind == "ping":
+                await websocket.send_json({"type": "pong"})
+                continue
+            if kind == "image" and msg.get("data"):
+                b64 = str(msg["data"])
+                mime = str(msg.get("mime") or "image/jpeg")
+                last_frame["data"] = b64
+                last_frame["mime"] = mime
+                asyncio.create_task(ensure_vision_fn(b64, mime))
+                continue
+            if kind == "clear_media":
+                last_frame.clear()
+                vision_state["hash"] = ""
+                vision_state["desc"] = ""
+                continue
+            if kind != "text":
+                continue
+
+            user_text = str(msg.get("text") or "").strip()[:1500]
+            if not user_text:
+                continue
+            recent_turns.append(f"الطالب: {user_text[:240]}")
+            if len(recent_turns) > 10:
+                del recent_turns[:-10]
+
+            vision_desc = vision_state.get("desc") or ""
+            if not vision_desc and last_frame.get("data"):
+                vision_desc = await ensure_vision_fn(
+                    last_frame["data"],
+                    last_frame.get("mime") or "image/jpeg",
+                    force=True,
+                )
+
+            reply = await asyncio.to_thread(
+                _generate_tutor_reply_sync,
+                user_text,
+                mode=mode,
+                topic=topic,
+                vision_desc=vision_desc,
+                recent_turns=recent_turns,
+            )
+            recent_turns.append(f"اعملي: {reply[:240]}")
+            if len(recent_turns) > 10:
+                del recent_turns[:-10]
+
+            await websocket.send_json({"type": "transcript", "role": "tutor", "text": reply})
+            mp3_bytes = await _synthesize_edge_tts_mp3(reply)
+            if mp3_bytes:
+                await websocket.send_json(
+                    {
+                        "type": "audio_mp3",
+                        "data": base64.b64encode(mp3_bytes).decode("ascii"),
+                        "mime": "audio/mpeg",
+                    }
+                )
+            await websocket.send_json({"type": "turn_complete"})
+    except WebSocketDisconnect:
+        logger.info("Study fallback client disconnected (uid=%s)", uid)
+    except Exception as exc:
+        logger.warning("Study fallback loop ended (uid=%s): %s", uid, exc)

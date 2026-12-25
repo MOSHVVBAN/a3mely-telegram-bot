@@ -631,6 +631,11 @@ function connectLive() {
     }
     if (msg.type === 'audio' && msg.data) {
       audioEngine?.playPcmBase64(msg.data);
+    } else if (msg.type === 'audio_mp3' && msg.data) {
+      try {
+        const a = new Audio(`data:${msg.mime || 'audio/mpeg'};base64,${msg.data}`);
+        a.play().catch(() => {});
+      } catch (_) {}
     } else if (msg.type === 'laser' && msg.point) {
       if (overlayEl?.querySelector('#sr-present-area')?.classList.contains('has-media')) {
         laserPointer?.point(msg.point);

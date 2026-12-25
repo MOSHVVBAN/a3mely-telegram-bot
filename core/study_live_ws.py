@@ -518,6 +518,27 @@ def build_study_live_router() -> APIRouter:
         session_deadline = time.monotonic() + _MAX_SESSION_SECONDS
         silent_retries = 0
         max_silent_retries = 4
+
+        async def _ensure_vision_desc_top(b64_data: str, mime: str, *, force: bool = False) -> str:
+            from core.study_vision_sync import _frame_hash, describe_study_frame_sync
+
+            fh = _frame_hash(b64_data)
+            if fh == vision_state["hash"] and vision_state["desc"]:
+                return vision_state["desc"]
+            if not force and vision_state["desc"] and (time.time() - float(vision_state["ts"])) < 10.0:
+                return vision_state["desc"]
+            if not force and vision_state.get("busy"):
+                return vision_state["desc"]
+            vision_state["busy"] = True
+            try:
+                desc = await asyncio.to_thread(describe_study_frame_sync, b64_data, mime)
+                if desc:
+                    vision_state["hash"] = fh
+                    vision_state["desc"] = desc
+                    vision_state["ts"] = time.time()
+                return desc
+            finally:
+                vision_state["busy"] = False
         try:
             while True:
                 remaining_sec = max(5.0, session_deadline - time.monotonic())
@@ -595,8 +616,18 @@ def build_study_live_router() -> APIRouter:
                         logger.warning("Gemini Live model %s failed: %s", model_name, exc)
 
                 if gem_ws is None:
-                    msg = _extract_ws_error_msg(last_err or RuntimeError("No live model accepted setup"))
-                    await websocket.send_json({"type": "error", "message": msg})
+                    from core.study_voice_fallback import run_classic_voice_fallback
+
+                    await run_classic_voice_fallback(
+                        websocket,
+                        uid=uid,
+                        mode=mode,
+                        topic=topic,
+                        last_frame=last_frame,
+                        vision_state=vision_state,
+                        recent_turns=recent_turns,
+                        ensure_vision_fn=_ensure_vision_desc_top,
+                    )
                     return
 
                 should_silent_retry = False
@@ -755,6 +786,20 @@ def build_study_live_router() -> APIRouter:
                                 should_silent_retry = True
                                 await asyncio.sleep(0.4)
                         if not should_silent_retry:
+                            if close_code == 1011:
+                                from core.study_voice_fallback import run_classic_voice_fallback
+
+                                await run_classic_voice_fallback(
+                                    websocket,
+                                    uid=uid,
+                                    mode=mode,
+                                    topic=topic,
+                                    last_frame=last_frame,
+                                    vision_state=vision_state,
+                                    recent_turns=recent_turns,
+                                    ensure_vision_fn=_ensure_vision_desc_top,
+                                )
+                                return
                             detail = f" ({close_code}: {close_reason[:90]})" if (close_code or close_reason) else ""
                             try:
                                 await websocket.send_json(
