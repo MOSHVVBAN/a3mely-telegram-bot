@@ -63,6 +63,24 @@ class TestThreadsAndAdminUsage(unittest.TestCase):
         self.assertEqual(alerts[0]["kind"], "admin_error")
         self.assertIn("chat_stream_error", alerts[0]["body"])
 
+    def test_one_time_admin_claim_locks_permanently(self) -> None:
+        import core.admin_identity as adm_mod
+
+        with (
+            patch.object(adm_mod, "_DB_PATH", self.db_path),
+            patch.dict(os.environ, {"OWNER_USER_ID": "", "ADMIN_USER_IDS": "", "ADMIN_CLAIM_SECRET": ""}, clear=False),
+        ):
+            adm_mod._INITIALIZED_DBS.clear()
+            self.assertFalse(adm_mod.is_admin_locked())
+            ok1, _ = adm_mod.claim_primary_admin_once(6726695323)
+            self.assertTrue(ok1)
+            self.assertTrue(adm_mod.is_admin_locked())
+            self.assertTrue(adm_mod.is_admin_uid(6726695323))
+            # Another random user MUST be rejected once locked
+            ok2, _ = adm_mod.claim_primary_admin_once(111222333)
+            self.assertFalse(ok2)
+            self.assertFalse(adm_mod.is_admin_uid(111222333))
+
 
 if __name__ == "__main__":
     unittest.main()

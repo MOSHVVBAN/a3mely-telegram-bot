@@ -2,9 +2,70 @@
 import { getApiBase, getSessionToken } from './config.js';
 
 let featureFlags = {};
+let isAdminUser = false;
 const eventQueue = [];
 let flushTimer = null;
 let adminBtnsBound = false;
+
+export function isCurrentUserAdmin() {
+  return isAdminUser;
+}
+
+function applyAdminVisibilityToDom() {
+  document.documentElement.dataset.isAdmin = isAdminUser ? '1' : '0';
+  document.querySelectorAll('[data-admin-only]').forEach((el) => {
+    el.style.display = isAdminUser ? '' : 'none';
+  });
+}
+
+function renderOneTimeAdminClaimBox(status, tok) {
+  const card = document.getElementById('admin-telemetry-card');
+  if (!card) return;
+  let box = document.getElementById('admin-claim-box');
+  if (!status?.can_claim || (status.is_admin && status.admin_locked)) {
+    box?.remove();
+    return;
+  }
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'admin-claim-box';
+    box.className = 'admin-stat-box';
+    box.style.marginBottom = '10px';
+    card.parentElement?.insertBefore(box, card);
+  }
+  box.innerHTML = '';
+  const title = document.createElement('strong');
+  title.textContent = status.is_admin ? 'تثبيت معرف الأدمن نهائياً' : 'تسجيل حساب الأدمن (مرة واحدة)';
+  const desc = document.createElement('div');
+  desc.className = 'admin-stat-line';
+  desc.textContent = `معرف الحساب الحالي: ${status.uid || '—'} — اضغط مرة واحدة لتثبيته كأدمن دائم في النظام.`;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'primary-btn';
+  btn.style.marginTop = '8px';
+  btn.style.padding = '7px 14px';
+  btn.style.fontSize = '12.5px';
+  btn.textContent = 'تثبيت هذا الحساب كأدمن نهائياً';
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      const resp = await fetch(`${getApiBase()}/api/web/admin/claim`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+        body: JSON.stringify({ secret: '' }),
+      });
+      if (resp.ok) {
+        box.remove();
+        await loadAdminTelemetryPanel();
+      } else {
+        btn.disabled = false;
+      }
+    } catch (_) {
+      btn.disabled = false;
+    }
+  };
+  box.append(title, desc, btn);
+}
 
 export function isFeatureEnabled(key) {
   if (!(key in featureFlags)) return true;
@@ -136,27 +197,52 @@ export async function loadAdminTelemetryPanel() {
   const tok = getSessionToken();
   if (!card || !flagsHost || !statsHost) return;
   if (!tok) {
+    isAdminUser = false;
+    applyAdminVisibilityToDom();
     card.style.display = 'none';
     return;
   }
 
   try {
+    const meResp = await fetch(`${getApiBase()}/api/web/admin/me`, {
+      headers: { Authorization: `Bearer ${tok}` },
+    });
+    if (meResp.ok) {
+      const meData = await meResp.json().catch(() => ({}));
+      isAdminUser = Boolean(meData?.is_admin);
+      applyAdminVisibilityToDom();
+      renderOneTimeAdminClaimBox(meData, tok);
+      if (!isAdminUser) {
+        card.style.display = 'none';
+        return;
+      }
+    }
+
     const resp = await fetch(`${getApiBase()}/api/web/telemetry/admin`, {
       headers: { Authorization: `Bearer ${tok}` },
     });
     if (!resp.ok) {
+      isAdminUser = false;
+      applyAdminVisibilityToDom();
       card.style.display = 'none';
       return;
     }
     const data = await resp.json();
     if (!data?.ok) {
+      isAdminUser = false;
+      applyAdminVisibilityToDom();
       card.style.display = 'none';
       return;
     }
 
+    isAdminUser = true;
+    applyAdminVisibilityToDom();
     bindAdminActions();
     card.style.display = '';
-    if (emailBadge) emailBadge.textContent = String(data.admin_email || '');
+    if (emailBadge) {
+      const idTag = data.admin_uid ? `ID: ${data.admin_uid}` : '';
+      emailBadge.textContent = [data.admin_email, idTag].filter(Boolean).join(' · ');
+    }
 
     if (kpiHost) {
       kpiHost.innerHTML = '';

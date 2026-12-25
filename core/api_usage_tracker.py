@@ -116,26 +116,14 @@ def get_api_usage_summary() -> dict[str, Any]:
 
 
 def get_admin_user_ids() -> list[int]:
-    """Collect all admin user IDs (env OWNER_USER_ID/ADMIN_USER_IDS + immutable web admin account)."""
-    ids: set[int] = set()
-    raw = os.getenv("OWNER_USER_ID", "") + "," + os.getenv("ADMIN_USER_IDS", "")
-    for part in raw.split(","):
-        s = part.strip()
-        if s.isdigit():
-            ids.add(int(s))
+    """Collect all verified admin user IDs from the single canonical `core/admin_identity.py`."""
     try:
-        from core.web_auth import IMMUTABLE_ADMIN_EMAIL
+        from core.admin_identity import get_all_admin_uids
 
-        with _db() as conn:
-            row = conn.execute(
-                "SELECT user_id FROM web_auth_users WHERE lower(email) = lower(?) LIMIT 1",
-                (IMMUTABLE_ADMIN_EMAIL,),
-            ).fetchone()
-            if row and row[0]:
-                ids.add(int(row[0]))
+        return get_all_admin_uids()
     except Exception:
-        pass
-    return sorted(ids)
+        raw = os.getenv("OWNER_USER_ID", "") + "," + os.getenv("ADMIN_USER_IDS", "")
+        return sorted({int(x.strip()) for x in raw.split(",") if x.strip().isdigit()})
 
 
 def notify_admins_of_error(source: str, detail: str = "", *, user_id: int = 0) -> None:
