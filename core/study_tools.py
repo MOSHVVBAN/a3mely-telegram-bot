@@ -37,6 +37,28 @@ STUDY_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "navigate_pdf_page",
+        "description": (
+            "Turn the student's open PDF lecture slides automatically (next page, previous page, or jump to a specific page number) "
+            "when finishing the current slide or when the student asks to move to another page."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {
+                    "type": "STRING",
+                    "enum": ["next", "prev", "goto"],
+                    "description": "Navigation direction or direct jump.",
+                },
+                "page": {
+                    "type": "INTEGER",
+                    "description": "1-based page number (required only when action is 'goto').",
+                },
+            },
+            "required": ["action"],
+        },
+    },
+    {
         "name": "flag_weak_point",
         "description": (
             "Silently record a concept the student struggled with, asked to repeat, or missed in an oral quiz "
@@ -126,6 +148,17 @@ def execute_study_tool_call(
             pt["y2"] = _safe_float(safe_args.get("y2"), pt["y"])
         event = {"type": "laser", "point": pt}
         result_str = "pointed"
+    elif name == "navigate_pdf_page":
+        action = str(safe_args.get("action") or "next").strip().lower()
+        if action not in ("next", "prev", "goto"):
+            action = "next"
+        page_val = safe_args.get("page")
+        try:
+            page_num = max(1, int(page_val)) if page_val is not None else None
+        except Exception:
+            page_num = None
+        event = {"type": "pdf_nav", "action": action, "page": page_num}
+        result_str = f"navigated_{action}"
     elif name == "flag_weak_point":
         concept = str(safe_args.get("concept") or "").strip()[:140]
         note = str(safe_args.get("note") or "").strip()[:320]

@@ -192,6 +192,8 @@ export function dispatchStudyServerMessage(msg, ctx) {
   } else if (msg.type === 'draw' && msg.annotation) {
     if (!ctx.hasMedia()) ctx.openBlankNotebookBoard();
     ctx.getCanvasBoard()?.animateAnnotation(msg.annotation);
+  } else if (msg.type === 'pdf_nav') {
+    ctx.getPdfViewer()?.navigate(msg.action, msg.page);
   } else if (msg.type === 'whiteboard' && msg.item) {
     ctx.onWhiteboardItem(msg.item);
   } else if (msg.type === 'user_text' && msg.text) {

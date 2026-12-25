@@ -234,6 +234,7 @@ function handleServerMessage(msg) {
     getLaserPointer: () => laserPointer,
     getCanvasBoard: () => canvasBoard,
     getBoardCtrl: () => boardCtrl,
+    getPdfViewer: () => pdfViewer,
     hasMedia: () => Boolean(overlayEl?.querySelector('#sr-present-area')?.classList.contains('has-media')),
     openBlankNotebookBoard,
     onWhiteboardItem: (item) => {

@@ -65,7 +65,7 @@ export class StudyPdfViewer {
       cMapUrl: PDFJS_CMAP_URL,
       cMapPacked: true,
       standardFontDataUrl: PDFJS_STD_FONT_URL,
-      useSystemFonts: true,
+      useSystemFonts: false,
       disableFontFace: false,
       isEvalSupported: false,
     }).promise;
@@ -165,6 +165,25 @@ export class StudyPdfViewer {
 
   resendCurrentPage() {
     if (this.pdfDoc && this.canvasEl) this._emitCanvasFrame();
+  }
+
+  navigate(action = 'next', page = null) {
+    if (!this.pdfDoc) return false;
+    const act = String(action || 'next').toLowerCase();
+    if (act === 'next') {
+      if (this.pageNum < this.numPages) { this.renderPage(this.pageNum + 1, { notifyTutor: true }); return true; }
+      return false;
+    }
+    if (act === 'prev' || act === 'previous') {
+      if (this.pageNum > 1) { this.renderPage(this.pageNum - 1, { notifyTutor: true }); return true; }
+      return false;
+    }
+    if (act === 'goto' && page !== null && page !== undefined) {
+      const target = Math.max(1, Math.min(this.numPages, Number(page) || 1));
+      this.renderPage(target, { notifyTutor: true });
+      return true;
+    }
+    return false;
   }
 
   goPrev() {
