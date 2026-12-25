@@ -169,39 +169,37 @@ def _build_setup_message(
     voice_name: str = "Aoede",
     memory_context: str = "",
 ) -> dict[str, Any]:
-    return {
-        "setup": {
-            "model": model_name,
-            "generationConfig": {
-                "responseModalities": ["AUDIO"],
-                "speechConfig": {
-                    "voiceConfig": {
-                        "prebuiltVoiceConfig": {
-                            "voiceName": voice_name,
-                        }
+    setup: dict[str, Any] = {
+        "model": model_name,
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {
+                        "voiceName": voice_name,
                     }
-                },
-            },
-            "tools": [_WHITEBOARD_TOOL_DECL],
-            "realtimeInputConfig": {
-                "automaticActivityDetection": {
-                    "disabled": False,
-                    "startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
-                    "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
-                    "prefixPaddingMs": 150,
-                    "silenceDurationMs": 900,
                 }
             },
-            "outputAudioTranscription": {},
-            "inputAudioTranscription": {},
-            "contextWindowCompression": {
-                "slidingWindow": {}
-            },
-            "systemInstruction": {
-                "parts": [{"text": build_live_tutor_prompt(mode=mode, topic=topic, memory_context=memory_context)}]
-            },
-        }
+        },
+        "tools": [_WHITEBOARD_TOOL_DECL],
+        "realtimeInputConfig": {
+            "automaticActivityDetection": {
+                "disabled": False,
+                "startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
+                "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
+                "prefixPaddingMs": 150,
+                "silenceDurationMs": 900,
+            }
+        },
+        "outputAudioTranscription": {},
+        "inputAudioTranscription": {},
+        "systemInstruction": {
+            "parts": [{"text": build_live_tutor_prompt(mode=mode, topic=topic, memory_context=memory_context)}]
+        },
     }
+    if os.getenv("STUDY_LIVE_COMPRESSION", "0").strip() == "1":
+        setup["contextWindowCompression"] = {"slidingWindow": {}}
+    return {"setup": setup}
 
 
 def _client_to_gemini_payload(
