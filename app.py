@@ -1,4 +1,11 @@
 """Hugging Face Spaces entrypoint: runs Telegram bot + Gradio status + Google OAuth + Android Device Bridge."""
+import os
+
+os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+os.environ["TQDM_DISABLE"] = "1"
+os.environ["TRANSFORMERS_VERBOSITY"] = "error"
+os.environ["HF_HUB_VERBOSITY"] = "error"
+
 try:
     import spaces
 except Exception:
@@ -6,7 +13,6 @@ except Exception:
 
 import asyncio
 import logging
-import os
 from pathlib import Path
 import signal
 import threading
@@ -80,20 +86,20 @@ from phone.smart_fallback import init_deferred_commands_table
 from phone.smart_routines import init_routines_table
 from features.vault import init_vault_table
 
-logging.basicConfig(level=logging.INFO)
-os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
-for _noisy_logger in (
+logging.basicConfig(level=logging.WARNING)
+for _quiet_logger in (
     "httpx",
     "httpx2",
     "httpcore",
-    "apscheduler.scheduler",
-    "apscheduler.executors.default",
-    "matplotlib.font_manager",
+    "apscheduler",
+    "matplotlib",
     "huggingface_hub",
+    "huggingface_hub.utils._http",
+    "transformers",
     "urllib3",
     "primp",
 ):
-    logging.getLogger(_noisy_logger).setLevel(logging.WARNING)
+    logging.getLogger(_quiet_logger).setLevel(logging.ERROR)
 
 
 class _TransientPollingFilter(logging.Filter):
