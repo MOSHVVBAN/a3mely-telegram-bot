@@ -352,7 +352,8 @@ def build_study_live_router() -> APIRouter:
                                     session_state["tool_busy"] = False
                         finally:
                             code = getattr(gem_ws, "close_code", None)
-                            log_end = logger.info if (code == 1011 and silent_retries < max_silent_retries) else logger.warning
+                            is_expected_close = code is None or code == 1000 or (code == 1011 and silent_retries < max_silent_retries)
+                            log_end = logger.info if is_expected_close else logger.warning
                             log_end(
                                 "Gemini Live upstream stream ended (uid=%s, code=%s, alive=%.1fs, last=%s, tools=%d, audio=%d)",
                                 uid,

@@ -14,8 +14,9 @@ from core.api_usage_tracker import record_api_call
 
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-_GROQ_MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b")
-_GROQ_TOOL_MODELS = ("openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b")
+_GROQ_MODELS = ("llama-3.3-70b-versatile", "openai/gpt-oss-20b", "openai/gpt-oss-120b")
+_GROQ_TOOL_MODELS = ("llama-3.3-70b-versatile", "openai/gpt-oss-20b", "openai/gpt-oss-120b")
+_MODEL_429_COOLDOWN: dict[str, float] = {}
 
 
 def groq_chat_sync(
@@ -30,7 +31,9 @@ def groq_chat_sync(
     if not api_key:
         return None
     candidates = (model,) if model else _GROQ_MODELS
-    for m in candidates:
+    now_ts = time.monotonic()
+    active_candidates = [m for m in candidates if _MODEL_429_COOLDOWN.get(m, 0.0) <= now_ts] or list(candidates)
+    for m in active_candidates:
         t0 = time.monotonic()
         try:
             r = requests.post(
@@ -63,7 +66,11 @@ def groq_chat_sync(
                                 pass
                         return txt
             record_api_call("groq_chat", ok=False, latency_ms=ms, detail=f"status={r.status_code}")
-            logging.warning("Groq model %s status %s: %s", m, r.status_code, r.text[:160])
+            if r.status_code == 429:
+                _MODEL_429_COOLDOWN[m] = time.monotonic() + 65.0
+                logging.info("Groq model %s rate-limited (429); cooling down 65s and failing over.", m)
+            else:
+                logging.warning("Groq model %s status %s: %s", m, r.status_code, r.text[:160])
         except Exception:
             record_api_call("groq_chat", ok=False, latency_ms=int((time.monotonic() - t0) * 1000))
             logging.exception("Groq API call failed for %s", m)

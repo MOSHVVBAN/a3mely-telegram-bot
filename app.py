@@ -88,6 +88,21 @@ for _noisy_logger in (
     "urllib3",
 ):
     logging.getLogger(_noisy_logger).setLevel(logging.WARNING)
+
+
+class _TransientPollingFilter(logging.Filter):
+    """Suppress single-blip HF NAT `Connection reset by peer` retries; keep real persistent errors."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        if "Connection reset by peer" in msg or "ServerDisconnectedError" in msg:
+            return False
+        if "Sleep for 1.000000 seconds and try again... (tryings = 0" in msg:
+            return False
+        return True
+
+
+logging.getLogger("aiogram.dispatcher").addFilter(_TransientPollingFilter())
 STATE: dict = {"loop": None, "bot": None, "status": "starting..."}
 _SHUTTING_DOWN = threading.Event()
 _BOT_THREAD_LOCK = threading.Lock()
@@ -150,7 +165,11 @@ except Exception:
 
 async def _run_bot() -> None:
     restore_db_on_startup()
-    tg_bot = Bot(token=os.environ["TELEGRAM_BOT_TOKEN"])
+    from aiogram.client.session.aiohttp import AiohttpSession
+
+    tg_session = AiohttpSession(timeout=35)
+    tg_session._connector_init["keepalive_timeout"] = 15
+    tg_bot = Bot(token=os.environ["TELEGRAM_BOT_TOKEN"], session=tg_session)
     STATE["bot"] = tg_bot
     await init_db()
     await init_knowledge_tables()
