@@ -93,6 +93,40 @@ def _generate_tutor_reply_sync(
     return "ثانية واحدة معايا — تقدر تكتب السؤال أو تقوله تاني وأنا هشرحهولك فوراً."
 
 
+def _synthesize_gemini_tts_pcm_sync(text: str, voice_name: str = "Aoede") -> bytes:
+    """Synthesize natural human Egyptian Arabic speech (24kHz PCM16) using Gemini REST TTS (`Aoede`)."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key or not text.strip():
+        return b""
+    try:
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=api_key)
+        tts_model = os.getenv("STUDY_TTS_MODEL", "gemini-2.5-flash-preview-tts").strip()
+        resp = client.models.generate_content(
+            model=tts_model,
+            contents=f"اقرئي النص التالي بصوت دافئ وطبيعي جداً باللهجة المصرية العامية كمدرّسة خصوصية شاطرة:\n{text.strip()[:900]}",
+            config=types.GenerateContentConfig(
+                response_modalities=["AUDIO"],
+                speech_config=types.SpeechConfig(
+                    voice_config=types.VoiceConfig(
+                        prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name)
+                    )
+                ),
+            ),
+        )
+        for cand in getattr(resp, "candidates", None) or []:
+            content = getattr(cand, "content", None)
+            for part in getattr(content, "parts", None) or []:
+                inline = getattr(part, "inline_data", None)
+                if inline and getattr(inline, "data", None):
+                    return bytes(inline.data)
+    except Exception as exc:
+        logger.warning("Gemini REST TTS failed (falling back to edge-tts): %s", exc)
+    return b""
+
+
 async def _synthesize_edge_tts_mp3(text: str, voice: str = _DEFAULT_VOICE) -> bytes:
     """Synthesize natural Egyptian Arabic speech via edge-tts (returns empty bytes if unavailable)."""
     try:
@@ -181,15 +215,24 @@ async def run_classic_voice_fallback(
                 del recent_turns[:-10]
 
             await websocket.send_json({"type": "transcript", "role": "tutor", "text": reply})
-            mp3_bytes = await _synthesize_edge_tts_mp3(reply)
-            if mp3_bytes:
+            pcm_bytes = await asyncio.to_thread(_synthesize_gemini_tts_pcm_sync, reply)
+            if pcm_bytes:
                 await websocket.send_json(
                     {
-                        "type": "audio_mp3",
-                        "data": base64.b64encode(mp3_bytes).decode("ascii"),
-                        "mime": "audio/mpeg",
+                        "type": "audio",
+                        "data": base64.b64encode(pcm_bytes).decode("ascii"),
                     }
                 )
+            else:
+                mp3_bytes = await _synthesize_edge_tts_mp3(reply)
+                if mp3_bytes:
+                    await websocket.send_json(
+                        {
+                            "type": "audio_mp3",
+                            "data": base64.b64encode(mp3_bytes).decode("ascii"),
+                            "mime": "audio/mpeg",
+                        }
+                    )
             await websocket.send_json({"type": "turn_complete"})
     except WebSocketDisconnect:
         logger.info("Study fallback client disconnected (uid=%s)", uid)
