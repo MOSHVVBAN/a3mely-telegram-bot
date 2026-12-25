@@ -168,6 +168,7 @@ def _build_setup_message(
     model_name: str = _LIVE_MODEL,
     voice_name: str = "Aoede",
     memory_context: str = "",
+    resume_handle: str = "",
 ) -> dict[str, Any]:
     setup: dict[str, Any] = {
         "model": model_name,
@@ -193,6 +194,7 @@ def _build_setup_message(
         },
         "outputAudioTranscription": {},
         "inputAudioTranscription": {},
+        "sessionResumption": {"handle": resume_handle} if resume_handle else {},
         "systemInstruction": {
             "parts": [{"text": build_live_tutor_prompt(mode=mode, topic=topic, memory_context=memory_context)}]
         },
@@ -512,6 +514,7 @@ def build_study_live_router() -> APIRouter:
         last_frame: dict[str, str] = {}
         vision_state: dict[str, Any] = {"hash": "", "desc": "", "ts": 0.0, "busy": False}
         recent_turns: list[str] = []
+        session_state: dict[str, Any] = {"handle": "", "tool_busy": False}
         session_deadline = time.monotonic() + _MAX_SESSION_SECONDS
         silent_retries = 0
         max_silent_retries = 4
@@ -547,6 +550,7 @@ def build_study_live_router() -> APIRouter:
                                     topic=topic,
                                     model_name=model_name,
                                     memory_context=memory_context,
+                                    resume_handle=str(session_state.get("handle") or ""),
                                 )
                             )
                         )
@@ -631,6 +635,9 @@ def build_study_live_router() -> APIRouter:
                             if kind == "ping":
                                 await websocket.send_json({"type": "pong"})
                                 continue
+                            # Official Gemini Live fix: pause realtime audio chunks while a toolCall is in-flight
+                            if kind == "audio" and session_state.get("tool_busy"):
+                                continue
                             if kind == "image" and msg.get("data"):
                                 b64 = str(msg["data"])
                                 mime = str(msg.get("mime") or "image/jpeg")
@@ -676,6 +683,15 @@ def build_study_live_router() -> APIRouter:
                     async def gemini_to_client() -> None:
                         try:
                             async for raw in gem_ws:
+                                try:
+                                    raw_obj = json.loads(raw)
+                                except Exception:
+                                    raw_obj = {}
+                                sru = raw_obj.get("sessionResumptionUpdate")
+                                if isinstance(sru, dict) and sru.get("resumable") is not False and sru.get("newHandle"):
+                                    session_state["handle"] = str(sru["newHandle"])
+                                if raw_obj.get("toolCall"):
+                                    session_state["tool_busy"] = True
                                 events, tool_resps = _parse_gemini_event(raw, user_id=uid, topic=topic)
                                 for event in events:
                                     if event.get("type") == "transcript" and event.get("text"):
@@ -685,7 +701,12 @@ def build_study_live_router() -> APIRouter:
                                             del recent_turns[:-10]
                                     await websocket.send_json(event)
                                 if tool_resps:
-                                    await gem_ws.send(json.dumps({"toolResponse": {"functionResponses": tool_resps}}))
+                                    try:
+                                        await gem_ws.send(json.dumps({"toolResponse": {"functionResponses": tool_resps}}))
+                                    finally:
+                                        session_state["tool_busy"] = False
+                                elif raw_obj.get("toolCall"):
+                                    session_state["tool_busy"] = False
                         finally:
                             close_code = getattr(gem_ws, "close_code", None)
                             close_reason = getattr(gem_ws, "close_reason", None)
