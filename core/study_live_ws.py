@@ -539,7 +539,7 @@ def build_study_live_router() -> APIRouter:
                 return desc
             finally:
                 vision_state["busy"] = False
-        if os.getenv("STUDY_FORCE_FALLBACK", "1").strip() == "1":
+        if os.getenv("STUDY_FORCE_FALLBACK", "0").strip() == "1":
             from core.study_voice_fallback import run_classic_voice_fallback
 
             await run_classic_voice_fallback(

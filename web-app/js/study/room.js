@@ -39,6 +39,7 @@ let timerId = null;
 let pingTimerId = null;
 let greetTimerId = null;
 let isClosingManually = false;
+let currentFallbackAudio = null;
 let reconnectAttempts = 0;
 let reconnectTimerId = null;
 let hasGreeted = false;
@@ -262,6 +263,13 @@ function startTimer() {
 
 function cleanupSession() {
   isClosingManually = true;
+  if (currentFallbackAudio) {
+    try {
+      currentFallbackAudio.pause();
+      currentFallbackAudio.src = '';
+    } catch (_) {}
+    currentFallbackAudio = null;
+  }
   reconnectAttempts = 0;
   clearTimeout(reconnectTimerId);
   reconnectTimerId = null;
@@ -633,7 +641,16 @@ function connectLive() {
       audioEngine?.playPcmBase64(msg.data);
     } else if (msg.type === 'audio_mp3' && msg.data) {
       try {
+        if (currentFallbackAudio) {
+          currentFallbackAudio.pause();
+          currentFallbackAudio.src = '';
+          currentFallbackAudio = null;
+        }
         const a = new Audio(`data:${msg.mime || 'audio/mpeg'};base64,${msg.data}`);
+        currentFallbackAudio = a;
+        a.onended = () => {
+          if (currentFallbackAudio === a) currentFallbackAudio = null;
+        };
         a.play().catch(() => {});
       } catch (_) {}
     } else if (msg.type === 'laser' && msg.point) {
