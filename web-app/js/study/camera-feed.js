@@ -74,6 +74,11 @@ export class StudyCameraFeed {
     this.onFrame?.(b64, 'image/jpeg');
   }
 
+  resendCurrentFrame() {
+    this.lastFrameSig = '';
+    this._capture();
+  }
+
   stop() {
     clearInterval(this.frameTimer);
     this.frameTimer = null;

@@ -163,6 +163,10 @@ export class StudyPdfViewer {
     if (b64) this.onPageFrame?.(b64, 'image/jpeg');
   }
 
+  resendCurrentPage() {
+    if (this.pdfDoc && this.canvasEl) this._emitCanvasFrame();
+  }
+
   goPrev() {
     if (this.pageNum > 1) this.renderPage(this.pageNum - 1, { notifyTutor: true });
   }

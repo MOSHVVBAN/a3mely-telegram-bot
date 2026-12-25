@@ -359,9 +359,11 @@ async def run_classic_voice_fallback(
                 return
             if emit_user_text:
                 await _safe_send({"type": "user_text", "text": clean})
-            recent_turns.append(f"الطالب: {clean[:240]}")
-            if len(recent_turns) > 10:
-                del recent_turns[:-10]
+            is_sys_nudge = clean.startswith("[") and clean.endswith("]")
+            if not is_sys_nudge:
+                recent_turns.append(f"الطالب: {clean[:240]}")
+                if len(recent_turns) > 10:
+                    del recent_turns[:-10]
 
             vision_desc = vision_state.get("desc") or ""
             if last_frame.get("data"):
@@ -399,7 +401,10 @@ async def run_classic_voice_fallback(
 
         if ws_closed or my_seq != turn_seq:
             return
-        pcm_bytes = await asyncio.to_thread(_synthesize_gemini_tts_pcm_sync, reply)
+        try:
+            pcm_bytes = await asyncio.wait_for(asyncio.to_thread(_synthesize_gemini_tts_pcm_sync, reply), timeout=12.0)
+        except asyncio.TimeoutError:
+            pcm_bytes = b""
         if ws_closed or my_seq != turn_seq:
             return
         if pcm_bytes:

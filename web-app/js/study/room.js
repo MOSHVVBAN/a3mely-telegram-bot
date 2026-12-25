@@ -27,35 +27,14 @@ import {
 } from './room-template.js';
 import { StudyWhiteboard } from './whiteboard.js';
 
-let overlayEl = null;
-let ws = null;
-let audioEngine = null;
-let boardCtrl = null;
-let cameraFeed = null;
-let canvasBoard = null;
-let idleGuard = null;
-let laserPointer = null;
-let modeMenuCtrl = null;
-let pdfViewer = null;
-let whiteboard = null;
-let micStartPromise = null;
-let keydownHandler = null;
-let timerId = null;
-let pingTimerId = null;
-let greetTimerId = null;
-let isClosingManually = false;
-let isSessionReady = false;
-let currentFallbackAudio = null;
-let reconnectAttempts = 0;
-let reconnectTimerId = null;
-let hasGreeted = false;
+let overlayEl = null, ws = null, audioEngine = null, boardCtrl = null, cameraFeed = null;
+let canvasBoard = null, idleGuard = null, laserPointer = null, modeMenuCtrl = null, pdfViewer = null;
+let whiteboard = null, micStartPromise = null, keydownHandler = null, currentFallbackAudio = null;
+let timerId = null, pingTimerId = null, greetTimerId = null, reconnectTimerId = null, userSpeakingTimer = null;
+let isClosingManually = false, isSessionReady = false, hasGreeted = false, isMuted = true, micStarted = false;
+let reconnectAttempts = 0, startedAt = 0;
 let activePresentation = 'none'; // none | screen | camera | pdf | image | notebook
-let startedAt = 0;
-let currentMode = 'explain';
-let currentTopic = '';
-let isMuted = true;
-let micStarted = false;
-let userSpeakingTimer = null;
+let currentMode = 'explain', currentTopic = '';
 
 function stopFallbackAudio({ resetStatus = false } = {}) {
   if (!currentFallbackAudio) return;
@@ -320,6 +299,10 @@ function connectLive() {
             text: `[المكالمة بدأت للتو${topicHint} في وضع "${getModeLabel(currentMode)}" — ابادر أنت بالكلام فوراً: سلّم على الطالب بود وبطبيعية في جملة قصيرة أو جملتين واسأله تحب نبدأ بإيه النهارده]`,
           });
         }, 450);
+      } else if (activePresentation === 'pdf') {
+        pdfViewer?.resendCurrentPage?.();
+      } else if (activePresentation === 'camera') {
+        cameraFeed?.resendCurrentFrame?.();
       } else if (activePresentation !== 'none') {
         boardCtrl?.resendCurrentFrame?.();
       }
@@ -439,10 +422,13 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
     listEl: el.querySelector('#sr-wb-list'),
     emptyEl: el.querySelector('#sr-wb-empty'),
     onFirstWrite: () => {
-      el.querySelector('#sr-side-panel')?.classList.add('open');
-      switchSideTab('whiteboard');
-      el.querySelector('#sr-wb-btn')?.classList.add('active');
-      el.querySelector('#sr-chat-btn')?.classList.remove('active');
+      if (window.innerWidth > 900) {
+        el.querySelector('#sr-side-panel')?.classList.add('open');
+        switchSideTab('whiteboard');
+      } else {
+        el.querySelector('#sr-wb-btn')?.classList.add('has-unread');
+        showToast('اعملي كتب ملاحظة جديدة في لوحة المعادلات');
+      }
     },
   });
 
@@ -453,8 +439,9 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
     nudgeMs: 90_000,
     warnMs: 180_000,
     endMs: 300_000,
-    onNudge: () => sendWs({ type: 'text', text: '[الطالب ساكت بقاله حوالي دقيقة ونصف — اسأله بلطف واختصار لسه معاك ولا تحب أكمّل معاك؟]' }),
+    onNudge: () => { if (isSessionReady) sendWs({ type: 'text', text: '[الطالب ساكت بقاله حوالي دقيقة ونصف — اسأله بلطف واختصار لسه معاك ولا تحب أكمّل معاك؟]' }); },
     onWarn: () => {
+      if (!isSessionReady) return;
       showToast('لو مفيش تفاعل هقفل المكالمة تلقائياً بعد دقيقتين');
       sendWs({ type: 'text', text: '[الطالب لسه ساكت — فكّره بلطف إن لو مشغول هتقفل المكالمة بعد شوية، واسأله لو لسه موجود]' });
     },
@@ -480,7 +467,11 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
       }
       if (avatarEl) avatarEl.style.transform = `scale(${(1 + Math.min(0.14, rms * 1.1)).toFixed(3)})`;
     },
-    onSpeakingChange: (speaking) => setStatus(speaking ? 'يتحدث الآن' : 'متصل الآن', speaking ? 'speaking' : 'live'),
+    onSpeakingChange: (speaking) => {
+      idleGuard?.touch();
+      if (!isSessionReady) return;
+      setStatus(speaking ? 'يتحدث الآن' : 'متصل الآن', speaking ? 'speaking' : 'live');
+    },
   });
 
   audioEngine.unlockAudio();

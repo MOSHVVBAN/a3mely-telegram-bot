@@ -126,14 +126,9 @@ def build_study_live_router() -> APIRouter:
         vision_state: dict[str, Any] = {"hash": "", "desc": "", "ts": 0.0, "busy": False}
         recent_turns: list[str] = []
         session_state: dict[str, Any] = {
-            "handle": "",
-            "tool_busy": False,
-            "audio_pause_until": 0.0,
-            "enable_compression": True,
-            "enable_tools": True,
-            "last_vision_hash": "",
-            "pending_user_text": "",
-            "pending_since": 0.0,
+            "handle": "", "handle_model": "", "tool_busy": False, "audio_pause_until": 0.0,
+            "enable_compression": True, "enable_tools": True, "enable_video": True,
+            "go_away": False, "last_vision_hash": "", "pending_user_text": "", "pending_since": 0.0,
         }
         session_deadline = time.monotonic() + _MAX_SESSION_SECONDS
         silent_retries = 0
@@ -282,7 +277,7 @@ def build_study_live_router() -> APIRouter:
                                 last_frame["mime"] = mime
                                 asyncio.create_task(_ensure_vision_desc(b64, mime))
                                 now_m = time.monotonic()
-                                if not session_state.get("tool_busy") and now_m - float(session_state.get("last_vid_ts") or 0.0) >= 3.5:
+                                if session_state.get("enable_video", True) and not session_state.get("tool_busy") and now_m - float(session_state.get("last_vid_ts") or 0.0) >= 3.5:
                                     session_state["last_vid_ts"] = now_m
                                     await _gem_send({"realtimeInput": {"video": {"mimeType": mime, "data": b64}}}, tag="video")
                                 continue
@@ -336,6 +331,9 @@ def build_study_live_router() -> APIRouter:
                                 if isinstance(sru, dict) and sru.get("resumable") is not False and sru.get("newHandle"):
                                     session_state["handle"] = str(sru["newHandle"])
                                     session_state["handle_model"] = _LAST_GOOD_MODEL or ""
+                                if raw_obj.get("goAway"):
+                                    session_state["go_away"] = True
+                                    logger.info("Gemini Live goAway received (uid=%s); will reconnect cleanly after turn", uid)
                                 if raw_obj.get("toolCall"):
                                     session_state["tool_busy"] = True
                                     diag["tool_calls"] += 1
@@ -347,18 +345,13 @@ def build_study_live_router() -> APIRouter:
                                         session_state["pending_user_text"] = ""
                                         session_state["pending_since"] = 0.0
                                     if ev_type in ("user_text", "text") and ev_text:
-                                        _append_recent_turn(
-                                            recent_turns,
-                                            "الطالب" if ev_type == "user_text" else "اعملي",
-                                            str(ev_text),
-                                        )
+                                        _append_recent_turn(recent_turns, "الطالب" if ev_type == "user_text" else "اعملي", str(ev_text))
                                     elif ev_type == "transcript" and ev_text:
-                                        _append_recent_turn(
-                                            recent_turns,
-                                            "الطالب" if event.get("role") == "user" else "اعملي",
-                                            str(ev_text),
-                                        )
+                                        _append_recent_turn(recent_turns, "الطالب" if event.get("role") == "user" else "اعملي", str(ev_text))
                                     await websocket.send_json(event)
+                                if session_state.get("go_away") and any(e.get("type") == "turn_complete" for e in events):
+                                    session_state["go_away"] = False
+                                    return
                                 if tool_resps:
                                     try:
                                         await _gem_send({"toolResponse": {"functionResponses": tool_resps}}, tag="toolResponse")
@@ -423,7 +416,9 @@ def build_study_live_router() -> APIRouter:
                         exc = g2c.exception() if not g2c.cancelled() else None
                         close_code = getattr(gem_ws, "close_code", None)
                         close_reason = str(getattr(gem_ws, "close_reason", "") or "").strip()
-                        recoverable = close_code in (1007, 1008, 1011)
+                        recoverable = close_code in (1007, 1008, 1011) or session_state.get("go_away")
+                        if close_code is None and not exc and session_state.get("handle"):
+                            recoverable = True
                         log_fn = logger.info if (recoverable and silent_retries < max_silent_retries) else logger.error
                         log_fn(
                             "STUDY_LIVE_DROP uid=%s model=%s code=%s reason=%r exc=%r retry=%d/%d",
@@ -432,8 +427,10 @@ def build_study_live_router() -> APIRouter:
                         if recoverable:
                             alive_sec = time.monotonic() - conn_started_at
                             if close_code in (1007, 1008) or alive_sec < 25.0:
-                                session_state["handle"] = ""
-                                if session_state.get("enable_compression"):
+                                session_state["handle"] = session_state["handle_model"] = ""
+                                if diag["last_sent"] == "video" and session_state.get("enable_video"):
+                                    session_state["enable_video"] = False
+                                elif session_state.get("enable_compression"):
                                     session_state["enable_compression"] = False
                                 elif diag["tool_calls"] > 0 and session_state.get("enable_tools"):
                                     session_state["enable_tools"] = False
