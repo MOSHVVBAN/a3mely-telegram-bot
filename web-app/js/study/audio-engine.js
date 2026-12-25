@@ -84,7 +84,7 @@ export class StudyAudioEngine {
     if (this.inputCtx.state === 'suspended') await this.inputCtx.resume();
 
     this.source = this.inputCtx.createMediaStreamSource(this.micStream);
-    this.processor = this.inputCtx.createScriptProcessor(2048, 1, 1);
+    this.processor = this.inputCtx.createScriptProcessor(4096, 1, 1);
 
     this.processor.onaudioprocess = (e) => {
       if (this.muted) return;

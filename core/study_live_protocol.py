@@ -16,10 +16,10 @@ from core.study_tools import STUDY_LIVE_TOOL_DECL, execute_study_tool_call
 
 logger = logging.getLogger("a3mely.study_live")
 
-_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "models/gemini-2.5-flash-native-audio-preview-09-2025")
+_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "models/gemini-2.5-flash-native-audio-preview-12-2025")
 _FALLBACK_LIVE_MODELS = [
     _LIVE_MODEL,
-    "models/gemini-2.5-flash-native-audio-preview-12-2025",
+    "models/gemini-2.5-flash-native-audio-preview-09-2025",
 ]
 _GEMINI_WS_URL = (
     "wss://generativelanguage.googleapis.com/ws/"
@@ -75,7 +75,7 @@ def _build_setup_message(
             "parts": [{"text": build_live_tutor_prompt(mode=mode, topic=topic, memory_context=memory_context)}]
         },
     }
-    if os.getenv("STUDY_LIVE_COMPRESSION", "0").strip() == "1":
+    if os.getenv("STUDY_LIVE_COMPRESSION", "1").strip() == "1":
         setup["contextWindowCompression"] = {"slidingWindow": {}}
     return {"setup": setup}
 
@@ -108,10 +108,11 @@ def _client_to_gemini_payload(
         text = str(msg.get("text") or "").strip()[:2000]
         if not text:
             return None
+        # Official Gemini Live fix: use `realtimeInput.text` during active audio sessions
+        # instead of mixing `clientContent` with `realtimeInput.audio` (a primary `1011` trigger).
         return {
-            "clientContent": {
-                "turns": [{"role": "user", "parts": [{"text": text}]}],
-                "turnComplete": True,
+            "realtimeInput": {
+                "text": text,
             }
         }
     return None

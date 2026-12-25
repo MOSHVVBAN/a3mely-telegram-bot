@@ -122,10 +122,10 @@ def build_study_live_router() -> APIRouter:
         last_frame: dict[str, str] = {}
         vision_state: dict[str, Any] = {"hash": "", "desc": "", "ts": 0.0, "busy": False}
         recent_turns: list[str] = []
-        session_state: dict[str, Any] = {"handle": "", "tool_busy": False}
+        session_state: dict[str, Any] = {"handle": "", "tool_busy": False, "tool_cooldown_until": 0.0}
         session_deadline = time.monotonic() + _MAX_SESSION_SECONDS
         silent_retries = 0
-        max_silent_retries = 4
+        max_silent_retries = 8
 
         async def _ensure_vision_desc(b64_data: str, mime: str, *, force: bool = False) -> str:
             from core.study_vision_sync import _frame_hash, describe_study_frame_sync
@@ -245,6 +245,13 @@ def build_study_live_router() -> APIRouter:
                     return
 
                 should_silent_retry = False
+                conn_started_at = time.monotonic()
+                gem_send_lock = asyncio.Lock()
+
+                async def _gem_send(obj: dict[str, Any]) -> None:
+                    async with gem_send_lock:
+                        await gem_ws.send(json.dumps(obj))
+
                 async with gem_ws:
                     async def client_to_gemini() -> None:
                         while True:
@@ -257,7 +264,10 @@ def build_study_live_router() -> APIRouter:
                             if kind == "ping":
                                 await websocket.send_json({"type": "pong"})
                                 continue
-                            if kind == "audio" and session_state.get("tool_busy"):
+                            if kind == "audio" and (
+                                session_state.get("tool_busy")
+                                or time.monotonic() < float(session_state.get("tool_cooldown_until") or 0.0)
+                            ):
                                 continue
                             if kind == "image" and msg.get("data"):
                                 b64 = str(msg["data"])
@@ -286,7 +296,7 @@ def build_study_live_router() -> APIRouter:
                                 msg = {**msg, "text": f"{prefix}\n\n{msg.get('text') or ''}"}
                             payload = _client_to_gemini_payload(msg)
                             if payload is not None:
-                                await gem_ws.send(json.dumps(payload))
+                                await _gem_send(payload)
 
                     async def gemini_to_client() -> None:
                         try:
@@ -319,8 +329,9 @@ def build_study_live_router() -> APIRouter:
                                     await websocket.send_json(event)
                                 if tool_resps:
                                     try:
-                                        await gem_ws.send(json.dumps({"toolResponse": {"functionResponses": tool_resps}}))
+                                        await _gem_send({"toolResponse": {"functionResponses": tool_resps}})
                                     finally:
+                                        session_state["tool_cooldown_until"] = time.monotonic() + 0.25
                                         session_state["tool_busy"] = False
                                 elif raw_obj.get("toolCall"):
                                     session_state["tool_busy"] = False
@@ -357,13 +368,21 @@ def build_study_live_router() -> APIRouter:
                             uid, _LAST_GOOD_MODEL, close_code, close_reason, exc, silent_retries, max_silent_retries,
                         )
                         if close_code == 1011:
+                            alive_sec = time.monotonic() - conn_started_at
+                            if alive_sec >= 25.0:
+                                # Session was healthy; reset retry budget for long calls
+                                silent_retries = 0
+                            elif session_state.get("handle"):
+                                # Drop poisoned server-side resume handle if crash happened quickly
+                                session_state["handle"] = ""
+                            session_state["tool_busy"] = False
                             if _LAST_GOOD_MODEL:
                                 _MODEL_COOLDOWN[_LAST_GOOD_MODEL] = time.time() + 15.0
                             _LAST_GOOD_MODEL = None
                             if silent_retries < max_silent_retries:
                                 silent_retries += 1
                                 should_silent_retry = True
-                                await asyncio.sleep(0.4)
+                                await asyncio.sleep(min(1.2, 0.35 * silent_retries))
                         if not should_silent_retry:
                             if close_code == 1011:
                                 await _enter_fallback()
