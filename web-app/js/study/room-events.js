@@ -82,11 +82,13 @@ export function bindStudyRoomEvents(el, ctx) {
       }
     } else {
       ctx.preparePresentationSlot('image', file.name || 'صورة المحاضرة');
-      ctx.getBoardCtrl()?.showImageFile(file);
-      ctx.sendWs({
-        type: 'text',
-        text: `[الطالب رفع صورة محاضرة "${file.name || 'slide'}" — بص عليها واشرح له منها وظلّل النقط المهمة بـ draw_on_board]`,
-      });
+      const ok = await ctx.getBoardCtrl()?.showImageFile(file);
+      if (ok) {
+        ctx.sendWs({
+          type: 'text',
+          text: `[الطالب رفع صورة محاضرة "${file.name || 'slide'}" — بص عليها واشرح له منها وظلّل النقط المهمة بـ draw_on_board]`,
+        });
+      }
     }
   };
   el.querySelector('#sr-upload-btn')?.addEventListener('click', (e) => {

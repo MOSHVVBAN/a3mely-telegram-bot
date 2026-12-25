@@ -22,6 +22,7 @@ _VISION_MODELS = (
     os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").strip(),
     "gemini-3.8-flash",
     "gemini-4-hydrogen",
+    "gemini-2.5-flash",
 )
 _CACHE: dict[str, str] = {}
 _MAX_CACHE = 40

@@ -170,17 +170,10 @@ def build_study_live_router() -> APIRouter:
 
         async def _enter_fallback() -> None:
             from core.study_voice_fallback import run_classic_voice_fallback
-
             await run_classic_voice_fallback(
-                websocket,
-                uid=uid,
-                mode=mode,
-                topic=topic,
-                last_frame=last_frame,
-                vision_state=vision_state,
-                recent_turns=recent_turns,
-                ensure_vision_fn=_ensure_vision_desc,
-                memory_context=memory_context,
+                websocket, uid=uid, mode=mode, topic=topic, last_frame=last_frame,
+                vision_state=vision_state, recent_turns=recent_turns,
+                ensure_vision_fn=_ensure_vision_desc, memory_context=memory_context,
             )
 
         if os.getenv("STUDY_FORCE_FALLBACK", "0").strip() == "1":
@@ -292,6 +285,10 @@ def build_study_live_router() -> APIRouter:
                                 last_frame["data"] = b64
                                 last_frame["mime"] = mime
                                 asyncio.create_task(_ensure_vision_desc(b64, mime))
+                                now_m = time.monotonic()
+                                if not session_state.get("tool_busy") and now_m - float(session_state.get("last_vid_ts") or 0.0) >= 3.5:
+                                    session_state["last_vid_ts"] = now_m
+                                    await _gem_send({"realtimeInput": {"video": {"mimeType": mime, "data": b64}}}, tag="video")
                                 continue
                             if kind == "clear_media":
                                 last_frame.clear()
@@ -301,10 +298,13 @@ def build_study_live_router() -> APIRouter:
                                 continue
                             if kind == "text" and msg.get("text"):
                                 raw_user_txt = str(msg["text"]).strip()
-                                _append_recent_turn(recent_turns, "الطالب", raw_user_txt)
-                                session_state["audio_pause_until"] = time.monotonic() + 0.30
-                                session_state["pending_user_text"] = raw_user_txt[:600]
-                                session_state["pending_since"] = time.monotonic()
+                                is_sys_nudge = raw_user_txt.startswith("[") and raw_user_txt.endswith("]")
+                                if not is_sys_nudge:
+                                    _append_recent_turn(recent_turns, "الطالب", raw_user_txt)
+                                session_state["audio_pause_until"] = time.monotonic() + 0.45
+                                if not raw_user_txt.startswith(("[الطالب ساكت", "[الطالب أوقف")):
+                                    session_state["pending_user_text"] = raw_user_txt[:600]
+                                    session_state["pending_since"] = time.monotonic()
                             if kind == "text" and last_frame.get("data"):
                                 try:
                                     desc = await asyncio.wait_for(

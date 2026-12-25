@@ -11,6 +11,8 @@ export class StudyCameraFeed {
     this.stream = null;
     this.videoEl = null;
     this.frameTimer = null;
+    this.lastFrameSig = '';
+    this.lastFrameSentAt = 0;
   }
 
   isActive() {
@@ -63,7 +65,13 @@ export class StudyCameraFeed {
     canvas.getContext('2d').drawImage(v, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
     const b64 = dataUrl.split(',')[1] || '';
-    if (b64) this.onFrame?.(b64, 'image/jpeg');
+    if (!b64) return;
+    const sig = `${b64.length}:${b64.slice(0, 64)}:${b64.slice(-64)}`;
+    const now = Date.now();
+    if (sig === this.lastFrameSig && now - this.lastFrameSentAt < 10_000) return;
+    this.lastFrameSig = sig;
+    this.lastFrameSentAt = now;
+    this.onFrame?.(b64, 'image/jpeg');
   }
 
   stop() {

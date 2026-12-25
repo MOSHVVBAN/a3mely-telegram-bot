@@ -30,6 +30,7 @@ _REST_MODELS = (
     os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").strip(),
     "gemini-3.8-flash",
     "gemini-4-hydrogen",
+    "gemini-2.5-flash",
 )
 _GENAI_CLIENT: Any = None
 _GENAI_CLIENT_KEY: str = ""
@@ -363,12 +364,18 @@ async def run_classic_voice_fallback(
                 del recent_turns[:-10]
 
             vision_desc = vision_state.get("desc") or ""
-            if not vision_desc and last_frame.get("data"):
-                vision_desc = await ensure_vision_fn(
-                    last_frame["data"],
-                    last_frame.get("mime") or "image/jpeg",
-                    force=True,
-                )
+            if last_frame.get("data"):
+                try:
+                    vision_desc = await asyncio.wait_for(
+                        ensure_vision_fn(
+                            last_frame["data"],
+                            last_frame.get("mime") or "image/jpeg",
+                            force=True,
+                        ),
+                        timeout=8.0,
+                    ) or vision_desc
+                except asyncio.TimeoutError:
+                    pass
 
             reply, tool_events = await asyncio.to_thread(
                 _generate_tutor_turn_sync,
@@ -389,28 +396,32 @@ async def run_classic_voice_fallback(
             for ev in tool_events:
                 await _safe_send(ev)
             await _safe_send({"type": "text", "text": reply})
-            pcm_bytes = await asyncio.to_thread(_synthesize_gemini_tts_pcm_sync, reply)
-            if ws_closed or my_seq != turn_seq:
-                return
-            if pcm_bytes:
+
+        if ws_closed or my_seq != turn_seq:
+            return
+        pcm_bytes = await asyncio.to_thread(_synthesize_gemini_tts_pcm_sync, reply)
+        if ws_closed or my_seq != turn_seq:
+            return
+        if pcm_bytes:
+            await _safe_send(
+                {
+                    "type": "audio",
+                    "data": base64.b64encode(pcm_bytes).decode("ascii"),
+                }
+            )
+        else:
+            mp3_bytes = await asyncio.to_thread(_synthesize_elevenlabs_mp3_sync, reply)
+            if not mp3_bytes:
+                mp3_bytes = await _synthesize_edge_tts_mp3(reply)
+            if mp3_bytes and not ws_closed and my_seq == turn_seq:
                 await _safe_send(
                     {
-                        "type": "audio",
-                        "data": base64.b64encode(pcm_bytes).decode("ascii"),
+                        "type": "audio_mp3",
+                        "data": base64.b64encode(mp3_bytes).decode("ascii"),
+                        "mime": "audio/mpeg",
                     }
                 )
-            else:
-                mp3_bytes = await asyncio.to_thread(_synthesize_elevenlabs_mp3_sync, reply)
-                if not mp3_bytes:
-                    mp3_bytes = await _synthesize_edge_tts_mp3(reply)
-                if mp3_bytes and not ws_closed and my_seq == turn_seq:
-                    await _safe_send(
-                        {
-                            "type": "audio_mp3",
-                            "data": base64.b64encode(mp3_bytes).decode("ascii"),
-                            "mime": "audio/mpeg",
-                        }
-                    )
+        if not ws_closed and my_seq == turn_seq:
             await _safe_send({"type": "turn_complete"})
 
     async def _transcribe_and_reply(pcm_bytes: bytes, *, my_seq: int) -> None:

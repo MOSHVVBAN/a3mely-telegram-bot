@@ -60,15 +60,12 @@ let userSpeakingTimer = null;
 function stopFallbackAudio({ resetStatus = false } = {}) {
   if (!currentFallbackAudio) return;
   try {
-    currentFallbackAudio.onended = null;
-    currentFallbackAudio.onerror = null;
+    currentFallbackAudio.onended = currentFallbackAudio.onerror = null;
     currentFallbackAudio.pause();
     currentFallbackAudio.src = '';
   } catch (_) {}
   currentFallbackAudio = null;
-  if (resetStatus && ws && ws.readyState === WebSocket.OPEN) {
-    setStatus('متصل الآن', 'live');
-  }
+  if (resetStatus && ws && ws.readyState === WebSocket.OPEN) setStatus('متصل الآن', 'live');
 }
 
 function ensureModal() {
@@ -96,7 +93,7 @@ function sendWs(payload) {
 }
 
 function startTimer() {
-  startedAt = Date.now();
+  if (!startedAt) startedAt = Date.now();
   clearInterval(timerId);
   const el = document.getElementById('sr-timer');
   timerId = setInterval(() => {
@@ -107,6 +104,7 @@ function startTimer() {
 function cleanupSession() {
   isClosingManually = true;
   isSessionReady = false;
+  startedAt = 0;
   stopFallbackAudio();
   reconnectAttempts = 0;
   clearTimeout(reconnectTimerId); reconnectTimerId = null;
@@ -129,13 +127,8 @@ function cleanupSession() {
   boardCtrl?.destroy();
 }
 
-function switchSideTab(tabName) {
-  switchRoomSideTab(overlayEl, tabName);
-}
-
-function syncPresentationButtons(mode) {
-  syncRoomPresentationButtons(overlayEl, mode);
-}
+const switchSideTab = (tabName) => switchRoomSideTab(overlayEl, tabName);
+const syncPresentationButtons = (mode) => syncRoomPresentationButtons(overlayEl, mode);
 
 function closePresentation({ notify = false } = {}) {
   const prev = activePresentation;
@@ -206,6 +199,7 @@ function bindEvents(el) {
           }
         }
         isMuted = false;
+        audioEngine?.unlockAudio?.();
         audioEngine?.setMuted(false);
         setStatus('متصل الآن', 'live');
         return false;
@@ -220,6 +214,7 @@ function bindEvents(el) {
       appendCaption('user', val);
       boardCtrl?.addTranscript('user', val);
       idleGuard?.touch();
+      audioEngine?.unlockAudio?.();
       stopFallbackAudio({ resetStatus: true });
       audioEngine?.interruptPlayback?.();
       sendWs({ type: 'text', text: val });
@@ -228,7 +223,8 @@ function bindEvents(el) {
       reconnectAttempts = 0;
       clearTimeout(reconnectTimerId);
       reconnectTimerId = null;
-      connectLive();
+      audioEngine.unlockAudio();
+  connectLive();
     },
     onEndSession: finishAndShowRecap,
     onQuickExit: closeStudyRoom,
@@ -324,6 +320,8 @@ function connectLive() {
             text: `[المكالمة بدأت للتو${topicHint} في وضع "${getModeLabel(currentMode)}" — ابادر أنت بالكلام فوراً: سلّم على الطالب بود وبطبيعية في جملة قصيرة أو جملتين واسأله تحب نبدأ بإيه النهارده]`,
           });
         }, 450);
+      } else if (activePresentation !== 'none') {
+        boardCtrl?.resendCurrentFrame?.();
       }
       return;
     }
@@ -485,6 +483,7 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
     onSpeakingChange: (speaking) => setStatus(speaking ? 'يتحدث الآن' : 'متصل الآن', speaking ? 'speaking' : 'live'),
   });
 
+  audioEngine.unlockAudio();
   connectLive();
 }
 

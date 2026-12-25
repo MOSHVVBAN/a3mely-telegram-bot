@@ -99,7 +99,16 @@ export class StudyAudioEngine {
     };
 
     this.source.connect(this.processor);
-    this.processor.connect(this.inputCtx.destination);
+    this.zeroGain = this.inputCtx.createGain();
+    this.zeroGain.gain.value = 0;
+    this.processor.connect(this.zeroGain);
+    this.zeroGain.connect(this.inputCtx.destination);
+  }
+
+  unlockAudio() {
+    try {
+      this.ensureOutputCtx();
+    } catch (_) {}
   }
 
   ensureOutputCtx() {
@@ -173,6 +182,7 @@ export class StudyAudioEngine {
     this.interruptPlayback();
     try {
       this.processor?.disconnect();
+      this.zeroGain?.disconnect();
     } catch (_) {}
     try {
       this.source?.disconnect();

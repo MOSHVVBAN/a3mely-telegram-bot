@@ -43,22 +43,34 @@ export class StudyBoardController {
   }
 
   showImageFile(file) {
-    if (!file) return;
+    if (!file) return Promise.resolve(false);
     this.stopScreenShare();
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || '');
-      if (!dataUrl) return;
-      const img = document.createElement('img');
-      img.src = dataUrl;
-      img.alt = file.name || 'slide';
-      this.mediaEl.innerHTML = '';
-      this.mediaEl.appendChild(img);
-      if (this.labelEl) this.labelEl.textContent = `معروض الآن: ${file.name || 'صورة المحاضرة'}`;
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        if (!dataUrl) { resolve(false); return; }
+        const img = document.createElement('img');
+        img.src = dataUrl;
+        img.alt = file.name || 'slide';
+        this.mediaEl.innerHTML = '';
+        this.mediaEl.appendChild(img);
+        if (this.labelEl) this.labelEl.textContent = `معروض الآن: ${file.name || 'صورة المحاضرة'}`;
+        img.onload = () => { this._emitCompressedImage(img, true); resolve(true); };
+        img.onerror = () => resolve(false);
+      };
+      reader.onerror = () => resolve(false);
+      reader.readAsDataURL(file);
+    });
+  }
 
-      img.onload = () => this._emitCompressedImage(img);
-    };
-    reader.readAsDataURL(file);
+  resendCurrentFrame() {
+    if (this.videoEl && this.videoEl.readyState >= 2) {
+      this._emitCompressedImage(this.videoEl, true);
+      return;
+    }
+    const img = this.mediaEl?.querySelector('img');
+    if (img && img.complete && img.naturalWidth) this._emitCompressedImage(img, true);
   }
 
   async toggleScreenShare() {
