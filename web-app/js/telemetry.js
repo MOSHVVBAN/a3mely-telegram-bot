@@ -1,6 +1,9 @@
 // Lightweight Client Telemetry, Global Error Catcher, Perf Metrics & Live Feature Flags
 import { formatApiLabel, formatButtonLabel } from './admin-labels.js';
 import { getApiBase, getSessionToken } from './config.js';
+import { showToast } from './ui.js';
+
+const ADMIN_CACHE_KEY = 'a3mely_admin_panel_cache_v1';
 
 let featureFlags = {};
 let isAdminUser = false;
@@ -189,6 +192,172 @@ function formatErrTime(tsSec) {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function renderAdminPanelData(data, tok, { card, kpiHost, flagsHost, statsHost, emailBadge }) {
+  isAdminUser = true;
+  applyAdminVisibilityToDom();
+  bindAdminActions();
+  card.style.display = '';
+  if (emailBadge) {
+    const idTag = data.admin_uid ? `ID: ${data.admin_uid}` : '';
+    emailBadge.textContent = [data.admin_email, idTag].filter(Boolean).join(' · ');
+  }
+
+  if (kpiHost) {
+    kpiHost.innerHTML = '';
+    const perf = data.perf || {};
+    const apiUsage = data.api_usage || {};
+    const avgMs = Number(perf.avg_latency_ms) || 0;
+    const okRate = perf.chat_ok_rate ?? 100;
+    const err24 = Number(perf.errors_24h) || 0;
+    const users24 = Number(perf.active_users_24h) || 0;
+    const apiCalls24 = Number(apiUsage.total_calls_24h) || 0;
+    kpiHost.append(
+      makeKpiCard('متوسط سرعة الرد', avgMs ? `${avgMs} ms` : '—'),
+      makeKpiCard('نسبة النجاح (24س)', `${okRate}%`),
+      makeKpiCard('الأخطاء (24س)', err24),
+      makeKpiCard('المستخدمون النشطون (24س)', users24),
+      makeKpiCard('طلبات الـ APIs (24س)', apiCalls24)
+    );
+  }
+
+  flagsHost.innerHTML = '';
+  (data.flags || []).forEach((f) => {
+    const row = document.createElement('label');
+    row.className = 'admin-flag-row';
+    const lbl = document.createElement('span');
+    lbl.textContent = String(f.label || f.key || '');
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.checked = Boolean(f.enabled);
+    chk.onchange = async () => {
+      const nextVal = chk.checked;
+      featureFlags[f.key] = nextVal;
+      f.enabled = nextVal;
+      applyFeatureFlagsToDom();
+      try {
+        localStorage.setItem(ADMIN_CACHE_KEY, JSON.stringify(data));
+      } catch (_) {}
+      try {
+        const res = await fetch(`${getApiBase()}/api/web/telemetry/flag`, {
+          method: 'POST',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+          body: JSON.stringify({ key: f.key, enabled: nextVal }),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || !j?.ok) throw new Error('save_failed');
+        showToast(nextVal ? `تم تفعيل: ${f.label || f.key}` : `تم إيقاف: ${f.label || f.key}`);
+      } catch (_) {
+        chk.checked = !nextVal;
+        featureFlags[f.key] = !nextVal;
+        f.enabled = !nextVal;
+        applyFeatureFlagsToDom();
+        showToast('تعذّر حفظ حالة الزر — جرّب تاني');
+      }
+    };
+    row.append(lbl, chk);
+    flagsHost.appendChild(row);
+  });
+
+  statsHost.innerHTML = '';
+  const apiProviders = (data.api_usage?.providers || []).slice(0, 12);
+  const apiBox = document.createElement('div');
+  apiBox.className = 'admin-stat-box';
+  const apiTitle = document.createElement('strong');
+  apiTitle.textContent = 'تفاصيل استخدام الـ APIs';
+  apiBox.appendChild(apiTitle);
+  if (!apiProviders.length) {
+    const empty = document.createElement('div');
+    empty.className = 'admin-stat-line';
+    empty.textContent = 'لا توجد طلبات API مسجّلة بعد';
+    apiBox.appendChild(empty);
+  } else {
+    apiProviders.forEach((p) => {
+      const item = document.createElement('div');
+      item.className = 'admin-err-item';
+      const top = document.createElement('div');
+      top.className = 'admin-stat-line';
+      const nm = document.createElement('span');
+      nm.style.fontWeight = '600';
+      nm.textContent = formatApiLabel(p.provider);
+      const countEl = document.createElement('span');
+      countEl.textContent = `اليوم: ${p.calls_24h} · الأسبوع: ${p.calls_7d}`;
+      top.append(nm, countEl);
+      item.appendChild(top);
+
+      const sub = document.createElement('div');
+      sub.className = 'admin-err-detail';
+      const parts = [`ناجح: ${p.ok_24h}`];
+      if (p.err_24h) parts.push(`فشل: ${p.err_24h}`);
+      if (p.avg_ms) parts.push(`السرعة: ${p.avg_ms} ms`);
+      sub.textContent = parts.join('  |  ');
+      item.appendChild(sub);
+      apiBox.appendChild(item);
+    });
+  }
+  statsHost.appendChild(apiBox);
+
+  const clicks = (data.top_clicks || []).slice(0, 10);
+  const errs = (data.recent_errors || []).slice(0, 10);
+
+  const clicksBox = document.createElement('div');
+  clicksBox.className = 'admin-stat-box';
+  const clicksTitle = document.createElement('strong');
+  clicksTitle.textContent = 'أكثر الميزات استخداماً';
+  clicksBox.appendChild(clicksTitle);
+  if (!clicks.length) {
+    const empty = document.createElement('div');
+    empty.className = 'admin-stat-line';
+    empty.textContent = 'لا توجد نقرات مسجّلة بعد';
+    clicksBox.appendChild(empty);
+  } else {
+    clicks.forEach((c) => {
+      const line = document.createElement('div');
+      line.className = 'admin-stat-line';
+      const nm = document.createElement('span');
+      nm.textContent = formatButtonLabel(c.name);
+      const hits = document.createElement('span');
+      hits.textContent = `${c.hits ?? 0} مرة`;
+      line.append(nm, hits);
+      clicksBox.appendChild(line);
+    });
+  }
+  statsHost.appendChild(clicksBox);
+
+  const errsBox = document.createElement('div');
+  errsBox.className = 'admin-stat-box';
+  const errsTitle = document.createElement('strong');
+  errsTitle.textContent = `آخر الأخطاء (${errs.length})`;
+  errsBox.appendChild(errsTitle);
+  if (!errs.length) {
+    const empty = document.createElement('div');
+    empty.className = 'admin-stat-line';
+    empty.textContent = 'لا توجد أخطاء مسجّلة ✓';
+    errsBox.appendChild(empty);
+  } else {
+    errs.forEach((e) => {
+      const item = document.createElement('div');
+      item.className = 'admin-err-item';
+      const top = document.createElement('div');
+      top.className = 'admin-stat-line';
+      const nm = document.createElement('span');
+      nm.textContent = String(e.name || 'error');
+      const tm = document.createElement('span');
+      tm.textContent = formatErrTime(e.created_at);
+      top.append(nm, tm);
+      item.appendChild(top);
+      if (e.detail) {
+        const det = document.createElement('div');
+        det.className = 'admin-err-detail';
+        det.textContent = String(e.detail).slice(0, 140);
+        item.appendChild(det);
+      }
+      errsBox.appendChild(item);
+    });
+  }
+  statsHost.appendChild(errsBox);
+}
+
 export async function loadAdminTelemetryPanel() {
   const card = document.getElementById('admin-telemetry-card');
   const kpiHost = document.getElementById('admin-kpi-grid');
@@ -204,24 +373,33 @@ export async function loadAdminTelemetryPanel() {
     return;
   }
 
+  const els = { card, kpiHost, flagsHost, statsHost, emailBadge };
+  // Instant 0ms paint from local cache while live data refreshes in parallel
   try {
-    const meResp = await fetch(`${getApiBase()}/api/web/admin/me`, {
-      headers: { Authorization: `Bearer ${tok}` },
-    });
+    const cached = JSON.parse(localStorage.getItem(ADMIN_CACHE_KEY) || 'null');
+    if (cached?.ok && Array.isArray(cached.flags)) {
+      renderAdminPanelData(cached, tok, els);
+    }
+  } catch (_) {}
+
+  try {
+    const [meResp, resp] = await Promise.all([
+      fetch(`${getApiBase()}/api/web/admin/me`, { headers: { Authorization: `Bearer ${tok}` } }),
+      fetch(`${getApiBase()}/api/web/telemetry/admin`, { headers: { Authorization: `Bearer ${tok}` } }),
+    ]);
+
     if (meResp.ok) {
       const meData = await meResp.json().catch(() => ({}));
       isAdminUser = Boolean(meData?.is_admin);
       applyAdminVisibilityToDom();
       renderOneTimeAdminClaimBox(meData, tok);
       if (!isAdminUser) {
+        localStorage.removeItem(ADMIN_CACHE_KEY);
         card.style.display = 'none';
         return;
       }
     }
 
-    const resp = await fetch(`${getApiBase()}/api/web/telemetry/admin`, {
-      headers: { Authorization: `Bearer ${tok}` },
-    });
     if (!resp.ok) {
       isAdminUser = false;
       applyAdminVisibilityToDom();
@@ -236,154 +414,12 @@ export async function loadAdminTelemetryPanel() {
       return;
     }
 
-    isAdminUser = true;
-    applyAdminVisibilityToDom();
-    bindAdminActions();
-    card.style.display = '';
-    if (emailBadge) {
-      const idTag = data.admin_uid ? `ID: ${data.admin_uid}` : '';
-      emailBadge.textContent = [data.admin_email, idTag].filter(Boolean).join(' · ');
-    }
-
-    if (kpiHost) {
-      kpiHost.innerHTML = '';
-      const perf = data.perf || {};
-      const apiUsage = data.api_usage || {};
-      const avgMs = Number(perf.avg_latency_ms) || 0;
-      const okRate = perf.chat_ok_rate ?? 100;
-      const err24 = Number(perf.errors_24h) || 0;
-      const users24 = Number(perf.active_users_24h) || 0;
-      const apiCalls24 = Number(apiUsage.total_calls_24h) || 0;
-      kpiHost.append(
-        makeKpiCard('متوسط سرعة الرد', avgMs ? `${avgMs} ms` : '—'),
-        makeKpiCard('نسبة النجاح (24س)', `${okRate}%`),
-        makeKpiCard('الأخطاء (24س)', err24),
-        makeKpiCard('المستخدمون النشطون (24س)', users24),
-        makeKpiCard('طلبات الـ APIs (24س)', apiCalls24)
-      );
-    }
-
-    flagsHost.innerHTML = '';
-    (data.flags || []).forEach((f) => {
-      const row = document.createElement('label');
-      row.className = 'admin-flag-row';
-      const lbl = document.createElement('span');
-      lbl.textContent = String(f.label || f.key || '');
-      const chk = document.createElement('input');
-      chk.type = 'checkbox';
-      chk.checked = Boolean(f.enabled);
-      chk.onchange = async () => {
-        const nextVal = chk.checked;
-        featureFlags[f.key] = nextVal;
-        applyFeatureFlagsToDom();
-        await fetch(`${getApiBase()}/api/web/telemetry/flag`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
-          body: JSON.stringify({ key: f.key, enabled: nextVal }),
-        }).catch(() => {});
-      };
-      row.append(lbl, chk);
-      flagsHost.appendChild(row);
-    });
-
-    statsHost.innerHTML = '';
-    const apiProviders = (data.api_usage?.providers || []).slice(0, 12);
-    const apiBox = document.createElement('div');
-    apiBox.className = 'admin-stat-box';
-    const apiTitle = document.createElement('strong');
-    apiTitle.textContent = 'تفاصيل استخدام الـ APIs';
-    apiBox.appendChild(apiTitle);
-    if (!apiProviders.length) {
-      const empty = document.createElement('div');
-      empty.className = 'admin-stat-line';
-      empty.textContent = 'لا توجد طلبات API مسجّلة بعد';
-      apiBox.appendChild(empty);
-    } else {
-      apiProviders.forEach((p) => {
-        const item = document.createElement('div');
-        item.className = 'admin-err-item';
-        const top = document.createElement('div');
-        top.className = 'admin-stat-line';
-        const nm = document.createElement('span');
-        nm.style.fontWeight = '600';
-        nm.textContent = formatApiLabel(p.provider);
-        const countEl = document.createElement('span');
-        countEl.textContent = `اليوم: ${p.calls_24h} · الأسبوع: ${p.calls_7d}`;
-        top.append(nm, countEl);
-        item.appendChild(top);
-
-        const sub = document.createElement('div');
-        sub.className = 'admin-err-detail';
-        const parts = [`ناجح: ${p.ok_24h}`];
-        if (p.err_24h) parts.push(`فشل: ${p.err_24h}`);
-        if (p.avg_ms) parts.push(`السرعة: ${p.avg_ms} ms`);
-        sub.textContent = parts.join('  |  ');
-        item.appendChild(sub);
-        apiBox.appendChild(item);
-      });
-    }
-    statsHost.appendChild(apiBox);
-
-    const clicks = (data.top_clicks || []).slice(0, 10);
-    const errs = (data.recent_errors || []).slice(0, 10);
-
-    const clicksBox = document.createElement('div');
-    clicksBox.className = 'admin-stat-box';
-    const clicksTitle = document.createElement('strong');
-    clicksTitle.textContent = 'أكثر الميزات استخداماً';
-    clicksBox.appendChild(clicksTitle);
-    if (!clicks.length) {
-      const empty = document.createElement('div');
-      empty.className = 'admin-stat-line';
-      empty.textContent = 'لا توجد نقرات مسجّلة بعد';
-      clicksBox.appendChild(empty);
-    } else {
-      clicks.forEach((c) => {
-        const line = document.createElement('div');
-        line.className = 'admin-stat-line';
-        const nm = document.createElement('span');
-        nm.textContent = formatButtonLabel(c.name);
-        const hits = document.createElement('span');
-        hits.textContent = `${c.hits ?? 0} مرة`;
-        line.append(nm, hits);
-        clicksBox.appendChild(line);
-      });
-    }
-    statsHost.appendChild(clicksBox);
-
-    const errsBox = document.createElement('div');
-    errsBox.className = 'admin-stat-box';
-    const errsTitle = document.createElement('strong');
-    errsTitle.textContent = `آخر الأخطاء (${errs.length})`;
-    errsBox.appendChild(errsTitle);
-    if (!errs.length) {
-      const empty = document.createElement('div');
-      empty.className = 'admin-stat-line';
-      empty.textContent = 'لا توجد أخطاء مسجّلة ✓';
-      errsBox.appendChild(empty);
-    } else {
-      errs.forEach((e) => {
-        const item = document.createElement('div');
-        item.className = 'admin-err-item';
-        const top = document.createElement('div');
-        top.className = 'admin-stat-line';
-        const nm = document.createElement('span');
-        nm.textContent = String(e.name || 'error');
-        const tm = document.createElement('span');
-        tm.textContent = formatErrTime(e.created_at);
-        top.append(nm, tm);
-        item.appendChild(top);
-        if (e.detail) {
-          const det = document.createElement('div');
-          det.className = 'admin-err-detail';
-          det.textContent = String(e.detail).slice(0, 140);
-          item.appendChild(det);
-        }
-        errsBox.appendChild(item);
-      });
-    }
-    statsHost.appendChild(errsBox);
+    try {
+      localStorage.setItem(ADMIN_CACHE_KEY, JSON.stringify(data));
+    } catch (_) {}
+    renderAdminPanelData(data, tok, els);
   } catch (_) {
+    if (!card.style.display) return;
     card.style.display = 'none';
   }
 }

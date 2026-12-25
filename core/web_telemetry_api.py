@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
@@ -81,6 +82,13 @@ def build_web_telemetry_router() -> APIRouter:
         from core.web_telemetry import set_feature_flag
 
         ok = set_feature_flag(req.key, req.enabled)
+        if ok:
+            try:
+                from core.brain_backup import backup_db_snapshot
+
+                asyncio.create_task(asyncio.to_thread(backup_db_snapshot))
+            except Exception:
+                pass
         return {"ok": ok}
 
     @router.post("/telemetry/errors/clear")

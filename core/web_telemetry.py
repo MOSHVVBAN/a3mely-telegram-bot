@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 _DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
+_INITIALIZED_DBS: set[str] = set()
 
 DEFAULT_FEATURE_FLAGS: dict[str, tuple[str, bool]] = {
     "self_hosted_llm": ("موديل اعملي الذاتي (Qwen LoRA)", False),
@@ -32,37 +33,41 @@ DEFAULT_FEATURE_FLAGS: dict[str, tuple[str, bool]] = {
 
 
 def _db() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(_DB_PATH), timeout=5.0)
+    db_str = str(_DB_PATH)
+    conn = sqlite3.connect(db_str, timeout=5.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS web_feature_flags (
-            flag_key TEXT PRIMARY KEY,
-            label TEXT NOT NULL,
-            enabled INTEGER NOT NULL DEFAULT 1,
-            updated_at REAL NOT NULL
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS web_telemetry_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL DEFAULT 0,
-            event_type TEXT NOT NULL,
-            name TEXT NOT NULL,
-            detail TEXT NOT NULL DEFAULT '',
-            created_at REAL NOT NULL
-        )
-        """
-    )
-    now = time.time()
-    for k, (lbl, default_on) in DEFAULT_FEATURE_FLAGS.items():
+    if db_str not in _INITIALIZED_DBS:
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.execute(
-            "INSERT OR IGNORE INTO web_feature_flags (flag_key, label, enabled, updated_at) VALUES (?, ?, ?, ?)",
-            (k, lbl, 1 if default_on else 0, now),
+            """
+            CREATE TABLE IF NOT EXISTS web_feature_flags (
+                flag_key TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                updated_at REAL NOT NULL
+            )
+            """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS web_telemetry_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL DEFAULT 0,
+                event_type TEXT NOT NULL,
+                name TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL
+            )
+            """
+        )
+        now = time.time()
+        for k, (lbl, default_on) in DEFAULT_FEATURE_FLAGS.items():
+            conn.execute(
+                "INSERT OR IGNORE INTO web_feature_flags (flag_key, label, enabled, updated_at) VALUES (?, ?, ?, ?)",
+                (k, lbl, 1 if default_on else 0, now),
+            )
+        conn.commit()
+        _INITIALIZED_DBS.add(db_str)
     return conn
 
 
