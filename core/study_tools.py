@@ -37,52 +37,6 @@ STUDY_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "draw_on_board",
-        "description": (
-            "Draw live hand-drawn annotations directly on the student's slide/PDF or notebook board "
-            "like a human tutor using Samsung Notes. All coordinates are normalized 0..1000 "
-            "(0,0 = top-left, 1000,1000 = bottom-right)."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "shape": {
-                    "type": "STRING",
-                    "enum": ["circle", "underline", "arrow", "highlight", "text"],
-                    "description": "Annotation shape to draw with live animation.",
-                },
-                "x": {"type": "NUMBER", "description": "Start/center X (0..1000)."},
-                "y": {"type": "NUMBER", "description": "Start/center Y (0..1000)."},
-                "x2": {"type": "NUMBER", "description": "End X for arrow/underline (0..1000)."},
-                "y2": {"type": "NUMBER", "description": "End Y for arrow/underline (0..1000)."},
-                "r": {"type": "NUMBER", "description": "Radius for circle (0..400)."},
-                "w": {"type": "NUMBER", "description": "Width for highlight box (0..1000)."},
-                "h": {"type": "NUMBER", "description": "Height for highlight box (0..500)."},
-                "color": {"type": "STRING", "description": "Hex color like #ec4899, #eab308, #2563eb, #16a34a."},
-                "text": {"type": "STRING", "description": "Short label/note to write (optional except for shape=text)."},
-            },
-            "required": ["shape", "x", "y"],
-        },
-    },
-    {
-        "name": "laser_point",
-        "description": (
-            "Point a smooth glowing red laser pointer at a specific line, formula, or step on the student's "
-            "slide/PDF/camera view while explaining it. Fades out automatically after ~2.4 seconds."
-        ),
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "x": {"type": "NUMBER", "description": "Start X (0..1000)."},
-                "y": {"type": "NUMBER", "description": "Start Y (0..1000)."},
-                "x2": {"type": "NUMBER", "description": "Optional end X to sweep along a line (0..1000)."},
-                "y2": {"type": "NUMBER", "description": "Optional end Y to sweep along a line (0..1000)."},
-                "label": {"type": "STRING", "description": "Optional tiny label (2-3 words max)."},
-            },
-            "required": ["x", "y"],
-        },
-    },
-    {
         "name": "flag_weak_point",
         "description": (
             "Silently record a concept the student struggled with, asked to repeat, or missed in an oral quiz "

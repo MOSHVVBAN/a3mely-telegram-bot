@@ -105,9 +105,7 @@ def describe_study_frame_sync(b64_data: str, mime: str = "image/jpeg") -> str:
         "Read the EXACT visible content of this study screen/slide/page. "
         "Transcribe every question, math equation, matrix, code snippet, and multiple-choice option accurately. "
         "Identify the exact subject/topic strictly from what is visibly written (do NOT guess if unclear). "
-        "Also add a short `REGIONS:` section at the end listing 2-5 key visible elements with normalized 0..1000 coordinates "
-        "`label: x=<left>, y=<top>, w=<width>, h=<height>` (e.g. main prompt, main equation/diagram/block, options list) "
-        "so a tutor can highlight or laser-point accurately. Be concise and factual (max 220 words)."
+        "Be concise and factual (max 200 words)."
     )
 
     try:

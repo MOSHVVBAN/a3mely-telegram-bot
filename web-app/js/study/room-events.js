@@ -55,7 +55,7 @@ export function bindStudyRoomEvents(el, ctx) {
       if (!(await ctx.getBoardCtrl()?.toggleScreenShare())) { ctx.closePresentation(); return; }
       ctx.sendWs({
         type: 'text',
-        text: '[الطالب بدأ مشاركة الشاشة الآن — بص على الصور اللي بتوصلك كل ثانيتين واشرح له وظلّل واكتب فوق الشاشة بـ draw_on_board لما تحتاج]',
+        text: '[الطالب بدأ مشاركة الشاشة الآن — بص على المحتوى الظاهر قدامك واشرحه له بوضوح واكتب القواعد أو المعادلات المهمة في write_whiteboard]',
       });
     } catch (err) {
       ctx.closePresentation();
@@ -86,7 +86,7 @@ export function bindStudyRoomEvents(el, ctx) {
       if (ok) {
         ctx.sendWs({
           type: 'text',
-          text: `[الطالب رفع صورة محاضرة "${file.name || 'slide'}" — بص عليها واشرح له منها وظلّل النقط المهمة بـ draw_on_board]`,
+          text: `[الطالب رفع صورة محاضرة "${file.name || 'slide'}" — بص عليها واشرحها له بوضوح]`,
         });
       }
     }
