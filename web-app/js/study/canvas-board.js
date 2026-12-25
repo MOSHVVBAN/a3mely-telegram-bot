@@ -22,6 +22,7 @@ export class StudyCanvasBoard {
     this.activeStroke = null;
     this.resizeObs = null;
     this.animQueue = Promise.resolve();
+    this.fadeRafId = null;
 
     this._mount();
   }
@@ -188,6 +189,7 @@ export class StudyCanvasBoard {
       const r = (a.r / 1000) * Math.min(mr.width, mr.height);
       const bw = (a.w / 1000) * mr.width;
       const bh = (a.h / 1000) * mr.height;
+      ctx.globalAlpha = s.fadeAlpha ?? 1;
       ctx.strokeStyle = a.color || '#ec4899';
       ctx.fillStyle = a.color || '#ec4899';
 
@@ -221,25 +223,32 @@ export class StudyCanvasBoard {
         }
       } else if (s.data.shape === 'highlight') {
         const clampedX = Math.max(mr.left, Math.min(x, mr.left + mr.width - 12));
-        const clampedY = Math.max(mr.top, Math.min(y, mr.top + mr.height - 18));
+        const clampedY = Math.max(mr.top, Math.min(y, mr.top + mr.height - 16));
         const maxW = Math.max(12, mr.left + mr.width - clampedX);
-        const maxH = Math.max(18, mr.top + mr.height - clampedY);
-        const hw = Math.min(maxW, Math.max(12, bw * progress));
+        const maxH = Math.max(16, Math.min(mr.height * 0.24, mr.top + mr.height - clampedY));
+        const hw = Math.min(maxW, Math.max(16, bw * progress));
         const hh = Math.min(maxH, Math.max(18, bh));
+        const fade = s.fadeAlpha ?? 1;
         ctx.save();
-        ctx.globalAlpha = 0.32;
+        ctx.globalAlpha = 0.18 * fade;
         ctx.fillStyle = a.color || '#eab308';
         if (ctx.roundRect) {
           ctx.beginPath();
-          ctx.roundRect(clampedX, clampedY, hw, hh, 6);
+          ctx.roundRect(clampedX, clampedY, hw, hh, 8);
           ctx.fill();
         } else {
           ctx.fillRect(clampedX, clampedY, hw, hh);
         }
-        ctx.globalAlpha = 0.85;
-        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.45 * fade;
+        ctx.lineWidth = 1.25;
         ctx.strokeStyle = a.color || '#eab308';
-        ctx.strokeRect(clampedX, clampedY, hw, hh);
+        if (ctx.roundRect) {
+          ctx.beginPath();
+          ctx.roundRect(clampedX, clampedY, hw, hh, 8);
+          ctx.stroke();
+        } else {
+          ctx.strokeRect(clampedX, clampedY, hw, hh);
+        }
         ctx.restore();
       }
       if (a.text && progress > 0.65) {
@@ -281,33 +290,39 @@ export class StudyCanvasBoard {
     this.animQueue = this.animQueue.then(
       () =>
         new Promise((resolve) => {
-          const stroke = { type: 'ai', data: annotation };
-          const duration = annotation.shape === 'text' ? 420 : 620;
+          const stroke = { type: 'ai', data: annotation, createdAt: performance.now(), ttlMs: 8500, fadeAlpha: 1 };
+          // Keep at most 2 active AI highlights/annotations so the slide never gets cluttered
+          const aiStrokes = this.strokes.filter((s) => s.type === 'ai');
+          if (aiStrokes.length >= 2) {
+            const oldest = aiStrokes[0];
+            const idx = this.strokes.indexOf(oldest);
+            if (idx >= 0) this.strokes.splice(idx, 1);
+          }
+          const duration = annotation.shape === 'text' ? 420 : 580;
           const start = performance.now();
-          const { w, h } = this._dims();
 
           const step = (now) => {
             const t = Math.min(1, (now - start) / duration);
             this.redrawAll();
             this._renderStroke(stroke, t);
 
-            // Show floating pen cursor following the stroke tip
+            // Show floating pen cursor following the stroke tip inside media rect
             if (this.cursorEl && t < 1) {
-              let px = (annotation.x / 1000) * w;
-              let py = (annotation.y / 1000) * h;
+              const mr = getRenderedMediaRect(this.hostEl);
+              let px = mr.left + (annotation.x / 1000) * mr.width;
+              let py = mr.top + (annotation.y / 1000) * mr.height;
               if (annotation.shape === 'circle') {
-                const r = (annotation.r / 1000) * Math.min(w, h);
+                const r = (annotation.r / 1000) * Math.min(mr.width, mr.height);
                 const ang = -Math.PI / 2 + Math.PI * 2 * t;
                 px += Math.cos(ang) * r * 1.12;
                 py += Math.sin(ang) * r * 0.85;
               } else if (annotation.shape === 'arrow' || annotation.shape === 'underline') {
-                px += ((annotation.x2 - annotation.x) / 1000) * w * t;
-                py += ((annotation.y2 - annotation.y) / 1000) * h * t;
+                px += ((annotation.x2 - annotation.x) / 1000) * mr.width * t;
+                py += ((annotation.y2 - annotation.y) / 1000) * mr.height * t;
               } else if (annotation.shape === 'highlight') {
-                px += (annotation.w / 1000) * w * t;
+                px += (annotation.w / 1000) * mr.width * t;
               }
               this.cursorEl.style.opacity = '1';
-              this.cursorEl.style.borderColor = annotation.color || '#ec4899';
               this.cursorEl.style.border = `1.5px solid ${annotation.color || '#ec4899'}`;
               this.cursorEl.style.transform = `translate(${px}px, ${py - 28}px)`;
             }
@@ -316,14 +331,51 @@ export class StudyCanvasBoard {
               requestAnimationFrame(step);
             } else {
               if (this.cursorEl) this.cursorEl.style.opacity = '0';
+              stroke.createdAt = performance.now();
               this.strokes.push(stroke);
               this.redrawAll();
+              this._ensureFadeLoop();
               resolve();
             }
           };
           requestAnimationFrame(step);
         }),
     );
+  }
+
+  _ensureFadeLoop() {
+    if (this.fadeRafId) return;
+    const tick = (now) => {
+      let hasAi = false;
+      let changed = false;
+      for (let i = this.strokes.length - 1; i >= 0; i--) {
+        const s = this.strokes[i];
+        if (s.type !== 'ai') continue;
+        const age = now - (s.createdAt || now);
+        const ttl = s.ttlMs || 8500;
+        if (age >= ttl) {
+          this.strokes.splice(i, 1);
+          changed = true;
+          continue;
+        }
+        hasAi = true;
+        const fadeStart = ttl - 1400;
+        if (age > fadeStart) {
+          s.fadeAlpha = Math.max(0, 1 - (age - fadeStart) / 1400);
+          changed = true;
+        }
+      }
+      if (changed) this.redrawAll();
+      if (hasAi) this.fadeRafId = requestAnimationFrame(tick);
+      else this.fadeRafId = null;
+    };
+    this.fadeRafId = requestAnimationFrame(tick);
+  }
+
+  clearAiAnnotations() {
+    const before = this.strokes.length;
+    this.strokes = this.strokes.filter((s) => s.type !== 'ai');
+    if (this.strokes.length !== before) this.redrawAll();
   }
 
   redrawAll() {
@@ -344,6 +396,7 @@ export class StudyCanvasBoard {
   }
 
   destroy() {
+    if (this.fadeRafId) { cancelAnimationFrame(this.fadeRafId); this.fadeRafId = null; }
     this.resizeObs?.disconnect();
     this.canvas?.remove();
     this.cursorEl?.remove();

@@ -410,6 +410,7 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
     onPageFrame: (base64, mime) => { if (activePresentation === 'pdf') sendWs({ type: 'image', data: base64, mime }); },
     onPageNudge: (page, total, fileName) => {
       if (activePresentation !== 'pdf') return;
+      canvasBoard?.clearAiAnnotations?.();
       stopFallbackAudio({ resetStatus: true });
       audioEngine?.interruptPlayback?.();
       sendWs({
