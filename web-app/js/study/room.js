@@ -742,7 +742,8 @@ async function finishAndShowRecap() {
   const body = document.getElementById('sr-body');
   const controls = document.getElementById('sr-controls');
   if (controls) controls.style.display = 'none';
-  if (body && transcript.length >= 12) {
+  const hasStudentTurn = (boardCtrl?.transcript || []).some((m) => m.role === 'user' && String(m.text || '').trim().length >= 2);
+  if (body && hasStudentTurn && transcript.length >= 40) {
     body.innerHTML = `<div class="sr-recap-box"><strong>جاري تجهيز ملخص المكالمة...</strong></div>`;
     try {
       const resp = await fetch(`${getApiBase()}/api/web/study/recap`, {
