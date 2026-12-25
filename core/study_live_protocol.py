@@ -209,6 +209,40 @@ def _append_recent_turn(recent_turns: list[str], role_lbl: str, chunk: str, *, m
         del recent_turns[:-max_turns]
 
 
+def build_reconnect_restore_payload(
+    *,
+    vision_desc: str = "",
+    recent_turns: list[str] | None = None,
+    pending_user_text: str = "",
+) -> dict[str, Any] | None:
+    """Build a silent context restoration payload for a fresh Gemini Live socket."""
+    ctx_parts: list[str] = []
+    if vision_desc:
+        ctx_parts.append(f"[محتوى الشاشة الحالي الفعلي:\n{vision_desc}]")
+    if recent_turns:
+        ctx_parts.append("[آخر جزء من الحوار:\n" + "\n".join(recent_turns[-8:]) + "]")
+    pending = (pending_user_text or "").strip()
+    if not ctx_parts and not pending:
+        return None
+    if pending:
+        restore_text = (
+            "سياق استمرار نفس الجلسة (لا ترحّب من جديد — رد مباشرة على آخر رسالة للطالب):\n\n"
+            + "\n\n".join(ctx_parts)
+            + f"\n\nرسالة الطالب الآن: {pending}"
+        )
+    else:
+        restore_text = (
+            "سياق استمرار نفس الجلسة (لا ترحّب من جديد ولا تسأل نكمل إيه — كمّل الشرح من آخر نقطة وقفنا عندها مباشرة):\n\n"
+            + "\n\n".join(ctx_parts)
+        )
+    return {
+        "clientContent": {
+            "turns": [{"role": "user", "parts": [{"text": restore_text}]}],
+            "turnComplete": bool(pending),
+        }
+    }
+
+
 def extract_recap_title_and_body(raw_text: str, fallback_topic: str = "") -> tuple[str, str]:
     """Extract optional `TITLE: ...` header from recap output and return `(clean_title, clean_body)`."""
     text = (raw_text or "").strip()

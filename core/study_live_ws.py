@@ -26,6 +26,7 @@ from core.study_live_protocol import (
     _client_to_gemini_payload,
     _extract_ws_error_msg,
     _parse_gemini_event,
+    build_reconnect_restore_payload,
     extract_recap_title_and_body,
     generate_study_recap_text,
 )
@@ -128,6 +129,9 @@ def build_study_live_router() -> APIRouter:
             "audio_pause_until": 0.0,
             "enable_compression": True,
             "enable_tools": True,
+            "last_vision_hash": "",
+            "pending_user_text": "",
+            "pending_since": 0.0,
         }
         session_deadline = time.monotonic() + _MAX_SESSION_SECONDS
         silent_retries = 0
@@ -229,26 +233,18 @@ def build_study_live_router() -> APIRouter:
                             if silent_retries == 0:
                                 await websocket.send_json({"type": "ready"})
                             else:
-                                ctx_parts: list[str] = []
+                                pending_txt = str(session_state.get("pending_user_text") or "").strip()
                                 if vision_state.get("desc"):
-                                    ctx_parts.append(f"[محتوى الشاشة الحالي الفعلي:\n{vision_state['desc']}]")
-                                if recent_turns:
-                                    ctx_parts.append("[آخر جزء من الحوار:\n" + "\n".join(recent_turns[-8:]) + "]")
-                                if ctx_parts:
-                                    restore_text = (
-                                        "سياق استمرار نفس الجلسة (لا ترحّب من جديد ولا تسأل نكمل إيه — كمّل الشرح من آخر نقطة وقفنا عندها مباشرة):\n\n"
-                                        + "\n\n".join(ctx_parts)
-                                    )
-                                    await conn.send(
-                                        json.dumps(
-                                            {
-                                                "clientContent": {
-                                                    "turns": [{"role": "user", "parts": [{"text": restore_text}]}],
-                                                    "turnComplete": False,
-                                                }
-                                            }
-                                        )
-                                    )
+                                    session_state["last_vision_hash"] = vision_state.get("hash") or ""
+                                restore_payload = build_reconnect_restore_payload(
+                                    vision_desc=str(vision_state.get("desc") or ""),
+                                    recent_turns=recent_turns,
+                                    pending_user_text=pending_txt,
+                                )
+                                if restore_payload:
+                                    await conn.send(json.dumps(restore_payload))
+                                    if pending_txt:
+                                        session_state["pending_since"] = time.monotonic()
                             break
                         logger.warning("Gemini Live model %s rejected setup: %s", model_name, str(first_raw)[:300])
                         await conn.close()
@@ -298,10 +294,14 @@ def build_study_live_router() -> APIRouter:
                                 last_frame.clear()
                                 vision_state["hash"] = ""
                                 vision_state["desc"] = ""
+                                session_state["last_vision_hash"] = ""
                                 continue
                             if kind == "text" and msg.get("text"):
-                                _append_recent_turn(recent_turns, "الطالب", str(msg["text"]))
-                                session_state["audio_pause_until"] = time.monotonic() + 0.25
+                                raw_user_txt = str(msg["text"]).strip()
+                                _append_recent_turn(recent_turns, "الطالب", raw_user_txt)
+                                session_state["audio_pause_until"] = time.monotonic() + 0.30
+                                session_state["pending_user_text"] = raw_user_txt[:600]
+                                session_state["pending_since"] = time.monotonic()
                             if kind == "text" and last_frame.get("data"):
                                 try:
                                     desc = await asyncio.wait_for(
@@ -314,12 +314,25 @@ def build_study_live_router() -> APIRouter:
                                     )
                                 except asyncio.TimeoutError:
                                     desc = vision_state.get("desc") or ""
-                                prefix = (
-                                    f"[محتوى الشاشة الحالي الفعلي (التزم به حرفياً ولا تخمن أي مادة أخرى):\n{desc}]"
-                                    if desc
-                                    else "[تنبيه: لم أستطع قراءة نص الشاشة الآن — ممنوع التخمين! اطلب من الطالب بلطف يقرأ السؤال أو يرفع صورة أوضح.]"
-                                )
-                                msg = {**msg, "text": f"{prefix}\n\n{msg.get('text') or ''}"}
+                                cur_vh = vision_state.get("hash") or ""
+                                # Only inject the full screen description when the screen actually changed
+                                if desc and cur_vh != session_state.get("last_vision_hash"):
+                                    session_state["last_vision_hash"] = cur_vh
+                                    msg = {
+                                        **msg,
+                                        "text": (
+                                            "[محتوى الشاشة الحالي الفعلي (التزم به حرفياً ولا تخمن أي مادة أخرى):\n"
+                                            f"{desc}]\n\n{msg.get('text') or ''}"
+                                        ),
+                                    }
+                                elif not desc and not session_state.get("last_vision_hash"):
+                                    msg = {
+                                        **msg,
+                                        "text": (
+                                            "[تنبيه: لم أستطع قراءة نص الشاشة الآن — ممنوع التخمين! اطلب من الطالب بلطف يقرأ السؤال أو يرفع صورة أوضح.]\n\n"
+                                            f"{msg.get('text') or ''}"
+                                        ),
+                                    }
                             payload = _client_to_gemini_payload(msg)
                             if payload is not None:
                                 if kind == "audio":
@@ -343,6 +356,9 @@ def build_study_live_router() -> APIRouter:
                                 for event in events:
                                     ev_type = event.get("type")
                                     ev_text = event.get("text")
+                                    if ev_type in ("audio", "text", "turn_complete"):
+                                        session_state["pending_user_text"] = ""
+                                        session_state["pending_since"] = 0.0
                                     if ev_type in ("user_text", "text") and ev_text:
                                         _append_recent_turn(
                                             recent_turns,
@@ -378,15 +394,36 @@ def build_study_live_router() -> APIRouter:
                                 diag["audio_pkts"],
                             )
 
+                    async def silence_watchdog() -> None:
+                        while True:
+                            await asyncio.sleep(1.5)
+                            if (
+                                session_state.get("pending_user_text")
+                                and session_state.get("pending_since")
+                                and (time.monotonic() - float(session_state["pending_since"])) >= 9.0
+                            ):
+                                logger.warning(
+                                    "STUDY_LIVE_STALL uid=%s no reply after 9s for pending text; reconnecting silently",
+                                    uid,
+                                )
+                                return
+
                     c2g = asyncio.create_task(client_to_gemini())
                     g2c = asyncio.create_task(gemini_to_client())
+                    wdg = asyncio.create_task(silence_watchdog())
                     done, pending = await asyncio.wait(
-                        [c2g, g2c],
+                        [c2g, g2c, wdg],
                         timeout=remaining_sec,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                     for p in pending:
                         p.cancel()
+                    if wdg in done and c2g not in done and g2c not in done:
+                        if silent_retries < max_silent_retries:
+                            silent_retries += 1
+                            should_silent_retry = True
+                            continue
+                        break
                     if not done:
                         try:
                             await websocket.send_json({"type": "timeout", "message": "انتهى وقت الجلسة — جاري تجهيز الملخص"})
