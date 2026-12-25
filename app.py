@@ -3,10 +3,12 @@ import asyncio
 import logging
 import os
 from pathlib import Path
+import signal
 import threading
 
 import gradio as gr
 from aiogram import Bot
+from aiogram.exceptions import TelegramConflictError
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -75,8 +77,54 @@ from features.vault import init_vault_table
 
 logging.basicConfig(level=logging.INFO)
 STATE: dict = {"loop": None, "bot": None, "status": "starting..."}
+_SHUTTING_DOWN = threading.Event()
+_BOT_THREAD_LOCK = threading.Lock()
+_BOT_THREAD_STARTED = False
 APK_PATH = Path(__file__).parent / "static" / "a3mely-companion.apk"
 PC_EXE_PATH = Path(__file__).parent / "static" / "A3MELY-PC-Agent.exe"
+
+
+async def _wait_for_free_polling_slot(tg_bot: Bot, max_wait_sec: float = 24.0) -> None:
+    """Wait quietly during HF Spaces rolling deploys until the old container releases `getUpdates`."""
+    deadline = asyncio.get_running_loop().time() + max_wait_sec
+    attempt = 0
+    while not _SHUTTING_DOWN.is_set():
+        attempt += 1
+        try:
+            await tg_bot.get_updates(limit=1, timeout=0)
+            if attempt > 1:
+                logging.info("Telegram polling slot acquired cleanly after %d probes.", attempt)
+            return
+        except TelegramConflictError:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                logging.warning("Polling slot still busy after %.0fs; proceeding to start_polling.", max_wait_sec)
+                return
+            await asyncio.sleep(min(2.0, remaining))
+        except Exception as exc:
+            logging.warning("Polling pre-check skipped (%s); proceeding to start_polling.", exc)
+            return
+
+
+def _install_graceful_shutdown() -> None:
+    """Release Telegram `getUpdates` immediately when HF Spaces sends SIGTERM to the old container."""
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+
+    def _on_sigterm(signum, frame):
+        _SHUTTING_DOWN.set()
+        loop = STATE.get("loop")
+        if loop and loop.is_running():
+            try:
+                asyncio.run_coroutine_threadsafe(bot_module.dp.stop_polling(), loop)
+            except Exception:
+                pass
+        if callable(prev_sigterm):
+            prev_sigterm(signum, frame)
+
+    try:
+        signal.signal(signal.SIGTERM, _on_sigterm)
+    except Exception:
+        pass
 
 try:
     import spaces
@@ -170,22 +218,28 @@ async def _run_bot() -> None:
     asyncio.create_task(firebase_inbox_poll_loop(tg_bot))
     asyncio.create_task(pc_firebase_inbox_poll_loop(tg_bot))
     await tg_bot.delete_webhook(drop_pending_updates=False)
-    STATE["status"] = "running ✅"
     if os.getenv("SPACE_ID"):
-        await asyncio.sleep(4.0)
-    await bot_module.dp.start_polling(tg_bot, handle_signals=False)
+        await _wait_for_free_polling_slot(tg_bot, max_wait_sec=24.0)
+    if _SHUTTING_DOWN.is_set():
+        return
+    STATE["status"] = "running ✅"
+    await bot_module.dp.start_polling(tg_bot, handle_signals=False, polling_timeout=10)
 
 
 def _bot_thread() -> None:
     import time
 
-    while True:
+    while not _SHUTTING_DOWN.is_set():
         loop = asyncio.new_event_loop()
         STATE["loop"] = loop
         asyncio.set_event_loop(loop)
         try:
             loop.run_until_complete(_run_bot())
+            if _SHUTTING_DOWN.is_set():
+                break
         except Exception as exc:
+            if _SHUTTING_DOWN.is_set():
+                break
             logging.exception("Bot crashed; auto-restarting in 5s")
             STATE["status"] = f"restarting... ({exc})"
             time.sleep(5)
@@ -282,7 +336,11 @@ with gr.Blocks(title="A3MELY | اعملي") as demo:
     gr.Button("Refresh").click(lambda: STATE["status"], outputs=status_box)
     demo.load(lambda: STATE["status"], outputs=status_box)
 
-threading.Thread(target=_bot_thread, daemon=True).start()
+_install_graceful_shutdown()
+with _BOT_THREAD_LOCK:
+    if not _BOT_THREAD_STARTED:
+        _BOT_THREAD_STARTED = True
+        threading.Thread(target=_bot_thread, daemon=True).start()
 
 demo.launch(prevent_thread_lock=True, ssr_mode=False)
 for route in reversed(api.router.routes):
