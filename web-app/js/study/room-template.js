@@ -59,7 +59,7 @@ export function buildStudyRoomHtml(rawUserName) {
             </div>
           </div>
 
-          <div class="sr-tile student" id="sr-student-tile">
+          <div class="sr-tile student is-muted" id="sr-student-tile">
             <div class="sr-self-mute-badge" aria-label="المايك مكتوم">
               ${ICONS.micOff}
               <span>مكتوم</span>
@@ -117,7 +117,7 @@ export function buildStudyRoomHtml(rawUserName) {
       </div>
 
       <div class="sr-dock-center">
-        <button type="button" class="sr-icon-btn" id="sr-mic-btn" title="كتم المايك">${ICONS.mic}</button>
+        <button type="button" class="sr-icon-btn muted" id="sr-mic-btn" title="تشغيل المايك">${ICONS.micOff}</button>
         <button type="button" class="sr-icon-btn" id="sr-cam-btn" title="كاميرا لايف للكشكول">${ICONS.cam}</button>
         <button type="button" class="sr-icon-btn" id="sr-screen-btn" title="مشاركة الشاشة">${ICONS.screen}</button>
         <button type="button" class="sr-icon-btn" id="sr-upload-btn" title="رفع PDF أو صورة محاضرة">${ICONS.image}</button>
@@ -196,4 +196,18 @@ export function syncRoomPresentationButtons(overlayEl, mode) {
   overlayEl?.querySelector('#sr-cam-btn')?.classList.toggle('active', mode === 'camera');
   overlayEl?.querySelector('#sr-wb-btn')?.classList.toggle('active', mode === 'notebook');
   overlayEl?.querySelector('#sr-upload-btn')?.classList.toggle('active', mode === 'pdf' || mode === 'image');
+}
+
+export function formatTimerSeconds(sec) {
+  return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+}
+
+export function buildStudyWsUrl(apiBase, token, mode, topic) {
+  const base = String(apiBase || '').replace(/^http/i, 'ws');
+  const params = new URLSearchParams({
+    token: token || '',
+    mode: mode || 'explain',
+    topic: (topic || '').slice(0, 140),
+  });
+  return `${base}/api/web/study/live?${params.toString()}`;
 }

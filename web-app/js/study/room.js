@@ -17,6 +17,8 @@ import { runStudyRecapFlow } from './room-recap.js';
 import {
   appendRoomCaption as appendCaption,
   buildStudyRoomHtml,
+  buildStudyWsUrl,
+  formatTimerSeconds,
   markRoomPresenting as markPresenting,
   setRoomStatus as setStatus,
   switchRoomSideTab,
@@ -50,7 +52,8 @@ let activePresentation = 'none'; // none | screen | camera | pdf | image | noteb
 let startedAt = 0;
 let currentMode = 'explain';
 let currentTopic = '';
-let isMuted = false;
+let isMuted = true;
+let micStarted = false;
 let userSpeakingTimer = null;
 
 function stopFallbackAudio({ resetStatus = false } = {}) {
@@ -65,16 +68,6 @@ function stopFallbackAudio({ resetStatus = false } = {}) {
   if (resetStatus && ws && ws.readyState === WebSocket.OPEN) {
     setStatus('متصل الآن', 'live');
   }
-}
-
-function buildWsUrl(mode, topic) {
-  const base = getApiBase().replace(/^http/i, 'ws');
-  const params = new URLSearchParams({
-    token: getSessionToken() || '',
-    mode: mode || 'explain',
-    topic: (topic || '').slice(0, 140),
-  });
-  return `${base}/api/web/study/live?${params.toString()}`;
 }
 
 function ensureModal() {
@@ -105,9 +98,7 @@ function startTimer() {
   clearInterval(timerId);
   const el = document.getElementById('sr-timer');
   timerId = setInterval(() => {
-    if (!el) return;
-    const sec = Math.floor((Date.now() - startedAt) / 1000);
-    el.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+    if (el) el.textContent = formatTimerSeconds(Math.floor((Date.now() - startedAt) / 1000));
   }, 1000);
 }
 
@@ -116,41 +107,23 @@ function cleanupSession() {
   isSessionReady = false;
   stopFallbackAudio();
   reconnectAttempts = 0;
-  clearTimeout(reconnectTimerId);
-  reconnectTimerId = null;
-  clearInterval(timerId);
-  timerId = null;
-  clearInterval(pingTimerId);
-  pingTimerId = null;
-  clearTimeout(greetTimerId);
-  greetTimerId = null;
+  clearTimeout(reconnectTimerId); reconnectTimerId = null;
+  clearInterval(timerId); timerId = null;
+  clearInterval(pingTimerId); pingTimerId = null;
+  clearTimeout(greetTimerId); greetTimerId = null;
+  clearTimeout(userSpeakingTimer); userSpeakingTimer = null;
   hasGreeted = false;
   activePresentation = 'none';
-  clearTimeout(userSpeakingTimer);
-  userSpeakingTimer = null;
-  idleGuard?.stop();
-  idleGuard = null;
-  modeMenuCtrl?.destroy();
-  modeMenuCtrl = null;
-  micStartPromise = null;
-  if (keydownHandler) {
-    document.removeEventListener('keydown', keydownHandler);
-    keydownHandler = null;
-  }
-  if (ws) {
-    try { ws.close(); } catch (_) {}
-    ws = null;
-  }
-  audioEngine?.destroy();
-  audioEngine = null;
-  pdfViewer?.destroy();
-  pdfViewer = null;
-  cameraFeed?.stop();
-  cameraFeed = null;
-  laserPointer?.destroy();
-  laserPointer = null;
-  canvasBoard?.destroy();
-  canvasBoard = null;
+  idleGuard?.stop(); idleGuard = null;
+  modeMenuCtrl?.destroy(); modeMenuCtrl = null;
+  micStartPromise = null; micStarted = false; isMuted = true;
+  if (keydownHandler) { document.removeEventListener('keydown', keydownHandler); keydownHandler = null; }
+  if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+  audioEngine?.destroy(); audioEngine = null;
+  pdfViewer?.destroy(); pdfViewer = null;
+  cameraFeed?.stop(); cameraFeed = null;
+  laserPointer?.destroy(); laserPointer = null;
+  canvasBoard?.destroy(); canvasBoard = null;
   boardCtrl?.destroy();
 }
 
@@ -213,10 +186,32 @@ function bindEvents(el) {
     openBlankNotebookBoard,
     sendWs,
     touchIdle: () => idleGuard?.touch(),
-    toggleMuted: () => {
-      isMuted = !isMuted;
-      audioEngine?.setMuted(isMuted);
-      return isMuted;
+    toggleMuted: async () => {
+      if (isMuted) {
+        if (!isSessionReady) {
+          showToast('ثانية واحدة لحد ما المكالمة تتصل...');
+          return true;
+        }
+        if (!micStarted && audioEngine) {
+          try {
+            if (!micStartPromise) micStartPromise = audioEngine.startMic();
+            await micStartPromise;
+            micStarted = true;
+          } catch (_) {
+            micStartPromise = null;
+            showToast('تعذر تشغيل المايك — اسمح بالإذن من المتصفح');
+            return true;
+          }
+        }
+        isMuted = false;
+        audioEngine?.setMuted(false);
+        setStatus('متصل الآن', 'live');
+        return false;
+      }
+      isMuted = true;
+      audioEngine?.setMuted(true);
+      if (isSessionReady) setStatus('متصل · المايك مكتوم', 'live');
+      return true;
     },
     clearUserSpeakingUi: () => clearTimeout(userSpeakingTimer),
     setKeydownHandler: (fn) => { keydownHandler = fn; },
@@ -289,11 +284,10 @@ function connectLive() {
     try { oldWs.close(); } catch (_) {}
   }
   setStatus('جاري الانضمام للمكالمة...', 'connecting');
-  if (!micStartPromise && audioEngine) micStartPromise = audioEngine.startMic().catch(() => null);
 
   let socket;
   try {
-    socket = new WebSocket(buildWsUrl(currentMode, currentTopic));
+    socket = new WebSocket(buildStudyWsUrl(getApiBase(), getSessionToken(), currentMode, currentTopic));
     ws = socket;
   } catch (_) {
     setStatus('تعذر الاتصال بغرفة المذاكرة حالياً', 'err');
@@ -315,8 +309,7 @@ function connectLive() {
       pingTimerId = setInterval(() => {
         if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
       }, 20_000);
-      const micRes = micStartPromise ? await micStartPromise : null;
-      setStatus(micRes === null ? 'متصل بدون مايك' : 'متصل الآن', 'live');
+      setStatus(isMuted ? 'متصل · المايك مكتوم' : 'متصل الآن', 'live');
       if (!hasGreeted) {
         hasGreeted = true;
         clearTimeout(greetTimerId);
@@ -393,7 +386,8 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   }
   currentMode = mode;
   currentTopic = topic;
-  isMuted = false;
+  isMuted = true;
+  micStarted = false;
   activePresentation = 'none';
 
   const el = ensureModal();
@@ -467,7 +461,7 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   });
 
   audioEngine = new StudyAudioEngine({
-    onPcmChunk: (b64) => { if (isSessionReady) sendWs({ type: 'audio', data: b64 }); },
+    onPcmChunk: (b64) => { if (isSessionReady && !isMuted) sendWs({ type: 'audio', data: b64 }); },
     onLevel: (rms, who) => {
       if (who === 'user') {
         const isTalking = !isMuted && rms > 0.022;
@@ -485,7 +479,7 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
       }
       if (avatarEl) avatarEl.style.transform = `scale(${(1 + Math.min(0.14, rms * 1.1)).toFixed(3)})`;
     },
-    onSpeakingChange: (speaking) => setStatus(speaking ? 'يتحدث الآن' : 'متصل الآن', speaking ? 'speaking' : 'live'),
+    onSpeakingChange: (speaking) => setStatus(speaking ? 'يتحدث الآن' : (isMuted ? 'متصل · المايك مكتوم' : 'متصل الآن'), speaking ? 'speaking' : 'live'),
   });
 
   connectLive();

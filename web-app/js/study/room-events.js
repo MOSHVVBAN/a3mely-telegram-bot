@@ -9,19 +9,25 @@ export function bindStudyRoomEvents(el, ctx) {
   });
   el.querySelector('#sr-wb-clear')?.addEventListener('click', () => ctx.getWhiteboard()?.clear());
 
-  el.querySelector('#sr-mic-btn')?.addEventListener('click', (e) => {
-    const nextMuted = ctx.toggleMuted();
-    e.currentTarget.classList.toggle('muted', nextMuted);
-    e.currentTarget.innerHTML = nextMuted ? ICONS.micOff : ICONS.mic;
-    e.currentTarget.title = nextMuted ? 'تشغيل المايك' : 'كتم المايك';
-    el.querySelector('#sr-student-tile')?.classList.toggle('is-muted', nextMuted);
-    if (nextMuted) {
-      ctx.clearUserSpeakingUi();
-      el.querySelector('#sr-student-tile')?.classList.remove('speaking');
-      const sAv = el.querySelector('#sr-student-avatar');
-      if (sAv) sAv.style.transform = 'scale(1)';
+  el.querySelector('#sr-mic-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const nextMuted = await ctx.toggleMuted();
+      btn.classList.toggle('muted', nextMuted);
+      btn.innerHTML = nextMuted ? ICONS.micOff : ICONS.mic;
+      btn.title = nextMuted ? 'تشغيل المايك' : 'كتم المايك';
+      el.querySelector('#sr-student-tile')?.classList.toggle('is-muted', nextMuted);
+      if (nextMuted) {
+        ctx.clearUserSpeakingUi();
+        el.querySelector('#sr-student-tile')?.classList.remove('speaking');
+        const sAv = el.querySelector('#sr-student-avatar');
+        if (sAv) sAv.style.transform = 'scale(1)';
+      }
+      ctx.touchIdle();
+    } finally {
+      btn.disabled = false;
     }
-    ctx.touchIdle();
   });
 
   el.querySelector('#sr-cam-btn')?.addEventListener('click', async () => {
