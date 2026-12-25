@@ -93,6 +93,31 @@ class TestThreadsAndAdminUsage(unittest.TestCase):
         self.assertEqual(_root_host("https://lms.cu.edu.eg/course"), "lms.cu.edu.eg")
         self.assertEqual(_root_host("https://www.github.com/user"), "github.com")
 
+    def test_self_hosted_models_kill_switches_and_training_flywheel(self) -> None:
+        import core.self_hosted_models as sh_mod
+        import core.web_telemetry as tel_mod
+
+        with (
+            patch.object(tel_mod, "_DB_PATH", self.db_path),
+            patch.object(sh_mod, "_DB_PATH", self.db_path),
+        ):
+            sh_mod.invalidate_self_hosted_flags_cache()
+            # Default OFF -> must return empty without calling any provider
+            self.assertFalse(sh_mod.is_self_hosted_enabled("self_hosted_llm"))
+            self.assertEqual(sh_mod.generate_self_hosted_text_sync("hello"), "")
+
+            # Flip ON via Admin flag -> routes cleanly
+            self.assertTrue(tel_mod.set_feature_flag("self_hosted_llm", True))
+            self.assertTrue(sh_mod.is_self_hosted_enabled("self_hosted_llm"))
+
+            # Continuous training flywheel records clean traces
+            saved = sh_mod.record_self_improvement_trace(
+                "اشرحلي المصفوفة الموسعة ببساطة",
+                "المصفوفة الموسعة بتجمع معاملات المتغيرات مع الثوابت في صف واحد لكل معادلة.",
+                source="study_recap",
+            )
+            self.assertTrue(saved)
+
 
 if __name__ == "__main__":
     unittest.main()

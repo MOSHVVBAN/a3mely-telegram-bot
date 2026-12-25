@@ -70,6 +70,13 @@ def is_student_live_serving_enabled() -> bool:
         return True
     if raw in ("0", "false", "no", "off"):
         return False
+    try:
+        from core.self_hosted_models import is_self_hosted_enabled
+
+        if is_self_hosted_enabled("self_hosted_llm", default=False):
+            return True
+    except Exception:
+        pass
     # Allow unit tests that explicitly patch `ask_student_model_structured` to test live routing paths,
     # while keeping real production strictly in Training-Only (Shadow) mode until explicitly unlocked.
     from core.student.inference import ask_student_model_structured, _ORIG_ASK_STRUCTURED

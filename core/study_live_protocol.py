@@ -237,9 +237,21 @@ def extract_recap_title_and_body(raw_text: str, fallback_topic: str = "") -> tup
 
 
 async def generate_study_recap_text(topic: str, mode: str, transcript: str) -> str | None:
-    """Generate a structured Arabic study recap across Groq -> OpenRouter -> Gemini."""
+    """Generate a structured Arabic study recap (Self-Hosted LoRA if enabled -> Groq -> OpenRouter -> Gemini)."""
     prompt = build_recap_prompt(topic, mode, transcript)
     sys_msg = "أنت مدرس خبير بتلخّص جلسات المذاكرة بالعربي بشكل منظم ومختصر."
+
+    try:
+        from core.self_hosted_models import generate_self_hosted_text_sync, record_self_improvement_trace
+
+        self_text = await asyncio.to_thread(
+            lambda: generate_self_hosted_text_sync(prompt, system_prompt=sys_msg, max_tokens=1400)
+        )
+        if (self_text or "").strip():
+            return self_text.strip()
+    except Exception as exc:
+        logger.warning("Study recap self-hosted failed: %s", exc)
+        record_self_improvement_trace = None  # type: ignore[assignment]
 
     try:
         from core.groq_client import groq_chat_sync
@@ -248,6 +260,8 @@ async def generate_study_recap_text(topic: str, mode: str, transcript: str) -> s
             lambda: groq_chat_sync(system_prompt=sys_msg, user_prompt=prompt, max_tokens=1600)
         )
         if (groq_text or "").strip():
+            if record_self_improvement_trace:
+                await asyncio.to_thread(record_self_improvement_trace, prompt, groq_text.strip(), source="study_recap_groq")
             return groq_text.strip()
     except Exception as exc:
         logger.warning("Study recap Groq failed: %s", exc)

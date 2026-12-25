@@ -240,10 +240,19 @@ def _transcribe_gemini_audio_sync(wav_bytes: bytes) -> str:
 
 
 def transcribe_pcm16_sync(pcm_bytes: bytes) -> str:
-    """Transcribe a completed 16kHz Int16 PCM utterance using Groq -> Gemini -> Local Whisper."""
+    """Transcribe a completed 16kHz Int16 PCM utterance (Self-Hosted Whisper if enabled -> Groq -> Gemini -> Local)."""
     if not pcm_bytes or len(pcm_bytes) < int(_MIN_SPEECH_SEC * _BYTES_PER_SEC):
         return ""
     wav_bytes = pcm16_to_wav_bytes(pcm_bytes)
+
+    try:
+        from core.self_hosted_models import transcribe_wav_self_hosted_sync
+
+        self_txt = transcribe_wav_self_hosted_sync(wav_bytes)
+        if self_txt and not is_stt_hallucination(self_txt):
+            return self_txt
+    except Exception:
+        pass
 
     txt = _transcribe_groq_whisper_sync(wav_bytes)
     if txt:

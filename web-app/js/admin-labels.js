@@ -31,6 +31,9 @@ export const BUTTON_LABELS = {
 };
 
 export const API_LABELS = {
+  self_hosted_llm: 'موديل اعملي الذاتي (Qwen LoRA)',
+  self_hosted_vision: 'قراءة الشاشة الذاتية (Qwen2.5-VL)',
+  self_hosted_stt: 'تحويل الصوت محلياً (Whisper)',
   gemini_live: 'صوت المذاكرة اللايف (Gemini Live)',
   gemini_vision: 'قراءة الشاشة والصور (Gemini Vision)',
   gemini_tts: 'نطق صوتي بديل (Gemini TTS)',

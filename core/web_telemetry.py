@@ -9,6 +9,10 @@ from typing import Any
 _DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 
 DEFAULT_FEATURE_FLAGS: dict[str, tuple[str, bool]] = {
+    "self_hosted_llm": ("موديل اعملي الذاتي (Qwen LoRA)", False),
+    "self_hosted_vision": ("قراءة الشاشة والصور الذاتية (Qwen-VL)", False),
+    "self_hosted_stt": ("تحويل الصوت لنص محلي (Whisper)", False),
+    "auto_distill_training": ("التدريب والتطوير المستمر (LoRA)", True),
     "study_live_room": ("ميتنج المذاكرة اللايف", True),
     "study_screen_share": ("مشاركة الشاشة (المذاكرة)", True),
     "study_camera": ("كاميرا الكشكول (المذاكرة)", True),
@@ -112,6 +116,12 @@ def set_feature_flag(flag_key: str, enabled: bool) -> bool:
             (key, lbl, 1 if enabled else 0, now),
         )
         conn.commit()
+    try:
+        from core.self_hosted_models import invalidate_self_hosted_flags_cache
+
+        invalidate_self_hosted_flags_cache()
+    except Exception:
+        pass
     return True
 
 

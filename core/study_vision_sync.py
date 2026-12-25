@@ -53,6 +53,28 @@ def describe_study_frame_sync(b64_data: str, mime: str = "image/jpeg") -> str:
     if h in _CACHE:
         return _CACHE[h]
 
+    vision_prompt = (
+        "Read the EXACT visible content of this study screen/slide/page. "
+        "Transcribe every question, math equation, matrix, code snippet, and multiple-choice option accurately. "
+        "Identify the exact subject/topic strictly from what is visibly written (do NOT guess if unclear). "
+        "Also add a short `REGIONS:` section at the end listing 2-5 key visible elements with normalized 0..1000 coordinates "
+        "`label: x=<left>, y=<top>, w=<width>, h=<height>` (e.g. main prompt, main equation/diagram/block, options list) "
+        "so a tutor can highlight or laser-point accurately. Be concise and factual (max 220 words)."
+    )
+
+    try:
+        from core.self_hosted_models import describe_image_self_hosted_sync
+
+        self_desc = describe_image_self_hosted_sync(clean_b64, mime or "image/jpeg", vision_prompt)
+        if self_desc:
+            if len(_CACHE) >= _MAX_CACHE:
+                _CACHE.pop(next(iter(_CACHE)))
+            _CACHE[h] = self_desc
+            logger.info("Study vision OK (self-hosted Qwen2.5-VL, chars=%d)", len(self_desc))
+            return self_desc
+    except Exception as exc:
+        logger.warning("Self-hosted study vision skipped: %s", exc)
+
     client = _get_vision_client()
     if client is None:
         return ""
@@ -69,14 +91,7 @@ def describe_study_frame_sync(b64_data: str, mime: str = "image/jpeg") -> str:
                 model=model_name,
                 contents=[
                     types.Part.from_bytes(data=raw, mime_type=mime or "image/jpeg"),
-                    (
-                        "Read the EXACT visible content of this study screen/slide/page. "
-                        "Transcribe every question, math equation, matrix, code snippet, and multiple-choice option accurately. "
-                        "Identify the exact subject/topic strictly from what is visibly written (do NOT guess if unclear). "
-                        "Also add a short `REGIONS:` section at the end listing 2-5 key visible elements with normalized 0..1000 coordinates "
-                        "`label: x=<left>, y=<top>, w=<width>, h=<height>` (e.g. main prompt, main equation/diagram/block, options list) "
-                        "so a tutor can highlight or laser-point accurately. Be concise and factual (max 220 words)."
-                    ),
+                    vision_prompt,
                 ],
                 config=types.GenerateContentConfig(
                     temperature=0.0,
