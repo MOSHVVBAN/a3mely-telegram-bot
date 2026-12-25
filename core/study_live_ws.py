@@ -512,7 +512,8 @@ def build_study_live_router() -> APIRouter:
         last_err: Exception | None = None
         now_ts = time.time()
         last_frame: dict[str, str] = {}
-        vision_state: dict[str, Any] = {"hash": "", "desc": "", "ts": 0.0}
+        vision_state: dict[str, Any] = {"hash": "", "desc": "", "ts": 0.0, "busy": False}
+        recent_turns: list[str] = []
         session_deadline = time.monotonic() + _MAX_SESSION_SECONDS
         silent_retries = 0
         max_silent_retries = 4
@@ -558,6 +559,28 @@ def build_study_live_router() -> APIRouter:
                             _LAST_GOOD_MODEL = model_name
                             if silent_retries == 0:
                                 await websocket.send_json({"type": "ready"})
+                            else:
+                                # Silently restore screen + conversation context on the fresh socket (turnComplete=False)
+                                ctx_parts: list[str] = []
+                                if vision_state.get("desc"):
+                                    ctx_parts.append(f"[محتوى الشاشة الحالي الفعلي:\n{vision_state['desc']}]")
+                                if recent_turns:
+                                    ctx_parts.append("[آخر جزء من الحوار:\n" + "\n".join(recent_turns[-8:]) + "]")
+                                if ctx_parts:
+                                    restore_text = (
+                                        "سياق استمرار نفس الجلسة (لا ترحّب من جديد ولا تسأل نكمل إيه — كمّل الشرح من آخر نقطة وقفنا عندها مباشرة):\n\n"
+                                        + "\n\n".join(ctx_parts)
+                                    )
+                                    await conn.send(
+                                        json.dumps(
+                                            {
+                                                "clientContent": {
+                                                    "turns": [{"role": "user", "parts": [{"text": restore_text}]}],
+                                                    "turnComplete": False,
+                                                }
+                                            }
+                                        )
+                                    )
                             break
                         logger.warning(
                             "Gemini Live model %s rejected setup: %s",
@@ -623,6 +646,10 @@ def build_study_live_router() -> APIRouter:
                                 vision_state["hash"] = ""
                                 vision_state["desc"] = ""
                                 continue
+                            if kind == "text" and msg.get("text"):
+                                recent_turns.append(f"الطالب: {str(msg['text']).strip()[:240]}")
+                                if len(recent_turns) > 10:
+                                    del recent_turns[:-10]
                             if kind == "text" and last_frame.get("data"):
                                 desc = await _ensure_vision_desc(
                                     last_frame["data"],
@@ -653,6 +680,11 @@ def build_study_live_router() -> APIRouter:
                             async for raw in gem_ws:
                                 events, tool_resps = _parse_gemini_event(raw, user_id=uid, topic=topic)
                                 for event in events:
+                                    if event.get("type") == "transcript" and event.get("text"):
+                                        role_lbl = "الطالب" if event.get("role") == "user" else "اعملي"
+                                        recent_turns.append(f"{role_lbl}: {str(event['text']).strip()[:240]}")
+                                        if len(recent_turns) > 10:
+                                            del recent_turns[:-10]
                                     await websocket.send_json(event)
                                 if tool_resps:
                                     await gem_ws.send(json.dumps({"toolResponse": {"functionResponses": tool_resps}}))
