@@ -5,6 +5,7 @@ import logging
 import os
 import shutil
 import sqlite3
+import uuid
 from pathlib import Path
 
 from huggingface_hub import HfApi, hf_hub_download
@@ -12,6 +13,7 @@ from huggingface_hub import HfApi, hf_hub_download
 from core.db import DB_PATH, get_db
 
 DATASET_REPO = os.getenv("BRAIN_BACKUP_REPO", "moshvvban/a3mely-brain-db")
+_BACKUP_LOCK = asyncio.Lock()
 
 
 def _get_hf_token() -> str:
@@ -50,39 +52,40 @@ async def backup_db_snapshot() -> bool:
     token = _get_hf_token()
     if not token or not DB_PATH.exists():
         return False
-    snap_path = DB_PATH.parent / "a3mely_snapshot.db"
-    try:
-        db = await get_db()
+    async with _BACKUP_LOCK:
+        snap_path = DB_PATH.parent / f"a3mely_snapshot_{uuid.uuid4().hex[:8]}.db"
         try:
-            await db.execute("PRAGMA wal_checkpoint(PASSIVE)")
-        except Exception as ckpt_exc:
-            logging.debug("Skipping passive WAL checkpoint before snapshot (%s)", ckpt_exc)
+            db = await get_db()
+            try:
+                await db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+            except Exception as ckpt_exc:
+                logging.debug("Skipping passive WAL checkpoint before snapshot (%s)", ckpt_exc)
 
-        def _make_atomic_snapshot() -> None:
-            with sqlite3.connect(str(DB_PATH), timeout=30) as src, sqlite3.connect(str(snap_path)) as dst:
-                src.execute("PRAGMA busy_timeout = 30000")
-                src.backup(dst, pages=100, sleep=0.05)
+            def _make_atomic_snapshot() -> None:
+                with sqlite3.connect(str(DB_PATH), timeout=30) as src, sqlite3.connect(str(snap_path)) as dst:
+                    src.execute("PRAGMA busy_timeout = 30000")
+                    src.backup(dst, pages=100, sleep=0.05)
 
-        await asyncio.to_thread(_make_atomic_snapshot)
+            await asyncio.to_thread(_make_atomic_snapshot)
 
-        def _upload() -> None:
-            api = HfApi(token=token)
-            api.create_repo(repo_id=DATASET_REPO, repo_type="dataset", private=True, exist_ok=True)
-            api.upload_file(
-                path_or_fileobj=str(snap_path),
-                path_in_repo="a3mely.db",
-                repo_id=DATASET_REPO,
-                repo_type="dataset",
-                commit_message="Auto-sync self-learning brain DB",
-            )
+            def _upload() -> None:
+                api = HfApi(token=token)
+                api.create_repo(repo_id=DATASET_REPO, repo_type="dataset", private=True, exist_ok=True)
+                api.upload_file(
+                    path_or_fileobj=str(snap_path),
+                    path_in_repo="a3mely.db",
+                    repo_id=DATASET_REPO,
+                    repo_type="dataset",
+                    commit_message="Auto-sync self-learning brain DB",
+                )
 
-        await asyncio.to_thread(_upload)
-        return True
-    except Exception:
-        logging.exception("DB snapshot upload failed")
-        return False
-    finally:
-        snap_path.unlink(missing_ok=True)
+            await asyncio.to_thread(_upload)
+            return True
+        except Exception:
+            logging.exception("DB snapshot upload failed")
+            return False
+        finally:
+            snap_path.unlink(missing_ok=True)
 
 
 async def periodic_backup_loop(interval_sec: int = 300) -> None:

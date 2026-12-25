@@ -204,20 +204,14 @@ def build_study_live_router() -> APIRouter:
                             ),
                             timeout=6.0,
                         )
-                        used_resume_handle = bool(session_state.get("handle"))
-                        await conn.send(
-                            json.dumps(
-                                _build_setup_message(
-                                    mode=mode,
-                                    topic=topic,
-                                    model_name=model_name,
-                                    memory_context=memory_context,
-                                    resume_handle=str(session_state.get("handle") or ""),
-                                    enable_compression=bool(session_state.get("enable_compression", True)),
-                                    enable_tools=bool(session_state.get("enable_tools", True)),
-                                )
-                            )
-                        )
+                        resume_for_model = str(session_state.get("handle") or "") if session_state.get("handle_model") == model_name else ""
+                        used_resume_handle = bool(resume_for_model)
+                        await conn.send(json.dumps(_build_setup_message(
+                            mode=mode, topic=topic, model_name=model_name, memory_context=memory_context,
+                            resume_handle=resume_for_model,
+                            enable_compression=bool(session_state.get("enable_compression", True)),
+                            enable_tools=bool(session_state.get("enable_tools", True)),
+                        )))
                         first_raw = await asyncio.wait_for(conn.recv(), timeout=4.5)
                         first_events, _ = _parse_gemini_event(first_raw, user_id=uid, topic=topic)
                         if any(ev.get("type") == "ready" for ev in first_events):
@@ -245,6 +239,8 @@ def build_study_live_router() -> APIRouter:
                         logger.warning("Gemini Live model %s rejected setup: %s", model_name, str(first_raw)[:300])
                         await conn.close()
                     except Exception as exc:
+                        if "1008" in str(exc) or "session not found" in str(exc).lower():
+                            session_state["handle"] = session_state["handle_model"] = ""
                         logger.warning("Gemini Live model %s failed: %s", model_name, exc)
 
                 if gem_ws is None:
@@ -339,6 +335,7 @@ def build_study_live_router() -> APIRouter:
                                 sru = raw_obj.get("sessionResumptionUpdate")
                                 if isinstance(sru, dict) and sru.get("resumable") is not False and sru.get("newHandle"):
                                     session_state["handle"] = str(sru["newHandle"])
+                                    session_state["handle_model"] = _LAST_GOOD_MODEL or ""
                                 if raw_obj.get("toolCall"):
                                     session_state["tool_busy"] = True
                                     diag["tool_calls"] += 1
