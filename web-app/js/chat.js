@@ -76,6 +76,8 @@ function setSendButtonMode(mode) {
   }
 }
 
+let cachedHeroGreeting = null;
+
 export function renderWelcomeAndHistory(messages = []) {
   const body = document.getElementById('chat-view-body');
   const wrap = document.getElementById('chat-messages');
@@ -87,39 +89,47 @@ export function renderWelcomeAndHistory(messages = []) {
   if (!messages.length) {
     body.classList.add('is-empty');
     const name = getUserName();
-    const hour = new Date().getHours();
-    const timeGreeting = hour < 12 ? 'صباح الخير' : hour < 18 ? 'أهلاً بك' : 'مساء الخير';
-    const headlines = name
-      ? [
-          `${timeGreeting}، ${name}`,
-          `بماذا أساعدك اليوم يا ${name}؟`,
-          `ما الذي نعمل عليه الآن يا ${name}؟`,
-          `جاهز لأي فكرة أو مهمة يا ${name}`,
-          `كيف يمكنني مساعدتك، ${name}؟`,
-        ]
-      : [
-          `${timeGreeting} في A3MELY`,
-          'بماذا أساعدك اليوم؟',
-          'ما الذي نعمل عليه الآن؟',
-          'جاهز لأي فكرة أو مهمة',
-          'كيف يمكنني مساعدتك؟',
-        ];
-    const subtitles = [
-      'اسأل، لخّص ملفاً، نظّم مهامك، أو ابحث عن أي معلومة.',
-      'اكتب طلبك أو ارفع ملفاً أو صورة لنبدأ فوراً.',
-      'مساعدك اليومي للكتابة، البحث، الدراسة، وتنظيم وقتك.',
-    ];
+    if (!cachedHeroGreeting || cachedHeroGreeting.name !== name) {
+      const hour = new Date().getHours();
+      const timeGreeting = hour < 12 ? 'صباح الخير' : hour < 18 ? 'أهلاً بك' : 'مساء الخير';
+      const headlines = name
+        ? [
+            `${timeGreeting}، ${name}`,
+            `بماذا أساعدك اليوم يا ${name}؟`,
+            `ما الذي نعمل عليه الآن يا ${name}؟`,
+            `جاهز لأي فكرة أو مهمة يا ${name}`,
+            `كيف يمكنني مساعدتك، ${name}؟`,
+          ]
+        : [
+            `${timeGreeting} في A3MELY`,
+            'بماذا أساعدك اليوم؟',
+            'ما الذي نعمل عليه الآن؟',
+            'جاهز لأي فكرة أو مهمة',
+            'كيف يمكنني مساعدتك؟',
+          ];
+      const subtitles = [
+        'اسأل، لخّص ملفاً، نظّم مهامك، أو ابحث عن أي معلومة.',
+        'اكتب طلبك أو ارفع ملفاً أو صورة لنبدأ فوراً.',
+        'مساعدك اليومي للكتابة، البحث، الدراسة، وتنظيم وقتك.',
+      ];
+      cachedHeroGreeting = {
+        name,
+        headline: headlines[Math.floor(Math.random() * headlines.length)],
+        subtitle: subtitles[Math.floor(Math.random() * subtitles.length)],
+      };
+    }
     const hero = document.createElement('div');
     hero.className = 'hero-greeting';
     const h2 = document.createElement('h2');
-    h2.textContent = headlines[Math.floor(Math.random() * headlines.length)];
+    h2.textContent = cachedHeroGreeting.headline;
     const p = document.createElement('p');
-    p.textContent = subtitles[Math.floor(Math.random() * subtitles.length)];
+    p.textContent = cachedHeroGreeting.subtitle;
     hero.append(h2, p);
     wrap.appendChild(hero);
     return;
   }
 
+  cachedHeroGreeting = null;
   body.classList.remove('is-empty');
   const frag = document.createDocumentFragment();
   messages.forEach((m, idx) => {
@@ -203,6 +213,7 @@ export function appendBubble(role, text, attachments = {}) {
 
   body?.classList.remove('is-empty');
   wrap.querySelector('.hero-greeting')?.remove();
+  cachedHeroGreeting = null;
 
   const row = document.createElement('div');
   row.className = `msg-row ${role}`;
