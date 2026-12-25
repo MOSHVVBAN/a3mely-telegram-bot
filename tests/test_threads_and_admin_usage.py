@@ -81,6 +81,18 @@ class TestThreadsAndAdminUsage(unittest.TestCase):
             self.assertFalse(ok2)
             self.assertFalse(adm_mod.is_admin_uid(111222333))
 
+    def test_root_host_preserves_distinct_sites_on_shared_hosts_and_cctlds(self) -> None:
+        from features.login_diagnostics import _root_host
+
+        self.assertEqual(_root_host("https://elaser-iota.vercel.app/admin"), "elaser-iota.vercel.app")
+        self.assertEqual(_root_host("https://store-two.vercel.app/login"), "store-two.vercel.app")
+        self.assertNotEqual(
+            _root_host("https://elaser-iota.vercel.app"),
+            _root_host("https://store-two.vercel.app"),
+        )
+        self.assertEqual(_root_host("https://lms.cu.edu.eg/course"), "lms.cu.edu.eg")
+        self.assertEqual(_root_host("https://www.github.com/user"), "github.com")
+
 
 if __name__ == "__main__":
     unittest.main()

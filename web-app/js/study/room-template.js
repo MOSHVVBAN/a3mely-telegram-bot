@@ -76,9 +76,9 @@ export function buildStudyRoomHtml(rawUserName) {
         </div>
 
         <div class="sr-quick-bar" id="sr-quick-bar">
-          <button type="button" class="sr-quick-chip" id="sr-quick-pdf">رفع PDF المحاضرة</button>
-          <button type="button" class="sr-quick-chip" id="sr-quick-screen">مشاركة الشاشة</button>
-          <button type="button" class="sr-quick-chip" id="sr-quick-wb">فتح السبورة الذكية</button>
+          <button type="button" class="sr-quick-chip" id="sr-quick-pdf" data-feature="study_pdf_upload">رفع PDF المحاضرة</button>
+          <button type="button" class="sr-quick-chip" id="sr-quick-screen" data-feature="study_screen_share">مشاركة الشاشة</button>
+          <button type="button" class="sr-quick-chip" id="sr-quick-wb" data-feature="study_whiteboard">فتح السبورة الذكية</button>
         </div>
       </div>
 
@@ -118,10 +118,10 @@ export function buildStudyRoomHtml(rawUserName) {
 
       <div class="sr-dock-center">
         <button type="button" class="sr-icon-btn muted" id="sr-mic-btn" title="تشغيل المايك">${ICONS.micOff}</button>
-        <button type="button" class="sr-icon-btn" id="sr-cam-btn" title="كاميرا لايف للكشكول">${ICONS.cam}</button>
-        <button type="button" class="sr-icon-btn" id="sr-screen-btn" title="مشاركة الشاشة">${ICONS.screen}</button>
-        <button type="button" class="sr-icon-btn" id="sr-upload-btn" title="رفع PDF أو صورة محاضرة">${ICONS.image}</button>
-        <button type="button" class="sr-icon-btn" id="sr-wb-btn" title="فتح / إغلاق السبورة">${ICONS.board}<span class="sr-unread-dot"></span></button>
+        <button type="button" class="sr-icon-btn" id="sr-cam-btn" data-feature="study_camera" title="كاميرا لايف للكشكول">${ICONS.cam}</button>
+        <button type="button" class="sr-icon-btn" id="sr-screen-btn" data-feature="study_screen_share" title="مشاركة الشاشة">${ICONS.screen}</button>
+        <button type="button" class="sr-icon-btn" id="sr-upload-btn" data-feature="study_pdf_upload" title="رفع PDF أو صورة محاضرة">${ICONS.image}</button>
+        <button type="button" class="sr-icon-btn" id="sr-wb-btn" data-feature="study_whiteboard" title="فتح / إغلاق السبورة">${ICONS.board}<span class="sr-unread-dot"></span></button>
         <button type="button" class="sr-icon-btn" id="sr-chat-btn" title="الرسائل والتفريغ">${ICONS.chat}</button>
         <button type="button" class="sr-hangup-btn" id="sr-end-btn" title="إنهاء المكالمة وعرض الملخص">
           ${ICONS.hangup}

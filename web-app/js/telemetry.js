@@ -1,4 +1,5 @@
 // Lightweight Client Telemetry, Global Error Catcher, Perf Metrics & Live Feature Flags
+import { formatApiLabel, formatButtonLabel } from './admin-labels.js';
 import { getApiBase, getSessionToken } from './config.js';
 
 let featureFlags = {};
@@ -72,7 +73,7 @@ export function isFeatureEnabled(key) {
   return Boolean(featureFlags[key]);
 }
 
-function applyFeatureFlagsToDom() {
+export function applyFeatureFlagsToDom() {
   document.querySelectorAll('[data-feature]').forEach((el) => {
     const key = el.dataset.feature;
     if (!key) return;
@@ -290,7 +291,7 @@ export async function loadAdminTelemetryPanel() {
     const apiBox = document.createElement('div');
     apiBox.className = 'admin-stat-box';
     const apiTitle = document.createElement('strong');
-    apiTitle.textContent = 'استخدام الـ APIs (24س / 7أيام)';
+    apiTitle.textContent = 'تفاصيل استخدام الـ APIs';
     apiBox.appendChild(apiTitle);
     if (!apiProviders.length) {
       const empty = document.createElement('div');
@@ -299,27 +300,37 @@ export async function loadAdminTelemetryPanel() {
       apiBox.appendChild(empty);
     } else {
       apiProviders.forEach((p) => {
-        const line = document.createElement('div');
-        line.className = 'admin-stat-line';
+        const item = document.createElement('div');
+        item.className = 'admin-err-item';
+        const top = document.createElement('div');
+        top.className = 'admin-stat-line';
         const nm = document.createElement('span');
-        nm.textContent = String(p.provider || '');
-        const stat = document.createElement('span');
-        const errPart = p.err_24h ? ` · خطأ ${p.err_24h}` : '';
-        const msPart = p.avg_ms ? ` · ${p.avg_ms}ms` : '';
-        stat.textContent = `${p.calls_24h} / ${p.calls_7d}${errPart}${msPart}`;
-        line.append(nm, stat);
-        apiBox.appendChild(line);
+        nm.style.fontWeight = '600';
+        nm.textContent = formatApiLabel(p.provider);
+        const countEl = document.createElement('span');
+        countEl.textContent = `اليوم: ${p.calls_24h} · الأسبوع: ${p.calls_7d}`;
+        top.append(nm, countEl);
+        item.appendChild(top);
+
+        const sub = document.createElement('div');
+        sub.className = 'admin-err-detail';
+        const parts = [`ناجح: ${p.ok_24h}`];
+        if (p.err_24h) parts.push(`فشل: ${p.err_24h}`);
+        if (p.avg_ms) parts.push(`السرعة: ${p.avg_ms} ms`);
+        sub.textContent = parts.join('  |  ');
+        item.appendChild(sub);
+        apiBox.appendChild(item);
       });
     }
     statsHost.appendChild(apiBox);
 
-    const clicks = (data.top_clicks || []).slice(0, 8);
+    const clicks = (data.top_clicks || []).slice(0, 10);
     const errs = (data.recent_errors || []).slice(0, 10);
 
     const clicksBox = document.createElement('div');
     clicksBox.className = 'admin-stat-box';
     const clicksTitle = document.createElement('strong');
-    clicksTitle.textContent = 'أكثر الأزرار استخداماً';
+    clicksTitle.textContent = 'أكثر الميزات استخداماً';
     clicksBox.appendChild(clicksTitle);
     if (!clicks.length) {
       const empty = document.createElement('div');
@@ -331,9 +342,9 @@ export async function loadAdminTelemetryPanel() {
         const line = document.createElement('div');
         line.className = 'admin-stat-line';
         const nm = document.createElement('span');
-        nm.textContent = String(c.name || '');
+        nm.textContent = formatButtonLabel(c.name);
         const hits = document.createElement('span');
-        hits.textContent = String(c.hits ?? 0);
+        hits.textContent = `${c.hits ?? 0} مرة`;
         line.append(nm, hits);
         clicksBox.appendChild(line);
       });

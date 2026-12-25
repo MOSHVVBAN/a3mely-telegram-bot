@@ -9,9 +9,16 @@ from typing import Any
 _DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 
 DEFAULT_FEATURE_FLAGS: dict[str, tuple[str, bool]] = {
+    "study_live_room": ("ميتنج المذاكرة اللايف", True),
+    "study_screen_share": ("مشاركة الشاشة (المذاكرة)", True),
+    "study_camera": ("كاميرا الكشكول (المذاكرة)", True),
+    "study_whiteboard": ("السبورة الذكية (المذاكرة)", True),
+    "study_pdf_upload": ("رفع PDF والصور (المذاكرة)", True),
     "camera_lens": ("الكاميرا الذكية (Smart Lens)", True),
-    "voice_input": ("الإدخال الصوتي", True),
+    "voice_input": ("الإدخال الصوتي (الشات)", True),
+    "file_attachments": ("إرفاق الملفات والصور (الشات)", True),
     "proactive_alerts": ("المبادرة والإشعارات", True),
+    "daily_digest": ("الملخص اليومي الاستباقي", True),
     "pdf_export": ("تصدير ومعاينة PDF", True),
     "excel_export": ("تصدير جداول Excel", True),
     "add_to_tasks": ("تحويل الخطط لمهام", True),

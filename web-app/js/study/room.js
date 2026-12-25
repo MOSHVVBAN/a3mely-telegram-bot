@@ -2,6 +2,7 @@
 // Orchestrates participant tiles, screen/slide presentation, collapsible chat drawer,
 // circular bottom dock, StudyAudioEngine, StudyBoardController, and end-of-call recap.
 import { getApiBase, getSessionToken, getUserName } from '../config.js';
+import { applyFeatureFlagsToDom } from '../telemetry.js';
 import { showToast } from '../ui.js';
 import { StudyAudioEngine } from './audio-engine.js';
 import { StudyBoardController } from './board.js';
@@ -79,6 +80,7 @@ function ensureModal() {
   document.body.appendChild(el);
   overlayEl = el;
   bindEvents(el);
+  applyFeatureFlagsToDom();
   return el;
 }
 

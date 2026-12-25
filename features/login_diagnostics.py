@@ -80,10 +80,49 @@ _COOKIE_SESSIONS: dict[tuple[int, str], dict[str, Any]] = {}
 _COOKIE_TTL_SEC = 7 * 24 * 3600
 
 
+_MULTI_TENANT_SUFFIXES = (
+    "vercel.app",
+    "netlify.app",
+    "hf.space",
+    "github.io",
+    "pages.dev",
+    "onrender.com",
+    "railway.app",
+    "web.app",
+    "firebaseapp.com",
+    "herokuapp.com",
+    "appspot.com",
+    "azurewebsites.net",
+    "workers.dev",
+    "fly.dev",
+    "ngrok-free.app",
+    "trycloudflare.com",
+)
+_SECOND_LEVEL_CC_TLDS = (
+    "com.eg", "edu.eg", "gov.eg", "org.eg", "net.eg", "sci.eg",
+    "co.uk", "ac.uk", "org.uk", "gov.uk",
+    "com.sa", "edu.sa", "gov.sa", "net.sa",
+    "com.au", "edu.au", "co.in", "com.tr", "com.br", "co.jp",
+)
+
+
 def _root_host(url: str) -> str:
-    host = (urlparse(url).hostname or "").lower().strip()
+    """Return a stable, distinct site key without collapsing distinct sites on shared hosts/ccTLDs."""
+    raw = (url or "").strip()
+    if raw and "://" not in raw:
+        raw = "https://" + raw
+    host = (urlparse(raw).hostname or "").lower().strip().rstrip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    if not host:
+        return ""
     parts = host.split(".")
-    return ".".join(parts[-2:]) if len(parts) >= 2 else host
+    if len(parts) <= 2:
+        return host
+    tail2 = ".".join(parts[-2:])
+    if tail2 in _MULTI_TENANT_SUFFIXES or tail2 in _SECOND_LEVEL_CC_TLDS:
+        return host
+    return tail2
 
 
 def save_web_session_cookies(user_id: int, url: str, storage_state: dict[str, Any]) -> None:
