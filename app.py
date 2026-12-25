@@ -91,6 +91,7 @@ for _noisy_logger in (
     "matplotlib.font_manager",
     "huggingface_hub",
     "urllib3",
+    "primp",
 ):
     logging.getLogger(_noisy_logger).setLevel(logging.WARNING)
 

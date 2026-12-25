@@ -143,6 +143,13 @@ def build_study_live_router() -> APIRouter:
                 return vision_state["desc"]
             if not force and vision_state.get("busy"):
                 return vision_state["desc"]
+            if force and vision_state.get("busy"):
+                for _ in range(15):
+                    if not vision_state.get("busy"):
+                        break
+                    await asyncio.sleep(0.2)
+                if fh == vision_state["hash"] and vision_state["desc"]:
+                    return vision_state["desc"]
             vision_state["busy"] = True
             try:
                 desc = await asyncio.to_thread(describe_study_frame_sync, b64_data, mime)
@@ -299,6 +306,7 @@ def build_study_live_router() -> APIRouter:
                                 desc = await _ensure_vision_desc(
                                     last_frame["data"],
                                     last_frame.get("mime") or "image/jpeg",
+                                    force=not bool(vision_state.get("desc")),
                                 )
                                 prefix = (
                                     f"[محتوى الشاشة الحالي الفعلي (التزم به حرفياً ولا تخمن أي مادة أخرى):\n{desc}]"

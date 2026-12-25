@@ -37,6 +37,18 @@ _ZEROGPU_VISION_MODEL = os.getenv("SELF_HOSTED_VISION_MODEL", "Qwen/Qwen2.5-VL-3
 
 _FLAGS_CACHE: dict[str, Any] = {"ts": 0.0, "flags": {}}
 _VL_CACHE: dict[str, Any] = {"model": None, "processor": None}
+_CIRCUIT_OPEN_UNTIL: dict[str, float] = {}
+
+
+def _is_circuit_open(key: str) -> bool:
+    return time.monotonic() < float(_CIRCUIT_OPEN_UNTIL.get(key, 0.0))
+
+
+def _trip_circuit(key: str, exc: Exception) -> None:
+    msg = str(exc).lower()
+    if isinstance(exc, ImportError) or "zerogpu" in msg or "proxy token" in msg or "cuda" in msg:
+        _CIRCUIT_OPEN_UNTIL[key] = time.monotonic() + 600.0
+        logger.warning("Self-hosted %s circuit opened for 10m (%s); using cloud fallback.", key, type(exc).__name__)
 
 
 def _get_hf_token() -> str:
@@ -68,7 +80,7 @@ def generate_self_hosted_text_sync(
     max_tokens: int = 900,
 ) -> str:
     """Generate text using A3MELY's fine-tuned LoRA directly on ZeroGPU ($0, zero API limits)."""
-    if not is_self_hosted_enabled("self_hosted_llm", default=False):
+    if not is_self_hosted_enabled("self_hosted_llm", default=False) or _is_circuit_open("llm"):
         return ""
     t0 = time.monotonic()
     try:
@@ -86,6 +98,7 @@ def generate_self_hosted_text_sync(
         record_api_call("self_hosted_llm", ok=False, latency_ms=ms, detail="empty")
     except Exception as exc:
         record_api_call("self_hosted_llm", ok=False, latency_ms=int((time.monotonic() - t0) * 1000), detail=str(exc)[:80])
+        _trip_circuit("llm", exc)
         logger.warning("Self-hosted LoRA ZeroGPU failed: %s", exc)
     return ""
 
@@ -142,7 +155,7 @@ def _run_vl_zerogpu_sync(raw_bytes: bytes, prompt: str) -> str:
 
 def describe_image_self_hosted_sync(b64_data: str, mime: str, prompt: str) -> str:
     """Read study slides/screens/equations directly on ZeroGPU via `Qwen/Qwen2.5-VL-3B-Instruct` ($0)."""
-    if not is_self_hosted_enabled("self_hosted_vision", default=False):
+    if not is_self_hosted_enabled("self_hosted_vision", default=False) or _is_circuit_open("vision"):
         return ""
     clean_b64 = (b64_data or "").strip()
     if not clean_b64:
@@ -162,6 +175,7 @@ def describe_image_self_hosted_sync(b64_data: str, mime: str, prompt: str) -> st
         record_api_call("self_hosted_vision", ok=False, latency_ms=ms, detail="empty")
     except Exception as exc:
         record_api_call("self_hosted_vision", ok=False, latency_ms=int((time.monotonic() - t0) * 1000), detail=str(exc)[:80])
+        _trip_circuit("vision", exc)
         logger.warning("Self-hosted ZeroGPU Vision failed: %s", exc)
     return ""
 

@@ -111,14 +111,13 @@ def _client_to_gemini_payload(
             }
         }
     if kind == "text":
-        text = str(msg.get("text") or "").strip()[:2000]
+        text = str(msg.get("text") or "").strip()[:2400]
         if not text:
             return None
-        # Official Gemini Live fix: use `realtimeInput.text` during active audio sessions
-        # instead of mixing `clientContent` with `realtimeInput.audio` (a primary `1011` trigger).
         return {
-            "realtimeInput": {
-                "text": text,
+            "clientContent": {
+                "turns": [{"role": "user", "parts": [{"text": text}]}],
+                "turnComplete": True,
             }
         }
     return None
