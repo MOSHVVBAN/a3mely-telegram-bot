@@ -86,7 +86,7 @@ def build_web_telemetry_router() -> APIRouter:
             try:
                 from core.brain_backup import backup_db_snapshot
 
-                asyncio.create_task(asyncio.to_thread(backup_db_snapshot))
+                asyncio.create_task(backup_db_snapshot())
             except Exception:
                 pass
         return {"ok": ok}

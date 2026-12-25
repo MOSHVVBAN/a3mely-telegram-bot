@@ -86,7 +86,7 @@ from phone.smart_fallback import init_deferred_commands_table
 from phone.smart_routines import init_routines_table
 from features.vault import init_vault_table
 
-logging.basicConfig(level=logging.WARNING)
+logging.basicConfig(level=logging.WARNING, force=True)
 for _quiet_logger in (
     "httpx",
     "httpx2",
