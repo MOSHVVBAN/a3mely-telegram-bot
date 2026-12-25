@@ -21,8 +21,12 @@ export class StudyBoardController {
     const clean = String(text || '').trim();
     if (!clean) return;
     const last = this.transcript[this.transcript.length - 1];
-    if (last && last.role === role && role === 'tutor') {
-      last.text += clean;
+    if (last && last.role === role) {
+      const needsSpace =
+        last.text &&
+        !/[\s\n]$/.test(last.text) &&
+        !/^[\s\n.,،؟?!:;)]/.test(clean);
+      last.text += (needsSpace ? ' ' : '') + clean;
     } else {
       this.transcript.push({ role, text: clean });
     }

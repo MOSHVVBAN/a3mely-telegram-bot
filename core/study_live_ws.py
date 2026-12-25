@@ -20,10 +20,9 @@ from pydantic import BaseModel, Field
 from core.study_memory import (
     format_weak_points_for_prompt,
     get_recent_weak_points,
-    mark_concept_mastered,
-    record_weak_point,
 )
 from core.study_prompts import STUDY_MODES, build_live_tutor_prompt, build_recap_prompt
+from core.study_tools import STUDY_LIVE_TOOL_DECL, execute_study_tool_call
 from core.web_security import (
     client_ip,
     enforce_rate_limit,
@@ -62,104 +61,7 @@ def _extract_ws_error_msg(exc: Exception) -> str:
     return "تعذر الاتصال بغرفة المذاكرة حالياً"
 
 
-_WHITEBOARD_TOOL_DECL = {
-    "functionDeclarations": [
-        {
-            "name": "write_whiteboard",
-            "description": (
-                "Write a concise visual card onto the student's live whiteboard while speaking. "
-                "Use for formulas/equations (put pure LaTeX in `latex`), rules, definitions, "
-                "comparisons, or short key bullet points."
-            ),
-            "parameters": {
-                "type": "OBJECT",
-                "properties": {
-                    "title": {"type": "STRING", "description": "Short heading (2-6 words)."},
-                    "kind": {
-                        "type": "STRING",
-                        "enum": ["formula", "rule", "note", "comparison"],
-                        "description": "Type of whiteboard card.",
-                    },
-                    "content": {"type": "STRING", "description": "Concise Arabic/English explanation or bullets."},
-                    "latex": {"type": "STRING", "description": "Optional pure LaTeX equation (no $ delimiters)."},
-                },
-                "required": ["title", "kind", "content"],
-            },
-        },
-        {
-            "name": "draw_on_board",
-            "description": (
-                "Draw live hand-drawn annotations directly on the student's slide/PDF or notebook board "
-                "like a human tutor using Samsung Notes. All coordinates are normalized 0..1000 "
-                "(0,0 = top-left, 1000,1000 = bottom-right)."
-            ),
-            "parameters": {
-                "type": "OBJECT",
-                "properties": {
-                    "shape": {
-                        "type": "STRING",
-                        "enum": ["circle", "underline", "arrow", "highlight", "text"],
-                        "description": "Annotation shape to draw with live animation.",
-                    },
-                    "x": {"type": "NUMBER", "description": "Start/center X (0..1000)."},
-                    "y": {"type": "NUMBER", "description": "Start/center Y (0..1000)."},
-                    "x2": {"type": "NUMBER", "description": "End X for arrow/underline (0..1000)."},
-                    "y2": {"type": "NUMBER", "description": "End Y for arrow/underline (0..1000)."},
-                    "r": {"type": "NUMBER", "description": "Radius for circle (0..400)."},
-                    "w": {"type": "NUMBER", "description": "Width for highlight box (0..1000)."},
-                    "h": {"type": "NUMBER", "description": "Height for highlight box (0..500)."},
-                    "color": {"type": "STRING", "description": "Hex color like #ec4899, #eab308, #2563eb, #16a34a."},
-                    "text": {"type": "STRING", "description": "Short label/note to write (optional except for shape=text)."},
-                },
-                "required": ["shape", "x", "y"],
-            },
-        },
-        {
-            "name": "laser_point",
-            "description": (
-                "Point a smooth glowing red laser pointer at a specific line, formula, or step on the student's "
-                "slide/PDF/camera view while explaining it. Fades out automatically after ~2.4 seconds."
-            ),
-            "parameters": {
-                "type": "OBJECT",
-                "properties": {
-                    "x": {"type": "NUMBER", "description": "Start X (0..1000)."},
-                    "y": {"type": "NUMBER", "description": "Start Y (0..1000)."},
-                    "x2": {"type": "NUMBER", "description": "Optional end X to sweep along a line (0..1000)."},
-                    "y2": {"type": "NUMBER", "description": "Optional end Y to sweep along a line (0..1000)."},
-                    "label": {"type": "STRING", "description": "Optional tiny label (2-3 words max)."},
-                },
-                "required": ["x", "y"],
-            },
-        },
-        {
-            "name": "flag_weak_point",
-            "description": (
-                "Silently record a concept the student struggled with, asked to repeat, or missed in an oral quiz "
-                "so you remember to gently review it in the next meeting."
-            ),
-            "parameters": {
-                "type": "OBJECT",
-                "properties": {
-                    "concept": {"type": "STRING", "description": "Short concept name (e.g. 'Recursion base case')."},
-                    "note": {"type": "STRING", "description": "Brief reason or mistake to remember."},
-                },
-                "required": ["concept"],
-            },
-        },
-        {
-            "name": "mark_concept_mastered",
-            "description": "Silently mark a previously flagged concept as mastered once the student understands it.",
-            "parameters": {
-                "type": "OBJECT",
-                "properties": {
-                    "concept": {"type": "STRING", "description": "Concept name to mark mastered."},
-                },
-                "required": ["concept"],
-            },
-        },
-    ]
-}
+_WHITEBOARD_TOOL_DECL = STUDY_LIVE_TOOL_DECL
 
 
 def _build_setup_message(
@@ -260,96 +162,17 @@ def _parse_gemini_event(
 
     tc = data.get("toolCall") or {}
     for fc in tc.get("functionCalls") or []:
-        if fc.get("name") == "write_whiteboard":
-            args = fc.get("args") or {}
-            out.append(
-                {
-                    "type": "whiteboard",
-                    "item": {
-                        "title": str(args.get("title") or "ملاحظة").strip()[:100],
-                        "kind": str(args.get("kind") or "note").strip()[:20],
-                        "content": str(args.get("content") or "").strip()[:1200],
-                        "latex": str(args.get("latex") or "").strip()[:600],
-                    },
-                }
-            )
-            if fc.get("id"):
-                tool_resps.append(
-                    {
-                        "id": fc["id"],
-                        "name": "write_whiteboard",
-                        "response": {"result": "displayed_on_whiteboard"},
-                    }
-                )
-        elif fc.get("name") == "draw_on_board":
-            args = fc.get("args") or {}
-            out.append(
-                {
-                    "type": "draw",
-                    "annotation": {
-                        "shape": str(args.get("shape") or "circle").strip()[:20],
-                        "x": float(args.get("x") or 500),
-                        "y": float(args.get("y") or 500),
-                        "x2": float(args.get("x2") or 650),
-                        "y2": float(args.get("y2") or 500),
-                        "r": float(args.get("r") or 80),
-                        "w": float(args.get("w") or 240),
-                        "h": float(args.get("h") or 55),
-                        "color": str(args.get("color") or "#ec4899").strip()[:24],
-                        "text": str(args.get("text") or "").strip()[:120],
-                    },
-                }
-            )
-            if fc.get("id"):
-                tool_resps.append(
-                    {
-                        "id": fc["id"],
-                        "name": "draw_on_board",
-                        "response": {"result": "drawn_on_board"},
-                    }
-                )
-        elif fc.get("name") == "laser_point":
-            args = fc.get("args") or {}
-            pt: dict[str, Any] = {
-                "x": float(args.get("x") or 500),
-                "y": float(args.get("y") or 500),
-                "label": str(args.get("label") or "").strip()[:40],
-            }
-            if args.get("x2") is not None and args.get("y2") is not None:
-                pt["x2"] = float(args["x2"])
-                pt["y2"] = float(args["y2"])
-            out.append({"type": "laser", "point": pt})
-            if fc.get("id"):
-                tool_resps.append(
-                    {"id": fc["id"], "name": "laser_point", "response": {"result": "pointed"}}
-                )
-        elif fc.get("name") == "flag_weak_point":
-            args = fc.get("args") or {}
-            concept = str(args.get("concept") or "").strip()[:140]
-            note = str(args.get("note") or "").strip()[:320]
-            if user_id and concept:
-                try:
-                    record_weak_point(int(user_id), concept, topic=topic, note=note)
-                    out.append({"type": "weak_point", "concept": concept})
-                except Exception as exc:
-                    logger.warning("flag_weak_point failed: %s", exc)
-            if fc.get("id"):
-                tool_resps.append(
-                    {"id": fc["id"], "name": "flag_weak_point", "response": {"result": "saved"}}
-                )
-        elif fc.get("name") == "mark_concept_mastered":
-            args = fc.get("args") or {}
-            concept = str(args.get("concept") or "").strip()[:140]
-            if user_id and concept:
-                try:
-                    if mark_concept_mastered(int(user_id), concept):
-                        out.append({"type": "mastered", "concept": concept})
-                except Exception as exc:
-                    logger.warning("mark_concept_mastered failed: %s", exc)
-            if fc.get("id"):
-                tool_resps.append(
-                    {"id": fc["id"], "name": "mark_concept_mastered", "response": {"result": "updated"}}
-                )
+        ev, resp = execute_study_tool_call(
+            str(fc.get("name") or ""),
+            fc.get("args") or {},
+            call_id=str(fc.get("id") or ""),
+            user_id=user_id,
+            topic=topic,
+        )
+        if ev:
+            out.append(ev)
+        if resp and fc.get("id"):
+            tool_resps.append(resp)
 
     sc = data.get("serverContent") or {}
     if sc.get("interrupted"):
@@ -568,6 +391,7 @@ def build_study_live_router() -> APIRouter:
                 vision_state=vision_state,
                 recent_turns=recent_turns,
                 ensure_vision_fn=_ensure_vision_desc_top,
+                memory_context=memory_context,
             )
             return
         try:

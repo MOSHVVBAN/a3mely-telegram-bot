@@ -1,9 +1,10 @@
 """Zero-1011 Classic Voice Fallback for A3MELY Live Study Room.
 
-Only activated automatically inside `core/study_live_ws.py` if all Gemini Live
-native-audio reconnect attempts fail (e.g. prolonged Google `1011` outage).
-Preserves the exact same `vision_state["desc"]`, `recent_turns`, `mode`, and `topic`,
-so the tutoring session continues seamlessly with zero red banner.
+Activated automatically inside `core/study_live_ws.py` (default when `STUDY_FORCE_FALLBACK=1`,
+or if all Gemini Live native-audio reconnect attempts fail).
+Supports mic VAD + STT, full interactive Study Room tools (`write_whiteboard`,
+`draw_on_board`, `laser_point`, `flag_weak_point`, `mark_concept_mastered`),
+cross-meeting `memory_context`, and natural Egyptian Arabic `Aoede` REST TTS.
 """
 from __future__ import annotations
 
@@ -16,7 +17,9 @@ from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from core.study_memory import format_weak_points_for_prompt
 from core.study_prompts import build_live_tutor_prompt
+from core.study_tools import build_rest_gemini_tools, execute_study_tool_call
 from core.study_voice_stt import StudyPcmVadBuffer, transcribe_pcm16_sync
 
 logger = logging.getLogger("a3mely.study_fallback")
@@ -27,18 +30,78 @@ _REST_MODELS = (
     "gemini-3.8-flash",
     "gemini-4-hydrogen",
 )
+_GENAI_CLIENT: Any = None
+_GENAI_CLIENT_KEY: str = ""
 
 
-def _generate_tutor_reply_sync(
+def _get_genai_client() -> Any | None:
+    global _GENAI_CLIENT, _GENAI_CLIENT_KEY
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    if _GENAI_CLIENT is not None and _GENAI_CLIENT_KEY == api_key:
+        return _GENAI_CLIENT
+    from google import genai
+
+    _GENAI_CLIENT = genai.Client(api_key=api_key)
+    _GENAI_CLIENT_KEY = api_key
+    return _GENAI_CLIENT
+
+
+def _extract_parts_and_tools(
+    resp: Any,
+    *,
+    uid: int | None,
+    topic: str,
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], Any]:
+    """Return `(reply_text, client_tool_events, gemini_fn_responses, model_content)`."""
+    text_parts: list[str] = []
+    client_events: list[dict[str, Any]] = []
+    fn_responses: list[dict[str, Any]] = []
+    model_content = None
+
+    cands = getattr(resp, "candidates", None) or []
+    if cands:
+        model_content = getattr(cands[0], "content", None)
+        for part in getattr(model_content, "parts", None) or []:
+            if getattr(part, "thought", False):
+                continue
+            ptxt = getattr(part, "text", None)
+            if ptxt:
+                text_parts.append(str(ptxt).strip())
+            fc = getattr(part, "function_call", None)
+            if fc and getattr(fc, "name", None):
+                fc_name = str(fc.name)
+                fc_args = dict(getattr(fc, "args", None) or {})
+                ev, tool_resp = execute_study_tool_call(
+                    fc_name,
+                    fc_args,
+                    user_id=uid,
+                    topic=topic,
+                )
+                if ev:
+                    client_events.append(ev)
+                if tool_resp:
+                    fn_responses.append(tool_resp)
+
+    reply_text = "\n".join(t for t in text_parts if t).strip()
+    if not reply_text and not fn_responses:
+        reply_text = (getattr(resp, "text", None) or "").strip()
+    return reply_text, client_events, fn_responses, model_content
+
+
+def _generate_tutor_turn_sync(
     user_text: str,
     *,
+    uid: int | None = None,
     mode: str,
     topic: str,
     vision_desc: str,
     recent_turns: list[str],
-) -> str:
-    """Generate a concise spoken Egyptian Arabic tutor reply via Gemini REST (Groq fallback)."""
-    sys_prompt = build_live_tutor_prompt(mode=mode, topic=topic, memory_context="")
+    memory_context: str = "",
+) -> tuple[str, list[dict[str, Any]]]:
+    """Generate `(spoken_reply, tool_events)` via Gemini REST with interactive tools (Groq fallback)."""
+    sys_prompt = build_live_tutor_prompt(mode=mode, topic=topic, memory_context=memory_context)
     ctx_blocks: list[str] = []
     if vision_desc:
         ctx_blocks.append(f"[محتوى الشاشة الحالي الفعلي (التزم به حرفياً):\n{vision_desc}]")
@@ -47,20 +110,45 @@ def _generate_tutor_reply_sync(
     ctx_blocks.append(f"رسالة الطالب الآن: {user_text}")
     prompt = "\n\n".join(ctx_blocks)
 
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if api_key:
-        try:
-            from google import genai
-            from google.genai import types
+    client = None
+    try:
+        client = _get_genai_client()
+    except Exception as exc:
+        logger.warning("Fallback Gemini client init failed: %s", exc)
 
-            client = genai.Client(api_key=api_key)
-            for model_name in _REST_MODELS:
-                if not model_name:
-                    continue
-                try:
-                    resp = client.models.generate_content(
+    if client is not None:
+        from google.genai import types
+
+        rest_tools = build_rest_gemini_tools()
+        for model_name in _REST_MODELS:
+            if not model_name:
+                continue
+            try:
+                cfg = types.GenerateContentConfig(
+                    system_instruction=sys_prompt,
+                    temperature=0.35,
+                    max_output_tokens=420,
+                    tools=rest_tools,
+                    automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                )
+                resp = client.models.generate_content(model=model_name, contents=prompt, config=cfg)
+                reply, tool_events, fn_resps, model_content = _extract_parts_and_tools(
+                    resp, uid=uid, topic=topic
+                )
+                # If the model invoked visual/memory tools without spoken text, run a quick follow-up turn
+                if fn_resps and not reply and model_content is not None:
+                    fn_parts = [
+                        types.Part.from_function_response(name=r["name"], response=r["response"])
+                        for r in fn_resps
+                    ]
+                    followup_contents = [
+                        types.Content(role="user", parts=[types.Part.from_text(text=prompt)]),
+                        model_content,
+                        types.Content(role="user", parts=fn_parts),
+                    ]
+                    resp2 = client.models.generate_content(
                         model=model_name,
-                        contents=prompt,
+                        contents=followup_contents,
                         config=types.GenerateContentConfig(
                             system_instruction=sys_prompt,
                             temperature=0.35,
@@ -68,13 +156,14 @@ def _generate_tutor_reply_sync(
                             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
                         ),
                     )
-                    txt = (getattr(resp, "text", None) or "").strip()
-                    if txt:
-                        return txt
-                except Exception as exc:
-                    logger.warning("Fallback REST model %s failed: %s", model_name, exc)
-        except Exception as exc:
-            logger.warning("Fallback Gemini client init failed: %s", exc)
+                    reply = (getattr(resp2, "text", None) or "").strip()
+                if reply or tool_events:
+                    return (
+                        reply or "تمام، وضّحتلك النقطة دي قدامك على السبورة.",
+                        tool_events,
+                    )
+            except Exception as exc:
+                logger.warning("Fallback REST model %s failed: %s", model_name, exc)
 
     try:
         from core.groq_client import groq_chat_sync
@@ -88,22 +177,43 @@ def _generate_tutor_reply_sync(
             record_trace=False,
         )
         if ans:
-            return ans.strip()
+            return ans.strip(), []
     except Exception as exc:
         logger.warning("Fallback Groq chat failed: %s", exc)
-    return "ثانية واحدة معايا — تقدر تكتب السؤال أو تقوله تاني وأنا هشرحهولك فوراً."
+    return "ثانية واحدة معايا — تقدر تكتب السؤال أو تقوله تاني وأنا هشرحهولك فوراً.", []
+
+
+def _generate_tutor_reply_sync(
+    user_text: str,
+    *,
+    mode: str,
+    topic: str,
+    vision_desc: str,
+    recent_turns: list[str],
+    memory_context: str = "",
+) -> str:
+    """Backward-compatible wrapper returning only the spoken reply text."""
+    reply, _ = _generate_tutor_turn_sync(
+        user_text,
+        mode=mode,
+        topic=topic,
+        vision_desc=vision_desc,
+        recent_turns=recent_turns,
+        memory_context=memory_context,
+    )
+    return reply
 
 
 def _synthesize_gemini_tts_pcm_sync(text: str, voice_name: str = "Aoede") -> bytes:
     """Synthesize natural human Egyptian Arabic speech (24kHz PCM16) using Gemini REST TTS (`Aoede`)."""
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key or not text.strip():
+    if not text.strip():
         return b""
     try:
-        from google import genai
+        client = _get_genai_client()
+        if client is None:
+            return b""
         from google.genai import types
 
-        client = genai.Client(api_key=api_key)
         tts_model = os.getenv("STUDY_TTS_MODEL", "gemini-2.5-flash-preview-tts").strip()
         resp = client.models.generate_content(
             model=tts_model,
@@ -154,9 +264,11 @@ async def run_classic_voice_fallback(
     vision_state: dict[str, Any],
     recent_turns: list[str],
     ensure_vision_fn,
+    memory_context: str = "",
 ) -> None:
-    """Seamless zero-1011 fallback loop over the SAME browser WebSocket (supports Mic + Text)."""
+    """Seamless zero-1011 fallback loop over the SAME browser WebSocket (Mic + Text + Tools)."""
     logger.info("Activating zero-1011 fallback voice mode (uid=%s)", uid)
+    resolved_memory = memory_context or (format_weak_points_for_prompt(uid) if (topic or "").strip() else "")
     try:
         await websocket.send_json({"type": "ready", "fallback": True})
     except Exception:
@@ -198,13 +310,15 @@ async def run_classic_voice_fallback(
                     force=True,
                 )
 
-            reply = await asyncio.to_thread(
-                _generate_tutor_reply_sync,
+            reply, tool_events = await asyncio.to_thread(
+                _generate_tutor_turn_sync,
                 clean,
+                uid=uid,
                 mode=mode,
                 topic=topic,
                 vision_desc=vision_desc,
                 recent_turns=recent_turns,
+                memory_context=resolved_memory,
             )
             if ws_closed or my_seq != turn_seq:
                 return
@@ -212,6 +326,8 @@ async def run_classic_voice_fallback(
             if len(recent_turns) > 10:
                 del recent_turns[:-10]
 
+            for ev in tool_events:
+                await _safe_send(ev)
             await _safe_send({"type": "text", "text": reply})
             pcm_bytes = await asyncio.to_thread(_synthesize_gemini_tts_pcm_sync, reply)
             if ws_closed or my_seq != turn_seq:

@@ -126,7 +126,13 @@ class TestStudyVoiceFallback(unittest.TestCase):
 
         with (
             patch("core.study_voice_fallback.transcribe_pcm16_sync", return_value="اشرحلي القانون ده"),
-            patch("core.study_voice_fallback._generate_tutor_reply_sync", return_value="حاضر، بص القانون ده بيقول..."),
+            patch(
+                "core.study_voice_fallback._generate_tutor_turn_sync",
+                return_value=(
+                    "حاضر، بص القانون ده بيقول...",
+                    [{"type": "whiteboard", "item": {"title": "قانون أوم", "kind": "formula", "content": "الجهد", "latex": "V=IR"}}],
+                ),
+            ) as mock_turn,
             patch("core.study_voice_fallback._synthesize_gemini_tts_pcm_sync", return_value=b"\x01\x02\x03\x04"),
         ):
             asyncio.run(
@@ -139,6 +145,7 @@ class TestStudyVoiceFallback(unittest.TestCase):
                     vision_state={"hash": "", "desc": "", "ts": 0.0, "busy": False},
                     recent_turns=recent_turns,
                     ensure_vision_fn=_fake_vision,
+                    memory_context="نقطة ضعف سابقة: قانون أوم",
                 )
             )
 
@@ -146,11 +153,30 @@ class TestStudyVoiceFallback(unittest.TestCase):
         self.assertIn("ready", types_sent)
         self.assertIn("interrupted", types_sent)
         self.assertIn("user_text", types_sent)
+        self.assertIn("whiteboard", types_sent)
         self.assertIn("text", types_sent)
         self.assertNotIn("transcript", types_sent)
         self.assertIn("audio", types_sent)
         self.assertIn("turn_complete", types_sent)
+        self.assertEqual(mock_turn.call_args.kwargs.get("memory_context"), "نقطة ضعف سابقة: قانون أوم")
         self.assertEqual(recent_turns, ["الطالب: اشرحلي القانون ده", "اعملي: حاضر، بص القانون ده بيقول..."])
+
+    def test_execute_study_tool_call_covers_visual_tools(self) -> None:
+        from core.study_tools import execute_study_tool_call
+
+        ev_wb, resp_wb = execute_study_tool_call(
+            "write_whiteboard",
+            {"title": "القاعدة", "kind": "formula", "content": "شرح", "latex": "E=mc^2"},
+            call_id="c1",
+        )
+        self.assertEqual(ev_wb["type"], "whiteboard")
+        self.assertEqual(resp_wb["id"], "c1")
+
+        ev_draw, _ = execute_study_tool_call("draw_on_board", {"shape": "circle", "x": 400, "y": 300})
+        self.assertEqual(ev_draw["type"], "draw")
+
+        ev_laser, _ = execute_study_tool_call("laser_point", {"x": 200, "y": 250, "label": "هنا"})
+        self.assertEqual(ev_laser["type"], "laser")
 
     def test_append_recent_turn_merges_streaming_chunks(self) -> None:
         turns: list[str] = []
