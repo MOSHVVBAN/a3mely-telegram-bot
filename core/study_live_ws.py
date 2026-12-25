@@ -315,24 +315,11 @@ def build_study_live_router() -> APIRouter:
                                 except asyncio.TimeoutError:
                                     desc = vision_state.get("desc") or ""
                                 cur_vh = vision_state.get("hash") or ""
-                                # Only inject the full screen description when the screen actually changed
                                 if desc and cur_vh != session_state.get("last_vision_hash"):
                                     session_state["last_vision_hash"] = cur_vh
-                                    msg = {
-                                        **msg,
-                                        "text": (
-                                            "[محتوى الشاشة الحالي الفعلي (التزم به حرفياً ولا تخمن أي مادة أخرى):\n"
-                                            f"{desc}]\n\n{msg.get('text') or ''}"
-                                        ),
-                                    }
+                                    msg = {**msg, "text": f"[محتوى الشاشة الحالي الفعلي (التزم به حرفياً ولا تخمن أي مادة أخرى):\n{desc}]\n\n{msg.get('text') or ''}"}
                                 elif not desc and not session_state.get("last_vision_hash"):
-                                    msg = {
-                                        **msg,
-                                        "text": (
-                                            "[تنبيه: لم أستطع قراءة نص الشاشة الآن — ممنوع التخمين! اطلب من الطالب بلطف يقرأ السؤال أو يرفع صورة أوضح.]\n\n"
-                                            f"{msg.get('text') or ''}"
-                                        ),
-                                    }
+                                    msg = {**msg, "text": f"[تنبيه: لم أستطع قراءة نص الشاشة الآن — ممنوع التخمين! اطلب من الطالب بلطف يقرأ السؤال أو يرفع صورة أوضح.]\n\n{msg.get('text') or ''}"}
                             payload = _client_to_gemini_payload(msg)
                             if payload is not None:
                                 if kind == "audio":
