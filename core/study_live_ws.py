@@ -211,6 +211,7 @@ def build_study_live_router() -> APIRouter:
                             ),
                             timeout=6.0,
                         )
+                        used_resume_handle = bool(session_state.get("handle"))
                         await conn.send(
                             json.dumps(
                                 _build_setup_message(
@@ -234,7 +235,7 @@ def build_study_live_router() -> APIRouter:
                             _LAST_GOOD_MODEL = model_name
                             if silent_retries == 0:
                                 await websocket.send_json({"type": "ready"})
-                            else:
+                            elif not used_resume_handle:
                                 pending_txt = str(session_state.get("pending_user_text") or "").strip()
                                 if vision_state.get("desc"):
                                     session_state["last_vision_hash"] = vision_state.get("hash") or ""
@@ -371,7 +372,7 @@ def build_study_live_router() -> APIRouter:
                                     session_state["tool_busy"] = False
                         finally:
                             code = getattr(gem_ws, "close_code", None)
-                            is_expected_close = code is None or code == 1000 or (code == 1011 and silent_retries < max_silent_retries)
+                            is_expected_close = code is None or code == 1000 or (code in (1007, 1008, 1011) and silent_retries < max_silent_retries)
                             log_end = logger.info if is_expected_close else logger.warning
                             log_end(
                                 "Gemini Live upstream stream ended (uid=%s, code=%s, alive=%.1fs, last=%s, tools=%d, audio=%d)",
@@ -408,11 +409,13 @@ def build_study_live_router() -> APIRouter:
                     for p in pending:
                         p.cancel()
                     if wdg in done and c2g not in done and g2c not in done:
+                        session_state["handle"] = ""
                         if silent_retries < max_silent_retries:
                             silent_retries += 1
                             should_silent_retry = True
                             continue
-                        break
+                        await _enter_fallback()
+                        return
                     if not done:
                         try:
                             await websocket.send_json({"type": "timeout", "message": "انتهى وقت الجلسة — جاري تجهيز الملخص"})
@@ -423,33 +426,32 @@ def build_study_live_router() -> APIRouter:
                         exc = g2c.exception() if not g2c.cancelled() else None
                         close_code = getattr(gem_ws, "close_code", None)
                         close_reason = str(getattr(gem_ws, "close_reason", "") or "").strip()
-                        log_fn = logger.info if (close_code == 1011 and silent_retries < max_silent_retries) else logger.error
+                        recoverable = close_code in (1007, 1008, 1011)
+                        log_fn = logger.info if (recoverable and silent_retries < max_silent_retries) else logger.error
                         log_fn(
                             "STUDY_LIVE_DROP uid=%s model=%s code=%s reason=%r exc=%r retry=%d/%d",
                             uid, _LAST_GOOD_MODEL, close_code, close_reason, exc, silent_retries, max_silent_retries,
                         )
-                        if close_code == 1011:
+                        if recoverable:
                             alive_sec = time.monotonic() - conn_started_at
-                            if alive_sec >= 25.0:
-                                silent_retries = 0
-                            else:
-                                # Self-healing ladder on fast 1011 drops: isolate compression / poisoned handle / tools
-                                if session_state.get("handle"):
-                                    session_state["handle"] = ""
+                            if close_code in (1007, 1008) or alive_sec < 25.0:
+                                session_state["handle"] = ""
                                 if session_state.get("enable_compression"):
                                     session_state["enable_compression"] = False
                                 elif diag["tool_calls"] > 0 and session_state.get("enable_tools"):
                                     session_state["enable_tools"] = False
+                            else:
+                                silent_retries = 0
                             session_state["tool_busy"] = False
                             if _LAST_GOOD_MODEL:
-                                _MODEL_COOLDOWN[_LAST_GOOD_MODEL] = time.time() + 15.0
+                                _MODEL_COOLDOWN[_LAST_GOOD_MODEL] = time.time() + 20.0
                             _LAST_GOOD_MODEL = None
                             if silent_retries < max_silent_retries:
                                 silent_retries += 1
                                 should_silent_retry = True
                                 await asyncio.sleep(min(1.2, 0.35 * silent_retries))
                         if not should_silent_retry:
-                            if close_code == 1011:
+                            if recoverable:
                                 await _enter_fallback()
                                 return
                             detail = f" ({close_code}: {close_reason[:90]})" if (close_code or close_reason) else ""
