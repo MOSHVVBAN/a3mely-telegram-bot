@@ -11,6 +11,9 @@ import base64
 import hashlib
 import logging
 import os
+import time
+
+import requests
 
 logger = logging.getLogger("a3mely.study_vision")
 
@@ -24,6 +27,50 @@ _CACHE: dict[str, str] = {}
 _MAX_CACHE = 40
 _VISION_CLIENT = None
 _VISION_CLIENT_KEY = ""
+_VISION_COOLDOWN: dict[str, float] = {}
+
+
+def _describe_via_groq_vision_sync(b64_data: str, mime: str, prompt: str) -> str:
+    """Fast non-Gemini Vision fallback via Groq Llama-4 Scout when Gemini Vision has 503 spikes."""
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        return ""
+    model = os.getenv("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct").strip()
+    if time.monotonic() < float(_VISION_COOLDOWN.get(model, 0.0)):
+        return ""
+    try:
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "model": model,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {"type": "image_url", "image_url": {"url": f"data:{mime or 'image/jpeg'};base64,{b64_data}"}},
+                        ],
+                    }
+                ],
+                "temperature": 0.0,
+                "max_completion_tokens": 360,
+            },
+            timeout=10,
+        )
+        if resp.ok:
+            choices = (resp.json() or {}).get("choices") or []
+            txt = str((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
+            if txt:
+                from core.api_usage_tracker import record_api_call
+
+                record_api_call("groq_vision", ok=True, detail=model)
+                return txt
+        elif resp.status_code in (404, 429, 503):
+            _VISION_COOLDOWN[model] = time.monotonic() + 90.0
+    except Exception:
+        pass
+    return ""
 
 
 def _get_vision_client():
@@ -82,10 +129,13 @@ def describe_study_frame_sync(b64_data: str, mime: str = "image/jpeg") -> str:
 
     raw = base64.b64decode(clean_b64)
     seen: list[str] = []
+    now_m = time.monotonic()
     for model_name in _VISION_MODELS:
         if not model_name or model_name in seen:
             continue
         seen.append(model_name)
+        if now_m < float(_VISION_COOLDOWN.get(model_name, 0.0)):
+            continue
         try:
             resp = client.models.generate_content(
                 model=model_name,
@@ -112,6 +162,16 @@ def describe_study_frame_sync(b64_data: str, mime: str = "image/jpeg") -> str:
         except Exception as exc:
             from core.api_usage_tracker import record_api_call
 
-            record_api_call("gemini_vision", ok=False, detail=str(exc)[:100])
+            err_s = str(exc)
+            if "503" in err_s or "429" in err_s or "UNAVAILABLE" in err_s:
+                _VISION_COOLDOWN[model_name] = time.monotonic() + 60.0
+            record_api_call("gemini_vision", ok=False, detail=err_s[:100])
             logger.warning("Study vision model %s failed: %s", model_name, exc)
+
+    groq_txt = _describe_via_groq_vision_sync(clean_b64, mime or "image/jpeg", vision_prompt)
+    if groq_txt:
+        if len(_CACHE) >= _MAX_CACHE:
+            _CACHE.pop(next(iter(_CACHE)))
+        _CACHE[h] = groq_txt
+        return groq_txt
     return ""

@@ -303,11 +303,17 @@ def build_study_live_router() -> APIRouter:
                                 _append_recent_turn(recent_turns, "الطالب", str(msg["text"]))
                                 session_state["audio_pause_until"] = time.monotonic() + 0.25
                             if kind == "text" and last_frame.get("data"):
-                                desc = await _ensure_vision_desc(
-                                    last_frame["data"],
-                                    last_frame.get("mime") or "image/jpeg",
-                                    force=not bool(vision_state.get("desc")),
-                                )
+                                try:
+                                    desc = await asyncio.wait_for(
+                                        _ensure_vision_desc(
+                                            last_frame["data"],
+                                            last_frame.get("mime") or "image/jpeg",
+                                            force=not bool(vision_state.get("desc")),
+                                        ),
+                                        timeout=7.0,
+                                    )
+                                except asyncio.TimeoutError:
+                                    desc = vision_state.get("desc") or ""
                                 prefix = (
                                     f"[محتوى الشاشة الحالي الفعلي (التزم به حرفياً ولا تخمن أي مادة أخرى):\n{desc}]"
                                     if desc
