@@ -171,6 +171,8 @@ async def _run_bot() -> None:
     asyncio.create_task(pc_firebase_inbox_poll_loop(tg_bot))
     await tg_bot.delete_webhook(drop_pending_updates=False)
     STATE["status"] = "running ✅"
+    if os.getenv("SPACE_ID"):
+        await asyncio.sleep(4.0)
     await bot_module.dp.start_polling(tg_bot, handle_signals=False)
 
 
