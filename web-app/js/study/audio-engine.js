@@ -68,6 +68,7 @@ export class StudyAudioEngine {
     this.nextPlayTime = 0;
     this.activeSources = new Set();
     this.speakingTimer = null;
+    this.lastVoiceAt = 0;
   }
 
   async startMic() {
@@ -94,6 +95,10 @@ export class StudyAudioEngine {
       for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
       const rms = Math.sqrt(sum / Math.max(1, input.length));
       this.onLevel?.(rms, 'user');
+      // Client-side silence gate: send speech + 1.6s tail for server VAD, skip pure silence to save ~70% upload bandwidth
+      const now = performance.now();
+      if (rms >= 0.009) this.lastVoiceAt = now;
+      if (now - this.lastVoiceAt > 1600) return;
       const pcm = floatTo16BitPCM(input);
       this.onPcmChunk?.(int16ToBase64(pcm));
     };

@@ -11,8 +11,7 @@ export class StudyCameraFeed {
     this.stream = null;
     this.videoEl = null;
     this.frameTimer = null;
-    this.lastFrameSig = '';
-    this.lastFrameSentAt = 0;
+    this.lastLuma = null;
   }
 
   isActive() {
@@ -49,34 +48,42 @@ export class StudyCameraFeed {
     if (this.labelEl) this.labelEl.textContent = 'الكاميرا لايف — وجّهها على الكشكول';
 
     await video.play().catch(() => {});
-    this._capture();
-    this.frameTimer = setInterval(() => this._capture(), 2800);
+    this._capture(true);
+    this.frameTimer = setInterval(() => this._capture(false), 4500);
     return true;
   }
 
-  _capture() {
+  _capture(force = false) {
     const v = this.videoEl;
     if (!v || v.readyState < 2 || !v.videoWidth || !v.videoHeight) return;
-    const maxDim = 960;
+    const probe = document.createElement('canvas');
+    probe.width = 32;
+    probe.height = 18;
+    const pg = probe.getContext('2d', { willReadFrequently: true });
+    pg.drawImage(v, 0, 0, 32, 18);
+    const pd = pg.getImageData(0, 0, 32, 18).data;
+    const luma = new Uint8Array(32 * 18);
+    for (let i = 0, j = 0; i < pd.length; i += 4, j++) luma[j] = (pd[i] * 3 + pd[i + 1] * 6 + pd[i + 2]) / 10;
+    if (!force && this.lastLuma) {
+      let diff = 0;
+      for (let i = 0; i < luma.length; i++) diff += Math.abs(luma[i] - this.lastLuma[i]);
+      if (diff / luma.length < 6.5) return;
+    }
+    this.lastLuma = luma;
+    const maxDim = 640;
     const scale = Math.min(1, maxDim / Math.max(v.videoWidth, v.videoHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(v.videoWidth * scale);
     canvas.height = Math.round(v.videoHeight * scale);
     canvas.getContext('2d').drawImage(v, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.55);
     const b64 = dataUrl.split(',')[1] || '';
-    if (!b64) return;
-    const sig = `${b64.length}:${b64.slice(0, 64)}:${b64.slice(-64)}`;
-    const now = Date.now();
-    if (sig === this.lastFrameSig && now - this.lastFrameSentAt < 10_000) return;
-    this.lastFrameSig = sig;
-    this.lastFrameSentAt = now;
-    this.onFrame?.(b64, 'image/jpeg');
+    if (b64) this.onFrame?.(b64, 'image/jpeg');
   }
 
   resendCurrentFrame() {
-    this.lastFrameSig = '';
-    this._capture();
+    this.lastLuma = null;
+    this._capture(true);
   }
 
   stop() {

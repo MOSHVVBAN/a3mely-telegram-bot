@@ -12,8 +12,7 @@ export class StudyBoardController {
     this.screenStream = null;
     this.videoEl = null;
     this.frameTimer = null;
-    this.lastFrameSig = '';
-    this.lastFrameSentAt = 0;
+    this.lastLuma = null;
     this.transcript = [];
   }
 
@@ -112,13 +111,14 @@ export class StudyBoardController {
       });
     }
     this._captureVideoFrame(true);
-    this.frameTimer = setInterval(() => this._captureVideoFrame(false), 3500);
+    this.frameTimer = setInterval(() => this._captureVideoFrame(false), 5000);
     return true;
   }
 
   stopScreenShare() {
     clearInterval(this.frameTimer);
     this.frameTimer = null;
+    this.lastLuma = null;
     this.screenStream?.getTracks().forEach((t) => t.stop());
     this.screenStream = null;
     this.videoEl = null;
@@ -127,27 +127,37 @@ export class StudyBoardController {
     }
   }
 
+  _frameDiff(sourceEl) {
+    const c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 18;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(sourceEl, 0, 0, 32, 18);
+    const d = g.getImageData(0, 0, 32, 18).data;
+    const luma = new Uint8Array(32 * 18);
+    for (let i = 0, j = 0; i < d.length; i += 4, j++) luma[j] = (d[i] * 3 + d[i + 1] * 6 + d[i + 2]) / 10;
+    if (!this.lastLuma) return { changed: true, luma };
+    let diff = 0;
+    for (let i = 0; i < luma.length; i++) diff += Math.abs(luma[i] - this.lastLuma[i]);
+    return { changed: diff / luma.length >= 4.0, luma };
+  }
+
   _emitCompressedImage(sourceEl, force = true) {
     const w = sourceEl.naturalWidth || sourceEl.videoWidth || 0;
     const h = sourceEl.naturalHeight || sourceEl.videoHeight || 0;
     if (!w || !h) return;
-    const maxDim = 768;
+    const { changed, luma } = this._frameDiff(sourceEl);
+    if (!force && !changed) return;
+    this.lastLuma = luma;
+    const maxDim = force ? 720 : 640;
     const scale = Math.min(1, maxDim / Math.max(w, h));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(w * scale);
     canvas.height = Math.round(h * scale);
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(sourceEl, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.62);
+    canvas.getContext('2d').drawImage(sourceEl, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', force ? 0.58 : 0.50);
     const base64 = dataUrl.split(',')[1] || '';
     if (!base64) return;
-    const sig = `${base64.length}:${base64.slice(0, 64)}:${base64.slice(-64)}`;
-    const now = Date.now();
-    if (!force && sig === this.lastFrameSig && now - this.lastFrameSentAt < 12_000) {
-      return;
-    }
-    this.lastFrameSig = sig;
-    this.lastFrameSentAt = now;
     this.onImageFrame?.(base64, 'image/jpeg');
   }
 

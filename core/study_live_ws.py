@@ -277,7 +277,7 @@ def build_study_live_router() -> APIRouter:
                                 last_frame["mime"] = mime
                                 asyncio.create_task(_ensure_vision_desc(b64, mime))
                                 now_m = time.monotonic()
-                                if session_state.get("enable_video", True) and not session_state.get("tool_busy") and now_m - float(session_state.get("last_vid_ts") or 0.0) >= 3.5:
+                                if session_state.get("enable_video", True) and not session_state.get("tool_busy") and now_m - float(session_state.get("last_vid_ts") or 0.0) >= 5.0:
                                     session_state["last_vid_ts"] = now_m
                                     await _gem_send({"realtimeInput": {"video": {"mimeType": mime, "data": b64}}}, tag="video")
                                 continue
