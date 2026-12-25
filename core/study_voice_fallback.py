@@ -13,6 +13,7 @@ import base64
 import json
 import logging
 import os
+import re
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -204,46 +205,105 @@ def _generate_tutor_reply_sync(
     return reply
 
 
-def _synthesize_gemini_tts_pcm_sync(text: str, voice_name: str = "Aoede") -> bytes:
-    """Synthesize natural human Egyptian Arabic speech (24kHz PCM16) using Gemini REST TTS (`Aoede`)."""
-    if not text.strip():
+def _clean_text_for_speech(text: str) -> str:
+    """Strip Markdown/bullets/code ticks so TTS sounds natural instead of robotic."""
+    s = (text or "").strip()
+    s = re.sub(r"```[\s\S]*?```", " ", s)
+    s = re.sub(r"[`*_#~]+", "", s)
+    s = re.sub(r"^\s*[-•]\s+", "", s, flags=re.MULTILINE)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:900]
+
+
+def _synthesize_gemini_tts_pcm_sync(text: str, voice_name: str | None = None) -> bytes:
+    """Synthesize natural human Egyptian Arabic speech (24kHz PCM16) using Gemini REST TTS."""
+    spoken = _clean_text_for_speech(text)
+    if not spoken:
         return b""
+    resolved_voice = (voice_name or os.getenv("STUDY_LIVE_VOICE", "Aoede")).strip() or "Aoede"
     try:
         client = _get_genai_client()
         if client is None:
             return b""
         from google.genai import types
 
-        tts_model = os.getenv("STUDY_TTS_MODEL", "gemini-2.5-flash-preview-tts").strip()
-        resp = client.models.generate_content(
-            model=tts_model,
-            contents=f"اقرئي النص التالي بصوت دافئ وطبيعي جداً باللهجة المصرية العامية كمدرّسة خصوصية شاطرة:\n{text.strip()[:900]}",
-            config=types.GenerateContentConfig(
-                response_modalities=["AUDIO"],
-                speech_config=types.SpeechConfig(
-                    voice_config=types.VoiceConfig(
-                        prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name)
-                    )
-                ),
-            ),
-        )
-        for cand in getattr(resp, "candidates", None) or []:
-            content = getattr(cand, "content", None)
-            for part in getattr(content, "parts", None) or []:
-                inline = getattr(part, "inline_data", None)
-                if inline and getattr(inline, "data", None):
-                    return bytes(inline.data)
+        primary_tts = os.getenv("STUDY_TTS_MODEL", "gemini-2.5-flash-preview-tts").strip()
+        tts_models = [primary_tts, "gemini-2.5-pro-preview-tts"]
+        seen: list[str] = []
+        for tts_model in tts_models:
+            if not tts_model or tts_model in seen:
+                continue
+            seen.append(tts_model)
+            try:
+                resp = client.models.generate_content(
+                    model=tts_model,
+                    contents=(
+                        "Speak naturally in warm, lively, conversational Egyptian Arabic like a real human tutor "
+                        "on a friendly voice call (natural pauses, warm human tone, zero robotic cadence):\n"
+                        f"{spoken}"
+                    ),
+                    config=types.GenerateContentConfig(
+                        response_modalities=["AUDIO"],
+                        speech_config=types.SpeechConfig(
+                            voice_config=types.VoiceConfig(
+                                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=resolved_voice)
+                            )
+                        ),
+                    ),
+                )
+                for cand in getattr(resp, "candidates", None) or []:
+                    content = getattr(cand, "content", None)
+                    for part in getattr(content, "parts", None) or []:
+                        inline = getattr(part, "inline_data", None)
+                        raw_data = getattr(inline, "data", None) if inline else None
+                        if raw_data:
+                            if isinstance(raw_data, str):
+                                return base64.b64decode(raw_data)
+                            return bytes(raw_data)
+            except Exception as exc:
+                logger.warning("Gemini REST TTS (%s) failed: %s", tts_model, exc)
     except Exception as exc:
-        logger.warning("Gemini REST TTS failed (falling back to edge-tts): %s", exc)
+        logger.warning("Gemini REST TTS init failed: %s", exc)
+    return b""
+
+
+def _synthesize_elevenlabs_mp3_sync(text: str) -> bytes:
+    """Optional ultra-realistic ElevenLabs Arabic TTS if `ELEVENLABS_API_KEY` is configured."""
+    api_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    spoken = _clean_text_for_speech(text)
+    if not api_key or not spoken:
+        return b""
+    voice_id = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL").strip()
+    try:
+        import requests
+
+        resp = requests.post(
+            f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+            headers={"xi-api-key": api_key, "Content-Type": "application/json", "Accept": "audio/mpeg"},
+            json={
+                "text": spoken,
+                "model_id": os.getenv("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5"),
+                "voice_settings": {"stability": 0.45, "similarity_boost": 0.78, "style": 0.35},
+            },
+            timeout=12,
+        )
+        if resp.ok and resp.content:
+            return resp.content
+        logger.warning("ElevenLabs TTS status %s: %s", resp.status_code, resp.text[:140])
+    except Exception as exc:
+        logger.warning("ElevenLabs TTS failed: %s", exc)
     return b""
 
 
 async def _synthesize_edge_tts_mp3(text: str, voice: str = _DEFAULT_VOICE) -> bytes:
-    """Synthesize natural Egyptian Arabic speech via edge-tts (returns empty bytes if unavailable)."""
+    """Emergency last-resort TTS via edge-tts at natural speed (returns empty bytes if unavailable)."""
+    spoken = _clean_text_for_speech(text)
+    if not spoken:
+        return b""
     try:
         import edge_tts
 
-        communicate = edge_tts.Communicate(text, voice=voice, rate="+5%")
+        communicate = edge_tts.Communicate(spoken, voice=voice, rate="+0%")
         chunks: list[bytes] = []
         async for chunk in communicate.stream():
             if chunk.get("type") == "audio" and chunk.get("data"):
@@ -340,7 +400,9 @@ async def run_classic_voice_fallback(
                     }
                 )
             else:
-                mp3_bytes = await _synthesize_edge_tts_mp3(reply)
+                mp3_bytes = await asyncio.to_thread(_synthesize_elevenlabs_mp3_sync, reply)
+                if not mp3_bytes:
+                    mp3_bytes = await _synthesize_edge_tts_mp3(reply)
                 if mp3_bytes and not ws_closed and my_seq == turn_seq:
                     await _safe_send(
                         {

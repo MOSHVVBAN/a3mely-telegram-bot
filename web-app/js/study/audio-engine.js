@@ -46,7 +46,7 @@ function int16ToBase64(int16) {
 
 function base64ToInt16(b64) {
   const bin = atob(b64);
-  const len = bin.length;
+  const len = bin.length - (bin.length % 2);
   const bytes = new Uint8Array(len);
   for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
   return new Int16Array(bytes.buffer);

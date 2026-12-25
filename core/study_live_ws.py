@@ -155,7 +155,7 @@ def build_study_live_router() -> APIRouter:
                 memory_context=memory_context,
             )
 
-        if os.getenv("STUDY_FORCE_FALLBACK", "1").strip() == "1":
+        if os.getenv("STUDY_FORCE_FALLBACK", "0").strip() == "1":
             await _enter_fallback()
             return
 

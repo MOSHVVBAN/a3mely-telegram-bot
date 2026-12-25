@@ -41,10 +41,11 @@ def _build_setup_message(
     mode: str,
     topic: str,
     model_name: str = _LIVE_MODEL,
-    voice_name: str = "Aoede",
+    voice_name: str | None = None,
     memory_context: str = "",
     resume_handle: str = "",
 ) -> dict[str, Any]:
+    resolved_voice = (voice_name or os.getenv("STUDY_LIVE_VOICE", "Aoede")).strip() or "Aoede"
     setup: dict[str, Any] = {
         "model": model_name,
         "generationConfig": {
@@ -52,7 +53,7 @@ def _build_setup_message(
             "speechConfig": {
                 "voiceConfig": {
                     "prebuiltVoiceConfig": {
-                        "voiceName": voice_name,
+                        "voiceName": resolved_voice,
                     }
                 }
             },
