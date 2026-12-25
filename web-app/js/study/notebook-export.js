@@ -152,6 +152,20 @@ export function buildNotebookHtml({ topic, dateStr, boardDataUrl, cards = [], re
           try { window.katex.render(raw, el, { displayMode: true, throwOnError: false }); } catch (_) {}
         }
       });
+      const recapEl = document.querySelector('.recap');
+      if (recapEl && window.katex?.renderToString) {
+        const renderTex = (tex, display) => {
+          try {
+            const out = window.katex.renderToString(tex.trim(), { displayMode: display, throwOnError: false });
+            return display ? '<div dir="ltr" style="text-align:center;margin:6px 0">' + out + '</div>' : '<span dir="ltr" style="display:inline-block">' + out + '</span>';
+          } catch (_) { return tex; }
+        };
+        recapEl.innerHTML = recapEl.innerHTML
+          .replace(/\\\\\\[([\\s\\S]+?)\\\\\\]/g, (_, m) => renderTex(m, true))
+          .replace(/\\$\\$([\\s\\S]+?)\\$\\$/g, (_, m) => renderTex(m, true))
+          .replace(/\\\\\\(([\\s\\S]+?)\\\\\\)/g, (_, m) => renderTex(m, false))
+          .replace(/\\$(?!\\s)([^$\\n]+?)(?<!\\s)\\$/g, (_, m) => renderTex(m, false));
+      }
       setTimeout(() => window.print(), 350);
     });
   </script>

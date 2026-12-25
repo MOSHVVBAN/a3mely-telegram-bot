@@ -11,13 +11,53 @@ import { showToast, switchView } from '../ui.js';
 import { openNotebookSheetPrintView } from './notebook-export.js';
 import { escapeHtml } from './room-template.js';
 
+function renderLatexToHtml(tex, displayMode) {
+  const cleanTex = String(tex || '').trim();
+  if (!cleanTex) return '';
+  if (window.katex?.renderToString) {
+    try {
+      const rendered = window.katex.renderToString(cleanTex, {
+        displayMode: Boolean(displayMode),
+        throwOnError: false,
+      });
+      return displayMode
+        ? `<div class="sr-math-block" dir="ltr" style="margin:8px 0;text-align:center;overflow-x:auto">${rendered}</div>`
+        : `<span class="sr-math-inline" dir="ltr" style="display:inline-block;vertical-align:middle;margin:0 2px">${rendered}</span>`;
+    } catch (_) {}
+  }
+  const fallback = escapeHtml(cleanTex.replace(/\\[,;:!]/g, ' ').replace(/\\quad/g, '  '));
+  return displayMode
+    ? `<div dir="ltr" style="margin:8px 0;text-align:center;font-family:monospace">${fallback}</div>`
+    : `<span dir="ltr" style="font-family:monospace">${fallback}</span>`;
+}
+
+function normalizeLatexDelimiters(raw) {
+  return String(raw || '')
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, m) => `\n$$${m.trim()}$$\n`)
+    .replace(/\\\(([\s\S]+?)\\\)/g, (_, m) => `$${m.trim()}$`);
+}
+
 export function formatRecapHtml(raw) {
-  const esc = String(raw || '')
-    .replace(/<br\s*\/?>/gi, '\n')
+  const mathTokens = [];
+  const stashMath = (tex, displayMode) => {
+    const idx = mathTokens.length;
+    mathTokens.push(renderLatexToHtml(tex, displayMode));
+    return `@@SRMATH${idx}@@`;
+  };
+
+  let src = String(raw || '').replace(/<br\s*\/?>/gi, '\n');
+  src = src
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, m) => stashMath(m, true))
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, m) => stashMath(m, true))
+    .replace(/\\\(([\s\S]+?)\\\)/g, (_, m) => stashMath(m, false))
+    .replace(/\$(?!\s)([^$\n]+?)(?<!\s)\$/g, (_, m) => stashMath(m, false));
+
+  const esc = src
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
-  return esc
+
+  const html = esc
     .split('\n')
     .map((line) => {
       const t = line.trim();
@@ -39,6 +79,8 @@ export function formatRecapHtml(raw) {
     })
     .filter(Boolean)
     .join('');
+
+  return html.replace(/@@SRMATH(\d+)@@/g, (_, i) => mathTokens[Number(i)] || '');
 }
 
 export async function runStudyRecapFlow({
@@ -90,7 +132,7 @@ export async function runStudyRecapFlow({
       const thread = createNewThread();
       setActiveThreadTitle(threadTitle);
       appendMessageToActiveThread('user', `ملخص جلسة المذاكرة (${topic})`);
-      appendMessageToActiveThread('assistant', text);
+      appendMessageToActiveThread('assistant', normalizeLatexDelimiters(text));
       renderThreadsSidebar();
       renderWelcomeAndHistory(thread?.messages || []);
       showToast('تم حفظ الملخص والكويز في محادثاتك');

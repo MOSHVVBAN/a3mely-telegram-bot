@@ -2,7 +2,7 @@
 import { openPreviewModal } from './preview-modal.js';
 
 const INLINE_TOKEN_RE =
-  /(\$(?!\s)([^$\n]+?)(?<!\s)\$|https?:\/\/[^\s]+|\b\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\s*[-–]\s*\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\b|\b\d{1,4}[\/.-]\d{1,2}(?:[\/.-]\d{1,4})?\b|[A-Za-z][A-Za-z0-9_./:@#+\-,;?!'"()\[\]|=^*% ]*[A-Za-z0-9)_\/?!.\]'"])/g;
+  /(\$(?!\s)([^$\n]+?)(?<!\s)\$|\\\((.+?)\\\)|https?:\/\/[^\s]+|\b\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\s*[-–]\s*\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\b|\b\d{1,4}[\/.-]\d{1,2}(?:[\/.-]\d{1,4})?\b|[A-Za-z][A-Za-z0-9_./:@#+\-,;?!'"()\[\]|=^*% ]*[A-Za-z0-9)_\/?!.\]'"])/g;
 
 function detectDir(text) {
   const s = String(text || '');
@@ -28,12 +28,13 @@ function appendBidiInline(targetEl, rawSegment) {
     if (match.index > lastIdx) {
       targetEl.appendChild(document.createTextNode(rawSegment.slice(lastIdx, match.index)));
     }
-    if (match[2] !== undefined && window.katex) {
+    const inlineTex = match[2] !== undefined ? match[2] : match[3];
+    if (inlineTex !== undefined && window.katex) {
       const mSpan = document.createElement('span');
       mSpan.className = 'math-inline';
       mSpan.setAttribute('dir', 'ltr');
       try {
-        window.katex.render(match[2], mSpan, { displayMode: false, throwOnError: false });
+        window.katex.render(inlineTex, mSpan, { displayMode: false, throwOnError: false });
       } catch (_) {
         mSpan.textContent = match[0];
       }
