@@ -1,11 +1,14 @@
-// Universal Proactive Alerts, OS Notifications & Daily Digest preferences controller
+// Universal Proactive Alerts, OS Notifications, Opt-In Banner & Daily Digest controller
 import { ackProactiveAlert, fetchDigestPrefs, fetchProactiveAlerts, saveDigestPrefs } from './api.js';
+import { getSessionToken } from './config.js';
 import { triggerSend } from './chat.js';
 import { detectUserTimeZone } from './timefmt.js';
 import { showToast, switchView } from './ui.js';
 
 let swReg = null;
+let pollTimer = null;
 const shownIds = new Set();
+const NOTIF_DISMISS_KEY = 'a3mely_notif_prompt_dismissed_at';
 
 export async function initProactiveFeatures() {
   if ('serviceWorker' in navigator) {
@@ -15,24 +18,115 @@ export async function initProactiveFeatures() {
   }
   bindNotificationToggle();
   bindDigestForm();
+  maybeRenderNotifOptInBanner();
   checkProactiveAlerts();
+  startProactivePollLoop();
+}
+
+function startProactivePollLoop() {
+  clearInterval(pollTimer);
+  // Poll every 30s even in background tabs so OS notifications actually reach users
+  pollTimer = setInterval(() => {
+    if (getSessionToken()) checkProactiveAlerts();
+  }, 30_000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && getSessionToken()) checkProactiveAlerts();
+  });
+  window.addEventListener('focus', () => {
+    if (getSessionToken()) checkProactiveAlerts();
+  });
 }
 
 function showOsNotification(alert) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const title = alert.title || 'A3MELY | اعملي';
   const opts = {
     body: alert.body || '',
     icon: '/assets/icon.png',
     badge: '/assets/icon.png',
     tag: `a3mely_${alert.id}`,
+    requireInteraction: alert.kind === 'admin_error' || alert.kind === 'reminder',
   };
-  if (swReg?.showNotification) {
-    swReg.showNotification(alert.title || 'A3MELY', opts).catch(() => {});
-  } else {
+  const fallbackWindowNotif = () => {
     try {
-      new Notification(alert.title || 'A3MELY', opts);
+      const n = new Notification(title, opts);
+      n.onclick = () => {
+        window.focus();
+        n.close();
+      };
     } catch (_) {}
+  };
+  if (swReg?.active && swReg?.showNotification) {
+    swReg.showNotification(title, opts).catch(fallbackWindowNotif);
+  } else {
+    fallbackWindowNotif();
   }
+}
+
+function maybeRenderNotifOptInBanner() {
+  if (!('Notification' in window) || Notification.permission !== 'default') return;
+  const dismissedAt = Number(localStorage.getItem(NOTIF_DISMISS_KEY) || 0);
+  if (dismissedAt && Date.now() - dismissedAt < 7 * 86400 * 1000) return;
+
+  const host = document.getElementById('proactive-banner-host');
+  if (!host || host.querySelector('#notif-optin-banner')) return;
+
+  const card = document.createElement('div');
+  card.className = 'proactive-card';
+  card.id = 'notif-optin-banner';
+
+  const info = document.createElement('div');
+  info.className = 'proactive-card-info';
+  const title = document.createElement('strong');
+  title.textContent = 'تفعيل الإشعارات';
+  const body = document.createElement('p');
+  body.textContent = 'فعّل الإشعارات عشان توصلك تذكيراتك وتنبيهاتك أول بأول حتى لو الصفحة في الخلفية.';
+  info.append(title, body);
+
+  const actions = document.createElement('div');
+  actions.className = 'proactive-card-actions';
+
+  const enableBtn = document.createElement('button');
+  enableBtn.type = 'button';
+  enableBtn.className = 'primary-btn';
+  enableBtn.style.padding = '6px 12px';
+  enableBtn.style.fontSize = '12px';
+  enableBtn.textContent = 'تفعيل الإشعارات';
+  enableBtn.onclick = async () => {
+    try {
+      const perm = await Notification.requestPermission();
+      window.dispatchEvent(new Event('focus'));
+      if (perm === 'granted') {
+        localStorage.setItem('a3mely_notifs_enabled', '1');
+        card.remove();
+        showToast('تم تفعيل الإشعارات بنجاح');
+        showOsNotification({
+          id: `welcome_${Date.now()}`,
+          title: 'A3MELY | اعملي',
+          body: 'الإشعارات شغّالة وهتوصلك أول بأول.',
+        });
+      } else {
+        localStorage.setItem(NOTIF_DISMISS_KEY, String(Date.now()));
+        card.remove();
+        showToast('تقدر تفعّل الإشعارات لاحقاً من الإعدادات');
+      }
+    } catch (_) {
+      card.remove();
+    }
+  };
+
+  const dismissBtn = document.createElement('button');
+  dismissBtn.type = 'button';
+  dismissBtn.className = 'small-btn';
+  dismissBtn.textContent = 'لاحقاً';
+  dismissBtn.onclick = () => {
+    localStorage.setItem(NOTIF_DISMISS_KEY, String(Date.now()));
+    card.remove();
+  };
+
+  actions.append(enableBtn, dismissBtn);
+  card.append(info, actions);
+  host.prepend(card);
 }
 
 function renderProactiveBanner(alert) {
@@ -85,6 +179,7 @@ function renderProactiveBanner(alert) {
 }
 
 export async function checkProactiveAlerts() {
+  if (!getSessionToken()) return;
   try {
     const res = await fetchProactiveAlerts();
     if (!res?.ok || !Array.isArray(res.alerts)) return;
@@ -114,6 +209,9 @@ function bindNotificationToggle() {
       localStorage.setItem('a3mely_notifs_enabled', '1');
     } else if (perm === 'denied') {
       localStorage.removeItem('a3mely_notifs_enabled');
+    }
+    if (perm !== 'default') {
+      document.getElementById('notif-optin-banner')?.remove();
     }
     if (badge) {
       badge.textContent = perm === 'granted' ? 'مفعّلة' : perm === 'denied' ? 'محظورة من المتصفح' : 'غير مفعّلة';

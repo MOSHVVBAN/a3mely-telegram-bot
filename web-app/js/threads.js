@@ -4,10 +4,27 @@ import { confirmDialog } from './ui.js';
 
 const STORAGE_KEY = 'a3mely_web_threads_v1';
 const ACTIVE_KEY = 'a3mely_active_thread_id';
+const DELETED_KEY = 'a3mely_deleted_thread_ids_v1';
 
 let threads = [];
 let activeThreadId = null;
 let showArchived = false;
+let deletedIdsSet = new Set();
+
+function loadDeletedIds() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DELETED_KEY) || '[]');
+    deletedIdsSet = new Set(Array.isArray(raw) ? raw.map(String) : []);
+  } catch (_) {
+    deletedIdsSet = new Set();
+  }
+}
+
+function saveDeletedIds() {
+  try {
+    localStorage.setItem(DELETED_KEY, JSON.stringify(Array.from(deletedIdsSet).slice(-120)));
+  } catch (_) {}
+}
 
 export function getAllThreads() {
   return threads;
@@ -47,25 +64,55 @@ function pushThreadToCloud(thread) {
   syncCloudThread({ action: 'upsert', thread }).catch(() => {});
 }
 
-export function mergeCloudThreads(cloudThreads = [], { pushLocalOnly = true } = {}) {
+export function mergeCloudThreads(cloudThreads = [], { pushLocalOnly = true, deletedIds = [] } = {}) {
+  loadDeletedIds();
+  let changed = false;
+  let activeUpdated = false;
+
+  if (Array.isArray(deletedIds) && deletedIds.length) {
+    deletedIds.forEach((did) => {
+      if (did) deletedIdsSet.add(String(did));
+    });
+    saveDeletedIds();
+  }
+
+  // Prune any locally cached threads that are known deleted on this device or server
+  const beforeLen = threads.length;
+  threads = threads.filter((t) => !deletedIdsSet.has(String(t.id)));
+  if (threads.length !== beforeLen) {
+    changed = true;
+    if (activeThreadId && deletedIdsSet.has(String(activeThreadId))) {
+      persistActiveId(null);
+      activeUpdated = true;
+    }
+  }
+
   if (!Array.isArray(cloudThreads) || !cloudThreads.length) {
+    if (changed) {
+      saveAll();
+      renderThreadsSidebar();
+    }
     if (pushLocalOnly && threads.length) {
       syncCloudThread({ action: 'bulk_merge', threads: threads.slice(0, 15) }).catch(() => {});
     }
-    return { changed: false, activeUpdated: false };
+    return { changed, activeUpdated };
   }
   const byId = new Map();
   threads.forEach((t) => byId.set(t.id, t));
   const localOnly = [];
-  let changed = false;
-  let activeUpdated = false;
 
   cloudThreads.forEach((ct) => {
+    if (!ct || !ct.id) return;
+    if (deletedIdsSet.has(String(ct.id))) {
+      // Ensure server finishes deleting if previous request was interrupted on refresh
+      syncCloudThread({ action: 'delete', threadId: ct.id }).catch(() => {});
+      return;
+    }
     const loc = byId.get(ct.id);
     const isNewer =
       !loc ||
       (ct.updatedAt || 0) > (loc.updatedAt || 0) ||
-      (ct.messages?.length || 0) !== (loc.messages?.length || 0) && (ct.updatedAt || 0) >= (loc.updatedAt || 0);
+      ((ct.messages?.length || 0) !== (loc.messages?.length || 0) && (ct.updatedAt || 0) >= (loc.updatedAt || 0));
     if (isNewer) {
       byId.set(ct.id, ct);
       changed = true;
@@ -75,7 +122,7 @@ export function mergeCloudThreads(cloudThreads = [], { pushLocalOnly = true } = 
 
   if (pushLocalOnly) {
     threads.forEach((t) => {
-      if (!cloudThreads.some((ct) => ct.id === t.id)) localOnly.push(t);
+      if (!deletedIdsSet.has(String(t.id)) && !cloudThreads.some((ct) => ct.id === t.id)) localOnly.push(t);
     });
   }
 
@@ -98,9 +145,10 @@ function persistActiveId(id) {
 }
 
 function loadAll() {
+  loadDeletedIds();
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-    threads = Array.isArray(raw) ? raw : [];
+    threads = Array.isArray(raw) ? raw.filter((t) => t && !deletedIdsSet.has(String(t.id))) : [];
   } catch (_) {
     threads = [];
   }
@@ -248,6 +296,10 @@ export function truncateActiveThreadFrom(msgIndex) {
 }
 
 export function deleteThread(id) {
+  if (!id) return getActiveThread();
+  loadDeletedIds();
+  deletedIdsSet.add(String(id));
+  saveDeletedIds();
   threads = threads.filter((t) => t.id !== id);
   if (activeThreadId === id) {
     persistActiveId(null);

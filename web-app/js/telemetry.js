@@ -161,15 +161,18 @@ export async function loadAdminTelemetryPanel() {
     if (kpiHost) {
       kpiHost.innerHTML = '';
       const perf = data.perf || {};
+      const apiUsage = data.api_usage || {};
       const avgMs = Number(perf.avg_latency_ms) || 0;
       const okRate = perf.chat_ok_rate ?? 100;
       const err24 = Number(perf.errors_24h) || 0;
       const users24 = Number(perf.active_users_24h) || 0;
+      const apiCalls24 = Number(apiUsage.total_calls_24h) || 0;
       kpiHost.append(
         makeKpiCard('متوسط سرعة الرد', avgMs ? `${avgMs} ms` : '—'),
         makeKpiCard('نسبة النجاح (24س)', `${okRate}%`),
         makeKpiCard('الأخطاء (24س)', err24),
-        makeKpiCard('المستخدمون النشطون (24س)', users24)
+        makeKpiCard('المستخدمون النشطون (24س)', users24),
+        makeKpiCard('طلبات الـ APIs (24س)', apiCalls24)
       );
     }
 
@@ -197,6 +200,33 @@ export async function loadAdminTelemetryPanel() {
     });
 
     statsHost.innerHTML = '';
+    const apiProviders = (data.api_usage?.providers || []).slice(0, 12);
+    const apiBox = document.createElement('div');
+    apiBox.className = 'admin-stat-box';
+    const apiTitle = document.createElement('strong');
+    apiTitle.textContent = 'استخدام الـ APIs (24س / 7أيام)';
+    apiBox.appendChild(apiTitle);
+    if (!apiProviders.length) {
+      const empty = document.createElement('div');
+      empty.className = 'admin-stat-line';
+      empty.textContent = 'لا توجد طلبات API مسجّلة بعد';
+      apiBox.appendChild(empty);
+    } else {
+      apiProviders.forEach((p) => {
+        const line = document.createElement('div');
+        line.className = 'admin-stat-line';
+        const nm = document.createElement('span');
+        nm.textContent = String(p.provider || '');
+        const stat = document.createElement('span');
+        const errPart = p.err_24h ? ` · خطأ ${p.err_24h}` : '';
+        const msPart = p.avg_ms ? ` · ${p.avg_ms}ms` : '';
+        stat.textContent = `${p.calls_24h} / ${p.calls_7d}${errPart}${msPart}`;
+        line.append(nm, stat);
+        apiBox.appendChild(line);
+      });
+    }
+    statsHost.appendChild(apiBox);
+
     const clicks = (data.top_clicks || []).slice(0, 8);
     const errs = (data.recent_errors || []).slice(0, 10);
 

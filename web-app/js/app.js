@@ -219,12 +219,13 @@ async function loadInitialState() {
   }
 
   if (cloudRes.status === 'fulfilled' && cloudRes.value?.ok && Array.isArray(cloudRes.value.threads)) {
-    const { activeUpdated } = mergeCloudThreads(cloudRes.value.threads, { pushLocalOnly: true });
+    const { activeUpdated } = mergeCloudThreads(cloudRes.value.threads, {
+      pushLocalOnly: true,
+      deletedIds: cloudRes.value.deleted_ids || [],
+    });
     if (activeUpdated) {
       const updatedActive = getActiveThread();
-      if (updatedActive?.messages?.length) {
-        renderWelcomeAndHistory(updatedActive.messages);
-      }
+      renderWelcomeAndHistory(updatedActive?.messages || []);
     }
   }
 }
@@ -244,10 +245,13 @@ async function pollLiveThreadSync() {
   try {
     const res = await fetchCloudThreads();
     if (res?.ok && Array.isArray(res.threads)) {
-      const { activeUpdated } = mergeCloudThreads(res.threads, { pushLocalOnly: false });
+      const { activeUpdated } = mergeCloudThreads(res.threads, {
+        pushLocalOnly: false,
+        deletedIds: res.deleted_ids || [],
+      });
       if (activeUpdated) {
         const updatedActive = getActiveThread();
-        if (updatedActive) renderWelcomeAndHistory(updatedActive.messages || []);
+        renderWelcomeAndHistory(updatedActive?.messages || []);
       }
     }
     checkProactiveAlerts();

@@ -139,6 +139,16 @@ def record_telemetry_batch(user_id: int, events: list[dict[str, Any]]) -> int:
         # Keep DB lean: prune telemetry older than 14 days
         conn.execute("DELETE FROM web_telemetry_events WHERE created_at < ?", (now - 14 * 86400,))
         conn.commit()
+    # Alert admins immediately on any recorded error (with 5-min dedup)
+    for uid_row, etype, name, detail, _ in rows:
+        if etype == "error":
+            try:
+                from core.api_usage_tracker import notify_admins_of_error
+
+                notify_admins_of_error(name, detail, user_id=uid_row)
+            except Exception:
+                pass
+            break
     return len(rows)
 
 
@@ -195,10 +205,18 @@ def get_telemetry_summary(limit_errors: int = 20) -> dict[str, Any]:
         avg_latency_ms = int(round(sum(latencies) / len(latencies))) if latencies else 0
         chat_ok_rate = int(round((ok_count / len(perf_rows)) * 100)) if perf_rows else 100
 
+        try:
+            from core.api_usage_tracker import get_api_usage_summary
+
+            api_usage = get_api_usage_summary()
+        except Exception:
+            api_usage = {"providers": [], "total_calls_24h": 0, "total_errors_24h": 0, "total_calls_7d": 0}
+
         return {
             "flags": list_feature_flags_detailed(),
             "top_clicks": [{"name": r["name"], "hits": int(r["hits"])} for r in top_clicks],
             "recent_errors": [dict(r) for r in recent_errors],
+            "api_usage": api_usage,
             "perf": {
                 "events_24h": events_24h,
                 "errors_24h": errors_24h,

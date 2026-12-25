@@ -417,9 +417,13 @@ def build_web_api_router() -> APIRouter:
     async def web_threads_list(request: Request) -> dict[str, Any]:
         auth_uid = require_authenticated_user(request)
         enforce_rate_limit(f"threads_get:{auth_uid}", max_hits=40, window_sec=60)
-        from core.web_threads import list_user_threads
+        from core.web_threads import list_deleted_thread_ids, list_user_threads
 
-        return {"ok": True, "threads": list_user_threads(auth_uid)}
+        return {
+            "ok": True,
+            "threads": list_user_threads(auth_uid),
+            "deleted_ids": list_deleted_thread_ids(auth_uid),
+        }
 
     @router.post("/threads/sync")
     async def web_threads_sync(req: ThreadSyncRequest, request: Request) -> dict[str, Any]:
@@ -454,6 +458,7 @@ def build_web_api_router() -> APIRouter:
                         float(t.get("updatedAt") or time.time()),
                         pinned=bool(t.get("pinned")),
                         archived=bool(t.get("archived")),
+                        from_bulk_merge=True,
                     )
             return {"ok": True}
         return {"ok": False, "error": "Invalid thread sync action"}

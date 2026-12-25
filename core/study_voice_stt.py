@@ -185,10 +185,16 @@ def _transcribe_groq_whisper_sync(wav_bytes: bytes) -> str:
             timeout=12,
         )
         if resp.ok:
+            from core.api_usage_tracker import record_api_call
+
+            record_api_call("groq_stt", ok=True)
             txt = str((resp.json() or {}).get("text") or "").strip()
             if txt and not is_stt_hallucination(txt):
                 return txt
         else:
+            from core.api_usage_tracker import record_api_call
+
+            record_api_call("groq_stt", ok=False, detail=f"status={resp.status_code}")
             logger.warning("Groq Whisper status %s: %s", resp.status_code, resp.text[:140])
     except Exception as exc:
         logger.warning("Groq Whisper STT failed: %s", exc)

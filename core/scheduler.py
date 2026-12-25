@@ -98,6 +98,16 @@ async def _send_reminder(
     try:
         kind_tag = "تذكير يومي" if is_recurring else "تذكير"
         await save_message(uid, "model", f"🔔 {kind_tag} (#{reminder_id}): «{text}»")
+        from features.proactive_alerts_store import enqueue_proactive_alert
+
+        enqueue_proactive_alert(
+            uid,
+            kind="reminder",
+            title=f"تذكير: {kind_tag}",
+            body=text[:320],
+            dedup_key=f"rem:{reminder_id}:{now_iso[:16]}",
+            dedup_hours=1.0,
+        )
     except Exception:
         pass
 

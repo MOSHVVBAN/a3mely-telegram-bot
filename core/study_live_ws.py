@@ -79,8 +79,15 @@ def build_study_live_router() -> APIRouter:
             return {"ok": True, "recap": "الجلسة كانت قصيرة ومفيش نص كفاية لتلخيصه."}
         recap_text = await generate_study_recap_text(req.topic, req.mode, transcript)
         if recap_text:
+            from core.api_usage_tracker import record_api_call
+
+            record_api_call("study_recap", ok=True)
             title, clean_body = extract_recap_title_and_body(recap_text, fallback_topic=req.topic)
             return {"ok": True, "title": title, "recap": clean_body}
+        from core.api_usage_tracker import notify_admins_of_error, record_api_call
+
+        record_api_call("study_recap", ok=False, detail="all_providers_failed")
+        notify_admins_of_error("study_recap_failed", "All providers failed to generate recap", user_id=auth_uid)
         raise HTTPException(status_code=502, detail="تعذر إنشاء ملخص الجلسة حالياً")
 
     @router.websocket("/live")
@@ -199,6 +206,9 @@ def build_study_live_router() -> APIRouter:
                         first_raw = await asyncio.wait_for(conn.recv(), timeout=4.5)
                         first_events, _ = _parse_gemini_event(first_raw, user_id=uid, topic=topic)
                         if any(ev.get("type") == "ready" for ev in first_events):
+                            from core.api_usage_tracker import record_api_call
+
+                            record_api_call("gemini_live", ok=True, detail=model_name)
                             gem_ws = conn
                             _LAST_GOOD_MODEL = model_name
                             if silent_retries == 0:

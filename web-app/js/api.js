@@ -293,6 +293,7 @@ export async function fetchCloudThreads() {
 export async function syncCloudThread({ action = 'upsert', thread = null, threadId = '', threads = null }) {
   return requestJson('/api/web/threads/sync', {
     method: 'POST',
+    keepalive: action === 'delete',
     body: JSON.stringify({ action, thread, thread_id: threadId, threads }),
   });
 }

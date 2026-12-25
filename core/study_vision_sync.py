@@ -86,11 +86,17 @@ def describe_study_frame_sync(b64_data: str, mime: str = "image/jpeg") -> str:
             )
             txt = (getattr(resp, "text", None) or "").strip()
             if txt:
+                from core.api_usage_tracker import record_api_call
+
+                record_api_call("gemini_vision", ok=True, detail=model_name)
                 if len(_CACHE) >= _MAX_CACHE:
                     _CACHE.pop(next(iter(_CACHE)))
                 _CACHE[h] = txt
                 logger.info("Study vision OK (model=%s, chars=%d)", model_name, len(txt))
                 return txt
         except Exception as exc:
+            from core.api_usage_tracker import record_api_call
+
+            record_api_call("gemini_vision", ok=False, detail=str(exc)[:100])
             logger.warning("Study vision model %s failed: %s", model_name, exc)
     return ""

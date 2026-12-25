@@ -6,8 +6,11 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from typing import Any
 import requests
+
+from core.api_usage_tracker import record_api_call
 
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
@@ -28,6 +31,7 @@ def groq_chat_sync(
         return None
     candidates = (model,) if model else _GROQ_MODELS
     for m in candidates:
+        t0 = time.monotonic()
         try:
             r = requests.post(
                 _GROQ_URL,
@@ -43,11 +47,13 @@ def groq_chat_sync(
                 },
                 timeout=35,
             )
+            ms = int((time.monotonic() - t0) * 1000)
             if r.ok:
                 choices = r.json().get("choices") or []
                 if choices:
                     txt = (choices[0].get("message", {}).get("content") or "").strip()
                     if txt:
+                        record_api_call("groq_chat", ok=True, latency_ms=ms)
                         if record_trace:
                             try:
                                 from knowledge.distillation import record_groq_trace_sync
@@ -56,8 +62,10 @@ def groq_chat_sync(
                             except Exception:
                                 pass
                         return txt
+            record_api_call("groq_chat", ok=False, latency_ms=ms, detail=f"status={r.status_code}")
             logging.warning("Groq model %s status %s: %s", m, r.status_code, r.text[:160])
         except Exception:
+            record_api_call("groq_chat", ok=False, latency_ms=int((time.monotonic() - t0) * 1000))
             logging.exception("Groq API call failed for %s", m)
     return None
 

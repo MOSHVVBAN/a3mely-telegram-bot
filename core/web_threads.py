@@ -86,6 +86,7 @@ def _threads_db() -> sqlite3.Connection:
             updated_at REAL NOT NULL,
             pinned INTEGER NOT NULL DEFAULT 0,
             archived INTEGER NOT NULL DEFAULT 0,
+            deleted_at REAL NOT NULL DEFAULT 0,
             PRIMARY KEY (user_id, thread_id)
         )
         """
@@ -94,6 +95,7 @@ def _threads_db() -> sqlite3.Connection:
     for col_def in (
         "ALTER TABLE web_user_threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE web_user_threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE web_user_threads ADD COLUMN deleted_at REAL NOT NULL DEFAULT 0",
     ):
         try:
             conn.execute(col_def)
@@ -139,7 +141,7 @@ def list_user_threads(user_id: int, limit: int = 40) -> list[dict[str, Any]]:
         with _threads_db() as conn:
             rows = conn.execute(
                 "SELECT thread_id, title, messages_json, updated_at, COALESCE(pinned, 0), COALESCE(archived, 0) "
-                "FROM web_user_threads WHERE user_id = ? "
+                "FROM web_user_threads WHERE user_id = ? AND COALESCE(deleted_at, 0) = 0 "
                 "ORDER BY COALESCE(pinned, 0) DESC, updated_at DESC LIMIT ?",
                 (int(user_id), int(limit)),
             ).fetchall()
@@ -164,6 +166,21 @@ def list_user_threads(user_id: int, limit: int = 40) -> list[dict[str, Any]]:
         return []
 
 
+def list_deleted_thread_ids(user_id: int, limit: int = 120) -> list[str]:
+    """Return recently deleted thread IDs (tombstones) so other devices/tabs prune them cleanly."""
+    try:
+        with _threads_db() as conn:
+            rows = conn.execute(
+                "SELECT thread_id FROM web_user_threads "
+                "WHERE user_id = ? AND COALESCE(deleted_at, 0) > 0 "
+                "ORDER BY deleted_at DESC LIMIT ?",
+                (int(user_id), int(limit)),
+            ).fetchall()
+            return [str(r[0]) for r in rows if r and r[0]]
+    except Exception:
+        return []
+
+
 def upsert_user_thread(
     user_id: int,
     thread_id: str,
@@ -172,6 +189,7 @@ def upsert_user_thread(
     updated_at: float | int = 0,
     pinned: bool = False,
     archived: bool = False,
+    from_bulk_merge: bool = False,
 ) -> None:
     tid = (thread_id or "").strip()[:64]
     if not tid:
@@ -182,16 +200,25 @@ def upsert_user_thread(
     clean_title = (title or "محادثة جديدة").strip()[:80]
     compact = _compact_messages(messages)
     with _threads_db() as conn:
+        existing = conn.execute(
+            "SELECT COALESCE(deleted_at, 0) FROM web_user_threads WHERE user_id = ? AND thread_id = ?",
+            (int(user_id), tid),
+        ).fetchone()
+        if existing and float(existing[0] or 0) > 0:
+            # Never resurrect a deleted thread via stale bulk_merge or older client state
+            if from_bulk_merge or uat <= float(existing[0]):
+                return
         conn.execute(
             """
-            INSERT INTO web_user_threads (user_id, thread_id, title, messages_json, updated_at, pinned, archived)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO web_user_threads (user_id, thread_id, title, messages_json, updated_at, pinned, archived, deleted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0)
             ON CONFLICT(user_id, thread_id) DO UPDATE SET
                 title = excluded.title,
                 messages_json = excluded.messages_json,
                 updated_at = excluded.updated_at,
                 pinned = excluded.pinned,
-                archived = excluded.archived
+                archived = excluded.archived,
+                deleted_at = 0
             """,
             (
                 int(user_id),
@@ -210,10 +237,25 @@ def delete_user_thread(user_id: int, thread_id: str) -> None:
     tid = (thread_id or "").strip()[:64]
     if not tid:
         return
+    now = time.time()
     with _threads_db() as conn:
         conn.execute(
-            "DELETE FROM web_user_threads WHERE user_id = ? AND thread_id = ?",
-            (int(user_id), tid),
+            """
+            INSERT INTO web_user_threads (user_id, thread_id, title, messages_json, updated_at, pinned, archived, deleted_at)
+            VALUES (?, ?, '', '[]', ?, 0, 0, ?)
+            ON CONFLICT(user_id, thread_id) DO UPDATE SET
+                messages_json = '[]',
+                pinned = 0,
+                archived = 0,
+                updated_at = excluded.updated_at,
+                deleted_at = excluded.deleted_at
+            """,
+            (int(user_id), tid, now, now),
+        )
+        # Prune very old tombstones (> 30 days)
+        conn.execute(
+            "DELETE FROM web_user_threads WHERE user_id = ? AND deleted_at > 0 AND deleted_at < ?",
+            (int(user_id), now - 30 * 86400),
         )
         conn.commit()
 

@@ -1,0 +1,68 @@
+"""Unit tests for thread deletion tombstones, API usage tracking, and admin error alerts."""
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import core.api_usage_tracker as usage_mod
+import core.web_threads as threads_mod
+import features.proactive_alerts_store as alerts_mod
+
+
+class TestThreadsAndAdminUsage(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmp.name) / "test.db"
+        self._p1 = patch.object(threads_mod, "_DB_PATH", self.db_path)
+        self._p2 = patch.object(usage_mod, "_DB_PATH", self.db_path)
+        self._p3 = patch.object(alerts_mod, "_DB_PATH", self.db_path)
+        self._p1.start()
+        self._p2.start()
+        self._p3.start()
+        usage_mod._INITIALIZED_DBS.clear()
+
+    def tearDown(self) -> None:
+        self._p1.stop()
+        self._p2.stop()
+        self._p3.stop()
+        self._tmp.cleanup()
+
+    def test_deleted_thread_tombstone_prevents_bulk_merge_resurrection(self) -> None:
+        threads_mod.upsert_user_thread(7, "t_1", "محادثة 1", [{"role": "user", "content": "hi"}], updated_at=1000)
+        self.assertEqual([t["id"] for t in threads_mod.list_user_threads(7)], ["t_1"])
+
+        threads_mod.delete_user_thread(7, "t_1")
+        self.assertEqual(threads_mod.list_user_threads(7), [])
+        self.assertIn("t_1", threads_mod.list_deleted_thread_ids(7))
+
+        # Stale device attempting bulk_merge MUST NOT resurrect deleted thread
+        threads_mod.upsert_user_thread(
+            7, "t_1", "محادثة 1", [{"role": "user", "content": "hi"}], updated_at=2000, from_bulk_merge=True
+        )
+        self.assertEqual(threads_mod.list_user_threads(7), [])
+
+    def test_api_usage_tracking_and_admin_error_notification(self) -> None:
+        usage_mod.record_api_call("groq_chat", ok=True, latency_ms=220)
+        usage_mod.record_api_call("groq_chat", ok=False, latency_ms=400, detail="429")
+        usage_mod.record_api_call("gemini_live", ok=True, latency_ms=150)
+
+        summary = usage_mod.get_api_usage_summary()
+        self.assertEqual(summary["total_calls_24h"], 3)
+        self.assertEqual(summary["total_errors_24h"], 1)
+        by_name = {p["provider"]: p for p in summary["providers"]}
+        self.assertEqual(by_name["groq_chat"]["calls_24h"], 2)
+        self.assertEqual(by_name["groq_chat"]["err_24h"], 1)
+
+        with patch.dict(os.environ, {"OWNER_USER_ID": "99999"}):
+            usage_mod.notify_admins_of_error("chat_stream_error", "timeout 504", user_id=42)
+        alerts = alerts_mod.list_pending_alerts(99999)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["kind"], "admin_error")
+        self.assertIn("chat_stream_error", alerts[0]["body"])
+
+
+if __name__ == "__main__":
+    unittest.main()
