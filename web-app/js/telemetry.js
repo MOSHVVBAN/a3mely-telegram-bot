@@ -1,5 +1,5 @@
 // Lightweight Client Telemetry, Global Error Catcher, Perf Metrics & Live Feature Flags
-import { formatApiLabel, formatButtonLabel } from './admin-labels.js';
+import { formatApiLabel, formatButtonLabel, groupFeatureFlags } from './admin-labels.js';
 import { getApiBase, getSessionToken } from './config.js';
 import { showToast } from './ui.js';
 
@@ -221,42 +221,51 @@ function renderAdminPanelData(data, tok, { card, kpiHost, flagsHost, statsHost, 
   }
 
   flagsHost.innerHTML = '';
-  (data.flags || []).forEach((f) => {
-    const row = document.createElement('label');
-    row.className = 'admin-flag-row';
-    const lbl = document.createElement('span');
-    lbl.textContent = String(f.label || f.key || '');
-    const chk = document.createElement('input');
-    chk.type = 'checkbox';
-    chk.checked = Boolean(f.enabled);
-    chk.onchange = async () => {
-      const nextVal = chk.checked;
-      featureFlags[f.key] = nextVal;
-      f.enabled = nextVal;
-      applyFeatureFlagsToDom();
-      try {
-        localStorage.setItem(ADMIN_CACHE_KEY, JSON.stringify(data));
-      } catch (_) {}
-      try {
-        const res = await fetch(`${getApiBase()}/api/web/telemetry/flag`, {
-          method: 'POST',
-          keepalive: true,
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
-          body: JSON.stringify({ key: f.key, enabled: nextVal }),
-        });
-        const j = await res.json().catch(() => ({}));
-        if (!res.ok || !j?.ok) throw new Error('save_failed');
-        showToast(nextVal ? `تم تفعيل: ${f.label || f.key}` : `تم إيقاف: ${f.label || f.key}`);
-      } catch (_) {
-        chk.checked = !nextVal;
-        featureFlags[f.key] = !nextVal;
-        f.enabled = !nextVal;
+  groupFeatureFlags(data.flags || []).forEach((section) => {
+    const groupEl = document.createElement('div');
+    groupEl.className = 'admin-flag-group';
+    const head = document.createElement('div');
+    head.className = 'admin-flag-group-title';
+    head.textContent = section.title;
+    const grid = document.createElement('div');
+    grid.className = 'admin-flag-group-grid';
+    section.items.forEach((f) => {
+      const row = document.createElement('label');
+      row.className = 'admin-flag-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = String(f.label || f.key || '');
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = Boolean(f.enabled);
+      chk.onchange = async () => {
+        const nextVal = chk.checked;
+        featureFlags[f.key] = nextVal;
+        f.enabled = nextVal;
         applyFeatureFlagsToDom();
-        showToast('تعذّر حفظ حالة الزر — جرّب تاني');
-      }
-    };
-    row.append(lbl, chk);
-    flagsHost.appendChild(row);
+        try { localStorage.setItem(ADMIN_CACHE_KEY, JSON.stringify(data)); } catch (_) {}
+        try {
+          const res = await fetch(`${getApiBase()}/api/web/telemetry/flag`, {
+            method: 'POST',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+            body: JSON.stringify({ key: f.key, enabled: nextVal }),
+          });
+          const j = await res.json().catch(() => ({}));
+          if (!res.ok || !j?.ok) throw new Error('save_failed');
+          showToast(nextVal ? `تم تفعيل: ${f.label || f.key}` : `تم إيقاف: ${f.label || f.key}`);
+        } catch (_) {
+          chk.checked = !nextVal;
+          featureFlags[f.key] = !nextVal;
+          f.enabled = !nextVal;
+          applyFeatureFlagsToDom();
+          showToast('تعذّر حفظ حالة الزر — جرّب تاني');
+        }
+      };
+      row.append(lbl, chk);
+      grid.appendChild(row);
+    });
+    groupEl.append(head, grid);
+    flagsHost.appendChild(groupEl);
   });
 
   statsHost.innerHTML = '';

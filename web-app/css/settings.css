@@ -684,6 +684,27 @@
   color: var(--text-muted);
 }
 .admin-flags-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.admin-flag-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-card, #fff);
+}
+.admin-flag-group-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--brand-blue, #1a73e8);
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--border);
+}
+.admin-flag-group-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 8px;

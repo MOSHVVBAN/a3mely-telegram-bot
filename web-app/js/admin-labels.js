@@ -46,6 +46,43 @@ export const API_LABELS = {
   web_chat: 'محادثات الويب (Web Chat)',
 };
 
+export const FLAG_GROUPS = [
+  {
+    id: 'models',
+    title: 'الموديلات الذاتية والتدريب',
+    keys: ['self_hosted_llm', 'self_hosted_vision', 'self_hosted_stt', 'auto_distill_training'],
+  },
+  {
+    id: 'study',
+    title: 'ميتنج المذاكرة اللايف',
+    keys: ['study_live_room', 'study_screen_share', 'study_camera', 'study_whiteboard', 'study_pdf_upload'],
+  },
+  {
+    id: 'chat',
+    title: 'أدوات الشات والمدخلات',
+    keys: ['camera_lens', 'voice_input', 'file_attachments', 'web_search_sources', 'share_chat'],
+  },
+  {
+    id: 'productivity',
+    title: 'الإشعارات والتصدير والمهام',
+    keys: ['proactive_alerts', 'daily_digest', 'pdf_export', 'excel_export', 'add_to_tasks'],
+  },
+];
+
+export function groupFeatureFlags(flags = []) {
+  const byKey = new Map();
+  (flags || []).forEach((f) => { if (f?.key) byKey.set(f.key, f); });
+  const used = new Set();
+  const sections = FLAG_GROUPS.map((g) => {
+    const items = g.keys.map((k) => byKey.get(k)).filter(Boolean);
+    items.forEach((f) => used.add(f.key));
+    return { id: g.id, title: g.title, items };
+  }).filter((s) => s.items.length > 0);
+  const rest = (flags || []).filter((f) => f?.key && !used.has(f.key));
+  if (rest.length) sections.push({ id: 'other', title: 'إعدادات أخرى', items: rest });
+  return sections;
+}
+
 export function formatButtonLabel(rawId) {
   const key = String(rawId || '').trim();
   return BUTTON_LABELS[key] || key || 'زر غير مسمى';
