@@ -76,6 +76,18 @@ from phone.smart_routines import init_routines_table
 from features.vault import init_vault_table
 
 logging.basicConfig(level=logging.INFO)
+os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+for _noisy_logger in (
+    "httpx",
+    "httpx2",
+    "httpcore",
+    "apscheduler.scheduler",
+    "apscheduler.executors.default",
+    "matplotlib.font_manager",
+    "huggingface_hub",
+    "urllib3",
+):
+    logging.getLogger(_noisy_logger).setLevel(logging.WARNING)
 STATE: dict = {"loop": None, "bot": None, "status": "starting..."}
 _SHUTTING_DOWN = threading.Event()
 _BOT_THREAD_LOCK = threading.Lock()
