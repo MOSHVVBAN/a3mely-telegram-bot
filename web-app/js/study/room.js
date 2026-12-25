@@ -212,7 +212,6 @@ function bindEvents(el) {
       }
       isMuted = true;
       audioEngine?.setMuted(true);
-      if (isSessionReady) setStatus('متصل · المايك مكتوم', 'live');
       return true;
     },
     clearUserSpeakingUi: () => clearTimeout(userSpeakingTimer),
@@ -311,7 +310,7 @@ function connectLive() {
       pingTimerId = setInterval(() => {
         if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
       }, 20_000);
-      setStatus(isMuted ? 'متصل · المايك مكتوم' : 'متصل الآن', 'live');
+      setStatus('متصل الآن', 'live');
       if (!hasGreeted) {
         hasGreeted = true;
         clearTimeout(greetTimerId);
@@ -481,7 +480,7 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
       }
       if (avatarEl) avatarEl.style.transform = `scale(${(1 + Math.min(0.14, rms * 1.1)).toFixed(3)})`;
     },
-    onSpeakingChange: (speaking) => setStatus(speaking ? 'يتحدث الآن' : (isMuted ? 'متصل · المايك مكتوم' : 'متصل الآن'), speaking ? 'speaking' : 'live'),
+    onSpeakingChange: (speaking) => setStatus(speaking ? 'يتحدث الآن' : 'متصل الآن', speaking ? 'speaking' : 'live'),
   });
 
   connectLive();
