@@ -17,6 +17,7 @@ from typing import Any
 from fastapi import WebSocket, WebSocketDisconnect
 
 from core.study_prompts import build_live_tutor_prompt
+from core.study_voice_stt import StudyPcmVadBuffer, transcribe_pcm16_sync
 
 logger = logging.getLogger("a3mely.study_fallback")
 
@@ -154,43 +155,38 @@ async def run_classic_voice_fallback(
     recent_turns: list[str],
     ensure_vision_fn,
 ) -> None:
-    """Seamless zero-1011 fallback loop over the SAME browser WebSocket."""
+    """Seamless zero-1011 fallback loop over the SAME browser WebSocket (supports Mic + Text)."""
     logger.info("Activating zero-1011 fallback voice mode (uid=%s)", uid)
     try:
         await websocket.send_json({"type": "ready", "fallback": True})
     except Exception:
         return
 
-    try:
-        while True:
-            raw = await websocket.receive_text()
-            try:
-                msg = json.loads(raw)
-            except Exception:
-                continue
-            kind = msg.get("type")
-            if kind == "ping":
-                await websocket.send_json({"type": "pong"})
-                continue
-            if kind == "image" and msg.get("data"):
-                b64 = str(msg["data"])
-                mime = str(msg.get("mime") or "image/jpeg")
-                last_frame["data"] = b64
-                last_frame["mime"] = mime
-                asyncio.create_task(ensure_vision_fn(b64, mime))
-                continue
-            if kind == "clear_media":
-                last_frame.clear()
-                vision_state["hash"] = ""
-                vision_state["desc"] = ""
-                continue
-            if kind != "text":
-                continue
+    vad = StudyPcmVadBuffer()
+    turn_lock = asyncio.Lock()
+    active_tasks: set[asyncio.Task[Any]] = set()
+    turn_seq = 0
+    ws_closed = False
 
-            user_text = str(msg.get("text") or "").strip()[:1500]
-            if not user_text:
-                continue
-            recent_turns.append(f"الطالب: {user_text[:240]}")
+    async def _safe_send(payload: dict[str, Any]) -> bool:
+        if ws_closed:
+            return False
+        try:
+            await websocket.send_json(payload)
+            return True
+        except Exception:
+            return False
+
+    async def _process_user_turn(user_text: str, *, my_seq: int, emit_user_text: bool = False) -> None:
+        clean = (user_text or "").strip()[:1500]
+        if not clean:
+            return
+        async with turn_lock:
+            if ws_closed or my_seq != turn_seq:
+                return
+            if emit_user_text:
+                await _safe_send({"type": "user_text", "text": clean})
+            recent_turns.append(f"الطالب: {clean[:240]}")
             if len(recent_turns) > 10:
                 del recent_turns[:-10]
 
@@ -204,20 +200,24 @@ async def run_classic_voice_fallback(
 
             reply = await asyncio.to_thread(
                 _generate_tutor_reply_sync,
-                user_text,
+                clean,
                 mode=mode,
                 topic=topic,
                 vision_desc=vision_desc,
                 recent_turns=recent_turns,
             )
+            if ws_closed or my_seq != turn_seq:
+                return
             recent_turns.append(f"اعملي: {reply[:240]}")
             if len(recent_turns) > 10:
                 del recent_turns[:-10]
 
-            await websocket.send_json({"type": "transcript", "role": "tutor", "text": reply})
+            await _safe_send({"type": "text", "text": reply})
             pcm_bytes = await asyncio.to_thread(_synthesize_gemini_tts_pcm_sync, reply)
+            if ws_closed or my_seq != turn_seq:
+                return
             if pcm_bytes:
-                await websocket.send_json(
+                await _safe_send(
                     {
                         "type": "audio",
                         "data": base64.b64encode(pcm_bytes).decode("ascii"),
@@ -225,16 +225,72 @@ async def run_classic_voice_fallback(
                 )
             else:
                 mp3_bytes = await _synthesize_edge_tts_mp3(reply)
-                if mp3_bytes:
-                    await websocket.send_json(
+                if mp3_bytes and not ws_closed and my_seq == turn_seq:
+                    await _safe_send(
                         {
                             "type": "audio_mp3",
                             "data": base64.b64encode(mp3_bytes).decode("ascii"),
                             "mime": "audio/mpeg",
                         }
                     )
-            await websocket.send_json({"type": "turn_complete"})
+            await _safe_send({"type": "turn_complete"})
+
+    async def _transcribe_and_reply(pcm_bytes: bytes, *, my_seq: int) -> None:
+        user_text = await asyncio.to_thread(transcribe_pcm16_sync, pcm_bytes)
+        if not user_text or ws_closed or my_seq != turn_seq:
+            return
+        await _process_user_turn(user_text, my_seq=my_seq, emit_user_text=True)
+
+    def _spawn(coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        active_tasks.add(task)
+        task.add_done_callback(active_tasks.discard)
+
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            try:
+                msg = json.loads(raw)
+            except Exception:
+                continue
+            kind = msg.get("type")
+            if kind == "ping":
+                await _safe_send({"type": "pong"})
+                continue
+            if kind == "audio" and msg.get("data"):
+                started_now, completed_pcm = vad.feed_base64(str(msg["data"]))
+                if started_now:
+                    await _safe_send({"type": "interrupted"})
+                if completed_pcm:
+                    turn_seq += 1
+                    _spawn(_transcribe_and_reply(completed_pcm, my_seq=turn_seq))
+                continue
+            if kind == "image" and msg.get("data"):
+                b64 = str(msg["data"])
+                mime = str(msg.get("mime") or "image/jpeg")
+                last_frame["data"] = b64
+                last_frame["mime"] = mime
+                _spawn(ensure_vision_fn(b64, mime))
+                continue
+            if kind == "clear_media":
+                last_frame.clear()
+                vision_state["hash"] = ""
+                vision_state["desc"] = ""
+                continue
+            if kind != "text":
+                continue
+
+            user_text = str(msg.get("text") or "").strip()[:1500]
+            if not user_text:
+                continue
+            turn_seq += 1
+            await _safe_send({"type": "interrupted"})
+            _spawn(_process_user_turn(user_text, my_seq=turn_seq, emit_user_text=False))
     except WebSocketDisconnect:
         logger.info("Study fallback client disconnected (uid=%s)", uid)
     except Exception as exc:
         logger.warning("Study fallback loop ended (uid=%s): %s", uid, exc)
+    finally:
+        ws_closed = True
+        for task in list(active_tasks):
+            task.cancel()

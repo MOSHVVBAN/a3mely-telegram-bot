@@ -638,6 +638,13 @@ function connectLive() {
       return;
     }
     if (msg.type === 'audio' && msg.data) {
+      if (currentFallbackAudio) {
+        try {
+          currentFallbackAudio.pause();
+          currentFallbackAudio.src = '';
+        } catch (_) {}
+        currentFallbackAudio = null;
+      }
       audioEngine?.playPcmBase64(msg.data);
     } else if (msg.type === 'audio_mp3' && msg.data) {
       try {
@@ -648,10 +655,25 @@ function connectLive() {
         }
         const a = new Audio(`data:${msg.mime || 'audio/mpeg'};base64,${msg.data}`);
         currentFallbackAudio = a;
+        setStatus('يتحدث الآن', 'speaking');
         a.onended = () => {
-          if (currentFallbackAudio === a) currentFallbackAudio = null;
+          if (currentFallbackAudio === a) {
+            currentFallbackAudio = null;
+            setStatus('متصل الآن', 'live');
+          }
         };
-        a.play().catch(() => {});
+        a.onerror = () => {
+          if (currentFallbackAudio === a) {
+            currentFallbackAudio = null;
+            setStatus('متصل الآن', 'live');
+          }
+        };
+        a.play().catch(() => {
+          if (currentFallbackAudio === a) {
+            currentFallbackAudio = null;
+            setStatus('متصل الآن', 'live');
+          }
+        });
       } catch (_) {}
     } else if (msg.type === 'laser' && msg.point) {
       if (overlayEl?.querySelector('#sr-present-area')?.classList.contains('has-media')) {
@@ -676,10 +698,23 @@ function connectLive() {
     } else if (msg.type === 'user_text' && msg.text) {
       appendCaption('user', msg.text, true);
       boardCtrl?.addTranscript('user', msg.text);
+      idleGuard?.touch();
     } else if (msg.type === 'text' && msg.text) {
       appendCaption('tutor', msg.text, true);
       boardCtrl?.addTranscript('tutor', msg.text);
+    } else if (msg.type === 'transcript' && msg.text) {
+      const role = msg.role === 'user' ? 'user' : 'tutor';
+      appendCaption(role, msg.text, true);
+      boardCtrl?.addTranscript(role, msg.text);
+      if (role === 'user') idleGuard?.touch();
     } else if (msg.type === 'interrupted') {
+      if (currentFallbackAudio) {
+        try {
+          currentFallbackAudio.pause();
+          currentFallbackAudio.src = '';
+        } catch (_) {}
+        currentFallbackAudio = null;
+      }
       audioEngine?.interruptPlayback();
       setStatus('متصل الآن', 'live');
     } else if (msg.type === 'timeout') {

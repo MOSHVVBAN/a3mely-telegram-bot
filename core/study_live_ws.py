@@ -391,6 +391,23 @@ def _parse_gemini_event(
     return out, tool_resps
 
 
+def _append_recent_turn(recent_turns: list[str], role_lbl: str, chunk: str, *, max_turns: int = 10) -> None:
+    """Append or merge streaming transcription chunks into `recent_turns` cleanly."""
+    clean = str(chunk or "").strip()
+    if not clean:
+        return
+    prefix = f"{role_lbl}: "
+    if recent_turns and recent_turns[-1].startswith(prefix):
+        prev = recent_turns[-1]
+        if len(prev) < 260:
+            sep = "" if prev.endswith((" ", "\n")) or clean[0] in ".,،؟?!:;)" else " "
+            recent_turns[-1] = (prev + sep + clean)[:260]
+            return
+    recent_turns.append(f"{prefix}{clean[:240]}")
+    if len(recent_turns) > max_turns:
+        del recent_turns[:-max_turns]
+
+
 def build_study_live_router() -> APIRouter:
     router = APIRouter(prefix="/api/web/study", tags=["web-study-live"])
 
@@ -739,11 +756,14 @@ def build_study_live_router() -> APIRouter:
                                     session_state["tool_busy"] = True
                                 events, tool_resps = _parse_gemini_event(raw, user_id=uid, topic=topic)
                                 for event in events:
-                                    if event.get("type") == "transcript" and event.get("text"):
+                                    ev_type = event.get("type")
+                                    ev_text = event.get("text")
+                                    if ev_type in ("user_text", "text") and ev_text:
+                                        role_lbl = "الطالب" if ev_type == "user_text" else "اعملي"
+                                        _append_recent_turn(recent_turns, role_lbl, str(ev_text))
+                                    elif ev_type == "transcript" and ev_text:
                                         role_lbl = "الطالب" if event.get("role") == "user" else "اعملي"
-                                        recent_turns.append(f"{role_lbl}: {str(event['text']).strip()[:240]}")
-                                        if len(recent_turns) > 10:
-                                            del recent_turns[:-10]
+                                        _append_recent_turn(recent_turns, role_lbl, str(ev_text))
                                     await websocket.send_json(event)
                                 if tool_resps:
                                     try:
