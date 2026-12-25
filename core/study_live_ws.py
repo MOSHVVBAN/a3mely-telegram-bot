@@ -26,6 +26,7 @@ from core.study_live_protocol import (
     _client_to_gemini_payload,
     _extract_ws_error_msg,
     _parse_gemini_event,
+    extract_recap_title_and_body,
     generate_study_recap_text,
 )
 from core.study_memory import format_weak_points_for_prompt, get_recent_weak_points
@@ -78,7 +79,8 @@ def build_study_live_router() -> APIRouter:
             return {"ok": True, "recap": "الجلسة كانت قصيرة ومفيش نص كفاية لتلخيصه."}
         recap_text = await generate_study_recap_text(req.topic, req.mode, transcript)
         if recap_text:
-            return {"ok": True, "recap": recap_text}
+            title, clean_body = extract_recap_title_and_body(recap_text, fallback_topic=req.topic)
+            return {"ok": True, "title": title, "recap": clean_body}
         raise HTTPException(status_code=502, detail="تعذر إنشاء ملخص الجلسة حالياً")
 
     @router.websocket("/live")

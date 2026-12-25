@@ -203,6 +203,32 @@ def _append_recent_turn(recent_turns: list[str], role_lbl: str, chunk: str, *, m
         del recent_turns[:-max_turns]
 
 
+def extract_recap_title_and_body(raw_text: str, fallback_topic: str = "") -> tuple[str, str]:
+    """Extract optional `TITLE: ...` header from recap output and return `(clean_title, clean_body)`."""
+    text = (raw_text or "").strip()
+    title = ""
+    lines = text.splitlines()
+    if lines:
+        m = re.match(r"^\s*(?:\*{0,2})?(?:TITLE|العنوان)\s*[:：\-]\s*(.+?)(?:\*{0,2})?\s*$", lines[0], re.IGNORECASE)
+        if m:
+            title = re.sub(r"[`*_#\"'<>]+", "", m.group(1)).strip()[:54]
+            text = "\n".join(lines[1:]).lstrip()
+
+    if not title:
+        clean_topic = (fallback_topic or "").strip()
+        if clean_topic and clean_topic != "جلسة مذاكرة":
+            title = clean_topic[:54]
+        else:
+            # Fallback: extract concise phrase from first meaningful line of recap
+            for ln in text.splitlines():
+                cand = re.sub(r"^[#*\-•\d.\s]+", "", ln).strip()
+                cand = re.sub(r"[`*_]+", "", cand).strip()
+                if len(cand) >= 6 and not cand.startswith(("أهم ", "النقط ", "مراجعة ", "ملخص ")):
+                    title = cand[:48].rstrip(".,،:- ")
+                    break
+    return (title or "ملخص مذاكرة"), text
+
+
 async def generate_study_recap_text(topic: str, mode: str, transcript: str) -> str | None:
     """Generate a structured Arabic study recap across Groq -> OpenRouter -> Gemini."""
     prompt = build_recap_prompt(topic, mode, transcript)

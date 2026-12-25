@@ -4,6 +4,7 @@ import { renderWelcomeAndHistory } from '../chat.js';
 import {
   appendMessageToActiveThread,
   createNewThread,
+  getActiveThread,
   renderThreadsSidebar,
   setActiveThreadTitle,
 } from '../threads.js';
@@ -112,6 +113,11 @@ export async function runStudyRecapFlow({
     });
     const data = await resp.json().catch(() => ({}));
     const text = (data?.recap || '').trim();
+    const rawTitle = (data?.title || '').trim();
+    const displayTitle = (
+      rawTitle ||
+      (topic && topic !== 'جلسة مذاكرة' ? topic : 'ملخص مذاكرة')
+    ).slice(0, 54);
     if (!resp.ok || !text) {
       const errMsg = data?.detail || 'تعذر إنشاء ملخص الجلسة حالياً.';
       body.innerHTML = `
@@ -128,19 +134,19 @@ export async function runStudyRecapFlow({
     }
 
     try {
-      const threadTitle = `ملخص مذاكرة: ${topic}`.slice(0, 48);
-      const thread = createNewThread();
-      setActiveThreadTitle(threadTitle);
-      appendMessageToActiveThread('user', `ملخص جلسة المذاكرة (${topic})`);
+      createNewThread();
+      appendMessageToActiveThread('user', `ملخص مذاكرة: ${displayTitle}`);
       appendMessageToActiveThread('assistant', normalizeLatexDelimiters(text));
+      setActiveThreadTitle(displayTitle);
+      const savedThread = getActiveThread();
       renderThreadsSidebar();
-      renderWelcomeAndHistory(thread?.messages || []);
+      renderWelcomeAndHistory(savedThread?.messages || []);
       showToast('تم حفظ الملخص والكويز في محادثاتك');
     } catch (_) {}
 
     body.innerHTML = `
       <div class="sr-recap-box">
-        <h3 style="margin-top:0">ملخص جلسة المذاكرة</h3>
+        <h3 style="margin-top:0">${escapeHtml(displayTitle)}</h3>
         <p style="margin:0 0 12px;font-size:12.5px;color:#188038;font-weight:600">تم حفظ الملخص والكويز تلقائياً في قائمة المحادثات.</p>
         <div class="sr-recap-content" style="direction:rtl;text-align:right;line-height:1.8;font-size:14px">${formatRecapHtml(text)}</div>
         <div class="sr-recap-actions">
@@ -153,7 +159,7 @@ export async function runStudyRecapFlow({
     `;
     body.querySelector('#sr-export-notebook')?.addEventListener('click', () => {
       openNotebookSheetPrintView({
-        topic,
+        topic: displayTitle,
         dateStr: new Date().toLocaleDateString('ar-EG', { dateStyle: 'medium' }),
         boardDataUrl: boardSnapshot,
         cards: savedCards,
