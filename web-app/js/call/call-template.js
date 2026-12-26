@@ -12,7 +12,7 @@ export function buildVoiceCallWsUrl(apiBase, token, userName = '') {
 
 export function buildVoiceCallHtml() {
   return `
-    <div class="vc-pill-bar" id="vc-pill-bar">
+    <div class="vc-pill-bar pywebview-drag-region" id="vc-pill-bar">
       <img src="/assets/icon.png" alt="A3MELY" class="vc-pill-avatar" />
       <form class="vc-pill-form" id="vc-text-form">
         <input

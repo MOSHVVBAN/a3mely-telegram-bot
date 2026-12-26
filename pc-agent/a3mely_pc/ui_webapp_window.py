@@ -30,18 +30,29 @@ class DesktopBridgeApi:
         on_toggle_pill: Callable[[], None],
         on_check_update: Callable[[], None],
         on_set_call_mode: Callable[[bool], None] | None = None,
+        on_resize_pill: Callable[[int], None] | None = None,
     ) -> None:
         self._cfg = cfg
         self._on_pair_submit = on_pair_submit
         self._on_toggle_pill = on_toggle_pill
         self._on_check_update = on_check_update
         self._on_set_call_mode = on_set_call_mode
+        self._on_resize_pill = on_resize_pill
 
     def set_call_mode(self, active: bool) -> bool:
-        """Morph the native desktop window into a compact Always-On-Top floating pill or restore it."""
+        """Morph the native desktop window into a frameless Always-On-Top floating pill or restore it."""
         if self._on_set_call_mode:
             try:
                 self._on_set_call_mode(bool(active))
+                return True
+            except Exception:
+                return False
+        return False
+
+    def resize_call_pill(self, height: int) -> bool:
+        if self._on_resize_pill:
+            try:
+                self._on_resize_pill(int(height))
                 return True
             except Exception:
                 return False
@@ -99,10 +110,55 @@ class A3melyDesktopAppWindow:
             on_toggle_pill=on_toggle_pill,
             on_check_update=on_check_update,
             on_set_call_mode=self.set_call_mode,
+            on_resize_pill=self.resize_call_pill,
         )
+        self._in_call_mode = False
+        self._saved_style: int | None = None
+
+    def _toggle_win32_frameless(self, win, frameless: bool) -> None:
+        """Strip or restore Windows titlebar (WS_CAPTION | WS_THICKFRAME) for true ChatGPT-style pill."""
+        try:
+            import ctypes
+
+            hwnd = int(win.native.Handle.ToInt64()) if hasattr(win, "native") and win.native else 0
+            if not hwnd:
+                return
+            user32 = ctypes.windll.user32
+            GWL_STYLE = -16
+            WS_CAPTION = 0x00C00000
+            WS_THICKFRAME = 0x00040000
+            SWP_NOMOVE = 0x0002
+            SWP_NOSIZE = 0x0001
+            SWP_NOZORDER = 0x0004
+            SWP_FRAMECHANGED = 0x0020
+            cur = int(user32.GetWindowLongW(hwnd, GWL_STYLE))
+            if frameless:
+                if self._saved_style is None:
+                    self._saved_style = cur
+                new_style = cur & ~(WS_CAPTION | WS_THICKFRAME)
+            else:
+                new_style = self._saved_style if self._saved_style is not None else (cur | WS_CAPTION | WS_THICKFRAME)
+                self._saved_style = None
+            user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
+            user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED)
+        except Exception as exc:
+            logger.debug("frameless toggle skipped: %s", exc)
+
+    def resize_call_pill(self, height: int) -> None:
+        if not self._in_call_mode:
+            return
+        with self._lock:
+            win = self._window
+        if win is None:
+            return
+        try:
+            clamped = max(72, min(320, int(height)))
+            win.resize(480, clamped)
+        except Exception:
+            pass
 
     def set_call_mode(self, active: bool) -> None:
-        """Shrink & pin the native window as an Always-On-Top floating Voice Call pill, or restore."""
+        """Morph native window into a frameless Always-On-Top floating pill over all apps, or restore."""
         with self._lock:
             win = self._window
         if win is None:
@@ -115,14 +171,18 @@ class A3melyDesktopAppWindow:
             sw = 1366
         try:
             if active:
+                self._in_call_mode = True
                 if self._saved_geo is None:
                     self._saved_geo = (int(win.x or 100), int(win.y or 60), int(win.width or 1180), int(win.height or 780))
-                pw, ph = 500, 230
+                self._toggle_win32_frameless(win, True)
+                pw, ph = 480, 78
                 win.on_top = True
                 win.resize(pw, ph)
                 win.move(max(16, (sw - pw) // 2), 14)
             else:
+                self._in_call_mode = False
                 win.on_top = False
+                self._toggle_win32_frameless(win, False)
                 if self._saved_geo is not None:
                     x, y, w, h = self._saved_geo
                     self._saved_geo = None
@@ -179,7 +239,7 @@ class A3melyDesktopAppWindow:
             js_api=self.api,
             width=1180,
             height=780,
-            min_size=(440, 140),
+            min_size=(420, 68),
             resizable=True,
             hidden=self._start_minimized,
             text_select=True,

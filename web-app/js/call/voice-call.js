@@ -35,6 +35,14 @@ function updateMicUi() {
   btn.title = isMuted ? 'تشغيل المايك' : 'كتم المايك';
 }
 
+function syncDesktopPillHeight() {
+  if (!overlay || !window.pywebview?.api?.resize_call_pill) return;
+  try {
+    const h = Math.ceil(overlay.getBoundingClientRect().height) + 18;
+    window.pywebview.api.resize_call_pill(h);
+  } catch (_) {}
+}
+
 function connectSocket() {
   if (!overlay || isClosing) return;
   const token = getSessionToken();
@@ -76,6 +84,7 @@ function connectSocket() {
 
     if (msg.type === 'ready') {
       setCallStatus(overlay, '');
+      syncDesktopPillHeight();
       return;
     }
     if (msg.type === 'audio' && msg.data) {
@@ -90,26 +99,31 @@ function connectSocket() {
     }
     if (msg.type === 'user_transcript' && msg.text) {
       appendCallCaption(overlay, 'user', msg.text);
+      syncDesktopPillHeight();
       return;
     }
     if (msg.type === 'ai_transcript' && msg.text) {
       appendCallCaption(overlay, 'ai', msg.text);
+      syncDesktopPillHeight();
       return;
     }
     if (msg.type === 'tools_running') {
       bar?.classList.add('is-running');
       const count = Number(msg.count || 1);
       setCallStatus(overlay, count > 1 ? `بينفذ ${count} أوامر مع بعض...` : 'بينفذ الأمر...');
+      syncDesktopPillHeight();
       return;
     }
     if (msg.type === 'call_action') {
       executeVoiceCallAction(overlay, msg);
+      syncDesktopPillHeight();
       return;
     }
     if (msg.type === 'turn_complete') {
       bar?.classList.remove('is-running');
       finishCallCaptionTurn(overlay);
       setCallStatus(overlay, isMuted ? 'المايك مكتوم' : '');
+      syncDesktopPillHeight();
       return;
     }
     if (msg.type === 'error') {

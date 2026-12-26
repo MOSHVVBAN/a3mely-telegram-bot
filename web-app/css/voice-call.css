@@ -364,8 +364,12 @@ body.desktop-pill-mode .drawer-backdrop {
 }
 
 body.desktop-pill-mode .vc-overlay {
-  top: 10px;
-  width: calc(100vw - 18px);
+  top: 6px;
+  width: calc(100vw - 14px);
+}
+
+body.desktop-pill-mode .vc-pill-bar {
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1);
 }
 
 @media (max-width: 640px) {
