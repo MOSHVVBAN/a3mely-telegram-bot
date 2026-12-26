@@ -16,7 +16,6 @@ export function buildVoiceCallWsUrl(apiBase, token, userName = '') {
 export function buildVoiceCallHtml() {
   return `
     <div class="vc-pill-bar pywebview-drag-region" id="vc-pill-bar">
-      <img src="/assets/icon.png" alt="A3MELY" class="vc-pill-avatar" />
       <form class="vc-pill-form" id="vc-text-form">
         <input
           type="text"
@@ -35,8 +34,8 @@ export function buildVoiceCallHtml() {
     </div>
 
     <div class="vc-float-meta">
-      <div class="vc-status-pill" id="vc-status">جاري الاتصال...</div>
       <div class="vc-actions-feed" id="vc-actions-feed" aria-live="polite"></div>
+      <div class="vc-status-pill" id="vc-status"></div>
       <div class="vc-captions" id="vc-captions" aria-live="polite"></div>
     </div>
   `;

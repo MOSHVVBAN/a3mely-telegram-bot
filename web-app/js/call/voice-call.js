@@ -113,13 +113,17 @@ function connectSocket() {
     }
     if (msg.type === 'tools_running') {
       bar?.classList.add('is-running');
-      const count = Number(msg.count || 1);
-      setCallStatus(overlay, count > 1 ? `بينفذ ${count} أوامر مع بعض...` : 'بينفذ الأمر...');
       syncDesktopPillHeight();
       return;
     }
     if (msg.type === 'call_action') {
-      executeVoiceCallAction(overlay, msg);
+      bar?.classList.remove('is-running');
+      setCallStatus(overlay, '');
+      executeVoiceCallAction(overlay, msg, (execId, ok, message) => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'local_exec_result', exec_id: execId, ok, message }));
+        }
+      });
       syncDesktopPillHeight();
       return;
     }
@@ -174,6 +178,7 @@ function closeVoiceCall() {
   pillResizeObserver = null;
   overlay?.remove();
   overlay = null;
+  document.documentElement.classList.remove('desktop-pill-mode');
   document.body.classList.remove('desktop-pill-mode');
   try {
     window.pywebview?.api?.set_call_mode?.(false);
@@ -192,6 +197,7 @@ async function openVoiceCall() {
 
   isClosing = false;
   isMuted = false;
+  let micReady = false;
   reconnectAttempts = 0;
 
   overlay = document.createElement('div');
@@ -200,8 +206,9 @@ async function openVoiceCall() {
   overlay.innerHTML = buildVoiceCallHtml();
   document.body.appendChild(overlay);
 
-  // Inside A3MELY Desktop App: morph the native window into an Always-On-Top floating pill over ALL apps!
+  // Inside A3MELY Desktop App: morph the native window into a transparent Always-On-Top floating pill over ALL apps!
   if (window.pywebview?.api?.set_call_mode) {
+    document.documentElement.classList.add('desktop-pill-mode');
     document.body.classList.add('desktop-pill-mode');
     try {
       window.pywebview.api.set_call_mode(true);
@@ -222,23 +229,33 @@ async function openVoiceCall() {
     onLevel: (rms) => updateWaveBars(overlay, rms),
     onSpeakingChange: (speaking) => {
       overlay?.querySelector('#vc-pill-bar')?.classList.toggle('is-speaking', !!speaking);
-      if (speaking) setCallStatus(overlay, 'اعملي بيتكلم...');
     },
   });
   audioEngine.unlockAudio();
 
   connectSocket();
-  audioEngine.startMic().catch(() => {
+  const tryStartMic = () => audioEngine.startMic().then(() => {
+    micReady = true;
+    isMuted = false;
+    updateMicUi();
+    setCallStatus(overlay, '');
+  }).catch(() => {
+    micReady = false;
     isMuted = true;
     updateMicUi();
-    setCallStatus(overlay, 'المايك غير متاح — اكتب أمرك');
+    setCallStatus(overlay, 'اضغط على أيقونة الصوت لتفعيل المايك', true);
   });
+  tryStartMic();
 
   overlay.querySelector('#vc-mic-btn')?.addEventListener('click', () => {
+    if (!micReady) {
+      tryStartMic();
+      return;
+    }
     isMuted = !isMuted;
     audioEngine?.setMuted(isMuted);
     updateMicUi();
-    setCallStatus(overlay, isMuted ? 'المايك مكتوم — اكتب أمرك' : 'متصل — اتكلم أو اكتب');
+    setCallStatus(overlay, isMuted ? 'المايك مكتوم' : '');
   });
 
   overlay.querySelector('#vc-text-form')?.addEventListener('submit', (e) => {

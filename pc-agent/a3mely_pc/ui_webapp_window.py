@@ -81,8 +81,32 @@ class A3melyDesktopAppWindow:
         except Exception:
             return 0
 
+    def _enable_webview2_media_permissions(self, win) -> None:
+        """Auto-grant Microphone & Camera inside WebView2 ONLY for the trusted A3MELY origin."""
+        try:
+            native = getattr(win, "native", None)
+            wv = getattr(native, "web_view", None) if native is not None else None
+            core = getattr(wv, "CoreWebView2", None) if wv is not None else None
+            if core is None or getattr(self, "_perm_hooked", False):
+                return
+            self._perm_hooked = True
+
+            def _on_perm(_sender, args) -> None:
+                try:
+                    uri = str(getattr(args, "Uri", "") or "")
+                    kind = int(getattr(args, "PermissionKind", 0))
+                    # CoreWebView2PermissionKind: 1=Microphone, 2=Camera; State: 1=Allow
+                    if is_trusted_webapp_url(uri) and kind in (1, 2):
+                        args.State = 1
+                except Exception:
+                    pass
+
+            core.PermissionRequested += _on_perm
+        except Exception as exc:
+            logger.debug("WebView2 permission hook skipped: %s", exc)
+
     def _toggle_win32_frameless(self, win, frameless: bool) -> None:
-        """Strip or restore Windows titlebar (WS_CAPTION | WS_THICKFRAME) for frameless Call Pill."""
+        """Strip titlebar + apply chroma-key transparency (#010203) for a true floating pill with ZERO white box."""
         try:
             import ctypes
 
@@ -90,23 +114,25 @@ class A3melyDesktopAppWindow:
             if not hwnd:
                 return
             user32 = ctypes.windll.user32
-            GWL_STYLE, WS_CAPTION, WS_THICKFRAME = -16, 0x00C00000, 0x00040000
+            GWL_STYLE, GWL_EXSTYLE = -16, -20
+            WS_CAPTION, WS_THICKFRAME, WS_EX_LAYERED = 0x00C00000, 0x00040000, 0x00080000
             SWP_FLAGS = 0x0002 | 0x0001 | 0x0004 | 0x0020
             cur = int(user32.GetWindowLongW(hwnd, GWL_STYLE))
+            ex = int(user32.GetWindowLongW(hwnd, GWL_EXSTYLE))
             if frameless:
                 if self._saved_style is None:
                     self._saved_style = cur
                 new_style = cur & ~(WS_CAPTION | WS_THICKFRAME)
+                user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
+                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED)
+                # Chroma-key #010203 (COLORREF BGR = 0x00030201) -> 100% transparent outside the pill!
+                user32.SetLayeredWindowAttributes(hwnd, 0x00030201, 0, 0x00000001)
             else:
                 new_style = self._saved_style if self._saved_style is not None else (cur | WS_CAPTION | WS_THICKFRAME)
                 self._saved_style = None
-            user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
+                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED)
+                user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
             user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_FLAGS)
-            try:
-                pref = ctypes.c_int(2)
-                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
-            except Exception:
-                pass
         except Exception as exc:
             logger.debug("frameless toggle skipped: %s", exc)
 
@@ -117,7 +143,7 @@ class A3melyDesktopAppWindow:
             win = self._window
         if win is not None:
             try:
-                win.resize(490, max(72, min(420, int(height))))
+                win.resize(410, max(62, min(260, int(height))))
             except Exception:
                 pass
 
@@ -143,7 +169,7 @@ class A3melyDesktopAppWindow:
                 if self._saved_geo is None:
                     self._saved_geo = (int(win.x or 100), int(win.y or 60), int(win.width or 1180), int(win.height or 780))
                 self._toggle_win32_frameless(win, True)
-                pw, ph = 480, 78
+                pw, ph = 410, 66
                 win.on_top = True
                 win.resize(pw, ph)
                 win.move(max(16, (sw - pw) // 2), 14)
@@ -244,6 +270,7 @@ class A3melyDesktopAppWindow:
 
         def _on_loaded() -> None:
             apply_native_window_icon(self._hwnd(win))
+            self._enable_webview2_media_permissions(win)
             cur = self._get_current_url()
             if cur and not is_trusted_webapp_url(cur) and not cur.startswith(("about:", "data:")):
                 if cur.lower().startswith(("http://", "https://")):

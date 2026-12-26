@@ -104,6 +104,7 @@ def build_voice_call_router() -> APIRouter:
         devices_summary, dossier_context = await _load_call_context(uid)
         gemini_url = f"{_GEMINI_WS_URL}?key={api_key}"
         recent_turns: list[str] = []
+        pending_local_exec: dict[str, asyncio.Future] = {}
         session_state: dict[str, Any] = {
             "handle": "",
             "handle_model": "",
@@ -165,6 +166,12 @@ def build_voice_call_router() -> APIRouter:
                         if kind == "ping":
                             await websocket.send_json({"type": "pong"})
                             continue
+                        if kind == "local_exec_result":
+                            eid = str(msg.get("exec_id") or "")
+                            fut = pending_local_exec.pop(eid, None)
+                            if fut is not None and not fut.done():
+                                fut.set_result((bool(msg.get("ok")), str(msg.get("message") or "")))
+                            continue
                         if kind == "audio" and (
                             session_state["tool_busy"] or time.monotonic() < session_state["audio_pause_until"]
                         ):
@@ -219,8 +226,30 @@ def build_voice_call_router() -> APIRouter:
                                 client_actions, tool_resp = await execute_voice_call_tools_parallel(
                                     fn_calls, user_id=uid, recent_turns=recent_turns, is_desktop=is_desktop
                                 )
-                                for act in client_actions:
+                                loop = asyncio.get_running_loop()
+                                awaited: list[tuple[str, str, asyncio.Future]] = []
+                                for idx, act in enumerate(client_actions):
+                                    if act.get("action") == "pc_local_exec":
+                                        eid = f"loc_{idx}_{int(time.monotonic() * 1000)}"
+                                        act["exec_id"] = eid
+                                        fut = loop.create_future()
+                                        pending_local_exec[eid] = fut
+                                        awaited.append((eid, str(act.get("tool") or ""), fut))
                                     await websocket.send_json(act)
+                                if awaited and tool_resp:
+                                    fn_resps = tool_resp.get("toolResponse", {}).get("functionResponses") or []
+                                    for eid, tool_name, fut in awaited:
+                                        try:
+                                            loc_ok, loc_msg = await asyncio.wait_for(fut, timeout=4.0)
+                                        except Exception:
+                                            pending_local_exec.pop(eid, None)
+                                            continue
+                                        for fr in fn_resps:
+                                            if fr.get("name") == tool_name and loc_msg:
+                                                fr["response"]["result"] = (
+                                                    loc_msg if loc_ok else f"فشل التنفيذ على الكمبيوتر: {loc_msg}"
+                                                )
+                                                break
                                 if tool_resp:
                                     await _safe_gemini_send(tool_resp)
                             finally:

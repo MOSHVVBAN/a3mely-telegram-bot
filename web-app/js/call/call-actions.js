@@ -3,25 +3,39 @@
 import { getApiBase } from '../config.js';
 import { showToast } from '../ui.js';
 
-function pushActionChip(overlay, { label, url = '', ms = 0, blocked = false }) {
+function pushActionChip(overlay, { label, tag = '', url = '', ms = 0, blocked = false, ok = true }) {
   const feed = overlay?.querySelector('#vc-actions-feed');
   if (!feed) return;
-  const el = url ? document.createElement('a') : document.createElement('span');
-  el.className = `vc-action-chip${url ? ' is-link' : ''}`;
+  const el = url ? document.createElement('a') : document.createElement('div');
+  el.className = `vc-action-chip${url ? ' is-link' : ''}${ok ? '' : ' is-err'}`;
   if (url) {
     el.href = url;
     el.target = '_blank';
     el.rel = 'noopener noreferrer';
   }
+  const dot = document.createElement('span');
+  dot.className = `vc-chip-dot${ok ? '' : ' is-err'}`;
+  el.appendChild(dot);
+
   const textSpan = document.createElement('span');
-  textSpan.textContent = blocked ? `اضغط لفتح ${label}` : `✓ ${label}`;
+  textSpan.className = 'vc-chip-text';
+  textSpan.textContent = blocked ? `اضغط لفتح ${label}` : String(label || '').replace(/^[✓✔🔍🚀⚠️🖥️☀️📌]+/u, '').trim();
   el.appendChild(textSpan);
-  feed.prepend(el);
-  while (feed.children.length > 3) feed.lastElementChild?.remove();
+
+  const badgeText = tag || (ok ? 'تم' : 'غير متاح');
+  if (badgeText) {
+    const tagSpan = document.createElement('span');
+    tagSpan.className = 'vc-chip-tag';
+    tagSpan.textContent = badgeText;
+    el.appendChild(tagSpan);
+  }
+
+  feed.innerHTML = '';
+  feed.appendChild(el);
   if (!blocked) {
     setTimeout(() => {
       try { el.remove(); } catch (_) {}
-    }, 3500);
+    }, ok ? 3200 : 4200);
   }
 }
 
@@ -74,7 +88,7 @@ function pushDeviceSetupCard(overlay, msg) {
   feed.prepend(card);
 }
 
-export function executeVoiceCallAction(overlay, msg) {
+export function executeVoiceCallAction(overlay, msg, onLocalExecResult = null) {
   const action = String(msg?.action || '').toLowerCase();
   const label = String(msg?.label || 'تم التنفيذ');
   const ms = Number(msg?.ms || 0);
@@ -85,9 +99,25 @@ export function executeVoiceCallAction(overlay, msg) {
   }
 
   if (action === 'pc_local_exec' && msg.pc_action && window.pywebview?.api?.execute_local_command) {
+    const execId = String(msg.exec_id || '');
     window.pywebview.api.execute_local_command(String(msg.pc_action), msg.params || {}).then((res) => {
-      pushActionChip(overlay, { label: res?.message || label, ms: Number(res?.ms || ms) });
-    }).catch(() => pushActionChip(overlay, { label, ms }));
+      const ok = Boolean(res?.ok);
+      const outMsg = String(res?.message || label);
+      if (execId && typeof onLocalExecResult === 'function') {
+        onLocalExecResult(execId, ok, outMsg);
+      }
+      pushActionChip(overlay, {
+        label: outMsg,
+        tag: ok ? 'تم التنفيذ' : 'غير موجود',
+        ms: Number(res?.ms || ms),
+        ok,
+      });
+    }).catch((err) => {
+      if (execId && typeof onLocalExecResult === 'function') {
+        onLocalExecResult(execId, false, String(err || 'تعذر التنفيذ'));
+      }
+      pushActionChip(overlay, { label: 'تعذر التنفيذ على الكمبيوتر', tag: 'خطأ', ms, ok: false });
+    });
     return;
   }
 
@@ -98,8 +128,9 @@ export function executeVoiceCallAction(overlay, msg) {
         url,
         browser: String(msg.browser || ''),
       }).then((res) => {
-        pushActionChip(overlay, { label, url, ms: Number(res?.ms || ms), blocked: !res?.ok });
-      }).catch(() => pushActionChip(overlay, { label, url, ms }));
+        const ok = Boolean(res?.ok);
+        pushActionChip(overlay, { label, tag: ok ? 'تم الفتح' : 'تعذر', url, ms: Number(res?.ms || ms), blocked: !ok, ok });
+      }).catch(() => pushActionChip(overlay, { label, url, ms, ok: false }));
       return;
     }
     let win = null;
