@@ -141,6 +141,12 @@ class A3melyDesktopAppWindow:
                 self._saved_style = None
             user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
             user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED)
+            # Apply native Windows 11 rounded corners (DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2)
+            try:
+                pref = ctypes.c_int(2)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
+            except Exception:
+                pass
         except Exception as exc:
             logger.debug("frameless toggle skipped: %s", exc)
 
@@ -152,8 +158,8 @@ class A3melyDesktopAppWindow:
         if win is None:
             return
         try:
-            clamped = max(72, min(320, int(height)))
-            win.resize(480, clamped)
+            clamped = max(72, min(420, int(height)))
+            win.resize(490, clamped)
         except Exception:
             pass
 

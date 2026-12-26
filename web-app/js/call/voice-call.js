@@ -20,6 +20,7 @@ let isMuted = false;
 let isClosing = false;
 let reconnectAttempts = 0;
 let pingInterval = null;
+let pillResizeObserver = null;
 
 function stopPing() {
   if (pingInterval) {
@@ -37,10 +38,13 @@ function updateMicUi() {
 
 function syncDesktopPillHeight() {
   if (!overlay || !window.pywebview?.api?.resize_call_pill) return;
-  try {
-    const h = Math.ceil(overlay.getBoundingClientRect().height) + 18;
-    window.pywebview.api.resize_call_pill(h);
-  } catch (_) {}
+  requestAnimationFrame(() => {
+    if (!overlay) return;
+    try {
+      const h = Math.ceil(Math.max(overlay.scrollHeight, overlay.getBoundingClientRect().height)) + 22;
+      window.pywebview.api.resize_call_pill(h);
+    } catch (_) {}
+  });
 }
 
 function connectSocket() {
@@ -164,6 +168,10 @@ function closeVoiceCall() {
     audioEngine?.destroy();
   } catch (_) {}
   audioEngine = null;
+  try {
+    pillResizeObserver?.disconnect();
+  } catch (_) {}
+  pillResizeObserver = null;
   overlay?.remove();
   overlay = null;
   document.body.classList.remove('desktop-pill-mode');
@@ -198,6 +206,11 @@ async function openVoiceCall() {
     try {
       window.pywebview.api.set_call_mode(true);
     } catch (_) {}
+    if (typeof ResizeObserver !== 'undefined') {
+      pillResizeObserver = new ResizeObserver(() => syncDesktopPillHeight());
+      pillResizeObserver.observe(overlay);
+    }
+    syncDesktopPillHeight();
   }
 
   audioEngine = new StudyAudioEngine({
