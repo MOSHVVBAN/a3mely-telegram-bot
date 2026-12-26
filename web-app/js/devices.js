@@ -116,6 +116,23 @@ async function generatePairCode(device, boxId) {
   }
 }
 
+function initDesktopNativeFeel() {
+  if (!window.pywebview?.api) return;
+  document.documentElement.classList.add('is-desktop-app');
+  if (!window.__a3melyCtxGuard) {
+    window.__a3melyCtxGuard = true;
+    document.addEventListener('contextmenu', (e) => {
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || window.getSelection?.()?.toString()) return;
+      e.preventDefault();
+    });
+  }
+  const pcDl = document.getElementById('dev-pc-download');
+  const pcPair = document.getElementById('dev-pc-pair-btn');
+  if (pcDl) pcDl.style.display = 'none';
+  if (pcPair) pcPair.style.display = 'none';
+}
+
 export function initWebDevicesSettings() {
   const pcBtn = document.getElementById('dev-pc-pair-btn');
   const phBtn = document.getElementById('dev-phone-pair-btn');
@@ -128,8 +145,14 @@ export function initWebDevicesSettings() {
     phBtn.addEventListener('click', () => generatePairCode('phone', 'dev-phone-code-box'));
   }
   refreshWebDevicesStatus();
+  initDesktopNativeFeel();
   syncDesktopAppAutoPair();
-  window.addEventListener('pywebviewready', () => syncDesktopAppAutoPair());
-  // Re-check once after login/session hydration settles
-  setTimeout(() => syncDesktopAppAutoPair(), 2500);
+  window.addEventListener('pywebviewready', () => {
+    initDesktopNativeFeel();
+    syncDesktopAppAutoPair();
+  });
+  setTimeout(() => {
+    initDesktopNativeFeel();
+    syncDesktopAppAutoPair();
+  }, 2500);
 }

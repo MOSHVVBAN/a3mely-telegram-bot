@@ -152,6 +152,10 @@ function closeVoiceCall() {
   audioEngine = null;
   overlay?.remove();
   overlay = null;
+  document.body.classList.remove('desktop-pill-mode');
+  try {
+    window.pywebview?.api?.set_call_mode?.(false);
+  } catch (_) {}
 }
 
 async function openVoiceCall() {
@@ -173,6 +177,14 @@ async function openVoiceCall() {
   overlay.id = 'vc-overlay';
   overlay.innerHTML = buildVoiceCallHtml();
   document.body.appendChild(overlay);
+
+  // Inside A3MELY Desktop App: morph the native window into an Always-On-Top floating pill over ALL apps!
+  if (window.pywebview?.api?.set_call_mode) {
+    document.body.classList.add('desktop-pill-mode');
+    try {
+      window.pywebview.api.set_call_mode(true);
+    } catch (_) {}
+  }
 
   audioEngine = new StudyAudioEngine({
     onPcmChunk: (b64) => {

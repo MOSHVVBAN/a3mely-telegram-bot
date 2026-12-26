@@ -29,11 +29,23 @@ class DesktopBridgeApi:
         on_pair_submit: Callable[[str], tuple[bool, str]],
         on_toggle_pill: Callable[[], None],
         on_check_update: Callable[[], None],
+        on_set_call_mode: Callable[[bool], None] | None = None,
     ) -> None:
         self._cfg = cfg
         self._on_pair_submit = on_pair_submit
         self._on_toggle_pill = on_toggle_pill
         self._on_check_update = on_check_update
+        self._on_set_call_mode = on_set_call_mode
+
+    def set_call_mode(self, active: bool) -> bool:
+        """Morph the native desktop window into a compact Always-On-Top floating pill or restore it."""
+        if self._on_set_call_mode:
+            try:
+                self._on_set_call_mode(bool(active))
+                return True
+            except Exception:
+                return False
+        return False
 
     def get_version(self) -> str:
         return PC_AGENT_VERSION_NAME
@@ -76,16 +88,50 @@ class A3melyDesktopAppWindow:
         start_minimized: bool = False,
     ) -> None:
         self.cfg = cfg
+        self._start_minimized = start_minimized
+        self._window = None
+        self._force_exit = False
+        self._saved_geo: tuple[int, int, int, int] | None = None
+        self._lock = threading.Lock()
         self.api = DesktopBridgeApi(
             cfg,
             on_pair_submit=on_pair_submit,
             on_toggle_pill=on_toggle_pill,
             on_check_update=on_check_update,
+            on_set_call_mode=self.set_call_mode,
         )
-        self._start_minimized = start_minimized
-        self._window = None
-        self._force_exit = False
-        self._lock = threading.Lock()
+
+    def set_call_mode(self, active: bool) -> None:
+        """Shrink & pin the native window as an Always-On-Top floating Voice Call pill, or restore."""
+        with self._lock:
+            win = self._window
+        if win is None:
+            return
+        try:
+            import ctypes
+
+            sw = int(ctypes.windll.user32.GetSystemMetrics(0)) if hasattr(ctypes, "windll") else 1366
+        except Exception:
+            sw = 1366
+        try:
+            if active:
+                if self._saved_geo is None:
+                    self._saved_geo = (int(win.x or 100), int(win.y or 60), int(win.width or 1180), int(win.height or 780))
+                pw, ph = 500, 230
+                win.on_top = True
+                win.resize(pw, ph)
+                win.move(max(16, (sw - pw) // 2), 14)
+            else:
+                win.on_top = False
+                if self._saved_geo is not None:
+                    x, y, w, h = self._saved_geo
+                    self._saved_geo = None
+                    win.resize(max(900, w), max(640, h))
+                    win.move(max(20, x), max(20, y))
+                else:
+                    win.resize(1180, 780)
+        except Exception as exc:
+            logger.debug("set_call_mode error: %s", exc)
 
     def show(self) -> None:
         with self._lock:
@@ -133,7 +179,7 @@ class A3melyDesktopAppWindow:
             js_api=self.api,
             width=1180,
             height=780,
-            min_size=(420, 600),
+            min_size=(440, 140),
             resizable=True,
             hidden=self._start_minimized,
             text_select=True,

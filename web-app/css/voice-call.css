@@ -344,6 +344,30 @@
   letter-spacing: 1.5px;
 }
 
+/* Native Desktop App feel (disable browser-like chrome selection & morph cleanly into floating pill) */
+.is-desktop-app .sidebar,
+.is-desktop-app .topbar,
+.is-desktop-app button,
+.is-desktop-app .nav-section-label {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body.desktop-pill-mode {
+  background: var(--bg-canvas, #ffffff);
+  overflow: hidden;
+}
+
+body.desktop-pill-mode .app-shell,
+body.desktop-pill-mode .drawer-backdrop {
+  display: none !important;
+}
+
+body.desktop-pill-mode .vc-overlay {
+  top: 10px;
+  width: calc(100vw - 18px);
+}
+
 @media (max-width: 640px) {
   .vc-header-btn span { display: none; }
   .vc-header-btn { padding: 6px 9px; }
