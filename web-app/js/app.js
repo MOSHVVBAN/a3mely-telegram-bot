@@ -13,6 +13,7 @@ import {
 import { bindChatComposer, renderWelcomeAndHistory, setDynamicSuggestions } from './chat.js';
 import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailLinked, setTelegramLinked } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
+import { initWebDevicesSettings } from './devices.js';
 import { initSearchModal } from './search-modal.js';
 import { getActiveThread, initThreads, mergeCloudThreads, renderThreadsSidebar, setThreadSelectHandler, toggleShowArchived } from './threads.js';
 import { initProactiveFeatures, checkProactiveAlerts } from './proactive.js';
@@ -359,6 +360,7 @@ document.addEventListener('DOMContentLoaded', () => {
   bindEmailAuthAndPrefs();
   bindChatComposer();
   bindDashboardForms();
+  initWebDevicesSettings();
   bindTelegramLink();
   initVoiceButton(document.getElementById('voice-btn'), document.getElementById('chat-input'));
   initVoiceCallButton('open-voice-call-btn');

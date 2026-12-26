@@ -89,7 +89,7 @@ class TestVoiceCall(unittest.TestCase):
         # 3 x 0.08s in parallel should finish well under sequential 0.24s
         self.assertLess(elapsed, 0.20)
 
-    def test_open_app_never_pretends_google_search_when_unpaired(self) -> None:
+    def test_open_app_shows_telegram_free_download_and_pair_codes_when_unpaired(self) -> None:
         import sys
         import types
         from core.voice_call_executors import exec_open_app
@@ -97,16 +97,28 @@ class TestVoiceCall(unittest.TestCase):
         fake_orch = types.SimpleNamespace(
             choose_best_device=AsyncMock(return_value={"chosen": "none", "pc_online": False, "phone_online": False})
         )
+        fake_pc = types.SimpleNamespace(create_pc_pairing_code=AsyncMock(return_value="123456"))
+        fake_ph = types.SimpleNamespace(create_pairing_code=AsyncMock(return_value="654321"))
 
         async def _run():
-            with patch.dict(sys.modules, {"pc.device_orchestrator": fake_orch}):
+            with patch.dict(
+                sys.modules,
+                {
+                    "pc.device_orchestrator": fake_orch,
+                    "pc.pc_bridge": fake_pc,
+                    "phone.android_bridge": fake_ph,
+                },
+            ):
                 return await exec_open_app(1001, {"app_name": "Brave"})
 
         action, reply = asyncio.run(_run())
         self.assertIsNotNone(action)
-        self.assertEqual(action["action"], "badge")
-        self.assertNotIn("url", action)
-        self.assertIn("مربوط", reply)
+        self.assertEqual(action["action"], "device_setup")
+        self.assertEqual(action["pc_download"], "/download/a3mely-pc-agent.exe")
+        self.assertEqual(action["phone_download"], "/download/a3mely-companion.apk")
+        self.assertEqual(action["pc_code"], "123456")
+        self.assertEqual(action["phone_code"], "654321")
+        self.assertIn("مش محتاج تيليجرام", reply)
 
     def test_strict_modularity_under_500_lines(self) -> None:
         root = Path(__file__).resolve().parent.parent

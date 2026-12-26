@@ -95,9 +95,34 @@ async def exec_open_app(user_id: int, args: dict[str, Any]) -> tuple[dict[str, A
     chosen = choice.get("chosen", "none")
 
     if chosen == "none":
+        pc_code, phone_code = "", ""
+        try:
+            from pc.pc_bridge import create_pc_pairing_code
+            from phone.android_bridge import create_pairing_code
+
+            res = await asyncio.gather(
+                create_pc_pairing_code(user_id),
+                create_pairing_code(user_id),
+                return_exceptions=True,
+            )
+            pc_code = res[0] if isinstance(res[0], str) else ""
+            phone_code = res[1] if isinstance(res[1], str) else ""
+        except Exception:
+            pass
         return (
-            {"type": "call_action", "action": "badge", "label": f"لا يوجد جهاز متصل لفتح {app_name}"},
-            f"مفيش كمبيوتر أو موبايل مربوط بحسابك حالياً عشان أفتح تطبيق {app_name} — اربط جهازك الأول من /pc أو /phone.",
+            {
+                "type": "call_action",
+                "action": "device_setup",
+                "label": f"اربط جهازك لفتح {app_name}",
+                "pc_download": "/download/a3mely-pc-agent.exe",
+                "phone_download": "/download/a3mely-companion.apk",
+                "pc_code": pc_code,
+                "phone_code": phone_code,
+            },
+            (
+                f"عشان أفتحلك تطبيق {app_name} مباشرة على جهازك، ظهرتلك دلوقتي لينكات تحميل برنامج الكمبيوتر وتطبيق الأندرويد "
+                f"ومعاهم كود الربط — نزّل البرنامج واكتب الكود ومش محتاج تيليجرام خالص."
+            ),
         )
 
     if chosen in ("pc", "both"):

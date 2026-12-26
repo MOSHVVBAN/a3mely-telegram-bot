@@ -263,6 +263,37 @@
 
           <div class="card settings-card">
             <div class="settings-card-head">
+              <h3>ربط أجهزتك (الكمبيوتر والموبايل)</h3>
+              <span class="settings-sub">افتح التطبيقات وتحكم في جهازك مباشرة من الويب والمكالمات — بدون الحاجة لتيليجرام</span>
+            </div>
+            <div class="pref-row" style="flex-wrap:wrap;gap:10px;">
+              <div>
+                <strong class="pref-title">الكمبيوتر (Windows)</strong>
+                <p class="pref-desc">تشغيل البرامج، فتح المواقع، والتحكم في الميديا والملفات</p>
+              </div>
+              <div class="auth-row-actions">
+                <span class="status-badge" id="dev-pc-badge">غير مربوط</span>
+                <a class="small-btn" id="dev-pc-download" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">تحميل (.exe)</a>
+                <button type="button" class="small-btn" id="dev-pc-pair-btn">كود الربط</button>
+              </div>
+            </div>
+            <div id="dev-pc-code-box" style="display:none;align-items:center;gap:10px;margin-top:8px;padding:8px 12px;border-radius:8px;background:var(--bg-subtle);font-size:13px;"></div>
+            <div class="pref-row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap;gap:10px;">
+              <div>
+                <strong class="pref-title">الموبايل (Android)</strong>
+                <p class="pref-desc">فتح التطبيقات، المنبهات، الكشاف، والرسائل</p>
+              </div>
+              <div class="auth-row-actions">
+                <span class="status-badge" id="dev-phone-badge">غير مربوط</span>
+                <a class="small-btn" id="dev-phone-download" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">تحميل (.apk)</a>
+                <button type="button" class="small-btn" id="dev-phone-pair-btn">كود الربط</button>
+              </div>
+            </div>
+            <div id="dev-phone-code-box" style="display:none;align-items:center;gap:10px;margin-top:8px;padding:8px 12px;border-radius:8px;background:var(--bg-subtle);font-size:13px;"></div>
+          </div>
+
+          <div class="card settings-card">
+            <div class="settings-card-head">
               <h3>ملخص حسابك</h3>
               <span class="settings-sub">المعلومات الأساسية المحفوظة لحسابك</span>
             </div>

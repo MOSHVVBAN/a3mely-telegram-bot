@@ -189,6 +189,64 @@
   font-variant-numeric: tabular-nums;
 }
 
+.vc-setup-card {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-strong, #d1d5db);
+  text-align: right;
+  animation: vcFadeIn 0.16s ease-out;
+}
+
+.vc-setup-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary, #111827);
+}
+
+.vc-setup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vc-setup-dl {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--brand-blue, #18181b);
+  color: var(--brand-on-primary, #ffffff);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.vc-setup-code {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong, #d1d5db);
+  background: var(--bg-subtle, #f3f4f6);
+  color: var(--text-primary, #111827);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vc-setup-code strong {
+  letter-spacing: 1.5px;
+}
+
 .vc-captions {
   width: 100%;
   max-width: 560px;
