@@ -544,6 +544,13 @@ pub fn execute_action(cfg: &AgentConfig, action: &str, params: &Value) -> (bool,
             let delta = params.get("delta").and_then(|v| v.as_i64()).unwrap_or(-3);
             mouse_action(&mode, x, y, delta)
         }
+        "capture_screen" => {
+            if cfg.privacy_mode {
+                (false, "وضع الخصوصية مفعّل — أوقفه من الإعدادات عشان أقدر أشوف الشاشة.".to_string(), json!({}))
+            } else {
+                capture_screen_b64()
+            }
+        }
         _ => (false, format!("أمر غير مدعوم حالياً: {}", act), json!({})),
     }
 }
@@ -765,6 +772,66 @@ trait StrExt {
 impl StrExt for String {
     fn if_empty_then<F: FnOnce() -> String>(self, f: F) -> String {
         if self.trim().is_empty() { f() } else { self }
+    }
+}
+
+fn capture_screen_b64() -> (bool, String, Value) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let ps_script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+$g.Dispose()
+$target = $bmp
+if ($bmp.Width -gt 1280) {
+  $nh = [int][Math]::Round($bmp.Height * (1280.0 / $bmp.Width))
+  $resized = New-Object System.Drawing.Bitmap 1280, $nh
+  $rg = [System.Drawing.Graphics]::FromImage($resized)
+  $rg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear
+  $rg.DrawImage($bmp, 0, 0, 1280, $nh)
+  $rg.Dispose()
+  $bmp.Dispose()
+  $target = $resized
+}
+$codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+$ep = New-Object System.Drawing.Imaging.EncoderParameters 1
+$ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 70L
+$ms = New-Object System.IO.MemoryStream
+$target.Save($ms, $codec, $ep)
+$target.Dispose()
+$ep.Dispose()
+[Convert]::ToBase64String($ms.ToArray())
+$ms.Dispose()
+"#;
+        let out = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        match out {
+            Ok(o) if o.status.success() => {
+                let b64 = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                if b64.len() > 100 {
+                    (true, "تم التقاط الشاشة.".to_string(), json!({ "image_b64": b64, "mime": "image/jpeg" }))
+                } else {
+                    (false, "تعذر التقاط صورة الشاشة.".to_string(), json!({}))
+                }
+            }
+            Ok(o) => {
+                let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                (false, format!("فشل التقاط الشاشة: {}", err), json!({}))
+            }
+            Err(e) => (false, format!("تعذر تشغيل التقاط الشاشة: {}", e), json!({})),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        (false, "التقاط الشاشة متاح على Windows فقط.".to_string(), json!({}))
     }
 }
 

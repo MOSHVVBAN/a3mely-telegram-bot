@@ -1,5 +1,7 @@
 use crate::config::{save_config, AgentConfig, PC_AGENT_VERSION_NAME};
+use crate::native_mic::NativeMicState;
 use crate::relay::pair_with_code;
+use crate::updater::check_and_apply_update;
 use crate::win_actions::execute_action;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -24,11 +26,13 @@ const ALLOWED_LOCAL_ACTIONS: &[&str] = &[
     "type_text",
     "press_keys",
     "mouse_action",
+    "capture_screen",
 ];
 
 pub struct AppState {
     pub cfg: Arc<Mutex<AgentConfig>>,
     pub call_mode: Mutex<bool>,
+    pub mic: NativeMicState,
 }
 
 fn is_trusted_window(win: &WebviewWindow) -> bool {
@@ -217,10 +221,75 @@ pub fn show_notification(app: AppHandle, win: WebviewWindow, title: String, body
     if !is_trusted_window(&win) {
         return false;
     }
+    let clean_title = if title.trim().is_empty() { "A3MELY | اعملي" } else { title.trim() }.to_string();
+    let clean_body = body.trim().to_string();
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let ps_script = r#"
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$t = [System.Security.SecurityElement]::Escape($env:A3MELY_TOAST_TITLE)
+$b = [System.Security.SecurityElement]::Escape($env:A3MELY_TOAST_BODY)
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
+$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show($toast)
+"#;
+        let spawned = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_script])
+            .env("A3MELY_TOAST_TITLE", &clean_title)
+            .env("A3MELY_TOAST_BODY", &clean_body)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+        if spawned.is_ok() {
+            return true;
+        }
+    }
+
     app.notification()
         .builder()
-        .title(if title.trim().is_empty() { "A3MELY | اعملي" } else { title.trim() })
-        .body(body.trim())
+        .title(&clean_title)
+        .body(&clean_body)
         .show()
         .is_ok()
+}
+
+#[tauri::command]
+pub fn start_native_mic(app: AppHandle, win: WebviewWindow, state: State<'_, AppState>) -> Value {
+    if !is_trusted_window(&win) {
+        return json!({ "ok": false, "message": "Untrusted origin" });
+    }
+    match state.mic.start(app) {
+        Ok(info) => json!({ "ok": true, "info": info }),
+        Err(msg) => json!({ "ok": false, "message": msg }),
+    }
+}
+
+#[tauri::command]
+pub fn stop_native_mic(win: WebviewWindow, state: State<'_, AppState>) -> bool {
+    if !is_trusted_window(&win) {
+        return false;
+    }
+    state.mic.stop();
+    true
+}
+
+#[tauri::command]
+pub fn set_native_mic_muted(win: WebviewWindow, state: State<'_, AppState>, muted: bool) -> bool {
+    if !is_trusted_window(&win) {
+        return false;
+    }
+    state.mic.set_muted(muted);
+    true
+}
+
+#[tauri::command]
+pub fn check_update(win: WebviewWindow, apply: Option<bool>) -> Value {
+    if !is_trusted_window(&win) {
+        return json!({ "ok": false, "message": "Untrusted origin" });
+    }
+    check_and_apply_update(apply.unwrap_or(false))
 }

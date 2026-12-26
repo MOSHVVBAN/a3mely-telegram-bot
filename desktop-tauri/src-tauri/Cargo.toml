@@ -26,6 +26,7 @@ hmac = "0.12"
 base64 = "0.22"
 rand = "0.8"
 url = "2"
+cpal = "0.15"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

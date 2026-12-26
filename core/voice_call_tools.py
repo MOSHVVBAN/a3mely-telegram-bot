@@ -170,6 +170,18 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "see_screen",
+        "description": (
+            "Capture a live screenshot of the user's PC screen so you can see what is open right now "
+            "(apps, games, browser pages, errors, buttons, text). ALWAYS call this before clicking UI elements "
+            "with computer_action, playing a game with the user, or answering questions about what is on screen."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {},
+        },
+    },
+    {
         "name": "quick_web_search",
         "description": "Run a fast live web search for current news, prices, weather, scores, or facts.",
         "parameters": {
@@ -274,6 +286,22 @@ async def _run_single_tool(
                 ok, msg, _ = await send_command_to_pc(user_id, pc_act, params, timeout_sec=10.0)
                 client_ev = {"type": "call_action", "action": "badge", "label": lbl} if ok else None
                 result_text = msg or f"تم تنفيذ {lbl}."
+        elif name == "see_screen":
+            if is_desktop:
+                client_ev = {
+                    "type": "call_action",
+                    "action": "pc_local_exec",
+                    "pc_action": "capture_screen",
+                    "params": {},
+                    "label": "رؤية الشاشة",
+                }
+                result_text = "تم التقاط الشاشة."
+            else:
+                from pc.pc_bridge import send_command_to_pc
+
+                ok, msg, _ = await send_command_to_pc(user_id, "capture_screen", {}, timeout_sec=10.0)
+                client_ev = {"type": "call_action", "action": "badge", "label": "رؤية الشاشة"} if ok else None
+                result_text = msg or "تم التقاط الشاشة."
         elif name == "quick_web_search":
             client_ev, result_text = await exec_quick_web_search(args)
         elif name in ("deep_action", "run_full_assistant_task"):

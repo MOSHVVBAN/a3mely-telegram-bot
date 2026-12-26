@@ -21,6 +21,7 @@ let isClosing = false;
 let reconnectAttempts = 0;
 let pingInterval = null;
 let pillResizeObserver = null;
+let usingNativeMic = false;
 
 function stopPing() {
   if (pingInterval) {
@@ -119,9 +120,9 @@ function connectSocket() {
     if (msg.type === 'call_action') {
       bar?.classList.remove('is-running');
       setCallStatus(overlay, '');
-      executeVoiceCallAction(overlay, msg, (execId, ok, message) => {
+      executeVoiceCallAction(overlay, msg, (execId, ok, message, data) => {
         if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'local_exec_result', exec_id: execId, ok, message }));
+          ws.send(JSON.stringify({ type: 'local_exec_result', exec_id: execId, ok, message, data: data || {} }));
         }
       });
       syncDesktopPillHeight();
@@ -168,6 +169,11 @@ function closeVoiceCall() {
     ws?.close();
   } catch (_) {}
   ws = null;
+  if (usingNativeMic) {
+    try { window.pywebview?.api?.stop_native_mic?.(); } catch (_) {}
+    usingNativeMic = false;
+  }
+  delete window.__a3melyOnNativeMic;
   try {
     audioEngine?.destroy();
   } catch (_) {}
@@ -200,6 +206,7 @@ async function openVoiceCall() {
 
   isClosing = false;
   isMuted = false;
+  usingNativeMic = false;
   let micReady = false;
   reconnectAttempts = 0;
 
@@ -238,20 +245,44 @@ async function openVoiceCall() {
   audioEngine.unlockAudio();
 
   connectSocket();
-  const tryStartMic = () => audioEngine.startMic().then(() => {
-    micReady = true;
-    isMuted = false;
-    updateMicUi();
-    setCallStatus(overlay, '');
-  }).catch((err) => {
-    micReady = false;
-    isMuted = true;
-    updateMicUi();
-    const reason = err?.name === 'NotAllowedError'
-      ? 'اسمح بالمايك من إعدادات الخصوصية في ويندوز'
-      : (err?.name === 'NotFoundError' ? 'لا يوجد مايك متصل بالجهاز' : 'اضغط على أيقونة الصوت لتفعيل المايك');
-    setCallStatus(overlay, reason, true);
-  });
+  const tryStartMic = async () => {
+    if (window.pywebview?.api?.start_native_mic) {
+      window.__a3melyOnNativeMic = (chunk) => {
+        if (!chunk || isMuted || isClosing) return;
+        if (chunk.b64 && ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'audio', data: chunk.b64 }));
+        }
+        updateWaveBars(overlay, Number(chunk.rms || 0));
+      };
+      try {
+        const res = await window.pywebview.api.start_native_mic();
+        if (res?.ok) {
+          usingNativeMic = true;
+          micReady = true;
+          isMuted = false;
+          updateMicUi();
+          setCallStatus(overlay, '');
+          return;
+        }
+      } catch (_) {}
+      delete window.__a3melyOnNativeMic;
+      usingNativeMic = false;
+    }
+    return audioEngine.startMic().then(() => {
+      micReady = true;
+      isMuted = false;
+      updateMicUi();
+      setCallStatus(overlay, '');
+    }).catch((err) => {
+      micReady = false;
+      isMuted = true;
+      updateMicUi();
+      const reason = err?.name === 'NotAllowedError'
+        ? 'اسمح بالمايك من إعدادات الخصوصية في ويندوز'
+        : (err?.name === 'NotFoundError' ? 'لا يوجد مايك متصل بالجهاز' : 'اضغط على أيقونة الصوت لتفعيل المايك');
+      setCallStatus(overlay, reason, true);
+    });
+  };
   tryStartMic();
 
   overlay.querySelector('#vc-mic-btn')?.addEventListener('click', () => {
@@ -260,7 +291,11 @@ async function openVoiceCall() {
       return;
     }
     isMuted = !isMuted;
-    audioEngine?.setMuted(isMuted);
+    if (usingNativeMic) {
+      window.pywebview?.api?.set_native_mic_muted?.(isMuted);
+    } else {
+      audioEngine?.setMuted(isMuted);
+    }
     updateMicUi();
     setCallStatus(overlay, isMuted ? 'المايك مكتوم' : '');
   });
@@ -281,7 +316,11 @@ async function openVoiceCall() {
       return;
     }
     isMuted = !isMuted;
-    audioEngine?.setMuted(isMuted);
+    if (usingNativeMic) {
+      window.pywebview?.api?.set_native_mic_muted?.(isMuted);
+    } else {
+      audioEngine?.setMuted(isMuted);
+    }
     updateMicUi();
     window.pywebview?.api?.show_native_toast?.(isMuted ? 'المايك مكتوم' : 'المايك شغال', isMuted ? 'كتم' : 'صوت');
   };

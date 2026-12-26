@@ -170,7 +170,11 @@ def build_voice_call_router() -> APIRouter:
                             eid = str(msg.get("exec_id") or "")
                             fut = pending_local_exec.pop(eid, None)
                             if fut is not None and not fut.done():
-                                fut.set_result((bool(msg.get("ok")), str(msg.get("message") or "")))
+                                fut.set_result((
+                                    bool(msg.get("ok")),
+                                    str(msg.get("message") or ""),
+                                    msg.get("data") if isinstance(msg.get("data"), dict) else {},
+                                ))
                             continue
                         if kind == "audio" and (
                             session_state["tool_busy"] or time.monotonic() < session_state["audio_pause_until"]
@@ -239,11 +243,21 @@ def build_voice_call_router() -> APIRouter:
                                 if awaited and tool_resp:
                                     fn_resps = tool_resp.get("toolResponse", {}).get("functionResponses") or []
                                     for eid, tool_name, fut in awaited:
+                                        wait_sec = 6.5 if tool_name == "see_screen" else 4.0
                                         try:
-                                            loc_ok, loc_msg = await asyncio.wait_for(fut, timeout=4.0)
+                                            loc_ok, loc_msg, loc_data = await asyncio.wait_for(fut, timeout=wait_sec)
                                         except Exception:
                                             pending_local_exec.pop(eid, None)
                                             continue
+                                        if loc_ok and isinstance(loc_data, dict) and loc_data.get("image_b64"):
+                                            await _safe_gemini_send({
+                                                "realtimeInput": {
+                                                    "mediaChunks": [{
+                                                        "mimeType": str(loc_data.get("mime") or "image/jpeg"),
+                                                        "data": str(loc_data["image_b64"]),
+                                                    }]
+                                                }
+                                            })
                                         for fr in fn_resps:
                                             if fr.get("name") == tool_name and loc_msg:
                                                 fr["response"]["result"] = (

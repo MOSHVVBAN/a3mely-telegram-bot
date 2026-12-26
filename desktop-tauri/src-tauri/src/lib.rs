@@ -1,11 +1,14 @@
 mod commands;
 mod config;
 mod crypto;
+mod native_mic;
 mod relay;
+mod updater;
 mod win_actions;
 
 use commands::AppState;
-use config::load_config;
+use config::{load_config, PC_AGENT_VERSION};
+use native_mic::NativeMicState;
 use relay::spawn_relay_loop;
 use std::sync::{Arc, Mutex};
 use tauri::{
@@ -38,6 +41,10 @@ const BRIDGE_INIT_JS: &str = r#"
       set_privacy_mode: (enabled) => inv('set_privacy_mode', { enabled: !!enabled }),
       set_clipboard_watch: (enabled) => inv('set_clipboard_watch', { enabled: !!enabled }),
       show_notification: (title, body) => inv('show_notification', { title: String(title || 'A3MELY'), body: String(body || '') }),
+      start_native_mic: () => inv('start_native_mic'),
+      stop_native_mic: () => inv('stop_native_mic'),
+      set_native_mic_muted: (muted) => inv('set_native_mic_muted', { muted: !!muted }),
+      check_update: (apply) => inv('check_update', { apply: !!apply }),
     }
   };
   // Route browser Notification API cleanly through Native Windows Toast Notifications!
@@ -64,47 +71,105 @@ const BRIDGE_INIT_JS: &str = r#"
 "#;
 
 #[cfg(windows)]
+fn replace_older_instance_if_needed() {
+    use std::os::windows::process::CommandExt;
+    use std::path::PathBuf;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let Ok(appdata) = std::env::var("APPDATA") else { return };
+    let dir = PathBuf::from(appdata).join("A3MELY");
+    let _ = std::fs::create_dir_all(&dir);
+    let ver_path = dir.join("agent.ver");
+    let pid_path = dir.join("agent.pid");
+
+    let old_ver: u32 = std::fs::read_to_string(&ver_path)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    let old_pid: u32 = std::fs::read_to_string(&pid_path)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    let my_pid = std::process::id();
+
+    if PC_AGENT_VERSION > old_ver || (old_ver == 0 && old_pid != 0 && old_pid != my_pid) {
+        let mut killed = false;
+        if old_pid != 0 && old_pid != my_pid {
+            let ps_kill = format!(
+                "$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p -and $p.ProcessName -match '(?i)a3mely') {{ Stop-Process -Id {pid} -Force -ErrorAction SilentlyContinue }}",
+                pid = old_pid
+            );
+            let _ = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_kill])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+            killed = true;
+        }
+        if old_ver < PC_AGENT_VERSION {
+            let ps_sweep = format!(
+                "Get-Process | Where-Object {{ $_.Id -ne {me} -and $_.ProcessName -match '(?i)a3mely' }} | Stop-Process -Force -ErrorAction SilentlyContinue",
+                me = my_pid
+            );
+            let _ = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_sweep])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+            killed = true;
+        }
+        if killed {
+            std::thread::sleep(std::time::Duration::from_millis(350));
+        }
+    }
+
+    let _ = std::fs::write(&pid_path, my_pid.to_string());
+    let _ = std::fs::write(&ver_path, PC_AGENT_VERSION.to_string());
+}
+
+#[cfg(windows)]
 fn seed_webview2_permissions() {
     // Pre-allow Microphone, Camera & Notifications for https://a3mely-ai.vercel.app in WebView2 Preferences
     use serde_json::{json, Value};
     use std::path::PathBuf;
 
-    let Ok(local) = std::env::var("LOCALAPPDATA") else { return };
-    let prefs_path = PathBuf::from(local)
-        .join("ai.vora.a3mely.desktop")
-        .join("EBWebView")
-        .join("Default")
-        .join("Preferences");
-    if let Some(parent) = prefs_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let mut root: Value = std::fs::read_to_string(&prefs_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| json!({}));
-
     let origin_key = "https://a3mely-ai.vercel.app:443,*";
-    for perm_kind in ["media_stream_mic", "media_stream_camera", "notifications"] {
-        if root.get("profile").is_none() { root["profile"] = json!({}); }
-        if root["profile"].get("content_settings").is_none() { root["profile"]["content_settings"] = json!({}); }
-        if root["profile"]["content_settings"].get("exceptions").is_none() {
-            root["profile"]["content_settings"]["exceptions"] = json!({});
+    for env_key in ["APPDATA", "LOCALAPPDATA"] {
+        let Ok(base) = std::env::var(env_key) else { continue };
+        let prefs_path = PathBuf::from(base)
+            .join("ai.vora.a3mely.desktop")
+            .join("EBWebView")
+            .join("Default")
+            .join("Preferences");
+        if let Some(parent) = prefs_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
         }
-        if root["profile"]["content_settings"]["exceptions"].get(perm_kind).is_none() {
-            root["profile"]["content_settings"]["exceptions"][perm_kind] = json!({});
+        let mut root: Value = std::fs::read_to_string(&prefs_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| json!({}));
+
+        for perm_kind in ["media_stream_mic", "media_stream_camera", "notifications"] {
+            if root.get("profile").is_none() { root["profile"] = json!({}); }
+            if root["profile"].get("content_settings").is_none() { root["profile"]["content_settings"] = json!({}); }
+            if root["profile"]["content_settings"].get("exceptions").is_none() {
+                root["profile"]["content_settings"]["exceptions"] = json!({});
+            }
+            if root["profile"]["content_settings"]["exceptions"].get(perm_kind).is_none() {
+                root["profile"]["content_settings"]["exceptions"][perm_kind] = json!({});
+            }
+            root["profile"]["content_settings"]["exceptions"][perm_kind][origin_key] = json!({
+                "setting": 1
+            });
         }
-        root["profile"]["content_settings"]["exceptions"][perm_kind][origin_key] = json!({
-            "setting": 1
-        });
-    }
-    if let Ok(out) = serde_json::to_string(&root) {
-        let _ = std::fs::write(&prefs_path, out);
+        if let Ok(out) = serde_json::to_string(&root) {
+            let _ = std::fs::write(&prefs_path, out);
+        }
     }
 }
 
 pub fn run() {
     #[cfg(windows)]
     {
+        replace_older_instance_if_needed();
         seed_webview2_permissions();
         std::env::set_var(
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
@@ -118,6 +183,7 @@ pub fn run() {
         .manage(AppState {
             cfg,
             call_mode: Mutex::new(false),
+            mic: NativeMicState::default(),
         })
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -139,8 +205,9 @@ pub fn run() {
         })
         .setup(|app| {
             let open_item = MenuItem::with_id(app, "open", "فتح A3MELY (Ctrl+Shift+A)", true, None::<&str>)?;
+            let update_item = MenuItem::with_id(app, "update", "التحقق من التحديثات", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "خروج", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&open_item, &update_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&menu)
@@ -152,6 +219,11 @@ pub fn run() {
                             let _ = w.unminimize();
                             let _ = w.set_focus();
                         }
+                    }
+                    "update" => {
+                        std::thread::spawn(|| {
+                            let _ = updater::check_and_apply_update(true);
+                        });
                     }
                     "quit" => {
                         app.exit(0);
@@ -217,6 +289,10 @@ pub fn run() {
             commands::set_privacy_mode,
             commands::set_clipboard_watch,
             commands::show_notification,
+            commands::start_native_mic,
+            commands::stop_native_mic,
+            commands::set_native_mic_muted,
+            commands::check_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running A3MELY Desktop");

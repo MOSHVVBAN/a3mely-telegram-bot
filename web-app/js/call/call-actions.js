@@ -111,7 +111,7 @@ export function executeVoiceCallAction(overlay, msg, onLocalExecResult = null) {
       const ok = Boolean(res?.ok);
       const outMsg = String(res?.message || label);
       if (execId && typeof onLocalExecResult === 'function') {
-        onLocalExecResult(execId, ok, outMsg);
+        onLocalExecResult(execId, ok, outMsg, res?.data || {});
       }
       pushActionChip(overlay, {
         label: outMsg,
@@ -121,7 +121,7 @@ export function executeVoiceCallAction(overlay, msg, onLocalExecResult = null) {
       });
     }).catch((err) => {
       if (execId && typeof onLocalExecResult === 'function') {
-        onLocalExecResult(execId, false, String(err || 'تعذر التنفيذ'));
+        onLocalExecResult(execId, false, String(err || 'تعذر التنفيذ'), {});
       }
       pushActionChip(overlay, { label: 'تعذر التنفيذ على الكمبيوتر', tag: 'خطأ', ms, ok: false });
     });

@@ -15,6 +15,10 @@ fn main() {
                 "set_privacy_mode",
                 "set_clipboard_watch",
                 "show_notification",
+                "start_native_mic",
+                "stop_native_mic",
+                "set_native_mic_muted",
+                "check_update",
             ]),
         ),
     )

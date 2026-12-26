@@ -38,10 +38,17 @@ function startProactivePollLoop() {
 }
 
 function showOsNotification(alert) {
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
   const title = alert.title || 'A3MELY | اعملي';
+  const body = alert.body || '';
+  if (window.pywebview?.api?.show_notification) {
+    try {
+      window.pywebview.api.show_notification(title, body);
+      return;
+    } catch (_) {}
+  }
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
   const opts = {
-    body: alert.body || '',
+    body,
     icon: '/assets/icon.png',
     badge: '/assets/icon.png',
     tag: `a3mely_${alert.id}`,
@@ -64,6 +71,7 @@ function showOsNotification(alert) {
 }
 
 function maybeRenderNotifOptInBanner() {
+  if (window.pywebview?.api?.show_notification) return;
   if (!('Notification' in window) || Notification.permission !== 'default') return;
   const dismissedAt = Number(localStorage.getItem(NOTIF_DISMISS_KEY) || 0);
   if (dismissedAt && Date.now() - dismissedAt < 7 * 86400 * 1000) return;
@@ -198,6 +206,17 @@ function bindNotificationToggle() {
   if (!btn) return;
 
   const sync = () => {
+    if (window.pywebview?.api?.show_notification) {
+      document.getElementById('notif-optin-banner')?.remove();
+      localStorage.setItem('a3mely_notifs_enabled', '1');
+      if (badge) {
+        badge.textContent = 'مفعّلة (ويندوز)';
+        badge.classList.add('is-linked');
+      }
+      btn.style.display = '';
+      btn.textContent = 'اختبار الإشعارات';
+      return;
+    }
     if (!('Notification' in window)) {
       btn.style.display = 'none';
       if (badge) badge.textContent = 'غير مدعوم';
@@ -226,6 +245,11 @@ function bindNotificationToggle() {
   window.addEventListener('focus', sync);
 
   btn.addEventListener('click', async () => {
+    if (window.pywebview?.api?.show_notification) {
+      window.pywebview.api.show_notification('A3MELY | اعملي', 'إشعارات ويندوز شغّالة تمام وهتوصلك أول بأول.');
+      showToast('تم إرسال إشعار ويندوز تجريبي');
+      return;
+    }
     if (!('Notification' in window)) return;
     if (Notification.permission === 'granted') {
       showOsNotification({
