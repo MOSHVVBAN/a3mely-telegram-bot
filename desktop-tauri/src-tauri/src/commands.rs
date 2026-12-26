@@ -75,12 +75,13 @@ pub fn set_call_mode(win: WebviewWindow, state: State<'_, AppState>, active: boo
     }
     *state.call_mode.lock().unwrap() = active;
     if active {
+        let _ = win.unmaximize();
         let _ = win.set_decorations(false);
         let _ = win.set_shadow(false);
         let _ = win.set_always_on_top(true);
         let _ = win.set_resizable(false);
-        let pw = 430.0_f64;
-        let ph = 132.0_f64;
+        let pw = 424.0_f64;
+        let ph = 128.0_f64;
         let _ = win.set_size(LogicalSize::new(pw, ph));
         let sw = win
             .current_monitor()

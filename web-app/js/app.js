@@ -303,7 +303,11 @@ function bindTelegramLink() {
     try {
       const res = await startTelegramLink();
       if (!res?.ok || !res.telegram_url) throw new Error('failed');
-      window.open(res.telegram_url, '_blank', 'noopener,noreferrer');
+      if (window.pywebview?.api?.execute_local_command) {
+        window.pywebview.api.execute_local_command('web_open', { url: res.telegram_url });
+      } else {
+        window.open(res.telegram_url, '_blank', 'noopener,noreferrer');
+      }
       if (statusEl) statusEl.textContent = 'اضغط Start في تيليجرام — جاري انتظار التأكيد...';
 
       clearInterval(linkPollTimer);

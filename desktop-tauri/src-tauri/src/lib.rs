@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    webview::PageLoadEvent,
     Manager, WindowEvent,
 };
 use tauri_plugin_autostart::MacosLauncher;
@@ -39,6 +40,15 @@ const BRIDGE_INIT_JS: &str = r#"
     }
   };
   document.documentElement.classList.add('is-desktop-app', 'is-tauri-app');
+  document.addEventListener('click', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    const href = a.getAttribute('href') || '';
+    if (/^https?:\/\//i.test(href) && !href.startsWith('https://a3mely-ai.vercel.app')) {
+      e.preventDefault();
+      inv('execute_local_command', { action: 'web_open', params: { url: href } });
+    }
+  }, true);
   window.dispatchEvent(new Event('pywebviewready'));
 })();
 "#;
@@ -64,8 +74,10 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .on_page_load(|webview, _payload| {
-            let _ = webview.eval(BRIDGE_INIT_JS);
+        .on_page_load(|webview, payload| {
+            if matches!(payload.event(), PageLoadEvent::Finished) {
+                let _ = webview.eval(BRIDGE_INIT_JS);
+            }
         })
         .setup(|app| {
             let open_item = MenuItem::with_id(app, "open", "فتح A3MELY (Ctrl+Shift+A)", true, None::<&str>)?;
