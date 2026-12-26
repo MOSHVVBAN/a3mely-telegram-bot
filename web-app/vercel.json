@@ -3,6 +3,10 @@
   "trailingSlash": false,
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "https://moshvvban-a3mely-bot.hf.space/api/:path*"
+    },
+    {
       "source": "/download/:file*",
       "destination": "https://moshvvban-a3mely-bot.hf.space/download/:file*"
     }

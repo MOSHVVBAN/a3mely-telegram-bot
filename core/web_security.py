@@ -73,8 +73,8 @@ def verify_web_session_token(token: str) -> int | None:
 
 
 def require_authenticated_user(request: Request) -> int:
-    """Extract and cryptographically verify the caller's `user_id` from `Authorization: Bearer`."""
-    auth = request.headers.get("authorization", "")
+    """Extract and cryptographically verify the caller's `user_id` from `X-User-Authorization` or `Authorization: Bearer`."""
+    auth = request.headers.get("x-user-authorization") or request.headers.get("authorization", "")
     uid = verify_web_session_token(auth)
     if uid is None:
         raise HTTPException(status_code=401, detail="Invalid or missing session token")
@@ -83,7 +83,8 @@ def require_authenticated_user(request: Request) -> int:
 
 def optional_authenticated_user(request: Request) -> int | None:
     """Return verified `user_id` if a valid Bearer token is present, otherwise None."""
-    return verify_web_session_token(request.headers.get("authorization", ""))
+    auth = request.headers.get("x-user-authorization") or request.headers.get("authorization", "")
+    return verify_web_session_token(auth)
 
 
 def client_ip(request: Request) -> str:

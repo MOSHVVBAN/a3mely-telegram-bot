@@ -1,7 +1,7 @@
 // Main controller for the A3MELY Live Meeting Room (Google Meet / Zoom / Webex style).
 // Orchestrates participant tiles, screen/slide presentation, collapsible chat drawer,
 // circular bottom dock, StudyAudioEngine, StudyBoardController, and end-of-call recap.
-import { getApiBase, getSessionToken, getUserName } from '../config.js';
+import { getSessionToken, getUserName, getWsBase } from '../config.js';
 import { applyFeatureFlagsToDom } from '../telemetry.js';
 import { showToast } from '../ui.js';
 import { StudyAudioEngine } from './audio-engine.js';
@@ -266,7 +266,7 @@ function connectLive() {
 
   let socket;
   try {
-    socket = new WebSocket(buildStudyWsUrl(getApiBase(), getSessionToken(), currentMode, currentTopic));
+    socket = new WebSocket(buildStudyWsUrl(getWsBase(), getSessionToken(), currentMode, currentTopic));
     ws = socket;
   } catch (_) {
     setStatus('تعذر الاتصال بغرفة المذاكرة حالياً', 'err');

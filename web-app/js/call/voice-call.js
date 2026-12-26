@@ -1,6 +1,6 @@
 // Floating "Talk or type" Voice Call controller (non-blocking HUD over the app).
 // Reuses StudyAudioEngine for 16kHz PCM mic capture + 24kHz gapless playback + instant barge-in.
-import { getApiBase, getSessionToken, getUserName } from '../config.js';
+import { getSessionToken, getUserName, getWsBase } from '../config.js';
 import { StudyAudioEngine } from '../study/audio-engine.js';
 import { showToast } from '../ui.js';
 import { executeVoiceCallAction } from './call-actions.js';
@@ -58,7 +58,7 @@ function connectSocket() {
 
   let socket;
   try {
-    socket = new WebSocket(buildVoiceCallWsUrl(getApiBase(), token, getUserName()));
+    socket = new WebSocket(buildVoiceCallWsUrl(getWsBase(), token, getUserName()));
     ws = socket;
   } catch (_) {
     setCallStatus(overlay, 'تعذر فتح الاتصال الصوتي', true);

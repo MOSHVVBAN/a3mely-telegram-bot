@@ -1,13 +1,27 @@
-// Runtime configuration & local user persistence for A3MELY Web App
-const DEFAULT_API_BASE = 'https://moshvvban-a3mely-bot.hf.space';
+// Runtime configuration & local user persistence for A3MELY Web App.
+// All HTTP API & /download/* requests use same-origin Vercel rewrites (zero backend URL exposure).
+const DEFAULT_API_BASE = '';
+// WebSocket upgrades require a WS-capable origin (replace with your Cloudflare Worker URL to hide WS too).
+const DEFAULT_WS_BASE = 'https://moshvvban-a3mely-bot.hf.space';
 
 export function getApiBase() {
-  return (localStorage.getItem('a3mely_api_base') || DEFAULT_API_BASE).replace(/\/+$/, '');
+  const saved = (localStorage.getItem('a3mely_api_base') || '').trim();
+  if (saved && saved.includes('hf.space')) {
+    localStorage.removeItem('a3mely_api_base');
+    return DEFAULT_API_BASE;
+  }
+  return (saved || DEFAULT_API_BASE).replace(/\/+$/, '');
+}
+
+export function getWsBase() {
+  const saved = (localStorage.getItem('a3mely_ws_base') || '').trim();
+  return (saved || DEFAULT_WS_BASE).replace(/\/+$/, '');
 }
 
 export function setApiBase(url) {
   const clean = (url || DEFAULT_API_BASE).trim().replace(/\/+$/, '');
-  localStorage.setItem('a3mely_api_base', clean);
+  if (clean) localStorage.setItem('a3mely_api_base', clean);
+  else localStorage.removeItem('a3mely_api_base');
   return clean;
 }
 
