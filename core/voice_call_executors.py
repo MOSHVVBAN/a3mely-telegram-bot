@@ -51,37 +51,35 @@ async def exec_open_website(user_id: int, args: dict[str, Any]) -> tuple[dict[st
     dispatched: list[str] = []
     client_action: dict[str, Any] | None = None
 
-    # Always open in browser immediately unless user explicitly requested ONLY pc/phone
-    if target in ("auto", "browser", "web", "here"):
-        client_action = {"type": "call_action", "action": "open_url", "url": url, "label": label}
-        dispatched.append("المتصفح")
+    if target in ("browser", "web", "here"):
+        return {"type": "call_action", "action": "open_url", "url": url, "label": label}, f"تم فتح {label} في المتصفح."
 
-    if target in ("pc", "phone", "both"):
-        from pc.device_orchestrator import choose_best_device
+    from pc.device_orchestrator import choose_best_device
 
-        choice = await choose_best_device(user_id, "web_open", preferred=target, hint=url)
-        chosen = choice.get("chosen", "none")
-        tasks = []
-        if chosen in ("pc", "both"):
-            from pc.pc_bridge import send_command_to_pc
+    choice = await choose_best_device(user_id, "web_open", preferred=target, hint=url)
+    chosen = choice.get("chosen", "none")
+    tasks = []
+    if chosen in ("pc", "both") and (choice.get("pc_online") or target == "pc"):
+        from pc.pc_bridge import send_command_to_pc
 
-            tasks.append(("pc", send_command_to_pc(user_id, "web_open", {"url": url}, timeout_sec=_ACTION_TIMEOUT_SEC)))
-        if chosen in ("phone", "both"):
-            from phone.android_bridge import send_command_to_phone
+        tasks.append(("pc", send_command_to_pc(user_id, "web_open", {"url": url}, timeout_sec=_ACTION_TIMEOUT_SEC)))
+    if chosen in ("phone", "both") and (choice.get("phone_online") or target == "phone"):
+        from phone.android_bridge import send_command_to_phone
 
-            tasks.append(("phone", send_command_to_phone(user_id, "open_url", {"url": url}, timeout_sec=_ACTION_TIMEOUT_SEC)))
-        if tasks:
-            results = await asyncio.gather(*(t[1] for t in tasks), return_exceptions=True)
-            for (dev_kind, _), res in zip(tasks, results):
-                ok = bool(isinstance(res, tuple) and res[0])
-                if ok:
-                    dispatched.append("الكمبيوتر" if dev_kind == "pc" else "الموبايل")
-        elif not client_action:
-            client_action = {"type": "call_action", "action": "open_url", "url": url, "label": label}
-            dispatched.append("المتصفح")
+        tasks.append(("phone", send_command_to_phone(user_id, "open_url", {"url": url}, timeout_sec=_ACTION_TIMEOUT_SEC)))
+    if tasks:
+        results = await asyncio.gather(*(t[1] for t in tasks), return_exceptions=True)
+        for (dev_kind, _), res in zip(tasks, results):
+            if bool(isinstance(res, tuple) and res[0]):
+                dispatched.append("الكمبيوتر" if dev_kind == "pc" else "الموبايل")
 
-    where = " و".join(dispatched) if dispatched else "المتصفح"
-    return client_action, f"تم فتح {label} على {where}."
+    if dispatched:
+        where = " و".join(dispatched)
+        client_action = {"type": "call_action", "action": "badge", "url": url, "label": f"{label} ({where})"}
+        return client_action, f"تم فتح {label} على {where}."
+
+    client_action = {"type": "call_action", "action": "open_url", "url": url, "label": label}
+    return client_action, f"تم فتح {label} في المتصفح."
 
 
 async def exec_open_app(user_id: int, args: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
@@ -97,11 +95,9 @@ async def exec_open_app(user_id: int, args: dict[str, Any]) -> tuple[dict[str, A
     chosen = choice.get("chosen", "none")
 
     if chosen == "none":
-        # Fallback: if it looks like a web-accessible app, open its web version in browser
-        url, label = resolve_call_url(app_name)
         return (
-            {"type": "call_action", "action": "open_url", "url": url, "label": label},
-            f"مفيش جهاز كمبيوتر أو موبايل متصل حالياً، ففتحتلك {app_name} في المتصفح.",
+            {"type": "call_action", "action": "badge", "label": f"لا يوجد جهاز متصل لفتح {app_name}"},
+            f"مفيش كمبيوتر أو موبايل مربوط بحسابك حالياً عشان أفتح تطبيق {app_name} — اربط جهازك الأول من /pc أو /phone.",
         )
 
     if chosen in ("pc", "both"):
@@ -339,11 +335,12 @@ async def exec_full_assistant_task(user_id: int, args: dict[str, Any]) -> tuple[
         from core.agent import run_agent
         from core.web_bot_adapter import WebBotAdapter
 
-        adapter = WebBotAdapter(chat_id=user_id)
-        reply = await asyncio.wait_for(
-            run_agent(bot=adapter, user_id=user_id, chat_id=user_id, user_text=req_text),
+        adapter = WebBotAdapter()
+        res = await asyncio.wait_for(
+            run_agent(bot=adapter, user_id=user_id, chat_id=user_id, user_message=req_text),
             timeout=25.0,
         )
+        reply = res[0] if isinstance(res, tuple) else str(res or "")
         clean = (reply or "تم تنفيذ الطلب.").strip()[:900]
         return {"type": "call_action", "action": "badge", "label": f"تم: {req_text[:36]}"}, clean
     except Exception as exc:

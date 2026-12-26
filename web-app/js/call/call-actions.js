@@ -53,7 +53,7 @@ export function executeVoiceCallAction(overlay, msg) {
   }
 
   if (action === 'badge') {
-    pushActionChip(overlay, { label, ms });
+    pushActionChip(overlay, { label, url: msg.url ? String(msg.url) : '', ms });
     return;
   }
 

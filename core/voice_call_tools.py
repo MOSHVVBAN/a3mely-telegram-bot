@@ -19,6 +19,7 @@ from core.voice_call_executors import (
     exec_quick_web_search,
     exec_tasks_and_notes,
 )
+from core.voice_call_media import exec_play_media
 
 logger = logging.getLogger("a3mely.voice_call_tools")
 
@@ -45,8 +46,8 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
     {
         "name": "open_app",
         "description": (
-            "Launch or close any installed application on the user's paired PC or Android phone "
-            "(falls back to opening its web version in the browser if no device is online)."
+            "Launch or close any installed application or browser (e.g. desktop or mobile apps) "
+            "on the user's paired PC or Android phone. ALWAYS use this for applications, NEVER open_website."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -56,6 +57,22 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
                 "target": {"type": "STRING", "enum": ["auto", "pc", "phone", "both"]},
             },
             "required": ["app_name"],
+        },
+    },
+    {
+        "name": "play_media_or_video",
+        "description": (
+            "Play any audio, video, recitation, song, lecture, or podcast immediately by resolving "
+            "the direct playable URL and opening it on the user's PC, Phone, or Browser."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "query": {"type": "STRING", "description": "Exact media title/artist/reciter/topic to play."},
+                "platform": {"type": "STRING", "enum": ["youtube", "spotify", "soundcloud"]},
+                "target": {"type": "STRING", "enum": ["auto", "pc", "phone", "browser"]},
+            },
+            "required": ["query"],
         },
     },
     {
@@ -148,6 +165,8 @@ async def _run_single_tool(user_id: int, fc: dict[str, Any]) -> tuple[dict[str, 
             client_ev, result_text = await exec_open_website(user_id, args)
         elif name == "open_app":
             client_ev, result_text = await exec_open_app(user_id, args)
+        elif name == "play_media_or_video":
+            client_ev, result_text = await exec_play_media(user_id, args)
         elif name == "manage_alarm_or_timer":
             client_ev, result_text = await exec_alarm_or_timer(user_id, args)
         elif name == "manage_tasks_and_notes":

@@ -23,7 +23,7 @@ class TestVoiceCall(unittest.TestCase):
         self.assertLessEqual(vad["silenceDurationMs"], 500)
         self.assertIn("tools", setup)
         names = {d["name"] for d in setup["tools"][0]["functionDeclarations"]}
-        self.assertTrue({"open_website", "open_app", "manage_alarm_or_timer", "manage_tasks_and_notes", "device_quick_control"}.issubset(names))
+        self.assertTrue({"open_website", "open_app", "play_media_or_video", "manage_alarm_or_timer", "manage_tasks_and_notes", "device_quick_control"}.issubset(names))
 
     def test_parse_event_extracts_multiple_parallel_tool_calls(self) -> None:
         raw = json.dumps({
@@ -89,11 +89,31 @@ class TestVoiceCall(unittest.TestCase):
         # 3 x 0.08s in parallel should finish well under sequential 0.24s
         self.assertLess(elapsed, 0.20)
 
+    def test_open_app_never_pretends_google_search_when_unpaired(self) -> None:
+        import sys
+        import types
+        from core.voice_call_executors import exec_open_app
+
+        fake_orch = types.SimpleNamespace(
+            choose_best_device=AsyncMock(return_value={"chosen": "none", "pc_online": False, "phone_online": False})
+        )
+
+        async def _run():
+            with patch.dict(sys.modules, {"pc.device_orchestrator": fake_orch}):
+                return await exec_open_app(1001, {"app_name": "Brave"})
+
+        action, reply = asyncio.run(_run())
+        self.assertIsNotNone(action)
+        self.assertEqual(action["action"], "badge")
+        self.assertNotIn("url", action)
+        self.assertIn("مربوط", reply)
+
     def test_strict_modularity_under_500_lines(self) -> None:
         root = Path(__file__).resolve().parent.parent
         files = [
             root / "core/voice_call_prompts.py",
             root / "core/voice_call_executors.py",
+            root / "core/voice_call_media.py",
             root / "core/voice_call_tools.py",
             root / "core/voice_call_protocol.py",
             root / "core/voice_call_ws.py",
