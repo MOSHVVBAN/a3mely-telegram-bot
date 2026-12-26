@@ -29,7 +29,7 @@ from a3mely_pc.single_instance import (
     release_single_instance,
 )
 from a3mely_pc.system_control import FocusModeGuard, save_instant_drop_item
-from a3mely_pc.ui_action_hud import notify_command_hud, start_persistent_hud
+from a3mely_pc.ui_action_hud import configure_floating_hud, notify_command_hud, toggle_floating_hud
 from a3mely_pc.ui_dashboard import PcDashboardWindow
 from a3mely_pc.ui_tray import (
     PcTrayApp,
@@ -360,20 +360,18 @@ class A3melyPcAgent:
             self.cfg,
             on_pair=self._open_pairing_dialog,
             on_pair_submit=self._handle_pair_submit,
-            on_copilot=self.trigger_screen_copilot,
-            on_toggle_focus=self._toggle_focus_mode,
-            on_toggle_clipboard=self._toggle_clipboard,
-            on_send_file=on_send,
+            on_toggle_hud=toggle_floating_hud,
             on_open_drops=lambda: open_folder_in_explorer(self.cfg.drop_dir),
             on_pick_workspace=on_pick_ws,
             on_update=self._open_update_dialog,
             on_quit=self._shutdown_and_exit,
-            is_focus_active=lambda: self.focus_guard.is_active,
             get_update_label=self._update_menu_label,
+        )
+        configure_floating_hud(
+            on_submit=lambda txt: self.relay.push_inbox("pc_quick_cmd", {"text": txt}) if self.cfg.is_paired() else None
         )
         if "--minimized" not in sys.argv:
             self.dashboard.show()
-        start_persistent_hud()
 
         self.tray = PcTrayApp(
             self.cfg,

@@ -75,7 +75,7 @@ function connectSocket() {
     const bar = overlay?.querySelector('#vc-pill-bar');
 
     if (msg.type === 'ready') {
-      setCallStatus(overlay, 'متصل — اتكلم أو اكتب');
+      setCallStatus(overlay, '');
       return;
     }
     if (msg.type === 'audio' && msg.data) {
@@ -109,7 +109,7 @@ function connectSocket() {
     if (msg.type === 'turn_complete') {
       bar?.classList.remove('is-running');
       finishCallCaptionTurn(overlay);
-      setCallStatus(overlay, isMuted ? 'المايك مكتوم — اكتب أمرك' : 'متصل — اتكلم أو اكتب');
+      setCallStatus(overlay, isMuted ? 'المايك مكتوم' : '');
       return;
     }
     if (msg.type === 'error') {

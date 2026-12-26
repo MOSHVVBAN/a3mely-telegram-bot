@@ -45,6 +45,7 @@ class PcDashboardWindow:
         *,
         on_pair: Callable[[], None],
         on_pair_submit: Callable[[str], tuple[bool, str]] | None = None,
+        on_toggle_hud: Callable[[], None] | None = None,
         on_copilot: Callable[[], None] | None = None,
         on_toggle_focus: Callable[[], None] | None = None,
         on_toggle_clipboard: Callable[[], None] | None = None,
@@ -59,6 +60,7 @@ class PcDashboardWindow:
         self.cfg = cfg
         self._on_pair = on_pair
         self._on_pair_submit = on_pair_submit
+        self._on_toggle_hud = on_toggle_hud
         self._on_open_drops = on_open_drops
         self._on_pick_workspace = on_pick_workspace
         self._on_update = on_update
@@ -262,14 +264,26 @@ class PcDashboardWindow:
         self._widgets["dev_name"] = dev_lbl
         self._widgets["activity"] = act_lbl
 
-        # Primary CTA -> https://a3mely-ai.vercel.app/
+        # Primary CTA -> Toggle Floating Desktop Pill OR Open Web App
+        cta_row = tk.Frame(body, bg=_BG)
+        cta_row.pack(fill="x", pady=(0, 12))
+        cta_row.columnconfigure(0, weight=1, uniform="c")
+        cta_row.columnconfigure(1, weight=1, uniform="c")
         self._make_btn(
-            body,
+            cta_row,
             "فتح تطبيق اعملي",
             lambda: webbrowser.open(_WEB_APP_URL),
             variant="primary",
             pady=9,
-        ).pack(fill="x", pady=(0, 12))
+        ).grid(row=0, column=1, sticky="ew", padx=(4, 0))
+        if self._on_toggle_hud:
+            self._make_btn(
+                cta_row,
+                "الشريط العائم",
+                self._on_toggle_hud,
+                variant="secondary",
+                pady=9,
+            ).grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
         # Essential Workspace & Downloads Row (only what actually matters on PC)
         folders = tk.Frame(body, bg=_BG)

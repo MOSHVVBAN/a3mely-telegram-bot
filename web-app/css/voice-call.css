@@ -200,6 +200,10 @@
   backdrop-filter: blur(10px);
 }
 
+.vc-status-pill:empty {
+  display: none;
+}
+
 .vc-status-pill.is-err {
   background: rgba(220, 38, 38, 0.92);
   color: #ffffff;

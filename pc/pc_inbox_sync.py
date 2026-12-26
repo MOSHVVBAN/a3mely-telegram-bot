@@ -293,6 +293,15 @@ async def deliver_pc_inbox_item(bot: Bot, user_id: int, item: dict[str, Any]) ->
         await _handle_instant_drop_from_pc(bot, user_id, item)
         return
 
+    if kind == "pc_quick_cmd":
+        txt = str(item.get("text") or "").strip()[:600]
+        if txt:
+            from core.agent import run_agent
+            from core.web_bot_adapter import WebBotAdapter
+
+            asyncio.create_task(run_agent(bot=WebBotAdapter(), user_id=user_id, chat_id=user_id, user_message=txt))
+        return
+
     if kind == "pc_alarm_fired":
         al_kind = str(item.get("kind") or "alarm").strip().lower()
         lbl = str(item.get("label") or "منبه اعملي").strip()[:120]
