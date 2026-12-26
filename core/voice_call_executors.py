@@ -361,6 +361,8 @@ async def exec_device_quick_control(
         return ({"type": "call_action", "action": "badge", "label": msg[:42]} if ok else None), (msg or "تم تنفيذ أمر النافذة.")
 
     if action == "system_stats":
+        if is_desktop and target in ("auto", "pc"):
+            return _local_pc_event("system_stats", {}, "حالة الكمبيوتر"), "جاري قراءة حالة الكمبيوتر."
         from pc.pc_bridge import send_command_to_pc
 
         ok, msg, _ = await send_command_to_pc(user_id, "system_stats", {}, timeout_sec=_ACTION_TIMEOUT_SEC)

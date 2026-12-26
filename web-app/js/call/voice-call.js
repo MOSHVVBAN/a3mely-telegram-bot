@@ -18,6 +18,7 @@ let ws = null;
 let audioEngine = null;
 let isMuted = false;
 let isClosing = false;
+let isReady = false;
 let reconnectAttempts = 0;
 let pingInterval = null;
 let pillResizeObserver = null;
@@ -55,6 +56,7 @@ function connectSocket() {
     setCallStatus(overlay, 'يرجى تسجيل الدخول أولاً', true);
     return;
   }
+  isReady = false;
   setCallStatus(overlay, reconnectAttempts > 0 ? 'جاري إعادة الاتصال...' : 'جاري الاتصال...');
 
   let socket;
@@ -88,6 +90,7 @@ function connectSocket() {
     const bar = overlay?.querySelector('#vc-pill-bar');
 
     if (msg.type === 'ready') {
+      isReady = true;
       setCallStatus(overlay, '');
       syncDesktopPillHeight();
       return;
@@ -144,6 +147,7 @@ function connectSocket() {
   socket.onclose = () => {
     if (socket !== ws) return;
     ws = null;
+    isReady = false;
     if (isClosing || !overlay) return;
     if (reconnectAttempts < 3) {
       reconnectAttempts += 1;
@@ -161,6 +165,7 @@ function connectSocket() {
 
 function closeVoiceCall() {
   isClosing = true;
+  isReady = false;
   stopPing();
   try {
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -206,6 +211,7 @@ async function openVoiceCall() {
 
   isClosing = false;
   isMuted = false;
+  isReady = false;
   usingNativeMic = false;
   let micReady = false;
   reconnectAttempts = 0;
@@ -233,7 +239,7 @@ async function openVoiceCall() {
   audioEngine = new StudyAudioEngine({
     silenceGate: false,
     onPcmChunk: (b64) => {
-      if (ws && ws.readyState === WebSocket.OPEN && !isMuted) {
+      if (ws && ws.readyState === WebSocket.OPEN && isReady && !isMuted) {
         ws.send(JSON.stringify({ type: 'audio', data: b64 }));
       }
     },
@@ -249,10 +255,10 @@ async function openVoiceCall() {
     if (window.pywebview?.api?.start_native_mic) {
       window.__a3melyOnNativeMic = (chunk) => {
         if (!chunk || isMuted || isClosing) return;
-        if (chunk.b64 && ws && ws.readyState === WebSocket.OPEN) {
+        updateWaveBars(overlay, Number(chunk.rms || 0));
+        if (chunk.b64 && isReady && ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'audio', data: chunk.b64 }));
         }
-        updateWaveBars(overlay, Number(chunk.rms || 0));
       };
       try {
         const res = await window.pywebview.api.start_native_mic();

@@ -5,6 +5,7 @@ mod native_mic;
 mod relay;
 mod updater;
 mod win_actions;
+mod win_apps;
 
 use commands::AppState;
 use config::{load_config, PC_AGENT_VERSION};
@@ -178,6 +179,7 @@ pub fn run() {
     }
     let cfg = Arc::new(Mutex::new(load_config()));
     spawn_relay_loop(cfg.clone());
+    win_apps::warmup_app_index();
 
     tauri::Builder::default()
         .manage(AppState {

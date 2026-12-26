@@ -47,13 +47,16 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
     {
         "name": "open_app",
         "description": (
-            "Launch or close any installed application or browser (e.g. desktop or mobile apps) "
-            "on the user's paired PC or Android phone. ALWAYS use this for applications, NEVER open_website."
+            "Launch, focus, or close any installed Windows/Android application, built-in tool, or browser "
+            "(e.g. Notepad, Calculator, Paint, Settings, Task Manager, File Explorer, Terminal, PowerShell, "
+            "Google Chrome, Visual Studio Code, WhatsApp, Telegram, Discord, Word, Excel, PowerPoint, Spotify, Steam, etc.). "
+            "ALWAYS prefer the canonical English app name when obvious (e.g. 'Notepad', 'Calculator', 'Google Chrome'), "
+            "otherwise pass the exact app name. NEVER use open_website for local apps."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "app_name": {"type": "STRING", "description": "Application name in Arabic or English."},
+                "app_name": {"type": "STRING", "description": "Canonical English app name when known (e.g. 'Notepad', 'Calculator', 'Paint', 'Google Chrome', 'WhatsApp', 'Visual Studio Code', 'Settings', 'Task Manager'), else exact name."},
                 "action": {"type": "STRING", "enum": ["open", "close"], "description": "Open or close the app."},
                 "target": {"type": "STRING", "enum": ["auto", "pc", "phone", "both"]},
             },

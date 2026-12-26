@@ -19,11 +19,12 @@ class TestVoiceCall(unittest.TestCase):
         setup = payload["setup"]
         vad = setup["realtimeInputConfig"]["automaticActivityDetection"]
         self.assertEqual(vad["startOfSpeechSensitivity"], "START_SENSITIVITY_HIGH")
-        self.assertEqual(vad["endOfSpeechSensitivity"], "END_SENSITIVITY_HIGH")
-        self.assertLessEqual(vad["silenceDurationMs"], 500)
+        self.assertEqual(vad["endOfSpeechSensitivity"], "END_SENSITIVITY_LOW")
+        self.assertEqual(vad["silenceDurationMs"], 550)
+        self.assertEqual(vad["prefixPaddingMs"], 250)
         self.assertIn("tools", setup)
         names = {d["name"] for d in setup["tools"][0]["functionDeclarations"]}
-        self.assertTrue({"open_website", "open_app", "play_media_or_video", "manage_alarm_or_timer", "manage_tasks_and_notes", "device_quick_control"}.issubset(names))
+        self.assertTrue({"open_website", "open_app", "play_media_or_video", "manage_alarm_or_timer", "manage_tasks_and_notes", "device_quick_control", "see_screen"}.issubset(names))
 
     def test_parse_event_extracts_multiple_parallel_tool_calls(self) -> None:
         raw = json.dumps({
@@ -146,13 +147,15 @@ class TestVoiceCall(unittest.TestCase):
             {"id": "d1", "name": "open_app", "args": {"app_name": "VS Code", "action": "open"}},
             {"id": "d2", "name": "device_quick_control", "args": {"action": "set_volume", "value": "45"}},
             {"id": "d3", "name": "device_quick_control", "args": {"action": "snap_left", "value": "Chrome"}},
+            {"id": "d4", "name": "device_quick_control", "args": {"action": "system_stats"}},
+            {"id": "d5", "name": "see_screen", "args": {}},
         ]
         events, resp = asyncio.run(execute_voice_call_tools_parallel(calls, user_id=99, is_desktop=True))
-        self.assertEqual(len(events), 3)
+        self.assertEqual(len(events), 5)
         self.assertTrue(all(ev["action"] == "pc_local_exec" for ev in events))
         pc_actions = {ev["pc_action"] for ev in events}
-        self.assertEqual(pc_actions, {"app_launch", "media_control", "window_control"})
-        self.assertEqual(len(resp["toolResponse"]["functionResponses"]), 3)
+        self.assertEqual(pc_actions, {"app_launch", "media_control", "window_control", "system_stats", "capture_screen"})
+        self.assertEqual(len(resp["toolResponse"]["functionResponses"]), 5)
 
 
 if __name__ == "__main__":

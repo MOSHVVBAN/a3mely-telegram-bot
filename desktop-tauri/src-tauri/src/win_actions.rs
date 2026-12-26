@@ -1,4 +1,5 @@
 use crate::config::{AgentConfig, PC_AGENT_VERSION};
+use crate::win_apps::{compact_alnum, normalize_text, resolve_app_target, resolve_process_terms, AppTarget};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -84,98 +85,25 @@ fn open_url_browser(url_raw: &str, browser: &str) -> (bool, String, Value) {
     }
 }
 
-fn normalize_text(s: &str) -> String {
-    s.to_lowercase()
-        .replace(['أ', 'إ', 'آ'], "ا")
-        .replace('ة', "ه")
-        .replace('ى', "ي")
-        .trim()
-        .to_string()
-}
-
-fn resolve_builtin_or_shortcut(query: &str) -> Option<(String, String)> {
-    let q = normalize_text(query);
-    if q.is_empty() {
-        return None;
-    }
-    let builtins: &[(&[&str], &str, &str)] = &[
-        (&["calculator", "calc", "حاسبه", "اله حاسبه"], "Calculator", "calc.exe"),
-        (&["notepad", "نوتباد", "المفكره", "مفكره"], "Notepad", "notepad.exe"),
-        (&["paint", "الرسام", "mspaint"], "Paint", "mspaint.exe"),
-        (&["settings", "الاعدادات"], "Settings", "ms-settings:"),
-        (&["explorer", "الملفات"], "File Explorer", "explorer.exe"),
-        (&["terminal", "cmd", "باور شيل", "تيرمينال"], "Terminal", "cmd.exe"),
-    ];
-    for (keys, label, target) in builtins {
-        if keys.iter().any(|k| q.contains(k)) {
-            return Some((label.to_string(), target.to_string()));
-        }
-    }
-
-    let aliases: &[(&[&str], &str)] = &[
-        (&["vs code", "vscode", "في اس كود", "كود"], "visual studio code"),
-        (&["كروم", "جوجل كروم", "chrome"], "google chrome"),
-        (&["ايدج", "edge"], "microsoft edge"),
-        (&["بريف", "brave"], "brave"),
-        (&["فايرفوكس", "firefox"], "firefox"),
-        (&["واتس", "واتساب", "whatsapp"], "whatsapp"),
-        (&["تليجرام", "telegram"], "telegram"),
-        (&["ديسكورد", "discord"], "discord"),
-        (&["سبوتيفاي", "spotify"], "spotify"),
-        (&["وورد", "word"], "word"),
-        (&["اكسل", "اكسيل", "excel"], "excel"),
-        (&["فوتوشوب", "photoshop"], "photoshop"),
-        (&["بريمير", "premiere"], "premiere"),
-        (&["ستيم", "steam"], "steam"),
-    ];
-    let mut terms = vec![q.clone()];
-    for (keys, canon) in aliases {
-        if keys.iter().any(|k| q.contains(k)) || q.contains(canon) {
-            terms.push(canon.to_string());
-        }
-    }
-
-    let mut roots = Vec::new();
-    for env_key in ["APPDATA", "PROGRAMDATA"] {
-        if let Ok(v) = std::env::var(env_key) {
-            roots.push(PathBuf::from(v).join(r"Microsoft\Windows\Start Menu\Programs"));
-        }
-    }
-    if let Ok(home) = std::env::var("USERPROFILE") {
-        roots.push(PathBuf::from(home).join("Desktop"));
-    }
-
-    let mut stack: Vec<(PathBuf, u8)> = roots.into_iter().map(|r| (r, 0)).collect();
-    let mut best: Option<(u32, String, String)> = None;
-    while let Some((dir, depth)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for ent in entries.flatten() {
-            let p = ent.path();
-            if p.is_dir() && depth < 3 {
-                stack.push((p, depth + 1));
-                continue;
-            }
-            if p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("lnk")).unwrap_or(false) {
-                let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
-                let low = normalize_text(&name);
-                if low.contains("uninstall") || low.contains("readme") || low.contains("help") {
-                    continue;
-                }
-                for t in &terms {
-                    let score = if low == *t { 100 } else if low.starts_with(t) { 85 } else if low.contains(t) { 70 } else { 0 };
-                    if score > 0 && best.as_ref().map(|b| score > b.0).unwrap_or(true) {
-                        best = Some((score, name.clone(), p.to_string_lossy().to_string()));
-                    }
-                }
-            }
-        }
-    }
-    best.map(|(_, label, path)| (label, path))
-}
-
 fn app_launch(query: &str, workspace_dir: &str) -> (bool, String, Value) {
-    if let Some((label, target)) = resolve_builtin_or_shortcut(query) {
-        if spawn_hidden("cmd.exe", &["/C", "start", "", &target]) {
+    if let Some((label, target)) = resolve_app_target(query) {
+        let launched = match target {
+            AppTarget::Direct(exe) => {
+                Command::new(&exe).spawn().is_ok()
+                    || spawn_hidden("cmd.exe", &["/C", "start", "", &exe])
+                    || (exe.eq_ignore_ascii_case("wt.exe")
+                        && (Command::new("cmd.exe").spawn().is_ok()
+                            || spawn_hidden("cmd.exe", &["/C", "start", "", "cmd.exe"])))
+            }
+            AppTarget::StartCmd(cmd_target) => {
+                spawn_hidden("cmd.exe", &["/C", "start", "", &cmd_target])
+            }
+            AppTarget::ShellAppId(app_id) => Command::new("explorer.exe")
+                .arg(format!("shell:AppsFolder\\{}", app_id))
+                .spawn()
+                .is_ok(),
+        };
+        if launched {
             return (true, format!("تم فتح «{}» على الكمبيوتر.", label), json!({ "app": label }));
         }
     }
@@ -188,16 +116,25 @@ fn app_launch(query: &str, workspace_dir: &str) -> (bool, String, Value) {
 }
 
 fn app_close(query: &str) -> (bool, String, Value) {
-    let q = normalize_text(query);
-    if q.len() < 2 {
+    let terms = resolve_process_terms(query);
+    if terms.is_empty() {
         return (false, "حدد اسم التطبيق المطلوب إغلاقه.".to_string(), json!({}));
     }
-    let ps = format!(
-        "$q='{}'; Get-Process | Where-Object {{ $_.MainWindowTitle -ne '' -and ($_.ProcessName.ToLower().Contains($q) -or $_.MainWindowTitle.ToLower().Contains($q)) -and $_.Id -ne $PID }} | ForEach-Object {{ $_.CloseMainWindow() | Out-Null; Write-Output $_.ProcessName }}",
-        q.replace('\'', "''")
+    let ps_terms = terms
+        .iter()
+        .filter(|t| t.chars().count() >= 2)
+        .map(|t| format!("'{}'", t.replace('\'', "''")))
+        .collect::<Vec<_>>()
+        .join(",");
+    if ps_terms.is_empty() {
+        return (false, "حدد اسم التطبيق المطلوب إغلاقه.".to_string(), json!({}));
+    }
+    let ps_clean = format!(
+        "$terms=@({terms}); $hits = Get-Process | Where-Object {{ $proc=$_; $proc.Id -ne $PID -and $proc.MainWindowHandle -ne 0 -and ($null -ne ($terms | Where-Object {{ $proc.ProcessName.ToLower().Contains($_) -or $proc.MainWindowTitle.ToLower().Contains($_) }} | Select-Object -First 1)) }}; foreach($h in $hits){{ $h.CloseMainWindow() | Out-Null; Write-Output $h.ProcessName }}",
+        terms = ps_terms
     );
-    if let Some(out) = run_hidden("powershell.exe", &["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps]) {
-        if !out.is_empty() {
+    if let Some(out) = run_hidden("powershell.exe", &["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_clean]) {
+        if !out.trim().is_empty() {
             return (true, format!("تم إغلاق «{}» على الكمبيوتر.", query), json!({ "app": query }));
         }
     }
@@ -276,8 +213,73 @@ fn brightness_control(action: &str, level: Option<i64>) -> (bool, String, Value)
     }
 }
 
-fn window_control(action: &str) -> (bool, String, Value) {
+fn focus_window_by_query(query: &str) -> (bool, String, Value) {
+    let terms = resolve_process_terms(query);
+    if terms.is_empty() {
+        return (false, "حدد اسم النافذة أو البرنامج.".to_string(), json!({}));
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindow, GetWindowTextLengthW, GetWindowTextW,
+            GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, ShowWindow,
+            GW_HWNDNEXT, SW_RESTORE,
+        };
+        unsafe {
+            let my_pid = std::process::id();
+            let fg = GetForegroundWindow();
+            let mut cur = if !fg.is_null() { GetWindow(fg, 0) } else { std::ptr::null_mut() };
+            for _ in 0..120 {
+                if cur.is_null() {
+                    break;
+                }
+                if IsWindowVisible(cur) != 0 && GetWindowTextLengthW(cur) > 0 {
+                    let mut pid = 0u32;
+                    GetWindowThreadProcessId(cur, &mut pid);
+                    if pid != my_pid {
+                        let mut buf = [0u16; 256];
+                        let n = GetWindowTextW(cur, buf.as_mut_ptr(), 256);
+                        let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+                        let low = normalize_text(&title);
+                        if title != "Program Manager" && terms.iter().any(|t| t.chars().count() >= 2 && low.contains(t)) {
+                            ShowWindow(cur, SW_RESTORE);
+                            SetForegroundWindow(cur);
+                            return (true, format!("تم التبديل إلى «{}».", title), json!({ "title": title }));
+                        }
+                    }
+                }
+                cur = GetWindow(cur, GW_HWNDNEXT);
+            }
+        }
+        let ps_terms = terms
+            .iter()
+            .filter(|t| t.chars().count() >= 2)
+            .map(|t| format!("'{}'", t.replace('\'', "''")))
+            .collect::<Vec<_>>()
+            .join(",");
+        if !ps_terms.is_empty() {
+            let ps = format!(
+                "Add-Type 'using System; using System.Runtime.InteropServices; public class W {{ [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int n); }}'; \
+                 $terms=@({terms}); \
+                 $p=Get-Process | Where-Object {{ $proc=$_; $proc.Id -ne $PID -and $proc.MainWindowHandle -ne 0 -and ($null -ne ($terms | Where-Object {{ $proc.ProcessName.ToLower().Contains($_) -or $proc.MainWindowTitle.ToLower().Contains($_) }} | Select-Object -First 1)) }} | Select-Object -First 1; \
+                 if($p){{ [W]::ShowWindow($p.MainWindowHandle, 9) | Out-Null; [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null; Write-Output $p.ProcessName }}",
+                terms = ps_terms
+            );
+            if let Some(out) = run_hidden("powershell.exe", &["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps]) {
+                if !out.trim().is_empty() {
+                    return (true, format!("تم التبديل إلى «{}».", query), json!({ "process": out.trim() }));
+                }
+            }
+        }
+    }
+    (false, format!("ملقتش نافذة مفتوحة باسم «{}».", query), json!({}))
+}
+
+fn window_control(action: &str, query: &str) -> (bool, String, Value) {
     let act = action.trim().to_lowercase();
+    if act == "focus" || act == "focus_window" {
+        return focus_window_by_query(query);
+    }
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::Foundation::RECT;
@@ -286,7 +288,8 @@ fn window_control(action: &str) -> (bool, String, Value) {
             let _ = spawn_hidden("powershell.exe", &["-NoProfile", "-WindowStyle", "Hidden", "-Command", "(New-Object -ComObject Shell.Application).MinimizeAll()"]);
             return (true, "تم تصغير كل النوافذ وعرض سطح المكتب.".to_string(), json!({ "action": "minimize_all" }));
         }
-        let hwnd = GetForegroundWindow();
+        // Target the app window behind A3MELY if the floating pill currently has focus
+        let hwnd = find_window_behind_a3mely().unwrap_or_else(|| GetForegroundWindow());
         if hwnd.is_null() {
             return (false, "لا توجد نافذة نشطة.".to_string(), json!({}));
         }
@@ -315,6 +318,7 @@ fn window_control(action: &str) -> (bool, String, Value) {
             _ => {}
         }
     }
+    let _ = query;
     (false, format!("أمر نوافذ غير معروف: {}", act), json!({}))
 }
 
@@ -345,13 +349,6 @@ fn system_stats() -> (bool, String, Value) {
     }
     #[cfg(not(windows))]
     (true, "إحصائيات الجهاز متاحة على Windows فقط.".to_string(), json!({}))
-}
-
-fn compact_alnum(s: &str) -> String {
-    normalize_text(s)
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .collect()
 }
 
 fn is_ordered_subseq(needle: &str, haystack: &str) -> bool {
@@ -522,7 +519,10 @@ pub fn execute_action(cfg: &AgentConfig, action: &str, params: &Value) -> (bool,
             let lvl = params.get("level").and_then(|v| v.as_i64());
             brightness_control(&ba, lvl)
         }
-        "window_control" => window_control(&get_str("window_action").if_empty_then(|| get_str("command"))),
+        "window_control" => window_control(
+            &get_str("window_action").if_empty_then(|| get_str("command")),
+            &get_str("query"),
+        ),
         "system_stats" => system_stats(),
         "lock" => {
             #[cfg(windows)]
@@ -556,10 +556,10 @@ pub fn execute_action(cfg: &AgentConfig, action: &str, params: &Value) -> (bool,
 }
 
 #[cfg(windows)]
-fn focus_window_behind_a3mely() {
+fn find_window_behind_a3mely() -> Option<windows_sys::Win32::Foundation::HWND> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindow, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, GW_HWNDNEXT,
+        GetWindowThreadProcessId, IsWindowVisible, GW_HWNDNEXT,
     };
     unsafe {
         let my_pid = std::process::id();
@@ -567,11 +567,11 @@ fn focus_window_behind_a3mely() {
         let mut fg_pid = 0u32;
         if !fg.is_null() {
             GetWindowThreadProcessId(fg, &mut fg_pid);
+            if fg_pid != my_pid {
+                return Some(fg);
+            }
         }
-        if fg_pid != my_pid {
-            return;
-        }
-        let mut cur = GetWindow(fg, GW_HWNDNEXT);
+        let mut cur = if !fg.is_null() { GetWindow(fg, GW_HWNDNEXT) } else { std::ptr::null_mut() };
         for _ in 0..40 {
             if cur.is_null() {
                 break;
@@ -584,14 +584,24 @@ fn focus_window_behind_a3mely() {
                     let n = GetWindowTextW(cur, buf.as_mut_ptr(), 64);
                     let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
                     if title != "Program Manager" {
-                        SetForegroundWindow(cur);
-                        std::thread::sleep(std::time::Duration::from_millis(60));
-                        return;
+                        return Some(cur);
                     }
                 }
             }
             cur = GetWindow(cur, GW_HWNDNEXT);
         }
+        None
+    }
+}
+
+#[cfg(windows)]
+fn focus_window_behind_a3mely() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    if let Some(hwnd) = find_window_behind_a3mely() {
+        unsafe {
+            SetForegroundWindow(hwnd);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
     }
 }
 
@@ -686,8 +696,26 @@ fn press_key_combo(keys: &str) -> (bool, String, Value) {
                 "down" => 0x28,
                 "left" => 0x25,
                 "right" => 0x27,
+                "home" => 0x24,
+                "end" => 0x23,
+                "pageup" | "pgup" => 0x21,
+                "pagedown" | "pgdn" => 0x22,
+                "insert" | "ins" => 0x2D,
+                "printscreen" | "prtsc" | "print_screen" => 0x2C,
+                "plus" | "=" => 0xBB,
+                "minus" | "-" => 0xBD,
+                "f1" => 0x70,
+                "f2" => 0x71,
+                "f3" => 0x72,
+                "f4" => 0x73,
                 "f5" => 0x74,
+                "f6" => 0x75,
+                "f7" => 0x76,
+                "f8" => 0x77,
+                "f9" => 0x78,
+                "f10" => 0x79,
                 "f11" => 0x7A,
+                "f12" => 0x7B,
                 s if s.len() == 1 => {
                     let b = s.as_bytes()[0].to_ascii_uppercase();
                     if b.is_ascii_alphanumeric() { b } else { 0 }

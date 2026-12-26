@@ -1,7 +1,7 @@
 # A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
-> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v56.0`**, **Windows Desktop App `v5.6` (`ver=39`, Tauri v2 Rust ~6 MB)**, **136 automated tests**).
+> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v56.0`**, **Windows Desktop App `v5.7` (`ver=40`, Tauri v2 Rust ~6 MB)**, **136 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
 > 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines; **strictly `< 500` lines for ALL production `.py` files**, `< 400` enforced by test for `pc/` & `pc-agent/`). NEVER build monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
@@ -16,7 +16,7 @@
 | **Git Repository** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` (push: `env -u GITHUB_TOKEN git push origin main`) |
 | **Database & Backup** | Async SQLite (`a3mely.db`, WAL mode) via `core/db.py` -> Private HF Dataset `moshvvban/a3mely-brain-db` |
 | **Android Companion APK** | **`v56.0`** (`versionCode=56`), Pure Java + Android SDK 34 (`minSdk=26`, ZERO AndroidX, Play Protect clean, Light Web App identity, `allowBackup=false`, hardened WebView, socket hygiene + backoff) |
-| **Windows Desktop App** | **`v5.6`** (`version_code=39`, `desktop-tauri/` Tauri v2 Rust native binary ~6 MB, built by `.github/workflows/build_desktop_tauri.yml`), hosts live `https://a3mely-ai.vercel.app/` with **TRUE 32-bit Per-Pixel Alpha** transparent floating Voice Call pill, **native Rust WASAPI microphone (`cpal`)** bypassing WebView2, **portable Windows Toast notifications** (`ToastNotificationManager`), **auto-replace older tray instances + SHA-256 self-updater**, **live `see_screen` vision** + `computer_action` (`type_text`, `press_keys`, `mouse_action`), origin-locked `capabilities/default.json` + `permissions/allow-a3mely-commands.json`, `<2ms` local Rust Windows controls + fuzzy file/PDF search, DPAPI-encrypted `config.json`, Encrypt-then-MAC Firebase RTDB relay, `Ctrl+Shift+A` global shortcut, Autostart & Single-Instance (legacy Python `pc-agent/` preserved for tests) |
+| **Windows Desktop App** | **`v5.7`** (`version_code=40`, `desktop-tauri/` Tauri v2 Rust native binary ~6 MB, built by `.github/workflows/build_desktop_tauri.yml`), hosts live `https://a3mely-ai.vercel.app/` with **TRUE 32-bit Per-Pixel Alpha** transparent floating Voice Call pill, **universal Windows app discovery (`win_apps.rs`: 25+ built-ins + 40+ AR/EN aliases + `Get-StartApps` MSIX/UWP + `.lnk` + `where.exe`)**, **native Rust WASAPI microphone (`cpal` + multi-ch mix + DC-filter + AGC + UI-thread eval)**, **portable Windows Toast notifications**, **auto-replace + SHA-256 self-updater**, **live `see_screen` vision (`realtimeInput.video`)** + sequential `open -> type/click` chains, `<2ms` local Rust Windows controls (`focus_window`, F1–F12, fuzzy file/PDF search), DPAPI-encrypted `config.json`, Encrypt-then-MAC Firebase RTDB relay, `Ctrl+Shift+A` shortcut, Autostart & Single-Instance (legacy Python `pc-agent/` preserved for tests) |
 | **Device Relay ($0 Forever)** | Firebase RTDB REST (`phone/firebase_relay.py` + `pc/firebase_relay.py` on `pair_codes/{code}` & `devices/{pc_token}`) — ZERO HF URLs inside binaries |
 | **AI Cascade Stack** | Tier 1: `$0` Local Brain + Voyager Skills -> Tier 2: Student LoRA (`moshvvban/a3mely-qwen2.5-7b-lora`) -> Tier 3: Cloud Gemini + Groq Failover |
 | **Voice STT (Local)** | `faster-whisper` (`base`, `int8`, `ar`) in `voice/local_stt.py` |
@@ -154,7 +154,7 @@
 │       ├── MainActivity.java           # `info.put("ver", 54)`, pairing UI & status dashboard
 │       └── PhoneNotesHelper.java / NoteViewerActivity.java / FloatingVoiceService.java / VoiceCommandActivity.java / ...
 │
-├── desktop-tauri/                      # Primary Native Windows Desktop App v5.6 (`ver=39`, Tauri v2 Rust, ~6 MB `.exe`, ZERO hooks, native `cpal` mic, Windows Toast, self-updater, live `see_screen` vision)
+├── desktop-tauri/                      # Primary Native Windows Desktop App v5.7 (`ver=40`, Tauri v2 Rust, ~6 MB `.exe`, ZERO hooks, `win_apps.rs` universal app index, `cpal` mic + AGC, Windows Toast, self-updater, live `see_screen` vision)
 │   └── src-tauri/
 │       ├── Cargo.toml / build.rs / tauri.conf.json  # Tauri v2 (`transparent: true`, `additionalBrowserArgs` Mic/Camera auto-grant, `capabilities: ["default"]`, `AppManifest::new().commands(...)`)
 │       ├── capabilities/default.json / permissions/allow-a3mely-commands.json  # Strict remote-origin ACL locked to `https://a3mely-ai.vercel.app`
@@ -164,7 +164,7 @@
 │           ├── win_actions.rs          # `<2ms` native Windows actions (`app_launch` w/ auto `file_open` fallback, VS-Code-style recursive 4-level + `Recent` fuzzy file/PDF search, `app_close`, `web_open`, `media_control`, WMI `brightness_control`, `window_control`, `system_stats`, `lock`)
 │           ├── config.rs / crypto.rs / relay.rs  # Windows DPAPI-encrypted `%APPDATA%\A3MELY\config.json`, Encrypt-then-MAC (`pc/crypto.py` parity), background Firebase RTDB poller
 │
-├── pc/                                 # Server-side Windows Desktop App & Smart Cross-Device Orchestrator (`v5.6`, `LATEST_PC_AGENT_VERSION = 39`, `pc_update_notifier.py`)
+├── pc/                                 # Server-side Windows Desktop App & Smart Cross-Device Orchestrator (`v5.7`, `LATEST_PC_AGENT_VERSION = 40`, `pc_update_notifier.py`)
 │   ├── crypto.py                       # Zero-dependency Encrypt-then-MAC (nonce + SHA-256 CTR + HMAC-SHA256)
 │   ├── firebase_relay.py               # Encrypted $0 Firebase RTDB relay (`pair_codes/{code}`, `devices/{pc_token}/{info,cmds,results,inbox,drops}`, fast 0.12s result poll)
 │   ├── pc_bridge.py / pc_sessions.py   # `paired_pcs` (with legacy auto-migration), `pc_pairing_codes`, `pc_copilot_sessions`, 6-digit pairing & Instant Drop
@@ -366,6 +366,11 @@ env -u GITHUB_TOKEN git push origin main
   - **Reliable Portable Windows Toast Notifications:** Updated `show_notification` in `commands.rs` to invoke `Windows.UI.Notifications.ToastNotificationManager` via hidden PowerShell (works from portable `.exe` without MSI AppUserModelID) using env vars (`A3MELY_TOAST_TITLE`/`A3MELY_TOAST_BODY`) + XML escaping; wired directly in `web-app/js/proactive.js`.
   - **Auto-Replace Older Tray Instances & SHA-256 Self-Updater:** Added `replace_older_instance_if_needed()` in `lib.rs` (`%APPDATA%\A3MELY\agent.ver` & `agent.pid`) so launching a newer binary cleanly replaces stale pre-existing tray instances; added `updater.rs` (mandatory 64-hex SHA-256 + `MZ` + size check + hidden PowerShell swap & relaunch) plus Tray update menu item & `check_update` command; seeded WebView2 permissions in both `%APPDATA%` and `%LOCALAPPDATA%`.
   - **Live Multimodal Screen Vision (`see_screen` + `capture_screen`):** Added `capture_screen` JPEG (`<=1280px`, q70, respecting `privacy_mode`) in `win_actions.rs` and `ALLOWED_LOCAL_ACTIONS`; added `see_screen` tool in `core/voice_call_tools.py`, `data` forwarding in `call-actions.js`/`voice-call.js`, Gemini Live `realtimeInput.mediaChunks` image injection in `core/voice_call_ws.py`, and vision-first Egyptian Arabic prompt rule in `core/voice_call_prompts.py`.
+
+- **Tauri v2 Native Desktop `v5.7` (`ver=40`) — Universal App Index, Mic AGC & Handshake Fix, Action-First Voice Call (Dec 26, 2026):**
+  - **Universal Windows App Index (`desktop-tauri/src-tauri/src/win_apps.rs` + `win_actions.rs`):** Fixed `"افتح النوتباد"` failures with Arabic/English filler stripping, diacritics/space-insensitive matching, 25+ Windows built-ins, 40+ popular app aliases, background-cached `Get-StartApps` (MSIX/UWP + Win32) + Start Menu/Desktop `.lnk` + `where.exe` fallback; upgraded `app_close` & implemented `window_control("focus")` using alias process terms and targeting the window behind A3MELY (plus `F1–F12`, `Home/End/PgUp/PgDn/Insert/PrintScreen`).
+  - **Bulletproof Native WASAPI Mic (`native_mic.rs` + `voice-call.js` + `voice_call_ws.py`):** Added multi-channel active-voice mono mixing, DC-offset high-pass filter, smooth AGC (`[1x..14x]`) with `tanh` soft-limiter, and `app.run_on_main_thread()` WebView eval; gated audio streaming strictly on `ready_ev` / `msg.type === 'ready'` to eliminate pre-`setupComplete` floods.
+  - **Smart Action-First Voice Call (`core/voice_call_*`):** Switched `see_screen` injection from deprecated `mediaChunks` to `realtimeInput.video`, tuned VAD (`END_SENSITIVITY_LOW`, `silenceDurationMs=550`, `prefixPaddingMs=250`), added sequential `open -> type/click` execution chaining (`0.45s` gap), added desktop `system_stats` fast path, and refocused `voice_call_tools.py` & `voice_call_prompts.py` on canonical app names and crisp 1-sentence confirmations.
 
 ### Quick Next Ideas (High Impact)
 1. **Pre-join Lobby** (choose topic, mode, and mic test before entering the call — just like Meet/Zoom).

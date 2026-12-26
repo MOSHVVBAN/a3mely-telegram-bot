@@ -123,6 +123,7 @@ def build_voice_call_router() -> APIRouter:
             client_closed = False
             transient_drop = False
             got_ready = False
+            ready_ev = asyncio.Event()
             send_lock = asyncio.Lock()
 
             async def _safe_gemini_send(payload: dict[str, Any]) -> None:
@@ -177,7 +178,9 @@ def build_voice_call_router() -> APIRouter:
                                 ))
                             continue
                         if kind == "audio" and (
-                            session_state["tool_busy"] or time.monotonic() < session_state["audio_pause_until"]
+                            not ready_ev.is_set()
+                            or session_state["tool_busy"]
+                            or time.monotonic() < session_state["audio_pause_until"]
                         ):
                             continue
                         payload = client_to_voice_call_payload(msg)
@@ -199,6 +202,7 @@ def build_voice_call_router() -> APIRouter:
                             ev_type = ev.get("type")
                             if ev_type == "ready":
                                 got_ready = True
+                                ready_ev.set()
                                 if is_reconnect:
                                     continue
                             elif ev_type == "_session_handle":
@@ -231,17 +235,22 @@ def build_voice_call_router() -> APIRouter:
                                     fn_calls, user_id=uid, recent_turns=recent_turns, is_desktop=is_desktop
                                 )
                                 loop = asyncio.get_running_loop()
-                                awaited: list[tuple[str, str, asyncio.Future]] = []
-                                for idx, act in enumerate(client_actions):
-                                    if act.get("action") == "pc_local_exec":
-                                        eid = f"loc_{idx}_{int(time.monotonic() * 1000)}"
-                                        act["exec_id"] = eid
-                                        fut = loop.create_future()
-                                        pending_local_exec[eid] = fut
-                                        awaited.append((eid, str(act.get("tool") or ""), fut))
-                                    await websocket.send_json(act)
-                                if awaited and tool_resp:
-                                    fn_resps = tool_resp.get("toolResponse", {}).get("functionResponses") or []
+                                fn_resps = (
+                                    tool_resp.get("toolResponse", {}).get("functionResponses") or []
+                                    if tool_resp
+                                    else []
+                                )
+
+                                async def _dispatch_and_await(batch: list[dict[str, Any]]) -> None:
+                                    awaited: list[tuple[str, str, asyncio.Future]] = []
+                                    for idx, act in enumerate(batch):
+                                        if act.get("action") == "pc_local_exec":
+                                            eid = f"loc_{idx}_{int(time.monotonic() * 1000)}"
+                                            act["exec_id"] = eid
+                                            fut = loop.create_future()
+                                            pending_local_exec[eid] = fut
+                                            awaited.append((eid, str(act.get("tool") or ""), fut))
+                                        await websocket.send_json(act)
                                     for eid, tool_name, fut in awaited:
                                         wait_sec = 6.5 if tool_name == "see_screen" else 4.0
                                         try:
@@ -252,10 +261,10 @@ def build_voice_call_router() -> APIRouter:
                                         if loc_ok and isinstance(loc_data, dict) and loc_data.get("image_b64"):
                                             await _safe_gemini_send({
                                                 "realtimeInput": {
-                                                    "mediaChunks": [{
+                                                    "video": {
                                                         "mimeType": str(loc_data.get("mime") or "image/jpeg"),
                                                         "data": str(loc_data["image_b64"]),
-                                                    }]
+                                                    }
                                                 }
                                             })
                                         for fr in fn_resps:
@@ -264,6 +273,24 @@ def build_voice_call_router() -> APIRouter:
                                                     loc_msg if loc_ok else f"فشل التنفيذ على الكمبيوتر: {loc_msg}"
                                                 )
                                                 break
+
+                                openers = [
+                                    a for a in client_actions
+                                    if a.get("action") == "pc_local_exec"
+                                    and a.get("pc_action") in ("app_launch", "web_open", "file_open")
+                                ]
+                                comp_acts = [
+                                    a for a in client_actions
+                                    if a.get("action") == "pc_local_exec"
+                                    and a.get("pc_action") in ("type_text", "press_keys", "mouse_action")
+                                ]
+                                if openers and comp_acts:
+                                    others = [a for a in client_actions if a not in openers and a not in comp_acts]
+                                    await _dispatch_and_await(openers + others)
+                                    await asyncio.sleep(0.45)
+                                    await _dispatch_and_await(comp_acts)
+                                else:
+                                    await _dispatch_and_await(client_actions)
                                 if tool_resp:
                                     await _safe_gemini_send(tool_resp)
                             finally:
