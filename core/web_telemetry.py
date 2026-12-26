@@ -162,16 +162,12 @@ def record_telemetry_batch(user_id: int, events: list[dict[str, Any]]) -> int:
         # Keep DB lean: prune telemetry older than 14 days
         conn.execute("DELETE FROM web_telemetry_events WHERE created_at < ?", (now - 14 * 86400,))
         conn.commit()
-    # Alert admins immediately on any recorded error (with 5-min dedup)
+    # Log recorded client/web errors cleanly to HF Space server logs (never spam user-facing popups)
+    import logging
+
     for uid_row, etype, name, detail, _ in rows:
         if etype == "error":
-            try:
-                from core.api_usage_tracker import notify_admins_of_error
-
-                notify_admins_of_error(name, detail, user_id=uid_row)
-            except Exception:
-                pass
-            break
+            logging.warning("[A3MELY-TELEMETRY] error=%s user=%s detail=%s", name, uid_row, (detail or "")[:240])
     return len(rows)
 
 

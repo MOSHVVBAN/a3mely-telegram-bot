@@ -2,11 +2,13 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Strict origin-locked capabilities for A3MELY Desktop App",
-  "windows": ["main"],
+  "windows": ["*"],
   "remote": {
     "urls": [
       "https://a3mely-ai.vercel.app",
-      "https://a3mely-ai.vercel.app/*"
+      "https://a3mely-ai.vercel.app/",
+      "https://a3mely-ai.vercel.app/*",
+      "https://a3mely-ai.vercel.app/**"
     ]
   },
   "permissions": [
