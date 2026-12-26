@@ -4,7 +4,10 @@
   "description": "Strict origin-locked capabilities for A3MELY Desktop App",
   "windows": ["main"],
   "remote": {
-    "urls": ["https://a3mely-ai.vercel.app/*"]
+    "urls": [
+      "https://a3mely-ai.vercel.app",
+      "https://a3mely-ai.vercel.app/*"
+    ]
   },
   "permissions": [
     "core:default",
@@ -19,6 +22,7 @@
     "core:window:allow-center",
     "core:window:allow-show",
     "core:window:allow-hide",
-    "autostart:default"
+    "autostart:default",
+    "allow-a3mely-commands"
   ]
 }

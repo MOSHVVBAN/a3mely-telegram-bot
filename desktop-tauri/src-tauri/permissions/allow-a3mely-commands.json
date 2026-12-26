@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "permission": [
+    {
+      "identifier": "allow-a3mely-commands",
+      "description": "Allow official A3MELY Web App to invoke desktop bridge commands",
+      "commands": {
+        "allow": [
+          "get_version",
+          "is_paired",
+          "get_paired_user_id",
+          "auto_pair_with_code",
+          "set_call_mode",
+          "resize_call_pill",
+          "execute_local_command",
+          "get_capabilities",
+          "get_desktop_settings",
+          "set_startup_enabled",
+          "set_privacy_mode",
+          "set_clipboard_watch"
+        ]
+      }
+    }
+  ]
+}
