@@ -1,8 +1,8 @@
 {
-  "version_code": 17,
-  "version_name": "2.6",
-  "size_bytes": 21586582,
-  "size_mb": 20.59,
-  "sha256": "d4c341cbe8e279914cbdfc62946168ae13620badd598175256951b5353d8febb",
-  "built_at": 1798282891
+  "version_code": 18,
+  "version_name": "2.7",
+  "size_bytes": 21596528,
+  "size_mb": 20.6,
+  "sha256": "f1cab33d97349f48972d9b5c62a50ce5426d12e898a6813abaab2507fa4ed628",
+  "built_at": 1798284174
 }
