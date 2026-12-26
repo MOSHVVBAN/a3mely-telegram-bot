@@ -15,7 +15,7 @@ export function buildVoiceCallWsUrl(apiBase, token, userName = '') {
 
 export function buildVoiceCallHtml() {
   return `
-    <div class="vc-pill-bar pywebview-drag-region" id="vc-pill-bar">
+    <div class="vc-pill-bar pywebview-drag-region" id="vc-pill-bar" data-tauri-drag-region>
       <form class="vc-pill-form" id="vc-text-form">
         <input
           type="text"

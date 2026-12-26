@@ -1,0 +1,415 @@
+use crate::config::{AgentConfig, PC_AGENT_VERSION};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn run_hidden(program: &str, args: &[&str]) -> Option<String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().ok()?;
+    if out.status.success() {
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        None
+    }
+}
+
+fn spawn_hidden(program: &str, args: &[&str]) -> bool {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.spawn().is_ok()
+}
+
+pub fn validate_http_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\r') || trimmed.contains('\n') || trimmed.contains('\0') {
+        return Err("الرابط غير صالح.".to_string());
+    }
+    let with_scheme = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if trimmed.contains("://") || trimmed.starts_with("javascript:") || trimmed.starts_with("file:") {
+        return Err("بروتوكول الرابط غير مسموح به.".to_string());
+    } else {
+        format!("https://{}", trimmed)
+    };
+    let parsed = url::Url::parse(&with_scheme).map_err(|_| "الرابط غير صالح.".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err("الرابط غير صالح.".to_string());
+    }
+    Ok(with_scheme)
+}
+
+fn open_url_browser(url_raw: &str, browser: &str) -> (bool, String, Value) {
+    let safe = match validate_http_url(url_raw) {
+        Ok(u) => u,
+        Err(e) => return (false, e, json!({})),
+    };
+    let b = browser.trim().to_lowercase();
+    let exe_hint = if b.contains("chrome") || b.contains("كروم") {
+        Some(r"Google\Chrome\Application\chrome.exe")
+    } else if b.contains("brave") || b.contains("بريف") {
+        Some(r"BraveSoftware\Brave-Browser\Application\brave.exe")
+    } else if b.contains("edge") || b.contains("ايدج") || b.contains("إيدج") {
+        Some(r"Microsoft\Edge\Application\msedge.exe")
+    } else if b.contains("firefox") || b.contains("فايرفوكس") {
+        Some(r"Mozilla Firefox\firefox.exe")
+    } else {
+        None
+    };
+
+    if let Some(rel) = exe_hint {
+        for env_key in ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"] {
+            if let Ok(root) = std::env::var(env_key) {
+                let p = PathBuf::from(root).join(rel);
+                if p.is_file() && spawn_hidden(&p.to_string_lossy(), &[&safe]) {
+                    return (true, format!("تم فتح الرابط: {}", safe), json!({ "url": safe, "browser": browser }));
+                }
+            }
+        }
+    }
+    if spawn_hidden("cmd.exe", &["/C", "start", "", &safe]) {
+        (true, format!("تم فتح الرابط في المتصفح: {}", safe), json!({ "url": safe }))
+    } else {
+        (false, format!("تعذر فتح الرابط: {}", safe), json!({ "url": safe }))
+    }
+}
+
+fn normalize_text(s: &str) -> String {
+    s.to_lowercase()
+        .replace(['أ', 'إ', 'آ'], "ا")
+        .replace('ة', "ه")
+        .replace('ى', "ي")
+        .trim()
+        .to_string()
+}
+
+fn resolve_builtin_or_shortcut(query: &str) -> Option<(String, String)> {
+    let q = normalize_text(query);
+    if q.is_empty() {
+        return None;
+    }
+    let builtins: &[(&[&str], &str, &str)] = &[
+        (&["calculator", "calc", "حاسبه", "اله حاسبه"], "Calculator", "calc.exe"),
+        (&["notepad", "نوتباد", "المفكره", "مفكره"], "Notepad", "notepad.exe"),
+        (&["paint", "الرسام", "mspaint"], "Paint", "mspaint.exe"),
+        (&["settings", "الاعدادات"], "Settings", "ms-settings:"),
+        (&["explorer", "الملفات"], "File Explorer", "explorer.exe"),
+        (&["terminal", "cmd", "باور شيل", "تيرمينال"], "Terminal", "cmd.exe"),
+    ];
+    for (keys, label, target) in builtins {
+        if keys.iter().any(|k| q.contains(k)) {
+            return Some((label.to_string(), target.to_string()));
+        }
+    }
+
+    let aliases: &[(&[&str], &str)] = &[
+        (&["vs code", "vscode", "في اس كود", "كود"], "visual studio code"),
+        (&["كروم", "جوجل كروم", "chrome"], "google chrome"),
+        (&["ايدج", "edge"], "microsoft edge"),
+        (&["بريف", "brave"], "brave"),
+        (&["فايرفوكس", "firefox"], "firefox"),
+        (&["واتس", "واتساب", "whatsapp"], "whatsapp"),
+        (&["تليجرام", "telegram"], "telegram"),
+        (&["ديسكورد", "discord"], "discord"),
+        (&["سبوتيفاي", "spotify"], "spotify"),
+        (&["وورد", "word"], "word"),
+        (&["اكسل", "اكسيل", "excel"], "excel"),
+        (&["فوتوشوب", "photoshop"], "photoshop"),
+        (&["بريمير", "premiere"], "premiere"),
+        (&["ستيم", "steam"], "steam"),
+    ];
+    let mut terms = vec![q.clone()];
+    for (keys, canon) in aliases {
+        if keys.iter().any(|k| q.contains(k)) || q.contains(canon) {
+            terms.push(canon.to_string());
+        }
+    }
+
+    let mut roots = Vec::new();
+    for env_key in ["APPDATA", "PROGRAMDATA"] {
+        if let Ok(v) = std::env::var(env_key) {
+            roots.push(PathBuf::from(v).join(r"Microsoft\Windows\Start Menu\Programs"));
+        }
+    }
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        roots.push(PathBuf::from(home).join("Desktop"));
+    }
+
+    let mut stack: Vec<(PathBuf, u8)> = roots.into_iter().map(|r| (r, 0)).collect();
+    let mut best: Option<(u32, String, String)> = None;
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for ent in entries.flatten() {
+            let p = ent.path();
+            if p.is_dir() && depth < 3 {
+                stack.push((p, depth + 1));
+                continue;
+            }
+            if p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("lnk")).unwrap_or(false) {
+                let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                let low = normalize_text(&name);
+                if low.contains("uninstall") || low.contains("readme") || low.contains("help") {
+                    continue;
+                }
+                for t in &terms {
+                    let score = if low == *t { 100 } else if low.starts_with(t) { 85 } else if low.contains(t) { 70 } else { 0 };
+                    if score > 0 && best.as_ref().map(|b| score > b.0).unwrap_or(true) {
+                        best = Some((score, name.clone(), p.to_string_lossy().to_string()));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(_, label, path)| (label, path))
+}
+
+fn app_launch(query: &str) -> (bool, String, Value) {
+    if let Some((label, target)) = resolve_builtin_or_shortcut(query) {
+        if spawn_hidden("cmd.exe", &["/C", "start", "", &target]) {
+            return (true, format!("تم فتح «{}» على الكمبيوتر.", label), json!({ "app": label }));
+        }
+    }
+    (false, format!("ملقتش تطبيق باسم «{}» مثبت على الكمبيوتر.", query), json!({}))
+}
+
+fn app_close(query: &str) -> (bool, String, Value) {
+    let q = normalize_text(query);
+    if q.len() < 2 {
+        return (false, "حدد اسم التطبيق المطلوب إغلاقه.".to_string(), json!({}));
+    }
+    let ps = format!(
+        "$q='{}'; Get-Process | Where-Object {{ $_.MainWindowTitle -ne '' -and ($_.ProcessName.ToLower().Contains($q) -or $_.MainWindowTitle.ToLower().Contains($q)) -and $_.Id -ne $PID }} | ForEach-Object {{ $_.CloseMainWindow() | Out-Null; Write-Output $_.ProcessName }}",
+        q.replace('\'', "''")
+    );
+    if let Some(out) = run_hidden("powershell.exe", &["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps]) {
+        if !out.is_empty() {
+            return (true, format!("تم إغلاق «{}» على الكمبيوتر.", query), json!({ "app": query }));
+        }
+    }
+    (false, format!("«{}» مش مفتوح حالياً على الكمبيوتر.", query), json!({}))
+}
+
+fn media_control(action: &str, level: Option<i64>, steps: i64) -> (bool, String, Value) {
+    let act = action.trim().to_lowercase();
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
+        let send_vk = |vk: u8, n: usize| unsafe {
+            for _ in 0..n {
+                keybd_event(vk, 0, 0, 0);
+                keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+            }
+        };
+        if act == "set_volume" {
+            let pct = level.unwrap_or(50).clamp(0, 100);
+            send_vk(0xAE, 50);
+            send_vk(0xAF, ((pct as f64) / 2.0).round() as usize);
+            return (true, format!("تم ضبط صوت الكمبيوتر على {}%.", pct), json!({ "level": pct }));
+        }
+        let vk: Option<u8> = match act.as_str() {
+            "mute" | "volume_mute" => Some(0xAD),
+            "vol_down" | "volume_down" => Some(0xAE),
+            "vol_up" | "volume_up" => Some(0xAF),
+            "next" | "next_track" => Some(0xB0),
+            "prev" | "prev_track" => Some(0xB1),
+            "stop" => Some(0xB2),
+            "play_pause" | "play" | "pause" => Some(0xB3),
+            _ => None,
+        };
+        if let Some(code) = vk {
+            let n = if matches!(act.as_str(), "vol_up" | "volume_up" | "vol_down" | "volume_down") {
+                steps.clamp(1, 20) as usize
+            } else {
+                1
+            };
+            send_vk(code, n);
+            return (true, "تم تنفيذ أمر الصوت/الميديا.".to_string(), json!({ "action": act }));
+        }
+    }
+    let _ = (level, steps);
+    (false, format!("أمر صوت غير معروف: {}", act), json!({}))
+}
+
+fn brightness_control(action: &str, level: Option<i64>) -> (bool, String, Value) {
+    let act = action.trim().to_lowercase();
+    let cur = run_hidden(
+        "powershell.exe",
+        &["-NoProfile", "-WindowStyle", "Hidden", "-Command", "(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness"],
+    )
+    .and_then(|s| s.parse::<i64>().ok());
+
+    if act == "get" {
+        return match cur {
+            Some(v) => (true, format!("سطوع الشاشة الحالي هو {}%.", v), json!({ "brightness": v })),
+            None => (false, "الشاشة لا تدعم قراءة السطوع برمجياً.".to_string(), json!({})),
+        };
+    }
+    let target = match act.as_str() {
+        "set" | "set_brightness" => level.unwrap_or(60).clamp(0, 100),
+        "up" | "brightness_up" => (cur.unwrap_or(50) + 15).clamp(0, 100),
+        "down" | "brightness_down" => (cur.unwrap_or(50) - 15).clamp(0, 100),
+        _ => return (false, format!("أمر سطوع غير معروف: {}", act), json!({})),
+    };
+    let ps = format!(
+        "(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | Select-Object -First 1) | Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{{Timeout=1; Brightness={}}}",
+        target
+    );
+    if run_hidden("powershell.exe", &["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps]).is_some() {
+        (true, format!("تم ضبط سطوع الشاشة على {}% ☀️", target), json!({ "brightness": target }))
+    } else {
+        (false, "تعذر تعديل سطوع الشاشة.".to_string(), json!({}))
+    }
+}
+
+fn window_control(action: &str) -> (bool, String, Value) {
+    let act = action.trim().to_lowercase();
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        if act == "minimize_all" || act == "show_desktop" {
+            let _ = spawn_hidden("powershell.exe", &["-NoProfile", "-WindowStyle", "Hidden", "-Command", "(New-Object -ComObject Shell.Application).MinimizeAll()"]);
+            return (true, "تم تصغير كل النوافذ وعرض سطح المكتب.".to_string(), json!({ "action": "minimize_all" }));
+        }
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return (false, "لا توجد نافذة نشطة.".to_string(), json!({}));
+        }
+        match act.as_str() {
+            "minimize" => { ShowWindow(hwnd, SW_MINIMIZE); return (true, "تم تصغير النافذة.".to_string(), json!({})); }
+            "maximize" => { ShowWindow(hwnd, SW_MAXIMIZE); return (true, "تم تكبير النافذة.".to_string(), json!({})); }
+            "restore" => { ShowWindow(hwnd, SW_RESTORE); return (true, "تم استعادة النافذة.".to_string(), json!({})); }
+            "pin" | "always_on_top" => {
+                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                return (true, "تم تثبيت النافذة فوق كل النوافذ 📌".to_string(), json!({ "pinned": true }));
+            }
+            "unpin" => {
+                SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                return (true, "تم إلغاء تثبيت النافذة.".to_string(), json!({ "pinned": false }));
+            }
+            "snap_left" | "snap_right" => {
+                let mut r = RECT { left: 0, top: 0, right: 1366, bottom: 728 };
+                SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut _ as *mut _, 0);
+                let hw = ((r.right - r.left) / 2).max(320);
+                let h = (r.bottom - r.top).max(240);
+                let x = if act == "snap_left" { r.left } else { r.left + hw };
+                ShowWindow(hwnd, SW_RESTORE);
+                MoveWindow(hwnd, x, r.top, hw, h, 1);
+                return (true, "تم تثبيت النافذة في نصف الشاشة.".to_string(), json!({ "action": act }));
+            }
+            _ => {}
+        }
+    }
+    (false, format!("أمر نوافذ غير معروف: {}", act), json!({}))
+}
+
+fn system_stats() -> (bool, String, Value) {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+        use windows_sys::Win32::System::SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+        let mut mem: MEMORYSTATUSEX = std::mem::zeroed();
+        mem.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        let (ram_used, ram_total, ram_pct) = if GlobalMemoryStatusEx(&mut mem) != 0 {
+            let tot = (mem.ullTotalPhys as f64) / 1073741824.0;
+            let used = ((mem.ullTotalPhys - mem.ullAvailPhys) as f64) / 1073741824.0;
+            ((used * 10.0).round() / 10.0, (tot * 10.0).round() / 10.0, mem.dwMemoryLoad)
+        } else {
+            (0.0, 0.0, 0)
+        };
+        let mut ps: SYSTEM_POWER_STATUS = std::mem::zeroed();
+        let bat = if GetSystemPowerStatus(&mut ps) != 0 && ps.BatteryLifePercent <= 100 {
+            ps.BatteryLifePercent as i32
+        } else {
+            -1
+        };
+        let uptime_h = ((GetTickCount64() as f64) / 3_600_000.0 * 10.0).round() / 10.0;
+        let msg = format!("💻 RAM: {}/{} GB ({}%) | البطارية: {}% | التشغيل: {} ساعة", ram_used, ram_total, ram_pct, bat, uptime_h);
+        return (true, msg, json!({ "ram_used_gb": ram_used, "ram_total_gb": ram_total, "ram_pct": ram_pct, "battery_pct": bat, "uptime_hours": uptime_h }));
+    }
+    #[cfg(not(windows))]
+    (true, "إحصائيات الجهاز متاحة على Windows فقط.".to_string(), json!({}))
+}
+
+fn file_open(query: &str, workspace_dir: &str) -> (bool, String, Value) {
+    let q = normalize_text(query);
+    if q.is_empty() {
+        return (false, "حدد اسم الملف أو المشروع.".to_string(), json!({}));
+    }
+    let home = std::env::var("USERPROFILE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
+    let roots = [PathBuf::from(workspace_dir), home.join("Documents"), home.join("Desktop"), home.join("Downloads")];
+    for r in roots {
+        if !r.is_dir() { continue; }
+        if let Ok(entries) = std::fs::read_dir(&r) {
+            for ent in entries.flatten() {
+                let p = ent.path();
+                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                if normalize_text(name).contains(&q) && spawn_hidden("cmd.exe", &["/C", "start", "", &p.to_string_lossy()]) {
+                    return (true, format!("تم فتح «{}».", name), json!({ "path": p.to_string_lossy() }));
+                }
+            }
+        }
+    }
+    (false, format!("ملقتش ملف أو مشروع باسم «{}».", query), json!({}))
+}
+
+pub fn execute_action(cfg: &AgentConfig, action: &str, params: &Value) -> (bool, String, Value) {
+    let act = action.trim().to_lowercase();
+    let get_str = |k: &str| params.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    match act.as_str() {
+        "status" => (
+            true,
+            "الكمبيوتر متصل ويعمل بنجاح 🟢".to_string(),
+            json!({ "device_name": cfg.device_name, "ver": PC_AGENT_VERSION, "workspace_dir": cfg.workspace_dir, "privacy_mode": cfg.privacy_mode }),
+        ),
+        "app_launch" => app_launch(&get_str("query").if_empty_then(|| get_str("app_name"))),
+        "app_close" => app_close(&get_str("query").if_empty_then(|| get_str("app_name"))),
+        "web_open" => open_url_browser(&get_str("url"), &get_str("browser")),
+        "file_open" => file_open(&get_str("query").if_empty_then(|| get_str("name")), &cfg.workspace_dir),
+        "media_control" => {
+            let ma = get_str("media_action").if_empty_then(|| get_str("command"));
+            let lvl = params.get("level").and_then(|v| v.as_i64());
+            let steps = params.get("steps").and_then(|v| v.as_i64()).unwrap_or(5);
+            media_control(&ma, lvl, steps)
+        }
+        "brightness_control" => {
+            let ba = get_str("brightness_action").if_empty_then(|| get_str("command"));
+            let lvl = params.get("level").and_then(|v| v.as_i64());
+            brightness_control(&ba, lvl)
+        }
+        "window_control" => window_control(&get_str("window_action").if_empty_then(|| get_str("command"))),
+        "system_stats" => system_stats(),
+        "lock" => {
+            #[cfg(windows)]
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::LockWorkStation();
+            }
+            (true, "تم قفل شاشة الكمبيوتر 🔒".to_string(), json!({}))
+        }
+        _ => (false, format!("أمر غير مدعوم حالياً: {}", act), json!({})),
+    }
+}
+
+trait StrExt {
+    fn if_empty_then<F: FnOnce() -> String>(self, f: F) -> String;
+}
+impl StrExt for String {
+    fn if_empty_then<F: FnOnce() -> String>(self, f: F) -> String {
+        if self.trim().is_empty() { f() } else { self }
+    }
+}
+
+#[allow(dead_code)]
+fn _keep_path(_: &Path) {}

@@ -404,6 +404,30 @@ body.desktop-pill-mode .vc-pill-bar {
   box-shadow: none;
 }
 
+/* Tauri v2 TRUE 32-bit Per-Pixel Alpha Floating Pill + Dark Glossy Toast */
+html.is-tauri-app.desktop-pill-mode,
+html.is-tauri-app body.desktop-pill-mode {
+  background: transparent !important;
+}
+
+html.is-tauri-app body.desktop-pill-mode .vc-float-meta {
+  display: flex !important;
+}
+
+html.is-tauri-app body.desktop-pill-mode .vc-overlay {
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100vw - 24px);
+  height: auto;
+  gap: 8px;
+}
+
+html.is-tauri-app body.desktop-pill-mode .vc-pill-bar {
+  height: 46px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16), 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
 @media (max-width: 640px) {
   .vc-header-btn span { display: none; }
   .vc-header-btn { padding: 6px 9px; }

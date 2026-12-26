@@ -1,7 +1,7 @@
 # A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
-> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v56.0`**, **Windows Desktop App `v4.8` (`ver=32`)**, **136 automated tests**).
+> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v56.0`**, **Windows Desktop App `v5.0` (`ver=33`, Tauri v2 Rust)**, **136 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
 > 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines; **strictly `< 500` lines for ALL production `.py` files**, `< 400` enforced by test for `pc/` & `pc-agent/`). NEVER build monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
@@ -16,7 +16,7 @@
 | **Git Repository** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` (push: `env -u GITHUB_TOKEN git push origin main`) |
 | **Database & Backup** | Async SQLite (`a3mely.db`, WAL mode) via `core/db.py` -> Private HF Dataset `moshvvban/a3mely-brain-db` |
 | **Android Companion APK** | **`v56.0`** (`versionCode=56`), Pure Java + Android SDK 34 (`minSdk=26`, ZERO AndroidX, Play Protect clean, Light Web App identity, `allowBackup=false`, hardened WebView, socket hygiene + backoff) |
-| **Windows Desktop App** | **`v4.8`** (`version_code=32`, `pc-agent/`), Native Edge WebView2 Desktop App (`pywebview` hosting live `https://a3mely-ai.vercel.app/`, `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` auto-granted Mic/Camera + background audio, 100% transparent 4x anti-aliased native Win32 floating pill + dark glossy toast during calls with hidden WebView2 engine, origin-locked `<10ms` `DesktopBridgeApi` local execution + honest `<40ms` `local_exec_result` Voice Call round-trip, DPAPI-encrypted credentials, mandatory SHA-256 Vercel updater, Run-on-Startup, Privacy Mode, Core Audio exact volume, deep brightness/window/stats controls, `Ctrl+Shift+A` global quick-open + `Alt+Space` Co-Pilot, branded Offline screen & Offline command bar, Defender clean) |
+| **Windows Desktop App** | **`v5.0`** (`version_code=33`, `desktop-tauri/` Tauri v2 Rust native binary ~5–8MB, built by `.github/workflows/build_desktop_tauri.yml`), hosts live `https://a3mely-ai.vercel.app/` with **TRUE 32-bit Per-Pixel Alpha** transparent floating Voice Call pill + dark glossy toast, `additionalBrowserArgs` auto-granted Mic/Camera, origin-locked `capabilities/default.json` + `<2ms` local Rust Windows controls, DPAPI-encrypted `config.json`, Encrypt-then-MAC Firebase RTDB relay, `Ctrl+Shift+A` global shortcut, Autostart & Single-Instance (legacy Python `pc-agent/` preserved for tests) |
 | **Device Relay ($0 Forever)** | Firebase RTDB REST (`phone/firebase_relay.py` + `pc/firebase_relay.py` on `pair_codes/{code}` & `devices/{pc_token}`) — ZERO HF URLs inside binaries |
 | **AI Cascade Stack** | Tier 1: `$0` Local Brain + Voyager Skills -> Tier 2: Student LoRA (`moshvvban/a3mely-qwen2.5-7b-lora`) -> Tier 3: Cloud Gemini + Groq Failover |
 | **Voice STT (Local)** | `faster-whisper` (`base`, `int8`, `ar`) in `voice/local_stt.py` |
