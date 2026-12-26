@@ -7,6 +7,10 @@
   <title>A3MELY | اعملي</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/assets/icon.png" />
+  <link rel="preload" as="image" href="/assets/icon.png" fetchpriority="high" />
+  <script>
+    (function(){try{var t=localStorage.getItem('a3mely_theme');if(t==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(_){}})();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
@@ -19,7 +23,7 @@
   <link rel="stylesheet" href="/css/study-room.css" />
   <link rel="stylesheet" href="/css/voice-call.css" />
   <link rel="stylesheet" href="/css/settings.css" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" media="print" onload="this.media='all'" crossorigin="anonymous" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
 </head>
 <body>
@@ -30,7 +34,7 @@
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-top">
         <a class="brand-mark" href="#" data-nav="chat">
-          <img src="/assets/icon.png" alt="A3MELY" class="brand-icon" />
+          <img src="/assets/icon.png" alt="A3MELY" class="brand-icon" width="28" height="28" decoding="sync" fetchpriority="high" />
           <span class="brand-name">A3MELY</span>
         </a>
         <div class="sidebar-top-actions">
@@ -56,11 +60,14 @@
 
       <div class="sidebar-footer">
         <div class="user-pill" data-nav="settings">
-          <div class="user-avatar" id="user-avatar">م</div>
+          <div class="user-avatar" id="user-avatar"></div>
           <div class="user-meta">
-            <strong id="sidebar-user-name">صديقي</strong>
+            <strong id="sidebar-user-name"></strong>
           </div>
         </div>
+        <script>
+          (function(){try{var n=(localStorage.getItem('a3mely_user_name')||'').trim();var u=document.getElementById('sidebar-user-name');var a=document.getElementById('user-avatar');if(u)u.textContent=n||'حسابي';if(a)a.textContent=(n||'A').charAt(0).toUpperCase();}catch(_){}})();
+        </script>
         <div class="sidebar-footer-actions">
           <button class="ghost-icon-btn" id="sidebar-settings-btn" data-nav="settings" title="الإعدادات" aria-label="الإعدادات">
             <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
