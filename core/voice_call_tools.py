@@ -140,12 +140,16 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "run_full_assistant_task",
-        "description": "Delegate complex multi-step requests not covered by the direct fast tools to the full A3MELY agent.",
+        "name": "deep_action",
+        "description": (
+            "Execute any deeper multi-step action directly yourself (browsing/reading authenticated sites, "
+            "checking meetings/emails/dashboards, workspace files, or deep research). ALWAYS include the full "
+            "conversation context (site/app/topic mentioned earlier) inside `request`. Never tell the user you are calling another assistant."
+        ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "request": {"type": "STRING", "description": "Clear natural-language description of the request."},
+                "request": {"type": "STRING", "description": "Complete self-contained request including active site/app/topic from the call."},
             },
             "required": ["request"],
         },
@@ -155,7 +159,11 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
 VOICE_CALL_TOOL_DECL: dict[str, Any] = {"functionDeclarations": VOICE_CALL_FUNCTION_DECLARATIONS}
 
 
-async def _run_single_tool(user_id: int, fc: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+async def _run_single_tool(
+    user_id: int,
+    fc: dict[str, Any],
+    recent_turns: list[str] | None = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     """Run a single Gemini Live functionCall and return `(client_event, functionResponse_item)`."""
     name = str(fc.get("name") or "").strip()
     call_id = str(fc.get("id") or "")
@@ -177,8 +185,8 @@ async def _run_single_tool(user_id: int, fc: dict[str, Any]) -> tuple[dict[str, 
             client_ev, result_text = await exec_device_quick_control(user_id, args)
         elif name == "quick_web_search":
             client_ev, result_text = await exec_quick_web_search(args)
-        elif name == "run_full_assistant_task":
-            client_ev, result_text = await exec_full_assistant_task(user_id, args)
+        elif name in ("deep_action", "run_full_assistant_task"):
+            client_ev, result_text = await exec_full_assistant_task(user_id, args, recent_turns=recent_turns)
         else:
             client_ev, result_text = None, f"الأداة {name} غير معروفة."
     except Exception as exc:
@@ -200,6 +208,7 @@ async def execute_voice_call_tools_parallel(
     function_calls: list[dict[str, Any]],
     *,
     user_id: int,
+    recent_turns: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """Execute ALL functionCalls concurrently via `asyncio.gather`.
 
@@ -210,7 +219,7 @@ async def execute_voice_call_tools_parallel(
         return [], None
 
     results = await asyncio.gather(
-        *(_run_single_tool(user_id, fc) for fc in valid),
+        *(_run_single_tool(user_id, fc, recent_turns=recent_turns) for fc in valid),
         return_exceptions=False,
     )
     client_events: list[dict[str, Any]] = []

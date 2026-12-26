@@ -216,7 +216,7 @@ def build_voice_call_router() -> APIRouter:
                                     "names": [str(fc.get("name") or "") for fc in fn_calls],
                                 })
                                 client_actions, tool_resp = await execute_voice_call_tools_parallel(
-                                    fn_calls, user_id=uid
+                                    fn_calls, user_id=uid, recent_turns=recent_turns
                                 )
                                 for act in client_actions:
                                     await websocket.send_json(act)

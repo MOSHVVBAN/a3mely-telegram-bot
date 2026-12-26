@@ -362,22 +362,43 @@ async def exec_quick_web_search(args: dict[str, Any]) -> tuple[dict[str, Any] | 
         return None, "تعذر البحث حالياً."
 
 
-async def exec_full_assistant_task(user_id: int, args: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
-    req_text = str(args.get("request") or "").strip()[:600]
+async def exec_full_assistant_task(
+    user_id: int,
+    args: dict[str, Any],
+    *,
+    recent_turns: list[str] | None = None,
+) -> tuple[dict[str, Any] | None, str]:
+    req_text = str(args.get("request") or "").strip()[:800]
     if not req_text:
-        return None, "حدد الطلب."
+        return None, "حدد المطلوب."
     try:
         from core.agent import run_agent
         from core.web_bot_adapter import WebBotAdapter
 
+        history_override: list[dict[str, str]] | None = None
+        if recent_turns:
+            history_override = []
+            for line in recent_turns[-8:]:
+                if line.startswith("المستخدم:"):
+                    history_override.append({"role": "user", "content": line.split(":", 1)[1].strip()})
+                elif line.startswith("اعملي:"):
+                    history_override.append({"role": "assistant", "content": line.split(":", 1)[1].strip()})
+
         adapter = WebBotAdapter()
         res = await asyncio.wait_for(
-            run_agent(bot=adapter, user_id=user_id, chat_id=user_id, user_message=req_text),
-            timeout=25.0,
+            run_agent(
+                bot=adapter,
+                user_id=user_id,
+                chat_id=user_id,
+                user_message=req_text,
+                history_override=history_override or None,
+            ),
+            timeout=55.0,
         )
         reply = res[0] if isinstance(res, tuple) else str(res or "")
-        clean = (reply or "تم تنفيذ الطلب.").strip()[:900]
-        return {"type": "call_action", "action": "badge", "label": f"تم: {req_text[:36]}"}, clean
+        clean = (reply or "تم تنفيذ الطلب.").strip()[:1200]
+        # Internal deep_action does not need a noisy badge chip — A3MELY speaks the result directly
+        return None, clean
     except Exception as exc:
-        logger.warning("voice_call full_assistant_task error: %s", exc)
-        return None, "الطلب أخذ وقت طويل شوية، جربه من الشات العادي."
+        logger.warning("voice_call deep_action error: %s", exc)
+        return None, "الخدمة بتاخد وقت أطول من المعتاد حالياً — جرب تسألني تاني بعد لحظات."

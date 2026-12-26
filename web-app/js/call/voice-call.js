@@ -8,6 +8,7 @@ import {
   appendCallCaption,
   buildVoiceCallHtml,
   buildVoiceCallWsUrl,
+  finishCallCaptionTurn,
   formatCallSeconds,
   setCallStatus,
 } from './call-template.js';
@@ -120,6 +121,7 @@ function connectSocket() {
     }
     if (msg.type === 'turn_complete') {
       orb?.classList.remove('is-running');
+      finishCallCaptionTurn(overlay);
       setCallStatus(overlay, isMuted ? 'المايك مكتوم' : 'جاهز — اتكلم الآن');
       return;
     }

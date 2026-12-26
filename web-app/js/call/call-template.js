@@ -76,20 +76,28 @@ export function setCallStatus(overlay, text, isErr = false) {
   el.classList.toggle('is-err', !!isErr);
 }
 
+export function finishCallCaptionTurn(overlay) {
+  const box = overlay?.querySelector('#vc-captions');
+  const last = box?.lastElementChild;
+  if (last) last.dataset.sealed = '1';
+}
+
 export function appendCallCaption(overlay, speaker, text) {
   const box = overlay?.querySelector('#vc-captions');
   if (!box || !text) return;
   const isAi = speaker === 'ai';
   const last = box.lastElementChild;
-  if (last && last.dataset.speaker === speaker) {
-    last.textContent += text;
+  if (last && last.dataset.speaker === speaker && last.dataset.sealed !== '1') {
+    const cur = last.textContent || '';
+    const needsSpace = cur && !/[\s\n]$/.test(cur) && !/^[\s.,،؟!]/.test(text);
+    last.textContent = cur + (needsSpace ? ' ' : '') + text;
   } else {
     const line = document.createElement('div');
     line.className = `vc-cap-line ${isAi ? 'is-ai' : 'is-user'}`;
     line.dataset.speaker = speaker;
-    line.textContent = text;
+    line.textContent = text.trimStart();
     box.appendChild(line);
-    while (box.children.length > 6) box.firstElementChild?.remove();
+    while (box.children.length > 10) box.firstElementChild?.remove();
   }
   box.scrollTop = box.scrollHeight;
 }

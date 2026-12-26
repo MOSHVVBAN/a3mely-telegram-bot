@@ -16,14 +16,8 @@ function pushActionChip(overlay, { label, url = '', ms = 0, blocked = false }) {
   const textSpan = document.createElement('span');
   textSpan.textContent = blocked ? `اضغط لفتح ${label}` : `✓ ${label}`;
   el.appendChild(textSpan);
-  if (ms > 0) {
-    const msSpan = document.createElement('span');
-    msSpan.className = 'vc-action-ms';
-    msSpan.textContent = `${ms}ms`;
-    el.appendChild(msSpan);
-  }
   feed.prepend(el);
-  while (feed.children.length > 8) feed.lastElementChild?.remove();
+  while (feed.children.length > 6) feed.lastElementChild?.remove();
 }
 
 function buildDeviceSetupRow(title, downloadUrl, code) {
