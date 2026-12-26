@@ -1,8 +1,8 @@
 {
-  "version_code": 22,
-  "version_name": "3.1",
-  "size_bytes": 21601680,
+  "version_code": 23,
+  "version_name": "3.2",
+  "size_bytes": 21601375,
   "size_mb": 20.6,
-  "sha256": "09346d5d073a4cd832df9011514b050700d02e441df6db7a7644deeb1366ef47",
-  "built_at": 1798286036
+  "sha256": "03d9f83e1831f29802d3e58de28774bc7cd30142a742c0ad0a1e51fb599fcfab",
+  "built_at": 1798286494
 }
