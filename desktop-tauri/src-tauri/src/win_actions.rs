@@ -531,7 +531,231 @@ pub fn execute_action(cfg: &AgentConfig, action: &str, params: &Value) -> (bool,
             }
             (true, "تم قفل شاشة الكمبيوتر 🔒".to_string(), json!({}))
         }
+        "type_text" => {
+            let txt = get_str("text");
+            let enter = params.get("press_enter").and_then(|v| v.as_bool()).unwrap_or(false);
+            type_unicode_text(&txt, enter)
+        }
+        "press_keys" => press_key_combo(&get_str("keys").if_empty_then(|| get_str("key"))),
+        "mouse_action" => {
+            let mode = get_str("mode").if_empty_then(|| get_str("mouse_action"));
+            let x = params.get("x").and_then(|v| v.as_i64()).unwrap_or(500);
+            let y = params.get("y").and_then(|v| v.as_i64()).unwrap_or(500);
+            let delta = params.get("delta").and_then(|v| v.as_i64()).unwrap_or(-3);
+            mouse_action(&mode, x, y, delta)
+        }
         _ => (false, format!("أمر غير مدعوم حالياً: {}", act), json!({})),
+    }
+}
+
+#[cfg(windows)]
+fn focus_window_behind_a3mely() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindow, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, GW_HWNDNEXT,
+    };
+    unsafe {
+        let my_pid = std::process::id();
+        let fg = GetForegroundWindow();
+        let mut fg_pid = 0u32;
+        if !fg.is_null() {
+            GetWindowThreadProcessId(fg, &mut fg_pid);
+        }
+        if fg_pid != my_pid {
+            return;
+        }
+        let mut cur = GetWindow(fg, GW_HWNDNEXT);
+        for _ in 0..40 {
+            if cur.is_null() {
+                break;
+            }
+            if IsWindowVisible(cur) != 0 && GetWindowTextLengthW(cur) > 0 {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(cur, &mut pid);
+                if pid != my_pid {
+                    let mut buf = [0u16; 64];
+                    let n = GetWindowTextW(cur, buf.as_mut_ptr(), 64);
+                    let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+                    if title != "Program Manager" {
+                        SetForegroundWindow(cur);
+                        std::thread::sleep(std::time::Duration::from_millis(60));
+                        return;
+                    }
+                }
+            }
+            cur = GetWindow(cur, GW_HWNDNEXT);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn set_clipboard_unicode(text: &str) -> bool {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    const CF_UNICODETEXT: u32 = 13;
+
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    wide.push(0);
+    let byte_len = wide.len() * 2;
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return false;
+        }
+        EmptyClipboard();
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len);
+        if hmem.is_null() {
+            CloseClipboard();
+            return false;
+        }
+        let ptr = GlobalLock(hmem) as *mut u16;
+        if !ptr.is_null() {
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+            GlobalUnlock(hmem);
+            SetClipboardData(CF_UNICODETEXT, hmem);
+        }
+        CloseClipboard();
+        true
+    }
+}
+
+fn type_unicode_text(text: &str, press_enter: bool) -> (bool, String, Value) {
+    let clean = text.trim();
+    if clean.is_empty() {
+        return (false, "حدد النص المطلوب كتابته.".to_string(), json!({}));
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
+        focus_window_behind_a3mely();
+        if !set_clipboard_unicode(clean) {
+            return (false, "تعذر الكتابة في الحافظة.".to_string(), json!({}));
+        }
+        unsafe {
+            keybd_event(0x11, 0, 0, 0); // VK_CONTROL
+            keybd_event(0x56, 0, 0, 0); // 'V'
+            keybd_event(0x56, 0, KEYEVENTF_KEYUP, 0);
+            keybd_event(0x11, 0, KEYEVENTF_KEYUP, 0);
+            if press_enter {
+                std::thread::sleep(std::time::Duration::from_millis(45));
+                keybd_event(0x0D, 0, 0, 0); // VK_RETURN
+                keybd_event(0x0D, 0, KEYEVENTF_KEYUP, 0);
+            }
+        }
+        return (true, format!("تم كتابة: {}", clean.chars().take(40).collect::<String>()), json!({ "typed": true, "enter": press_enter }));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = press_enter;
+        (false, "الكتابة المباشرة متاحة على Windows فقط.".to_string(), json!({}))
+    }
+}
+
+fn press_key_combo(keys: &str) -> (bool, String, Value) {
+    let norm = keys.trim().to_lowercase();
+    if norm.is_empty() {
+        return (false, "حدد المفتاح أو الاختصار.".to_string(), json!({}));
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP};
+        focus_window_behind_a3mely();
+        let mut vks: Vec<u8> = Vec::new();
+        for part in norm.split('+') {
+            let p = part.trim();
+            let vk = match p {
+                "ctrl" | "control" => 0x11,
+                "alt" => 0x12,
+                "shift" => 0x10,
+                "win" | "meta" => 0x5B,
+                "enter" | "return" => 0x0D,
+                "esc" | "escape" => 0x1B,
+                "space" => 0x20,
+                "tab" => 0x09,
+                "backspace" => 0x08,
+                "delete" | "del" => 0x2E,
+                "up" => 0x26,
+                "down" => 0x28,
+                "left" => 0x25,
+                "right" => 0x27,
+                "f5" => 0x74,
+                "f11" => 0x7A,
+                s if s.len() == 1 => {
+                    let b = s.as_bytes()[0].to_ascii_uppercase();
+                    if b.is_ascii_alphanumeric() { b } else { 0 }
+                }
+                _ => 0,
+            };
+            if vk != 0 {
+                vks.push(vk);
+            }
+        }
+        if vks.is_empty() {
+            return (false, format!("اختصار غير معروف: {}", keys), json!({}));
+        }
+        unsafe {
+            for &vk in &vks {
+                keybd_event(vk, 0, 0, 0);
+            }
+            for &vk in vks.iter().rev() {
+                keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+            }
+        }
+        return (true, format!("تم الضغط على {}", keys), json!({ "keys": keys }));
+    }
+    #[cfg(not(windows))]
+    (false, "الاختصارات متاحة على Windows فقط.".to_string(), json!({}))
+}
+
+fn mouse_action(mode: &str, x_norm: i64, y_norm: i64, delta: i64) -> (bool, String, Value) {
+    let m = mode.trim().to_lowercase();
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            mouse_event, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN,
+            MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SetCursorPos};
+        unsafe {
+            let sw = GetSystemMetrics(0).max(1) as f64;
+            let sh = GetSystemMetrics(1).max(1) as f64;
+            let px = ((x_norm.clamp(0, 1000) as f64 / 1000.0) * sw).round() as i32;
+            let py = ((y_norm.clamp(0, 1000) as f64 / 1000.0) * sh).round() as i32;
+            if m == "scroll" || m == "scroll_down" || m == "scroll_up" {
+                focus_window_behind_a3mely();
+                let ticks = if m == "scroll_up" { delta.abs().max(3) } else if m == "scroll_down" { -delta.abs().max(3) } else { delta };
+                mouse_event(MOUSEEVENTF_WHEEL, 0, 0, (ticks * 120) as i32, 0);
+                return (true, "تم التمرير على الشاشة.".to_string(), json!({ "mode": m }));
+            }
+            SetCursorPos(px, py);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            match m.as_str() {
+                "click" | "left_click" => {
+                    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+                }
+                "double_click" => {
+                    for _ in 0..2 {
+                        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+                        std::thread::sleep(std::time::Duration::from_millis(35));
+                    }
+                }
+                "right_click" => {
+                    mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
+                    mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
+                }
+                "move" => {}
+                _ => return (false, format!("أمر ماوس غير معروف: {}", mode), json!({})),
+            }
+        }
+        return (true, "تم تنفيذ حركة الماوس.".to_string(), json!({ "mode": m }));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (x_norm, y_norm, delta);
+        (false, "التحكم بالماوس متاح على Windows فقط.".to_string(), json!({}))
     }
 }
 

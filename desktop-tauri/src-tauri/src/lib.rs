@@ -37,8 +37,18 @@ const BRIDGE_INIT_JS: &str = r#"
       set_startup_enabled: (enabled) => inv('set_startup_enabled', { enabled: !!enabled }),
       set_privacy_mode: (enabled) => inv('set_privacy_mode', { enabled: !!enabled }),
       set_clipboard_watch: (enabled) => inv('set_clipboard_watch', { enabled: !!enabled }),
+      show_notification: (title, body) => inv('show_notification', { title: String(title || 'A3MELY'), body: String(body || '') }),
     }
   };
+  // Route browser Notification API cleanly through Native Windows Toast Notifications!
+  try {
+    const NativeNotif = function(title, opts) {
+      inv('show_notification', { title: String(title || 'A3MELY'), body: String((opts && opts.body) || '') });
+    };
+    NativeNotif.permission = 'granted';
+    NativeNotif.requestPermission = () => Promise.resolve('granted');
+    window.Notification = NativeNotif;
+  } catch (_) {}
   document.documentElement.classList.add('is-desktop-app', 'is-tauri-app');
   document.addEventListener('click', (e) => {
     const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
@@ -53,12 +63,54 @@ const BRIDGE_INIT_JS: &str = r#"
 })();
 "#;
 
+#[cfg(windows)]
+fn seed_webview2_permissions() {
+    // Pre-allow Microphone, Camera & Notifications for https://a3mely-ai.vercel.app in WebView2 Preferences
+    use serde_json::{json, Value};
+    use std::path::PathBuf;
+
+    let Ok(local) = std::env::var("LOCALAPPDATA") else { return };
+    let prefs_path = PathBuf::from(local)
+        .join("ai.vora.a3mely.desktop")
+        .join("EBWebView")
+        .join("Default")
+        .join("Preferences");
+    if let Some(parent) = prefs_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut root: Value = std::fs::read_to_string(&prefs_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+
+    let origin_key = "https://a3mely-ai.vercel.app:443,*";
+    for perm_kind in ["media_stream_mic", "media_stream_camera", "notifications"] {
+        if root.get("profile").is_none() { root["profile"] = json!({}); }
+        if root["profile"].get("content_settings").is_none() { root["profile"]["content_settings"] = json!({}); }
+        if root["profile"]["content_settings"].get("exceptions").is_none() {
+            root["profile"]["content_settings"]["exceptions"] = json!({});
+        }
+        if root["profile"]["content_settings"]["exceptions"].get(perm_kind).is_none() {
+            root["profile"]["content_settings"]["exceptions"][perm_kind] = json!({});
+        }
+        root["profile"]["content_settings"]["exceptions"][perm_kind][origin_key] = json!({
+            "setting": 1
+        });
+    }
+    if let Ok(out) = serde_json::to_string(&root) {
+        let _ = std::fs::write(&prefs_path, out);
+    }
+}
+
 pub fn run() {
     #[cfg(windows)]
-    std::env::set_var(
-        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-        "--use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding",
-    );
+    {
+        seed_webview2_permissions();
+        std::env::set_var(
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "--use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding",
+        );
+    }
     let cfg = Arc::new(Mutex::new(load_config()));
     spawn_relay_loop(cfg.clone());
 
@@ -78,6 +130,7 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }))
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .on_page_load(|webview, payload| {
             if matches!(payload.event(), PageLoadEvent::Finished) {
@@ -163,6 +216,7 @@ pub fn run() {
             commands::set_startup_enabled,
             commands::set_privacy_mode,
             commands::set_clipboard_watch,
+            commands::show_notification,
         ])
         .run(tauri::generate_context!())
         .expect("error while running A3MELY Desktop");

@@ -147,6 +147,29 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "computer_action",
+        "description": (
+            "Directly type text (Arabic/English/code) into the currently open app/chat/editor on the user's PC, "
+            "press keyboard keys/shortcuts (enter, ctrl+c, ctrl+v, ctrl+z, space, arrows, alt+tab, etc.), "
+            "or click/scroll on screen. Use whenever the user asks to write/type/send a message, press a key, scroll, or interact with an open app or game."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {
+                    "type": "STRING",
+                    "enum": ["type_text", "press_keys", "click", "double_click", "right_click", "scroll_down", "scroll_up"],
+                },
+                "text": {"type": "STRING", "description": "Text to type when action='type_text'."},
+                "press_enter": {"type": "BOOLEAN", "description": "If true, presses Enter right after typing (e.g. to send a message or search)."},
+                "keys": {"type": "STRING", "description": "Key or shortcut when action='press_keys' (e.g. 'enter', 'ctrl+z', 'space', 'up')."},
+                "x": {"type": "INTEGER", "description": "Optional normalized X coordinate (0-1000) for click actions."},
+                "y": {"type": "INTEGER", "description": "Optional normalized Y coordinate (0-1000) for click actions."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
         "name": "quick_web_search",
         "description": "Run a fast live web search for current news, prices, weather, scores, or facts.",
         "parameters": {
@@ -232,6 +255,25 @@ async def _run_single_tool(
                 if is_desktop
                 else await exec_device_quick_control(user_id, args)
             )
+        elif name == "computer_action":
+            act = str(args.get("action") or "type_text").strip().lower()
+            if act == "type_text":
+                txt = str(args.get("text") or "").strip()
+                pc_act, params, lbl = "type_text", {"text": txt, "press_enter": bool(args.get("press_enter", False))}, f"كتابة: {txt[:28]}"
+            elif act == "press_keys":
+                k = str(args.get("keys") or "enter").strip()
+                pc_act, params, lbl = "press_keys", {"keys": k}, f"اختصار: {k}"
+            else:
+                pc_act, params, lbl = "mouse_action", {"mode": act, "x": int(args.get("x") or 500), "y": int(args.get("y") or 500)}, f"تحكم: {act}"
+            if is_desktop:
+                client_ev = {"type": "call_action", "action": "pc_local_exec", "pc_action": pc_act, "params": params, "label": lbl}
+                result_text = f"تم تنفيذ {lbl}."
+            else:
+                from pc.pc_bridge import send_command_to_pc
+
+                ok, msg, _ = await send_command_to_pc(user_id, pc_act, params, timeout_sec=10.0)
+                client_ev = {"type": "call_action", "action": "badge", "label": lbl} if ok else None
+                result_text = msg or f"تم تنفيذ {lbl}."
         elif name == "quick_web_search":
             client_ev, result_text = await exec_quick_web_search(args)
         elif name in ("deep_action", "run_full_assistant_task"):

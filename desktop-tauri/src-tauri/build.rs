@@ -14,6 +14,7 @@ fn main() {
                 "set_startup_enabled",
                 "set_privacy_mode",
                 "set_clipboard_watch",
+                "show_notification",
             ]),
         ),
     )

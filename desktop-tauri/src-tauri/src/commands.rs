@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_notification::NotificationExt;
 
 const TRUSTED_HOST: &str = "a3mely-ai.vercel.app";
 
@@ -20,6 +21,9 @@ const ALLOWED_LOCAL_ACTIONS: &[&str] = &[
     "system_stats",
     "status",
     "lock",
+    "type_text",
+    "press_keys",
+    "mouse_action",
 ];
 
 pub struct AppState {
@@ -206,4 +210,17 @@ pub fn set_clipboard_watch(win: WebviewWindow, state: State<'_, AppState>, enabl
     cfg.clipboard_watch = enabled;
     save_config(&cfg);
     json!({ "ok": true, "clipboard_watch": enabled })
+}
+
+#[tauri::command]
+pub fn show_notification(app: AppHandle, win: WebviewWindow, title: String, body: String) -> bool {
+    if !is_trusted_window(&win) {
+        return false;
+    }
+    app.notification()
+        .builder()
+        .title(if title.trim().is_empty() { "A3MELY | اعملي" } else { title.trim() })
+        .body(body.trim())
+        .show()
+        .is_ok()
 }

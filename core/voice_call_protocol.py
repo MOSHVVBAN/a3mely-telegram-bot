@@ -27,7 +27,7 @@ def build_voice_call_setup(
     enable_tools: bool = True,
 ) -> dict[str, Any]:
     """Build Gemini Live setup payload with snappy VAD for instant command response."""
-    resolved_voice = (voice_name or os.getenv("VOICE_CALL_VOICE", "Aoede")).strip() or "Aoede"
+    resolved_voice = (voice_name or os.getenv("VOICE_CALL_VOICE", "Zephyr")).strip() or "Zephyr"
     setup: dict[str, Any] = {
         "model": model_name,
         "generationConfig": {

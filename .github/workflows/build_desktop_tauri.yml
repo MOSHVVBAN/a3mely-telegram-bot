@@ -53,8 +53,8 @@ jobs:
           exe = Path('static/A3MELY-PC-Agent.exe')
           data = exe.read_bytes()
           meta = {
-              'version_code': 37,
-              'version_name': '5.4',
+              'version_code': 38,
+              'version_name': '5.5',
               'engine': 'tauri-v2',
               'size_bytes': len(data),
               'size_mb': round(len(data) / (1024 * 1024), 2),

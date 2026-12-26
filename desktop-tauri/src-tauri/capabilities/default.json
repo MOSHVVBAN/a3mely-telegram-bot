@@ -25,6 +25,7 @@
     "core:window:allow-show",
     "core:window:allow-hide",
     "autostart:default",
+    "notification:default",
     "allow-a3mely-commands"
   ]
 }

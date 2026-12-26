@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
-pub const PC_AGENT_VERSION: u32 = 37;
-pub const PC_AGENT_VERSION_NAME: &str = "5.4";
+pub const PC_AGENT_VERSION: u32 = 38;
+pub const PC_AGENT_VERSION_NAME: &str = "5.5";
 pub const DEFAULT_FIREBASE_URL: &str = "https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay";
 const DPAPI_PREFIX: &str = "dpapi:";
 
