@@ -1,10 +1,11 @@
 """A3MELY Lightweight Windows System Tray Agent."""
 
-PC_AGENT_VERSION = 10
-PC_AGENT_VERSION_NAME = "1.9"
+PC_AGENT_VERSION = 11
+PC_AGENT_VERSION_NAME = "2.0"
 DEFAULT_FIREBASE_RELAY_URL = "https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay"
 UPDATE_META_URL = "https://raw.githubusercontent.com/MOSHVVBAN/a3mely-telegram-bot/main/static/pc_agent_meta.json"
 UPDATE_DOWNLOAD_URLS = (
-    "https://media.githubusercontent.com/media/MOSHVVBAN/a3mely-telegram-bot/main/static/A3MELY-PC-Agent.exe",
+    "https://raw.githubusercontent.com/MOSHVVBAN/a3mely-telegram-bot/main/static/A3MELY-PC-Agent.exe",
     "https://github.com/MOSHVVBAN/a3mely-telegram-bot/raw/main/static/A3MELY-PC-Agent.exe",
+    "https://media.githubusercontent.com/media/MOSHVVBAN/a3mely-telegram-bot/main/static/A3MELY-PC-Agent.exe",
 )

@@ -65,29 +65,26 @@ def _sha256_file(path: Path) -> str:
 
 
 def _launch_windows_swap_script(current_exe: Path, new_exe: Path, pid: int) -> None:
-    """Spawn a tiny hidden `.cmd` helper that waits for current PID exit, replaces the exe, and relaunches."""
-    script_path = Path(tempfile.gettempdir()) / f"a3mely_update_{pid}.cmd"
-    cur_str = str(current_exe)
-    new_str = str(new_exe)
-    script_body = (
-        "@echo off\r\n"
-        "chcp 65001 >nul\r\n"
-        f":waitloop\r\n"
-        f"tasklist /FI \"PID eq {int(pid)}\" 2>nul | find /I \"{int(pid)}\" >nul\r\n"
-        "if not errorlevel 1 (\r\n"
-        "  timeout /t 1 /nobreak >nul\r\n"
-        "  goto waitloop\r\n"
-        ")\r\n"
-        "timeout /t 1 /nobreak >nul\r\n"
-        f"move /Y \"{new_str}\" \"{cur_str}\" >nul\r\n"
-        f"start \"\" \"{cur_str}\" --replace\r\n"
-        "del \"%~f0\" >nul 2>&1\r\n"
+    """Spawn a 100% invisible helper that waits for PID exit, swaps the exe, and relaunches."""
+    cur_str = str(current_exe).replace("'", "''")
+    new_str = str(new_exe).replace("'", "''")
+    ps_cmd = (
+        f"try {{ Wait-Process -Id {int(pid)} -Timeout 25 -ErrorAction SilentlyContinue }} catch {{}}; "
+        f"Start-Sleep -Milliseconds 400; "
+        f"Move-Item -LiteralPath '{new_str}' -Destination '{cur_str}' -Force; "
+        f"Start-Process -FilePath '{cur_str}' -ArgumentList '--replace'"
     )
-    script_path.write_text(script_body, encoding="utf-8")
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 0  # SW_HIDE
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     subprocess.Popen(
-        ["cmd.exe", "/c", str(script_path)],
+        ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+        startupinfo=si,
         creationflags=creationflags,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         close_fds=True,
     )
 
@@ -117,7 +114,7 @@ def download_and_apply_update(
     ok, dl_err = download_file_resilient(
         UPDATE_DOWNLOAD_URLS,
         staged_exe,
-        timeout=180.0,
+        timeout=25.0,
         on_progress=on_progress,
     )
     if not ok or not staged_exe.is_file():

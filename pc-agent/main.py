@@ -167,7 +167,7 @@ class A3melyPcAgent:
         return True, f"⬆️ جاري تحميل وتثبيت النسخة الجديدة (v{info['latest_name']}) وإعادة تشغيل التطبيق تلقائياً..."
 
     def _background_update_loop(self) -> None:
-        if self._stop.wait(15.0):
+        if self._stop.wait(8.0):
             return
         while not self._stop.is_set():
             try:
@@ -178,16 +178,27 @@ class A3melyPcAgent:
                     )
                     self._available_update = info
                     self._refresh_ui()
-                    if first_seen and self.cfg.is_paired():
+                    if first_seen:
+                        ver_lbl = f"v{info['latest_name']}"
+                        if self.dashboard:
+                            self.dashboard.record_activity(f"⬆️ تحديث جديد متاح ({ver_lbl}) — اضغط للتحديث")
+                        if self.tray and self.tray.icon is not None:
+                            try:
+                                self.tray.icon.notify(
+                                    f"تتوفر نسخة جديدة ({ver_lbl}) — اضغط للتحديث السريع.",
+                                    "تحديث جديد لبرنامج A3MELY",
+                                )
+                            except Exception:
+                                pass
                         show_copilot_popup(
-                            "تحديث جديد لتطبيق اعملي",
-                            f"تتوفر نسخة جديدة (v{info['latest_name']}) — يمكنك التحديث بضغطة واحدة بدون حذف التطبيق.",
+                            "تحديث جديد لبرنامج A3MELY",
+                            f"تتوفر نسخة جديدة ({ver_lbl}) — اضغط «تحديث الآن» للتثبيت السريع في ثواني.",
                             action_label="تحديث الآن",
                             on_action=self._open_update_dialog,
                         )
             except Exception:
                 pass
-            if self._stop.wait(6 * 3600):
+            if self._stop.wait(30 * 60):
                 break
 
     def _on_clipboard_clip(self, text: str, clip_kind: str) -> None:

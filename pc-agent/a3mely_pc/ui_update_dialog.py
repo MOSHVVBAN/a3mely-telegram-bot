@@ -1,7 +1,8 @@
-"""In-place one-click update dialog with live progress for A3MELY PC Companion."""
+"""Modern Monochrome Obsidian one-click updater window with live progress bar & speed."""
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any, Callable
 
 from a3mely_pc import PC_AGENT_VERSION_NAME
@@ -10,13 +11,21 @@ from a3mely_pc.updater import check_for_update, download_and_apply_update
 _UPDATE_LOCK = threading.Lock()
 _UPDATE_OPEN = False
 
+_BG = "#09090b"
+_SURFACE = "#18181b"
+_BORDER = "#27272a"
+_FG = "#fafafa"
+_MUTED = "#a1a1aa"
+_GREEN = "#22c55e"
+_RED = "#f87171"
+
 
 def show_update_dialog(
     on_shutdown: Callable[[], None] | None = None,
     *,
     apply_icon: Callable[[Any], None] | None = None,
 ) -> None:
-    """In-place one-click updater window with live progress (no manual uninstall/re-download)."""
+    """In-place one-click updater window with live progress bar (no black console flash)."""
     global _UPDATE_OPEN
     with _UPDATE_LOCK:
         if _UPDATE_OPEN:
@@ -32,7 +41,7 @@ def show_update_dialog(
             root.title("A3MELY | تحديث التطبيق")
             if apply_icon:
                 apply_icon(root)
-            root.configure(bg="#0f172a")
+            root.configure(bg=_BG)
             root.resizable(False, False)
             try:
                 root.attributes("-topmost", True)
@@ -41,37 +50,53 @@ def show_update_dialog(
             except Exception:
                 pass
 
-            width, height = 400, 220
+            w, h = 420, 240
             sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-            root.geometry(f"{width}x{height}+{max(20, (sw - width) // 2)}+{max(20, (sh - height) // 2)}")
+            root.geometry(f"{w}x{h}+{max(20, (sw - w) // 2)}+{max(20, (sh - h) // 2)}")
+
+            card = tk.Frame(root, bg=_SURFACE, padx=20, pady=18, highlightthickness=1, highlightbackground=_BORDER)
+            card.pack(fill="both", expand=True, padx=14, pady=14)
 
             tk.Label(
-                root,
-                text=f"تحديث تطبيق اعملي (النسخة الحالية v{PC_AGENT_VERSION_NAME})",
-                fg="#38bdf8",
-                bg="#0f172a",
+                card,
+                text=f"تحديث A3MELY (النسخة الحالية v{PC_AGENT_VERSION_NAME})",
+                fg=_FG,
+                bg=_SURFACE,
                 font=("Segoe UI", 11, "bold"),
-            ).pack(pady=(20, 8))
+            ).pack(pady=(2, 8))
 
-            status_var = tk.StringVar(value="⏳ جاري البحث عن أحدث نسخة...")
+            status_var = tk.StringVar(value="جاري البحث عن أحدث نسخة...")
             status_lbl = tk.Label(
-                root,
+                card,
                 textvariable=status_var,
-                fg="#e2e8f0",
-                bg="#0f172a",
+                fg=_MUTED,
+                bg=_SURFACE,
                 font=("Segoe UI", 9, "bold"),
                 wraplength=350,
                 justify="center",
             )
-            status_lbl.pack(pady=(6, 14), padx=18)
+            status_lbl.pack(pady=(2, 12))
 
-            btn_frame = tk.Frame(root, bg="#0f172a")
-            btn_frame.pack(pady=(0, 12))
+            # Clean custom progress bar (0..100%)
+            bar_w = 340
+            bar_canvas = tk.Canvas(card, width=bar_w, height=8, bg=_BORDER, highlightthickness=0)
+            bar_fill = bar_canvas.create_rectangle(0, 0, 0, 8, fill=_FG, width=0)
+            bar_canvas.pack(pady=(0, 14))
+
+            def _set_bar(pct: int) -> None:
+                clamped = max(0, min(100, int(pct)))
+                bar_canvas.coords(bar_fill, 0, 0, int(bar_w * clamped / 100), 8)
+
+            btn_frame = tk.Frame(card, bg=_SURFACE)
+            btn_frame.pack(pady=(2, 0))
             action_btn = tk.Button(
                 btn_frame,
                 text="تحديث الآن",
-                bg="#0284c7",
-                fg="white",
+                bg=_FG,
+                fg=_BG,
+                activebackground="#e4e4e7",
+                activeforeground=_BG,
+                disabledforeground="#71717a",
                 font=("Segoe UI", 10, "bold"),
                 relief="flat",
                 cursor="hand2",
@@ -83,8 +108,10 @@ def show_update_dialog(
                 btn_frame,
                 text="إغلاق",
                 command=root.destroy,
-                bg="#334155",
-                fg="white",
+                bg=_BORDER,
+                fg=_FG,
+                activebackground="#3f3f46",
+                activeforeground=_FG,
                 font=("Segoe UI", 10),
                 relief="flat",
                 cursor="hand2",
@@ -96,21 +123,24 @@ def show_update_dialog(
             state: dict[str, Any] = {"meta": None}
 
             def _start_download() -> None:
-                action_btn.configure(state="disabled", text="جاري التحميل...")
-                status_lbl.configure(fg="#38bdf8")
-                status_var.set("⬇️ جاري تحميل التحديث...")
+                action_btn.configure(state="disabled", text="جاري التحميل...", bg=_BORDER, fg=_MUTED)
+                status_lbl.configure(fg=_FG)
+                status_var.set("جاري تحميل التحديث...")
+                t0 = time.monotonic()
 
                 def _dl_worker() -> None:
                     def _prog(done: int, total: int) -> None:
                         pct = int((done / total) * 100) if total > 0 else 0
                         mb = done / (1024 * 1024)
+                        elapsed = max(0.2, time.monotonic() - t0)
+                        speed = mb / elapsed
                         txt = (
-                            f"⬇️ جاري التحميل... {pct}% ({mb:.1f} MB)"
+                            f"جاري التحميل: {pct}%  •  {mb:.1f} MB  ({speed:.1f} MB/s)"
                             if total
-                            else f"⬇️ جاري التحميل... ({mb:.1f} MB)"
+                            else f"جاري التحميل: {mb:.1f} MB  ({speed:.1f} MB/s)"
                         )
                         try:
-                            root.after(0, lambda t=txt: root.winfo_exists() and status_var.set(t))
+                            root.after(0, lambda t=txt, p=pct: root.winfo_exists() and (status_var.set(t), _set_bar(p)))
                         except Exception:
                             pass
 
@@ -121,12 +151,14 @@ def show_update_dialog(
                     def _done() -> None:
                         if not root.winfo_exists():
                             return
-                        status_lbl.configure(fg="#4ade80" if ok else "#f87171")
-                        status_var.set(f"✅ {msg}" if ok else f"❌ {msg}")
+                        status_lbl.configure(fg=_GREEN if ok else _RED)
+                        status_var.set(f"✓ {msg}" if ok else f"✕ {msg}")
                         if ok:
-                            root.after(1500, root.destroy)
+                            _set_bar(100)
+                            bar_canvas.itemconfig(bar_fill, fill=_GREEN)
+                            root.after(1200, root.destroy)
                         else:
-                            action_btn.configure(state="normal", text="إعادة المحاولة")
+                            action_btn.configure(state="normal", text="إعادة المحاولة", bg=_FG, fg=_BG)
 
                     try:
                         root.after(0, _done)
@@ -139,34 +171,35 @@ def show_update_dialog(
 
             def _check_worker() -> None:
                 info = check_for_update()
+                state["meta"] = info
 
-                def _show_check() -> None:
+                def _apply() -> None:
                     if not root.winfo_exists():
                         return
                     if info.get("error"):
-                        status_lbl.configure(fg="#f87171")
-                        status_var.set(f"❌ {info['error']}")
-                    elif info.get("available"):
-                        state["meta"] = info
-                        status_lbl.configure(fg="#4ade80")
-                        sz = f" ({info['size_mb']:.1f} MB)" if info.get("size_mb") else ""
-                        status_var.set(
-                            f"🎉 يتوفر تحديث جديد v{info['latest_name']}{sz}\n"
-                            "سيتم التحديث وإعادة التشغيل تلقائياً."
-                        )
-                        action_btn.configure(state="normal")
+                        status_lbl.configure(fg=_RED)
+                        status_var.set(str(info["error"]))
+                        return
+                    if info.get("available"):
+                        ver = info.get("latest_name", "")
+                        sz = float(info.get("size_mb") or 0.0)
+                        sz_txt = f" ({sz:.1f} MB)" if sz > 0 else ""
+                        status_lbl.configure(fg=_GREEN)
+                        status_var.set(f"تحديث جديد متاح: v{ver}{sz_txt} — تحديث سريع بدون حذف الإعدادات")
+                        action_btn.configure(state="normal", text=f"تحديث إلى v{ver}", bg=_FG, fg=_BG)
                         action_btn.pack(side="left", padx=6)
                     else:
-                        status_lbl.configure(fg="#4ade80")
-                        status_var.set(f"✅ لديك أحدث نسخة بالفعل (v{PC_AGENT_VERSION_NAME}).")
+                        status_lbl.configure(fg=_GREEN)
+                        status_var.set(f"لديك أحدث نسخة بالفعل (v{PC_AGENT_VERSION_NAME}) ✓")
+                        _set_bar(100)
+                        bar_canvas.itemconfig(bar_fill, fill=_GREEN)
 
                 try:
-                    root.after(0, _show_check)
+                    root.after(0, _apply)
                 except Exception:
                     pass
 
             threading.Thread(target=_check_worker, daemon=True).start()
-            root.lift()
             root.mainloop()
         except Exception:
             pass
