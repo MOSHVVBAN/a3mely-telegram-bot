@@ -116,6 +116,19 @@ async function generatePairCode(device, boxId) {
   }
 }
 
+export async function runLocalPcAction(action, params = {}) {
+  const api = window.pywebview?.api;
+  if (!api?.execute_local_command) {
+    return { ok: false, local: false, message: 'Desktop bridge unavailable', data: {}, ms: 0 };
+  }
+  try {
+    const res = await api.execute_local_command(String(action || ''), params || {});
+    return { local: true, ...(res || { ok: false, message: '', data: {}, ms: 0 }) };
+  } catch (err) {
+    return { ok: false, local: true, message: String(err || ''), data: {}, ms: 0 };
+  }
+}
+
 function initDesktopNativeFeel() {
   if (!window.pywebview?.api) return;
   document.documentElement.classList.add('is-desktop-app');
@@ -131,6 +144,51 @@ function initDesktopNativeFeel() {
   const pcPair = document.getElementById('dev-pc-pair-btn');
   if (pcDl) pcDl.style.display = 'none';
   if (pcPair) pcPair.style.display = 'none';
+  initDesktopSettingsCard();
+}
+
+async function initDesktopSettingsCard() {
+  const api = window.pywebview?.api;
+  const card = document.getElementById('desktop-app-settings-card');
+  if (!api?.get_desktop_settings || !card) return;
+  try {
+    const st = await api.get_desktop_settings();
+    if (!st?.trusted) return;
+    card.style.display = '';
+    const verEl = document.getElementById('desktop-app-version-label');
+    if (verEl && st.version) verEl.textContent = `الإصدار v${st.version} • اختصار الفتح: Ctrl+Shift+A • تحليل الشاشة: Alt+Space`;
+    const wsEl = document.getElementById('desktop-workspace-path');
+    if (wsEl && st.workspace_dir) wsEl.textContent = st.workspace_dir;
+
+    const stToggle = document.getElementById('desktop-startup-toggle');
+    const prToggle = document.getElementById('desktop-privacy-toggle');
+    const cbToggle = document.getElementById('desktop-clipboard-toggle');
+    if (stToggle) stToggle.checked = !!st.startup_enabled;
+    if (prToggle) prToggle.checked = !!st.privacy_mode;
+    if (cbToggle) cbToggle.checked = !!st.clipboard_watch;
+
+    if (card.dataset.bound !== '1') {
+      card.dataset.bound = '1';
+      stToggle?.addEventListener('change', async () => {
+        const res = await api.set_startup_enabled?.(stToggle.checked);
+        if (res?.message) showToast(res.message);
+      });
+      prToggle?.addEventListener('change', async () => {
+        await api.set_privacy_mode?.(prToggle.checked);
+        showToast(prToggle.checked ? 'تم تفعيل وضع الخصوصية 🔒' : 'تم إيقاف وضع الخصوصية');
+      });
+      cbToggle?.addEventListener('change', async () => {
+        await api.set_clipboard_watch?.(cbToggle.checked);
+        showToast(cbToggle.checked ? 'تم تفعيل مراقب الحافظة الذكي' : 'تم إيقاف مراقب الحافظة');
+      });
+      document.getElementById('desktop-workspace-btn')?.addEventListener('click', () => {
+        api.pick_workspace_folder?.();
+      });
+      document.getElementById('desktop-update-btn')?.addEventListener('click', () => {
+        api.check_update?.();
+      });
+    }
+  } catch (_) {}
 }
 
 export function initWebDevicesSettings() {

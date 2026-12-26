@@ -80,6 +80,8 @@ class PcCommandRouter:
                 }
 
             if act == "capture_screen":
+                if self.cfg.privacy_mode:
+                    return False, "وضع الخصوصية مفعّل حالياً على الكمبيوتر 🔒 — تم منع التقاط الشاشة.", {}
                 img_b64, win = capture_screen_b64(
                     quality=int(p.get("quality") or 72),
                     max_width=int(p.get("max_width") or 1600),
@@ -286,6 +288,45 @@ class PcCommandRouter:
             if act == "windows_list":
                 wins = list_open_windows(limit=int(p.get("limit") or 25))
                 return True, f"🪟 النوافذ المفتوحة حالياً ({len(wins)})", {"windows": wins}
+
+            if act == "brightness_control":
+                from a3mely_pc.win_deep_control import control_pc_brightness
+
+                raw_lvl = p.get("level")
+                lvl = int(raw_lvl) if raw_lvl is not None and str(raw_lvl).strip() != "" else None
+                return control_pc_brightness(
+                    action=str(p.get("brightness_action") or p.get("command") or p.get("mode") or "get"),
+                    level=lvl,
+                    step=int(p.get("step") or 15),
+                )
+
+            if act == "window_control":
+                from a3mely_pc.win_deep_control import control_pc_window
+
+                return control_pc_window(
+                    action=str(p.get("window_action") or p.get("command") or p.get("mode") or ""),
+                    query=str(p.get("query") or p.get("app_name") or p.get("window") or ""),
+                )
+
+            if act == "system_stats":
+                from a3mely_pc.win_deep_control import get_pc_system_stats
+
+                st = get_pc_system_stats()
+                summary = (
+                    f"💻 CPU: {st['cpu_pct']}% | RAM: {st['ram_used_gb']}/{st['ram_total_gb']} GB ({st['ram_pct']}%) | "
+                    f"C: {st['disk_free_gb']} GB متاح | البطارية: {st['battery_pct']}%"
+                )
+                return True, summary, st
+
+            if act == "capture_window":
+                if self.cfg.privacy_mode:
+                    return False, "وضع الخصوصية مفعّل حالياً على الكمبيوتر 🔒 — تم منع التقاط الشاشة.", {}
+                from a3mely_pc.win_deep_control import capture_active_window_b64
+
+                return capture_active_window_b64(
+                    quality=int(p.get("quality") or 75),
+                    max_width=int(p.get("max_width") or 1600),
+                )
 
             if act == "files_list":
                 data = list_workspace_files(self.cfg.workspace_dir, subpath=str(p.get("subpath") or ""))

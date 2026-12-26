@@ -90,6 +90,7 @@ def build_voice_call_router() -> APIRouter:
             return
 
         user_name = (websocket.query_params.get("name") or "")[:40]
+        is_desktop = str(websocket.query_params.get("desktop") or "").strip() in ("1", "true", "yes")
         await websocket.accept()
 
         try:
@@ -216,7 +217,7 @@ def build_voice_call_router() -> APIRouter:
                                     "names": [str(fc.get("name") or "") for fc in fn_calls],
                                 })
                                 client_actions, tool_resp = await execute_voice_call_tools_parallel(
-                                    fn_calls, user_id=uid, recent_turns=recent_turns
+                                    fn_calls, user_id=uid, recent_turns=recent_turns, is_desktop=is_desktop
                                 )
                                 for act in client_actions:
                                     await websocket.send_json(act)

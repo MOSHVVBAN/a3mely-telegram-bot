@@ -113,6 +113,10 @@ class PcTrayApp:
         on_quit: Callable[[], None],
         is_focus_active: Callable[[], bool],
         get_update_label: Callable[[], str] | None = None,
+        on_unpair: Callable[[], None] | None = None,
+        on_toggle_startup: Callable[[], None] | None = None,
+        is_startup_on: Callable[[], bool] | None = None,
+        on_toggle_privacy: Callable[[], None] | None = None,
     ) -> None:
         self.cfg = cfg
         self._on_pair = on_pair
@@ -126,6 +130,10 @@ class PcTrayApp:
         self._on_quit = on_quit
         self._is_focus_active = is_focus_active
         self._get_update_label = get_update_label
+        self._on_unpair = on_unpair
+        self._on_toggle_startup = on_toggle_startup
+        self._is_startup_on = is_startup_on
+        self._on_toggle_privacy = on_toggle_privacy
         self.icon: pystray.Icon | None = None
 
     def _build_menu(self) -> pystray.Menu:
@@ -136,7 +144,7 @@ class PcTrayApp:
         upd_txt = self._get_update_label() if self._get_update_label else "التحقق من التحديثات"
         items: list = []
         if self._on_open_dashboard:
-            items.append(pystray.MenuItem("فتح A3MELY", lambda _i, _m: self._on_open_dashboard(), default=True))
+            items.append(pystray.MenuItem("فتح A3MELY (Ctrl+Shift+A)", lambda _i, _m: self._on_open_dashboard(), default=True))
         if self._on_toggle_hud:
             items.append(pystray.MenuItem("الشريط العائم", lambda _i, _m: self._on_toggle_hud()))
         items.extend([
@@ -144,14 +152,27 @@ class PcTrayApp:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("تحليل الشاشة الآن", lambda _i, _m: self._on_copilot_now()),
             pystray.MenuItem("إرسال ملف فوري", lambda _i, _m: self._on_send_file()),
+            pystray.MenuItem("اختيار فولدر مساحة العمل", lambda _i, _m: self._on_pick_workspace()),
             pystray.MenuItem("فتح فولدر التنزيلات", lambda _i, _m: open_folder_in_explorer(self.cfg.drop_dir)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(clip_txt, lambda _i, _m: self._on_toggle_clipboard()),
+            pystray.MenuItem(
+                "وضع الخصوصية: مفعّل 🔒" if self.cfg.privacy_mode else "وضع الخصوصية: متوقف",
+                lambda _i, _m: self._on_toggle_privacy() if self._on_toggle_privacy else None,
+                enabled=self._on_toggle_privacy is not None,
+            ),
+            pystray.MenuItem(
+                "التشغيل مع ويندوز: مفعّل ✓" if (self._is_startup_on and self._is_startup_on()) else "التشغيل مع ويندوز: متوقف",
+                lambda _i, _m: self._on_toggle_startup() if self._on_toggle_startup else None,
+                enabled=self._on_toggle_startup is not None,
+            ),
             pystray.MenuItem(focus_txt, lambda _i, _m: None, enabled=False),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(upd_txt, lambda _i, _m: self._on_update()),
         ])
-        if not paired:
+        if paired and self._on_unpair:
+            items.append(pystray.MenuItem("إلغاء الربط / تغيير الحساب", lambda _i, _m: self._on_unpair()))
+        elif not paired:
             items.append(pystray.MenuItem("ربط حساب A3MELY", lambda _i, _m: self._on_pair()))
         items.append(pystray.MenuItem("خروج", lambda _i, _m: self._quit()))
         return pystray.Menu(*items)

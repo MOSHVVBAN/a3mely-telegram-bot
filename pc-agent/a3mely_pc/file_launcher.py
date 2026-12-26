@@ -89,8 +89,33 @@ def find_project_or_file(query: str, workspace_dir: str = "") -> Path | None:
     return best_path
 
 
+_BROWSER_EXES = frozenset({"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe", "arc.exe"})
+_PROTECTED_CLOSE_EXES = frozenset({"explorer.exe", "dwm.exe", "csrss.exe", "winlogon.exe", "lsass.exe", "svchost.exe"})
+
+
+def _get_window_exe_name(hwnd: int) -> tuple[int, str]:
+    """Return `(pid, lowercase_exe_name)` for a Win32 window handle using user-mode APIs."""
+    import ctypes
+
+    pid = ctypes.c_ulong(0)
+    ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return 0, ""
+    hproc = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not hproc:
+        return int(pid.value), ""
+    try:
+        buf = ctypes.create_unicode_buffer(512)
+        size = ctypes.c_ulong(512)
+        if ctypes.windll.kernel32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(size)):
+            return int(pid.value), Path(buf.value).name.lower()
+        return int(pid.value), ""
+    finally:
+        ctypes.windll.kernel32.CloseHandle(hproc)
+
+
 def close_windows_by_title(keywords: list[str]) -> int:
-    """Gracefully send WM_CLOSE (<5ms) to any visible top-level window matching keywords."""
+    """Gracefully send WM_CLOSE (<5ms) to matching user windows, never closing A3MELY itself or unrelated browsers."""
     if sys.platform != "win32":
         return 0
     import ctypes
@@ -98,10 +123,15 @@ def close_windows_by_title(keywords: list[str]) -> int:
     user32 = ctypes.windll.user32
     WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
     WM_CLOSE = 0x0010
+    my_pid = os.getpid()
     closed = 0
     clean_keys = [k for k in (normalize_app_text(x) for x in keywords) if len(k) >= 3]
     if not clean_keys:
         return 0
+    wants_browser = any(
+        any(b in k for b in ("chrome", "edge", "brave", "firefox", "opera", "كروم", "ايدج", "بريف", "فايرفوكس", "اوبرا"))
+        for k in clean_keys
+    )
 
     def _cb(hwnd, _lp):
         nonlocal closed
@@ -115,6 +145,11 @@ def close_windows_by_title(keywords: list[str]) -> int:
             user32.GetWindowTextW(hwnd, buf, ln + 1)
             title_norm = normalize_app_text(buf.value)
             if any(k in title_norm for k in clean_keys):
+                pid, exe_name = _get_window_exe_name(int(hwnd))
+                if pid == my_pid or exe_name in _PROTECTED_CLOSE_EXES:
+                    return True
+                if exe_name in _BROWSER_EXES and not wants_browser:
+                    return True
                 user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
                 closed += 1
         except Exception:

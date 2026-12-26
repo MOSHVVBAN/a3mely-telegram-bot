@@ -347,10 +347,40 @@ def build_pc_smart_tools(user_id: int, tz: ZoneInfo, _mark, bot=None, chat_id: i
 
         return f"⚠️ فئة غير معروفة: {cat}"
 
+    async def control_pc_windows_brightness_and_stats(
+        category: str,
+        action: str = "",
+        query: str = "",
+        level: int = -1,
+    ) -> str:
+        """Deep Windows PC control for Brightness, Window Management, and Live System Stats.
+        - category='brightness': action='get' | 'set' (level 0-100) | 'up' | 'down'.
+        - category='window': action='minimize_all' | 'minimize' | 'maximize' | 'restore' | 'focus' | 'snap_left' | 'snap_right' | 'pin' | 'unpin' (optional `query` window/app name).
+        - category='stats': returns live CPU %, RAM GB/%, Disk free GB, Battery %, and Uptime."""
+        cat = (category or "").strip().lower()
+        act = (action or "").strip().lower()
+        _mark("control_pc_windows_brightness_and_stats", category=cat, action=act)
+        if cat == "brightness":
+            p = {"brightness_action": act or ("set" if level >= 0 else "get")}
+            if level >= 0:
+                p["level"] = max(0, min(100, int(level)))
+            _, msg, _ = await send_command_to_pc(user_id, "brightness_control", p, timeout_sec=15.0)
+            return msg
+        if cat == "window":
+            _, msg, _ = await send_command_to_pc(
+                user_id, "window_control", {"window_action": act or "minimize_all", "query": query}, timeout_sec=15.0
+            )
+            return msg
+        if cat == "stats":
+            _, msg, _ = await send_command_to_pc(user_id, "system_stats", {}, timeout_sec=15.0)
+            return msg
+        return f"⚠️ فئة غير معروفة: {cat}"
+
     return [
         find_installed_pc_apps,
         launch_or_close_pc_app,
         browse_or_open_website_smart,
         manage_pc_alarms_and_timers,
         control_pc_media_notes_and_study,
+        control_pc_windows_brightness_and_stats,
     ]

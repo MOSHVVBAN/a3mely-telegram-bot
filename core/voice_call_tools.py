@@ -134,10 +134,13 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
                     "type": "STRING",
                     "enum": [
                         "play_pause", "next", "prev", "vol_up", "vol_down", "mute", "set_volume",
+                        "brightness_up", "brightness_down", "set_brightness",
+                        "minimize_all", "minimize", "maximize", "snap_left", "snap_right",
+                        "focus_window", "pin_window", "unpin_window", "system_stats",
                         "flashlight", "ringer", "find_phone", "lock", "sleep", "focus_mode", "toggle_theme",
                     ],
                 },
-                "value": {"type": "STRING", "description": "For set_volume pass percentage 0-100 (e.g. '50' for half); for flashlight/ringer pass 'on'/'off'/'silent'."},
+                "value": {"type": "STRING", "description": "Percentage 0-100 for set_volume/set_brightness, window/app name for focus_window, or 'on'/'off'/'silent' for flashlight/ringer."},
                 "target": {"type": "STRING", "enum": ["auto", "pc", "phone", "both"]},
             },
             "required": ["action"],
@@ -178,6 +181,7 @@ async def _run_single_tool(
     user_id: int,
     fc: dict[str, Any],
     recent_turns: list[str] | None = None,
+    is_desktop: bool = False,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     """Run a single Gemini Live functionCall and return `(client_event, functionResponse_item)`."""
     name = str(fc.get("name") or "").strip()
@@ -187,17 +191,35 @@ async def _run_single_tool(
 
     try:
         if name == "open_website":
-            client_ev, result_text = await exec_open_website(user_id, args)
+            client_ev, result_text = (
+                await exec_open_website(user_id, args, is_desktop=True)
+                if is_desktop
+                else await exec_open_website(user_id, args)
+            )
         elif name == "open_app":
-            client_ev, result_text = await exec_open_app(user_id, args)
+            client_ev, result_text = (
+                await exec_open_app(user_id, args, is_desktop=True)
+                if is_desktop
+                else await exec_open_app(user_id, args)
+            )
         elif name == "open_file_or_project":
-            from pc.pc_bridge import send_command_to_pc
-
             q_name = str(args.get("name") or "").strip()
             a_name = str(args.get("app_name") or "").strip()
-            ok, msg, _ = await send_command_to_pc(user_id, "file_open", {"query": q_name, "app_name": a_name}, timeout_sec=10.0)
-            client_ev = {"type": "call_action", "action": "badge", "label": f"تم فتح {q_name}"} if ok else None
-            result_text = msg or f"تم فتح {q_name}."
+            if is_desktop:
+                client_ev = {
+                    "type": "call_action",
+                    "action": "pc_local_exec",
+                    "pc_action": "file_open",
+                    "params": {"query": q_name, "app_name": a_name},
+                    "label": f"فتح {q_name}",
+                }
+                result_text = f"تم فتح {q_name}."
+            else:
+                from pc.pc_bridge import send_command_to_pc
+
+                ok, msg, _ = await send_command_to_pc(user_id, "file_open", {"query": q_name, "app_name": a_name}, timeout_sec=10.0)
+                client_ev = {"type": "call_action", "action": "badge", "label": f"تم فتح {q_name}"} if ok else None
+                result_text = msg or f"تم فتح {q_name}."
         elif name == "play_media_or_video":
             client_ev, result_text = await exec_play_media(user_id, args)
         elif name == "manage_alarm_or_timer":
@@ -205,7 +227,11 @@ async def _run_single_tool(
         elif name == "manage_tasks_and_notes":
             client_ev, result_text = await exec_tasks_and_notes(user_id, args)
         elif name == "device_quick_control":
-            client_ev, result_text = await exec_device_quick_control(user_id, args)
+            client_ev, result_text = (
+                await exec_device_quick_control(user_id, args, is_desktop=True)
+                if is_desktop
+                else await exec_device_quick_control(user_id, args)
+            )
         elif name == "quick_web_search":
             client_ev, result_text = await exec_quick_web_search(args)
         elif name in ("deep_action", "run_full_assistant_task"):
@@ -262,6 +288,7 @@ async def execute_voice_call_tools_parallel(
     *,
     user_id: int,
     recent_turns: list[str] | None = None,
+    is_desktop: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """Execute ALL functionCalls concurrently via `asyncio.gather`.
 
@@ -273,7 +300,7 @@ async def execute_voice_call_tools_parallel(
     valid = _merge_browser_app_into_web_calls(valid)
 
     results = await asyncio.gather(
-        *(_run_single_tool(user_id, fc, recent_turns=recent_turns) for fc in valid),
+        *(_run_single_tool(user_id, fc, recent_turns=recent_turns, is_desktop=is_desktop) for fc in valid),
         return_exceptions=False,
     )
     client_events: list[dict[str, Any]] = []

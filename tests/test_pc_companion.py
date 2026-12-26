@@ -352,5 +352,229 @@ class TestPcCompanionSuite(unittest.IsolatedAsyncioTestCase):
         self.assertIn('bitmap_format="bmp"', icon_script)
 
 
+class TestPcAgentSecurityStandalone(unittest.TestCase):
+    """Zero-dependency security hardening tests for pc-agent (runs in any CI environment)."""
+
+    def test_pc_security_hardening_invariants(self) -> None:
+        from a3mely_pc import UPDATE_DOWNLOAD_URLS, UPDATE_META_URL
+        from a3mely_pc.clipboard_watcher import classify_clipboard_snippet
+        from a3mely_pc.config import AgentConfig, load_config, save_config
+        from a3mely_pc.system_control import save_instant_drop_item
+        from a3mely_pc.ui_webapp_window import DesktopBridgeApi, is_trusted_webapp_url
+        from a3mely_pc.updater import download_and_apply_update
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+
+            # 1. WebView2 bridge origin isolation
+            self.assertTrue(is_trusted_webapp_url("https://a3mely-ai.vercel.app/"))
+            self.assertTrue(is_trusted_webapp_url("https://a3mely-ai.vercel.app/chat?x=1"))
+            self.assertFalse(is_trusted_webapp_url("http://a3mely-ai.vercel.app/"))
+            self.assertFalse(is_trusted_webapp_url("https://a3mely-ai.vercel.app.evil.com/"))
+            self.assertFalse(is_trusted_webapp_url("https://evil.example/"))
+            self.assertFalse(is_trusted_webapp_url(""))
+
+            cfg = AgentConfig(user_id=42, device_token="pc_42_" + "a" * 24, session_secret="sec_123")
+            cur_url = ["https://evil.example/"]
+            paired_calls: list[str] = []
+            api = DesktopBridgeApi(
+                cfg,
+                on_pair_submit=lambda c: (paired_calls.append(c) or True, "ok"),
+                on_toggle_pill=lambda: None,
+                on_check_update=lambda: None,
+                get_current_url=lambda: cur_url[0],
+            )
+            self.assertFalse(api.is_paired())
+            self.assertEqual(api.get_paired_user_id(), 0)
+            self.assertEqual(api.get_version(), "")
+            self.assertFalse(api.auto_pair_with_code("123456")["ok"])
+            self.assertEqual(paired_calls, [])
+
+            cur_url[0] = "https://a3mely-ai.vercel.app/"
+            self.assertTrue(api.is_paired())
+            self.assertEqual(api.get_paired_user_id(), 42)
+            self.assertTrue(bool(api.get_version()))
+            self.assertTrue(api.auto_pair_with_code("123456")["ok"])
+            self.assertEqual(paired_calls, ["123456"])
+
+            # 2. Config persistence roundtrip (DPAPI-ready on Windows, atomic 0o600 everywhere)
+            cfg_path = tmp / "config.json"
+            save_config(cfg, path=cfg_path)
+            reloaded = load_config(path=cfg_path)
+            self.assertEqual(reloaded.device_token, cfg.device_token)
+            self.assertEqual(reloaded.session_secret, cfg.session_secret)
+
+            # 3. Updater uses Vercel /download/* (no private GitHub / HF Space URLs) and mandates valid SHA-256
+            self.assertTrue(UPDATE_META_URL.startswith("https://a3mely-ai.vercel.app/download/"))
+            self.assertTrue(all(u.startswith("https://a3mely-ai.vercel.app/download/") for u in UPDATE_DOWNLOAD_URLS))
+            self.assertNotIn("github.com", UPDATE_META_URL)
+            self.assertNotIn("hf.space", UPDATE_META_URL)
+
+            fake_exe = tmp / "A3MELY-PC-Agent.exe"
+            fake_exe.write_bytes(b"MZ" + b"\x00" * 2_000_100)
+            with (
+                patch("a3mely_pc.updater.sys.platform", "win32"),
+                patch("a3mely_pc.updater.sys.frozen", True, create=True),
+                patch("a3mely_pc.updater.sys.executable", str(fake_exe)),
+                patch(
+                    "a3mely_pc.updater.download_file_resilient",
+                    side_effect=lambda _urls, dest, **_kw: (dest.write_bytes(b"MZ" + b"\x00" * 2_000_100) or True, ""),
+                ),
+            ):
+                ok_no_sha, msg_no_sha = download_and_apply_update(
+                    {"available": True, "latest_name": "9.9", "sha256": ""}
+                )
+                ok_bad_sha, msg_bad_sha = download_and_apply_update(
+                    {"available": True, "latest_name": "9.9", "sha256": "not-a-valid-sha"}
+                )
+            self.assertFalse(ok_no_sha)
+            self.assertIn("SHA-256", msg_no_sha)
+            self.assertFalse(ok_bad_sha)
+            self.assertIn("SHA-256", msg_bad_sha)
+
+            # 4. Instant Drop rejects dangerous URL schemes/CRLF and neutralizes executable drops
+            drop_dir = tmp / "DropsSec"
+            with self.assertRaises(ValueError):
+                save_instant_drop_item({"url": "file:///C:/Windows/System32/cmd.exe"}, drop_dir)
+            with self.assertRaises(ValueError):
+                save_instant_drop_item({"url": "https://example.com\nIconFile=\\\\evil\\share\\x.ico"}, drop_dir)
+            neutralized = save_instant_drop_item(
+                {"filename": "payload.exe", "file_b64": base64.b64encode(b"MZfake").decode("ascii")},
+                drop_dir,
+            )
+            self.assertIsNotNone(neutralized)
+            self.assertTrue(neutralized.name.endswith(".exe.download"))
+            safe_pdf = save_instant_drop_item(
+                {"filename": "notes.pdf", "file_b64": base64.b64encode(b"%PDF-1.4").decode("ascii")},
+                drop_dir,
+            )
+            self.assertIsNotNone(safe_pdf)
+            self.assertEqual(safe_pdf.name, "notes.pdf")
+
+            # 5. Smart Clipboard filters secrets, API keys, private keys, JWTs, and tokenized URLs
+            self.assertIsNone(classify_clipboard_snippet("https://app.example.com/auth?token=supersecret123"))
+            self.assertIsNone(classify_clipboard_snippet("API_KEY=AIzaSyD123456789012345678901234567890\n" + "x" * 90))
+            self.assertIsNone(
+                classify_clipboard_snippet(
+                    "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----"
+                )
+            )
+            self.assertIsNone(
+                classify_clipboard_snippet(
+                    "eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjoxMjN9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+                )
+            )
+            # Legitimate non-secret URL & code still pass
+            self.assertEqual(classify_clipboard_snippet("https://docs.python.org/3/library/"), "url")
+
+    def test_instant_local_bridge_hotkey_and_deep_windows_controls(self) -> None:
+        from a3mely_pc.clipboard_watcher import SmartClipboardWatcher
+        from a3mely_pc.command_router import PcCommandRouter
+        from a3mely_pc.config import AgentConfig
+        from a3mely_pc.screen_capture import SafeAltSpaceHotkeyListener
+        from a3mely_pc.system_control import FocusModeGuard
+        from a3mely_pc.ui_webapp_window import DesktopBridgeApi
+
+        cfg = AgentConfig(user_id=7, device_token="pc_7_" + "b" * 24, session_secret="sec_xyz")
+        router = PcCommandRouter(cfg, FocusModeGuard(), SmartClipboardWatcher(lambda: False, lambda *_: None))
+
+        # 1. Instant <10ms local bridge execution (origin-locked + allowlisted)
+        cur_url = ["https://evil.example/"]
+        api = DesktopBridgeApi(
+            cfg,
+            on_pair_submit=lambda _c: (True, "ok"),
+            on_toggle_pill=lambda: None,
+            on_check_update=lambda: None,
+            get_current_url=lambda: cur_url[0],
+            on_local_command=router.execute,
+        )
+        self.assertFalse(api.execute_local_command("system_stats")["ok"])
+        self.assertFalse(api.get_capabilities()["trusted"])
+
+        cur_url[0] = "https://a3mely-ai.vercel.app/"
+        caps = api.get_capabilities()
+        self.assertTrue(caps["trusted"])
+        self.assertTrue(caps["local_exec"])
+        self.assertIn("brightness_control", caps["allowed_actions"])
+        self.assertIn("window_control", caps["allowed_actions"])
+        self.assertNotIn("shutdown", caps["allowed_actions"])
+        self.assertNotIn("self_update", caps["allowed_actions"])
+
+        # Blocked destructive action
+        res_blocked = api.execute_local_command("shutdown", {})
+        self.assertFalse(res_blocked["ok"])
+
+        # Allowed instant local execution
+        res_stats = api.execute_local_command("system_stats", {})
+        self.assertTrue(res_stats["ok"])
+        self.assertIn("ram_pct", res_stats["data"])
+        self.assertLess(res_stats["ms"], 200)
+
+        # 2. Global Quick-Open Hotkey listener supports Ctrl+Shift+A alongside Alt+Space
+        hk = SafeAltSpaceHotkeyListener(on_trigger=lambda: None, on_quick_open=lambda: None)
+        self.assertEqual(hk.quick_open_shortcut_label, "Ctrl+Shift+A")
+
+        # 3. Deep Windows controls route cleanly (graceful non-Windows message on Linux CI)
+        for act, params in (
+            ("brightness_control", {"brightness_action": "set", "level": 70}),
+            ("window_control", {"window_action": "snap_left"}),
+            ("capture_window", {}),
+        ):
+            ok, msg, _ = router.execute(act, params)
+            self.assertIsInstance(ok, bool)
+            self.assertTrue(bool(msg))
+
+    def test_native_ux_privacy_mode_geometry_and_offline_commands(self) -> None:
+        from a3mely_pc.clipboard_watcher import SmartClipboardWatcher
+        from a3mely_pc.command_router import PcCommandRouter
+        from a3mely_pc.config import AgentConfig
+        from a3mely_pc.desktop_bridge_api import DesktopBridgeApi
+        from a3mely_pc.system_control import FocusModeGuard
+        from a3mely_pc.win_native_ux import (
+            build_offline_html,
+            load_window_geometry,
+            parse_offline_local_command,
+            save_window_geometry,
+        )
+
+        # 1. Privacy Mode blocks remote screen/window captures cleanly
+        cfg = AgentConfig(user_id=9, device_token="pc_9_" + "c" * 24, session_secret="sec_9", privacy_mode=True)
+        router = PcCommandRouter(cfg, FocusModeGuard(), SmartClipboardWatcher(lambda: False, lambda *_: None))
+        ok_scr, msg_scr, _ = router.execute("capture_screen", {})
+        self.assertFalse(ok_scr)
+        self.assertIn("الخصوصية", msg_scr)
+        ok_win, msg_win, _ = router.execute("capture_window", {})
+        self.assertFalse(ok_win)
+        self.assertIn("الخصوصية", msg_win)
+
+        # 2. Desktop Settings Bridge is origin-locked and updates privacy_mode
+        api = DesktopBridgeApi(
+            cfg,
+            on_pair_submit=lambda _c: (True, "ok"),
+            on_toggle_pill=lambda: None,
+            on_check_update=lambda: None,
+            get_current_url=lambda: "https://a3mely-ai.vercel.app/",
+        )
+        st = api.get_desktop_settings()
+        self.assertTrue(st["trusted"])
+        self.assertTrue(st["privacy_mode"])
+
+        # 3. Window geometry persistence clamps cleanly
+        with tempfile.TemporaryDirectory() as tmpdir:
+            gp = Path(tmpdir) / "window_geo.json"
+            save_window_geometry(120, 80, 1320, 820, path=gp)
+            geo = load_window_geometry(path=gp)
+            self.assertEqual((geo["x"], geo["y"], geo["width"], geo["height"]), (120, 80, 1320, 820))
+
+        # 4. Branded offline screen HTML & zero-internet offline command parser
+        html_off = build_offline_html("https://a3mely-ai.vercel.app/")
+        self.assertIn("لا يوجد اتصال بالإنترنت", html_off)
+        self.assertEqual(parse_offline_local_command("الصوت 60"), ("media_control", {"media_action": "set_volume", "level": 60}))
+        self.assertEqual(parse_offline_local_command("السطوع 80"), ("brightness_control", {"brightness_action": "set", "level": 80}))
+        self.assertEqual(parse_offline_local_command("صغر الكل"), ("window_control", {"window_action": "minimize_all"}))
+        self.assertEqual(parse_offline_local_command("افتح كروم"), ("app_launch", {"query": "كروم"}))
+        self.assertEqual(parse_offline_local_command("مؤقت 10 دقائق")[0], "timer_set")
+
+
 if __name__ == "__main__":
     unittest.main()

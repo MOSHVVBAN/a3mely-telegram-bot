@@ -26,6 +26,11 @@ DEFAULT_DISTRACTION_KEYWORDS = (
     "reddit", "netflix", "twitch", "snapchat", "9gag", "shahid", "watch it",
 )
 _BROWSER_CUES = ("chrome", "edge", "firefox", "brave", "opera", "vivaldi", "arc")
+_MAX_DROP_BYTES = 10_000_000
+_DANGEROUS_DROP_EXTS = frozenset({
+    ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
+    ".scr", ".pif", ".com", ".msi", ".msp", ".hta", ".lnk", ".reg", ".wsf",
+})
 
 
 def lock_screen() -> tuple[bool, str]:
@@ -114,8 +119,14 @@ def save_instant_drop_item(item: dict[str, Any], drop_dir: str | Path) -> Path |
     ts_tag = time.strftime("%Y%m%d_%H%M%S")
 
     if file_b64:
+        if len(file_b64) > 14_000_000:
+            raise ValueError("حجم الملف المستلم يتجاوز الحد الآمن (10 MB).")
         raw = base64.b64decode(file_b64)
+        if len(raw) > _MAX_DROP_BYTES:
+            raise ValueError("حجم الملف المستلم يتجاوز الحد الآمن (10 MB).")
         fname = sanitize_filename(str(item.get("filename") or ""), default=f"drop_{ts_tag}.bin")
+        if Path(fname).suffix.lower() in _DANGEROUS_DROP_EXTS:
+            fname = f"{fname}.download"
         dest = target_dir / fname
         if dest.exists():
             dest = target_dir / f"{dest.stem}_{ts_tag}{dest.suffix}"
@@ -123,11 +134,14 @@ def save_instant_drop_item(item: dict[str, Any], drop_dir: str | Path) -> Path |
         return dest
 
     if url_str:
+        from a3mely_pc.pc_web_and_media import validate_http_url
+
+        safe_url = validate_http_url(url_str)
         fname = sanitize_filename(str(item.get("filename") or f"link_{ts_tag}.url"), default=f"link_{ts_tag}.url")
         if not fname.lower().endswith(".url"):
             fname += ".url"
         dest = target_dir / fname
-        dest.write_text(f"[InternetShortcut]\nURL={url_str}\n", encoding="utf-8")
+        dest.write_text(f"[InternetShortcut]\nURL={safe_url}\n", encoding="utf-8")
         return dest
 
     if text_str:

@@ -84,8 +84,24 @@ export function executeVoiceCallAction(overlay, msg) {
     return;
   }
 
+  if (action === 'pc_local_exec' && msg.pc_action && window.pywebview?.api?.execute_local_command) {
+    window.pywebview.api.execute_local_command(String(msg.pc_action), msg.params || {}).then((res) => {
+      pushActionChip(overlay, { label: res?.message || label, ms: Number(res?.ms || ms) });
+    }).catch(() => pushActionChip(overlay, { label, ms }));
+    return;
+  }
+
   if (action === 'open_url' && msg.url) {
     const url = String(msg.url);
+    if (window.pywebview?.api?.execute_local_command) {
+      window.pywebview.api.execute_local_command('web_open', {
+        url,
+        browser: String(msg.browser || ''),
+      }).then((res) => {
+        pushActionChip(overlay, { label, url, ms: Number(res?.ms || ms), blocked: !res?.ok });
+      }).catch(() => pushActionChip(overlay, { label, url, ms }));
+      return;
+    }
     let win = null;
     try {
       win = window.open(url, '_blank', 'noopener,noreferrer');

@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -21,8 +21,7 @@ from a3mely_pc import (
 )
 from a3mely_pc.http_client import classify_network_error, download_file_resilient, http_request_json
 
-
-_FALLBACK_META_URL = "https://github.com/MOSHVVBAN/a3mely-telegram-bot/raw/main/static/pc_agent_meta.json"
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def check_for_update(timeout: float = 6.0) -> dict[str, Any]:
@@ -32,7 +31,7 @@ def check_for_update(timeout: float = 6.0) -> dict[str, Any]:
     ts = int(_time.time())
     best_data: dict[str, Any] | None = None
     last_err = ""
-    for base_url in (_FALLBACK_META_URL, UPDATE_META_URL):
+    for base_url in (UPDATE_META_URL,):
         sep = "&" if "?" in base_url else "?"
         data, status, err = http_request_json("GET", f"{base_url}{sep}t={ts}", timeout=timeout)
         if isinstance(data, dict) and int(data.get("version_code") or 0) > 0:
@@ -86,9 +85,12 @@ def _launch_windows_swap_script(current_exe: Path, new_exe: Path, pid: int) -> N
     new_str = str(new_exe).replace("'", "''")
     ps_cmd = (
         f"try {{ Wait-Process -Id {int(pid)} -Timeout 25 -ErrorAction SilentlyContinue }} catch {{}}; "
+        f"$moved = $false; "
+        f"for ($i = 0; $i -lt 10; $i++) {{ "
         f"Start-Sleep -Milliseconds 400; "
-        f"Move-Item -LiteralPath '{new_str}' -Destination '{cur_str}' -Force; "
-        f"Start-Process -FilePath '{cur_str}' -ArgumentList '--replace'"
+        f"try {{ Move-Item -LiteralPath '{new_str}' -Destination '{cur_str}' -Force -ErrorAction Stop; $moved = $true; break }} catch {{}} "
+        f"}}; "
+        f"if (Test-Path -LiteralPath '{cur_str}') {{ Start-Process -FilePath '{cur_str}' -ArgumentList '--replace' }}"
     )
     si = subprocess.STARTUPINFO()
     si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
@@ -148,7 +150,10 @@ def download_and_apply_update(
 
     try:
         expected_sha = str(info.get("sha256") or "").strip().lower()
-        if expected_sha and _sha256_file(staged_exe) != expected_sha:
+        if not _SHA256_RE.match(expected_sha):
+            staged_exe.unlink(missing_ok=True)
+            return False, "فشل التحقق من توقيع التحديث (SHA-256 مفقود أو غير صالح) — تم إلغاء التثبيت حمايةً لجهازك."
+        if staged_exe.is_symlink() or _sha256_file(staged_exe) != expected_sha:
             staged_exe.unlink(missing_ok=True)
             return False, "فشل التحقق من سلامة ملف التحديث (SHA-256) — جرب مرة أخرى."
 

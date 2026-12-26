@@ -7,6 +7,9 @@ export function buildVoiceCallWsUrl(apiBase, token, userName = '') {
     token: token || '',
     name: (userName || '').slice(0, 40),
   });
+  if (window.pywebview?.api?.execute_local_command) {
+    qs.set('desktop', '1');
+  }
   return `${wsBase}/api/web/call/live?${qs.toString()}`;
 }
 

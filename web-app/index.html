@@ -300,6 +300,44 @@
             <div id="dev-phone-code-box" style="display:none;align-items:center;gap:10px;margin-top:8px;padding:8px 12px;border-radius:8px;background:var(--bg-subtle);font-size:13px;"></div>
           </div>
 
+          <div class="card settings-card" id="desktop-app-settings-card" style="display:none;">
+            <div class="settings-card-head">
+              <h3>إعدادات تطبيق الكمبيوتر</h3>
+              <span class="settings-sub" id="desktop-app-version-label">تطبيق A3MELY لنظام Windows</span>
+            </div>
+            <div class="pref-row">
+              <div>
+                <strong class="pref-title">التشغيل تلقائياً مع ويندوز</strong>
+                <p class="pref-desc">يبدأ في الخلفية فور فتح الجهاز (اختصار الفتح السريع: Ctrl+Shift+A)</p>
+              </div>
+              <input type="checkbox" id="desktop-startup-toggle" />
+            </div>
+            <div class="pref-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+              <div>
+                <strong class="pref-title">وضع الخصوصية 🔒</strong>
+                <p class="pref-desc">إيقاف مراقبة الحافظة ومنع لقطات الشاشة مؤقتاً أثناء الاجتماعات</p>
+              </div>
+              <input type="checkbox" id="desktop-privacy-toggle" />
+            </div>
+            <div class="pref-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+              <div>
+                <strong class="pref-title">مراقب الحافظة الذكي</strong>
+                <p class="pref-desc">تحليل الروابط والأكواد المنسوخة تلقائياً (مع فلترة كاملة للأسرار وكلمات المرور)</p>
+              </div>
+              <input type="checkbox" id="desktop-clipboard-toggle" />
+            </div>
+            <div class="pref-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);flex-wrap:wrap;gap:10px;">
+              <div>
+                <strong class="pref-title">فولدر مساحة العمل</strong>
+                <p class="pref-desc" id="desktop-workspace-path" dir="ltr">—</p>
+              </div>
+              <div class="auth-row-actions">
+                <button type="button" class="small-btn" id="desktop-workspace-btn">تغيير</button>
+                <button type="button" class="small-btn" id="desktop-update-btn">التحقق من التحديث</button>
+              </div>
+            </div>
+          </div>
+
           <div class="card settings-card">
             <div class="settings-card-head">
               <h3>ملخص حسابك</h3>

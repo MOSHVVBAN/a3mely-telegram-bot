@@ -121,6 +121,7 @@ _BOT_THREAD_LOCK = threading.Lock()
 _BOT_THREAD_STARTED = False
 APK_PATH = Path(__file__).parent / "static" / "a3mely-companion.apk"
 PC_EXE_PATH = Path(__file__).parent / "static" / "A3MELY-PC-Agent.exe"
+PC_META_PATH = Path(__file__).parent / "static" / "pc_agent_meta.json"
 
 
 async def _wait_for_free_polling_slot(tg_bot: Bot, max_wait_sec: float = 24.0) -> None:
@@ -357,6 +358,17 @@ def download_pc_agent():
             filename="A3MELY-PC-Agent.exe",
         )
     return HTMLResponse("Windows PC Agent is currently building — try again in a moment.", status_code=404)
+
+
+@api.get("/download/pc-agent-meta.json")
+def download_pc_agent_meta():
+    if PC_META_PATH.exists():
+        return FileResponse(
+            PC_META_PATH,
+            media_type="application/json",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
+    return JSONResponse({"error": "metadata_unavailable"}, status_code=404)
 
 
 @api.get("/oauth/google/callback")

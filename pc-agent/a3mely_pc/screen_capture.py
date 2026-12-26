@@ -17,10 +17,14 @@ from typing import Callable
 IS_WINDOWS = sys.platform == "win32"
 
 _MOD_ALT = 0x0001
+_MOD_CONTROL = 0x0002
+_MOD_SHIFT = 0x0004
 _MOD_NOREPEAT = 0x4000
 _VK_SPACE = 0x20
+_VK_A = 0x41
 _WM_HOTKEY = 0x0312
 _HOTKEY_ID = 0xA301
+_HOTKEY_OPEN_ID = 0xA302
 
 
 def get_active_window_title() -> str:
@@ -42,8 +46,29 @@ def get_active_window_title() -> str:
         return ""
 
 
+def _pick_active_monitor(sct) -> dict:
+    """Pick the monitor containing the foreground window (multi-monitor aware)."""
+    mons = sct.monitors
+    if len(mons) <= 2 or not IS_WINDOWS:
+        return mons[1] if len(mons) > 1 else mons[0]
+    try:
+        from ctypes import wintypes
+
+        hwnd = int(ctypes.windll.user32.GetForegroundWindow() or 0)
+        rect = wintypes.RECT()
+        if hwnd and ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            cx = (rect.left + rect.right) // 2
+            cy = (rect.top + rect.bottom) // 2
+            for m in mons[1:]:
+                if m["left"] <= cx < (m["left"] + m["width"]) and m["top"] <= cy < (m["top"] + m["height"]):
+                    return m
+    except Exception:
+        pass
+    return mons[1]
+
+
 def capture_active_screen_jpeg(quality: int = 72, max_width: int = 1600) -> tuple[bytes, str]:
-    """Capture the primary/active display as a compact JPEG suitable for instant Vision AI upload."""
+    """Capture the monitor containing the active window as a compact JPEG suitable for instant Vision AI upload."""
     window_title = get_active_window_title()
     img = None
 
@@ -53,7 +78,7 @@ def capture_active_screen_jpeg(quality: int = 72, max_width: int = 1600) -> tupl
         from PIL import Image
 
         with mss.mss() as sct:
-            mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+            mon = _pick_active_monitor(sct)
             raw = sct.grab(mon)
             img = Image.frombytes("RGB", raw.size, raw.rgb)
     except Exception:
@@ -84,14 +109,23 @@ def capture_screen_b64(quality: int = 72, max_width: int = 1600) -> tuple[str, s
 
 
 class SafeAltSpaceHotkeyListener:
-    """Listens for Alt+Space via official Windows `RegisterHotKey` (zero keyboard hooks)."""
+    """Listens for official Windows `RegisterHotKey` shortcuts (zero keyboard hooks):
+    - Screen Co-Pilot: Alt+Space (fallback Ctrl+Alt+Space)
+    - Quick Open App / Floating Pill: Ctrl+Shift+A (fallback Ctrl+Alt+A)
+    """
 
-    def __init__(self, on_trigger: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        on_trigger: Callable[[], None],
+        on_quick_open: Callable[[], None] | None = None,
+    ) -> None:
         self._on_trigger = on_trigger
+        self._on_quick_open = on_quick_open
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._thread_id: int = 0
         self.active_shortcut_label: str = "Alt+Space"
+        self.quick_open_shortcut_label: str = "Ctrl+Shift+A"
 
     def start(self) -> None:
         if not IS_WINDOWS or self._thread is not None:
@@ -114,23 +148,35 @@ class SafeAltSpaceHotkeyListener:
         kernel32 = ctypes.windll.kernel32
         self._thread_id = int(kernel32.GetCurrentThreadId())
 
-        # Try Alt+Space first; if reserved by Windows/PowerToys, fall back to Ctrl+Alt+Space then Ctrl+Shift+Space
-        _MOD_CONTROL = 0x0002
-        _MOD_SHIFT = 0x0004
-        candidates = [
-            (_MOD_ALT | _MOD_NOREPEAT, "Alt+Space"),
-            (_MOD_CONTROL | _MOD_ALT | _MOD_NOREPEAT, "Ctrl+Alt+Space"),
-            (_MOD_CONTROL | _MOD_SHIFT | _MOD_NOREPEAT, "Ctrl+Shift+Space"),
+        # 1. Screen Co-Pilot hotkey (Alt+Space -> Ctrl+Alt+Space -> Ctrl+Shift+Space)
+        copilot_candidates = [
+            (_MOD_ALT | _MOD_NOREPEAT, _VK_SPACE, "Alt+Space"),
+            (_MOD_CONTROL | _MOD_ALT | _MOD_NOREPEAT, _VK_SPACE, "Ctrl+Alt+Space"),
+            (_MOD_CONTROL | _MOD_SHIFT | _MOD_NOREPEAT, _VK_SPACE, "Ctrl+Shift+Space"),
         ]
-        registered = False
-        for mods, label in candidates:
-            if user32.RegisterHotKey(None, _HOTKEY_ID, mods, _VK_SPACE):
+        reg_copilot = False
+        for mods, vk, label in copilot_candidates:
+            if user32.RegisterHotKey(None, _HOTKEY_ID, mods, vk):
                 self.active_shortcut_label = label
-                registered = True
+                reg_copilot = True
                 logging.info("Registered Screen Co-Pilot hotkey: %s", label)
                 break
-        if not registered:
-            logging.warning("All Screen Co-Pilot hotkeys in use; tray menu trigger still available.")
+
+        # 2. Global Quick-Open / Toggle A3MELY App & Floating Pill hotkey (Ctrl+Shift+A -> Ctrl+Alt+A)
+        reg_open = False
+        if self._on_quick_open is not None:
+            for mods, vk, label in (
+                (_MOD_CONTROL | _MOD_SHIFT | _MOD_NOREPEAT, _VK_A, "Ctrl+Shift+A"),
+                (_MOD_CONTROL | _MOD_ALT | _MOD_NOREPEAT, _VK_A, "Ctrl+Alt+A"),
+            ):
+                if user32.RegisterHotKey(None, _HOTKEY_OPEN_ID, mods, vk):
+                    self.quick_open_shortcut_label = label
+                    reg_open = True
+                    logging.info("Registered Quick-Open hotkey: %s", label)
+                    break
+
+        if not reg_copilot and not reg_open:
+            logging.warning("All global hotkeys in use; tray menu triggers still available.")
             return
         try:
             msg = wintypes.MSG()
@@ -138,16 +184,21 @@ class SafeAltSpaceHotkeyListener:
                 ret = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
                 if ret <= 0:
                     break
-                if msg.message == _WM_HOTKEY and msg.wParam == _HOTKEY_ID:
-                    threading.Thread(target=self._safe_invoke, daemon=True).start()
+                if msg.message == _WM_HOTKEY:
+                    if msg.wParam == _HOTKEY_ID:
+                        threading.Thread(target=self._safe_invoke, args=(self._on_trigger,), daemon=True).start()
+                    elif msg.wParam == _HOTKEY_OPEN_ID and self._on_quick_open is not None:
+                        threading.Thread(target=self._safe_invoke, args=(self._on_quick_open,), daemon=True).start()
         finally:
-            try:
-                user32.UnregisterHotKey(None, _HOTKEY_ID)
-            except Exception:
-                pass
+            for hid, ok in ((_HOTKEY_ID, reg_copilot), (_HOTKEY_OPEN_ID, reg_open)):
+                if ok:
+                    try:
+                        user32.UnregisterHotKey(None, hid)
+                    except Exception:
+                        pass
 
-    def _safe_invoke(self) -> None:
+    def _safe_invoke(self, fn: Callable[[], None]) -> None:
         try:
-            self._on_trigger()
+            fn()
         except Exception:
             logging.debug("Hotkey callback failed", exc_info=True)

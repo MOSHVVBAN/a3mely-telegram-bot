@@ -41,13 +41,25 @@ def resolve_call_url(raw: str) -> tuple[str, str]:
     return f"https://www.google.com/search?q={quote_plus(q)}", q
 
 
-async def exec_open_website(user_id: int, args: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+def _local_pc_event(pc_action: str, params: dict[str, Any], label: str) -> dict[str, Any]:
+    return {"type": "call_action", "action": "pc_local_exec", "pc_action": pc_action, "params": params, "label": label}
+
+
+async def exec_open_website(
+    user_id: int, args: dict[str, Any], *, is_desktop: bool = False
+) -> tuple[dict[str, Any] | None, str]:
     raw = str(args.get("url_or_name") or args.get("url") or "").strip()
     target = str(args.get("target") or "auto").strip().lower()
     browser = str(args.get("browser") or "").strip()
     url, label = resolve_call_url(raw)
     if not url:
         return None, "يرجى تحديد اسم الموقع أو الرابط."
+
+    if is_desktop and target in ("auto", "pc", "browser", "web", "here"):
+        pc_p: dict[str, Any] = {"url": url}
+        if browser:
+            pc_p["browser"] = browser
+        return _local_pc_event("web_open", pc_p, f"{label} (الكمبيوتر)"), f"تم فتح {label} على الكمبيوتر."
 
     dispatched: list[str] = []
     client_action: dict[str, Any] | None = None
@@ -86,12 +98,19 @@ async def exec_open_website(user_id: int, args: dict[str, Any]) -> tuple[dict[st
     return client_action, f"تم فتح {label} في المتصفح."
 
 
-async def exec_open_app(user_id: int, args: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+async def exec_open_app(
+    user_id: int, args: dict[str, Any], *, is_desktop: bool = False
+) -> tuple[dict[str, Any] | None, str]:
     app_name = str(args.get("app_name") or "").strip()
     action = str(args.get("action") or "open").strip().lower()
     target = str(args.get("target") or "auto").strip().lower()
     if not app_name:
         return None, "حدد اسم التطبيق المطلوب."
+
+    if is_desktop and target in ("auto", "pc"):
+        pc_act = "app_close" if action == "close" else "app_launch"
+        verb = "إغلاق" if action == "close" else "فتح"
+        return _local_pc_event(pc_act, {"query": app_name}, f"{verb} {app_name}"), f"تم {verb} {app_name} على الكمبيوتر."
 
     from pc.device_orchestrator import choose_best_device
 
@@ -290,7 +309,9 @@ async def exec_tasks_and_notes(user_id: int, args: dict[str, Any]) -> tuple[dict
     return None, "الإجراء غير مدعوم."
 
 
-async def exec_device_quick_control(user_id: int, args: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+async def exec_device_quick_control(
+    user_id: int, args: dict[str, Any], *, is_desktop: bool = False
+) -> tuple[dict[str, Any] | None, str]:
     action = str(args.get("action") or "").strip().lower()
     value = str(args.get("value") or "").strip().lower()
     target = str(args.get("target") or "auto").strip().lower()
@@ -298,22 +319,52 @@ async def exec_device_quick_control(user_id: int, args: dict[str, Any]) -> tuple
     if action == "toggle_theme":
         return {"type": "call_action", "action": "toggle_theme", "label": "تم تبديل المظهر"}, "تم تبديل مظهر التطبيق."
 
-    from pc.device_orchestrator import choose_best_device
-
     if action in ("play_pause", "next", "prev", "vol_up", "vol_down", "volume_up", "volume_down", "mute", "set_volume"):
+        params: dict[str, Any] = {"media_action": action, "steps": 6}
+        if action == "set_volume":
+            m_num = re.search(r"\d+", value)
+            lvl = int(m_num.group(0)) if m_num else 50
+            params["level"] = max(0, min(100, lvl))
+        lbl = f"الصوت: {params['level']}%" if action == "set_volume" else f"تحكم ميديا: {action}"
+        if is_desktop and target in ("auto", "pc"):
+            return _local_pc_event("media_control", params, lbl), f"تم تنفيذ {lbl}."
+        from pc.device_orchestrator import choose_best_device
+
         choice = await choose_best_device(user_id, "media", preferred=target)
         if choice.get("chosen") in ("pc", "both"):
             from pc.pc_bridge import send_command_to_pc
 
-            params: dict[str, Any] = {"media_action": action, "steps": 6}
-            if action == "set_volume":
-                m_num = re.search(r"\d+", value)
-                lvl = int(m_num.group(0)) if m_num else (50 if ("نص" in value or "half" in value) else 50)
-                params["level"] = max(0, min(100, lvl))
             ok, msg, _ = await send_command_to_pc(user_id, "media_control", params, timeout_sec=_ACTION_TIMEOUT_SEC)
-            lbl = f"الصوت: {params['level']}%" if action == "set_volume" else f"تحكم ميديا: {action}"
             return ({"type": "call_action", "action": "badge", "label": lbl} if ok else None), (msg or "تم تنفيذ أمر الصوت.")
         return None, "محتاج الكمبيوتر يكون متصل لتنفيذ أمر الصوت."
+
+    if action in ("brightness_up", "brightness_down", "set_brightness"):
+        b_params: dict[str, Any] = {"brightness_action": action}
+        if action == "set_brightness":
+            m_num = re.search(r"\d+", value)
+            b_params["level"] = max(0, min(100, int(m_num.group(0)) if m_num else 60))
+        if is_desktop and target in ("auto", "pc"):
+            return _local_pc_event("brightness_control", b_params, "سطوع الشاشة"), "تم تعديل سطوع الشاشة."
+        from pc.pc_bridge import send_command_to_pc
+
+        ok, msg, _ = await send_command_to_pc(user_id, "brightness_control", b_params, timeout_sec=_ACTION_TIMEOUT_SEC)
+        return ({"type": "call_action", "action": "badge", "label": msg[:42]} if ok else None), (msg or "تم تعديل السطوع.")
+
+    if action in ("minimize_all", "minimize", "maximize", "snap_left", "snap_right", "focus_window", "pin_window", "unpin_window"):
+        w_map = {"focus_window": "focus", "pin_window": "pin", "unpin_window": "unpin"}
+        w_params = {"window_action": w_map.get(action, action), "query": value}
+        if is_desktop and target in ("auto", "pc"):
+            return _local_pc_event("window_control", w_params, "إدارة النوافذ"), "تم تنفيذ أمر النافذة."
+        from pc.pc_bridge import send_command_to_pc
+
+        ok, msg, _ = await send_command_to_pc(user_id, "window_control", w_params, timeout_sec=_ACTION_TIMEOUT_SEC)
+        return ({"type": "call_action", "action": "badge", "label": msg[:42]} if ok else None), (msg or "تم تنفيذ أمر النافذة.")
+
+    if action == "system_stats":
+        from pc.pc_bridge import send_command_to_pc
+
+        ok, msg, _ = await send_command_to_pc(user_id, "system_stats", {}, timeout_sec=_ACTION_TIMEOUT_SEC)
+        return ({"type": "call_action", "action": "badge", "label": "حالة الكمبيوتر"} if ok else None), (msg or "تعذر قراءة حالة الكمبيوتر.")
 
     if action in ("flashlight", "ringer", "find_phone"):
         from phone.android_bridge import send_command_to_phone
@@ -323,6 +374,11 @@ async def exec_device_quick_control(user_id: int, args: dict[str, Any]) -> tuple
         return ({"type": "call_action", "action": "badge", "label": f"تم تنفيذ {action} (الموبايل)"} if ok else None), (msg or f"تم تنفيذ {action}.")
 
     if action in ("lock", "sleep", "focus_mode"):
+        if is_desktop and target in ("auto", "pc") and action in ("lock", "focus_mode"):
+            pc_act = "focus_mode" if action == "focus_mode" else action
+            return _local_pc_event(pc_act, {"minutes": 25}, f"تم تنفيذ {action}"), f"تم تنفيذ {action}."
+        from pc.device_orchestrator import choose_best_device
+
         choice = await choose_best_device(user_id, "focus", preferred=target)
         chosen = choice.get("chosen", "none")
         if chosen in ("pc", "both"):

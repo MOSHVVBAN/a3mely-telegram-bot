@@ -276,14 +276,25 @@ def control_pc_media(action: str, steps: int = 3, level: int | None = None) -> t
     user32 = ctypes.windll.user32
     KEYEVENTF_KEYUP = 0x0002
 
+    if act == "get_volume":
+        from a3mely_pc.win_audio import get_master_volume_pct
+
+        cur = get_master_volume_pct()
+        if cur is not None:
+            return True, f"صوت الكمبيوتر الحالي هو {cur}%.", {"action": "get_volume", "level": cur}
+        return False, "تعذر قراءة نسبة الصوت حالياً.", {}
+
     if act == "set_volume" and level is not None:
+        from a3mely_pc.win_audio import set_master_volume_pct
+
         pct = max(0, min(100, int(level)))
-        for _ in range(50):
-            user32.keybd_event(0xAE, 0, 0, 0)
-            user32.keybd_event(0xAE, 0, KEYEVENTF_KEYUP, 0)
-        for _ in range(round(pct / 2)):
-            user32.keybd_event(0xAF, 0, 0, 0)
-            user32.keybd_event(0xAF, 0, KEYEVENTF_KEYUP, 0)
+        if not set_master_volume_pct(pct):
+            for _ in range(50):
+                user32.keybd_event(0xAE, 0, 0, 0)
+                user32.keybd_event(0xAE, 0, KEYEVENTF_KEYUP, 0)
+            for _ in range(round(pct / 2)):
+                user32.keybd_event(0xAF, 0, 0, 0)
+                user32.keybd_event(0xAF, 0, KEYEVENTF_KEYUP, 0)
         return True, f"تم ضبط صوت الكمبيوتر على {pct}%.", {"action": "set_volume", "level": pct}
 
     vk = _MEDIA_VK_MAP.get(act)

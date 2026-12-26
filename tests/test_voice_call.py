@@ -139,6 +139,21 @@ class TestVoiceCall(unittest.TestCase):
             line_count = len(path.read_text(encoding="utf-8").splitlines())
             self.assertLess(line_count, 500, f"{path.name} exceeded 500 lines ({line_count})")
 
+    def test_desktop_voice_call_uses_local_pc_fast_path(self) -> None:
+        from core.voice_call_tools import execute_voice_call_tools_parallel
+
+        calls = [
+            {"id": "d1", "name": "open_app", "args": {"app_name": "VS Code", "action": "open"}},
+            {"id": "d2", "name": "device_quick_control", "args": {"action": "set_volume", "value": "45"}},
+            {"id": "d3", "name": "device_quick_control", "args": {"action": "snap_left", "value": "Chrome"}},
+        ]
+        events, resp = asyncio.run(execute_voice_call_tools_parallel(calls, user_id=99, is_desktop=True))
+        self.assertEqual(len(events), 3)
+        self.assertTrue(all(ev["action"] == "pc_local_exec" for ev in events))
+        pc_actions = {ev["pc_action"] for ev in events}
+        self.assertEqual(pc_actions, {"app_launch", "media_control", "window_control"})
+        self.assertEqual(len(resp["toolResponse"]["functionResponses"]), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

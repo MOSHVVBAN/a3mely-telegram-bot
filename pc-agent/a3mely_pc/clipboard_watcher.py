@@ -18,6 +18,25 @@ _CF_UNICODETEXT = 13
 _GMEM_MOVEABLE = 0x0002
 _URL_RE = re.compile(r"^https?://\S+$", re.IGNORECASE)
 _CODE_CUES = ("def ", "class ", "import ", "function ", "const ", "SELECT ", "Traceback", "Exception", "{", "};")
+_SECRET_PATTERNS = (
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+    re.compile(r"\b(?:AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    re.compile(r"(?i)(?:^|[\s;])(?:password|passwd|secret|api_?key|access_?token|auth_?token|private_?key|session_?secret|database_?url|bearer)\s*[:=]\s*\S+"),
+)
+_SENSITIVE_URL_PARAM_RE = re.compile(
+    r"(?i)(?:[?&#])(?:token|access_token|id_token|api_?key|key|secret|password|passwd|auth|sig|signature|session|code)="
+)
+
+
+def looks_like_secret(text: str) -> bool:
+    """Return True if clipboard text appears to contain credentials, API keys, JWTs, or auth tokens."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    if _URL_RE.match(s) and _SENSITIVE_URL_PARAM_RE.search(s):
+        return True
+    return any(pat.search(s) for pat in _SECRET_PATTERNS)
 
 
 def _win32_clipboard_apis():
@@ -105,7 +124,7 @@ def set_clipboard_text(text: str) -> bool:
 def classify_clipboard_snippet(text: str) -> str | None:
     """Return 'url' | 'code' | 'text' if interesting enough for Smart Watcher, else None (skip secrets/tiny clips)."""
     s = (text or "").strip()
-    if not s or len(s) > 12000:
+    if not s or len(s) > 12000 or looks_like_secret(s):
         return None
     if _URL_RE.match(s):
         return "url"
