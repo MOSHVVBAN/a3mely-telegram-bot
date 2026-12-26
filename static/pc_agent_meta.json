@@ -1,8 +1,8 @@
 {
-  "version_code": 28,
-  "version_name": "4.4",
-  "size_bytes": 24455436,
-  "size_mb": 23.32,
-  "sha256": "8dec415411f6c8e67ee4479afda0956037ad3cd4cad54f3785c115bafd73877c",
-  "built_at": 1798288646
+  "version_code": 29,
+  "version_name": "4.5",
+  "size_bytes": 24540391,
+  "size_mb": 23.4,
+  "sha256": "f3f84d514b6e0a416c16eec0773e50419b90496efbc16c284eaa0167167de2c8",
+  "built_at": 1798293576
 }
