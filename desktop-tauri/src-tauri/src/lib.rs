@@ -54,6 +54,11 @@ const BRIDGE_INIT_JS: &str = r#"
 "#;
 
 pub fn run() {
+    #[cfg(windows)]
+    std::env::set_var(
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+        "--use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding",
+    );
     let cfg = Arc::new(Mutex::new(load_config()));
     spawn_relay_loop(cfg.clone());
 

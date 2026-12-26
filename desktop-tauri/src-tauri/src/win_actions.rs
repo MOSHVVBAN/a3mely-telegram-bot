@@ -173,13 +173,18 @@ fn resolve_builtin_or_shortcut(query: &str) -> Option<(String, String)> {
     best.map(|(_, label, path)| (label, path))
 }
 
-fn app_launch(query: &str) -> (bool, String, Value) {
+fn app_launch(query: &str, workspace_dir: &str) -> (bool, String, Value) {
     if let Some((label, target)) = resolve_builtin_or_shortcut(query) {
         if spawn_hidden("cmd.exe", &["/C", "start", "", &target]) {
             return (true, format!("تم فتح «{}» على الكمبيوتر.", label), json!({ "app": label }));
         }
     }
-    (false, format!("ملقتش تطبيق باسم «{}» مثبت على الكمبيوتر.", query), json!({}))
+    // Smart fallback: if user asked to open a file/PDF/folder and AI called app_launch, find & open the file!
+    let (f_ok, f_msg, f_data) = file_open(query, workspace_dir);
+    if f_ok {
+        return (true, f_msg, f_data);
+    }
+    (false, format!("ملقتش تطبيق أو ملف باسم «{}» على الكمبيوتر.", query), json!({}))
 }
 
 fn app_close(query: &str) -> (bool, String, Value) {
@@ -342,26 +347,154 @@ fn system_stats() -> (bool, String, Value) {
     (true, "إحصائيات الجهاز متاحة على Windows فقط.".to_string(), json!({}))
 }
 
+fn compact_alnum(s: &str) -> String {
+    normalize_text(s)
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+fn is_ordered_subseq(needle: &str, haystack: &str) -> bool {
+    if needle.len() < 3 {
+        return false;
+    }
+    let mut it = haystack.chars();
+    for nc in needle.chars() {
+        if !it.any(|hc| hc == nc) {
+            return false;
+        }
+    }
+    true
+}
+
 fn file_open(query: &str, workspace_dir: &str) -> (bool, String, Value) {
-    let q = normalize_text(query);
-    if q.is_empty() {
+    let norm_raw = normalize_text(query);
+    if norm_raw.is_empty() {
         return (false, "حدد اسم الملف أو المشروع.".to_string(), json!({}));
     }
+
+    // Detect optional file-type hint (PDF, Word, Excel, PowerPoint, Image)
+    let ext_hint: Option<&[&str]> = if norm_raw.contains("pdf") || norm_raw.contains("بي دي اف") {
+        Some(&["pdf"])
+    } else if norm_raw.contains("word") || norm_raw.contains("وورد") || norm_raw.contains("ورد") || norm_raw.contains("docx") {
+        Some(&["docx", "doc"])
+    } else if norm_raw.contains("excel") || norm_raw.contains("اكسل") || norm_raw.contains("اكسيل") || norm_raw.contains("xlsx") {
+        Some(&["xlsx", "xls", "csv"])
+    } else if norm_raw.contains("powerpoint") || norm_raw.contains("باوربوينت") || norm_raw.contains("pptx") {
+        Some(&["pptx", "ppt"])
+    } else if norm_raw.contains("صوره") || norm_raw.contains("image") {
+        Some(&["png", "jpg", "jpeg", "webp"])
+    } else {
+        None
+    };
+
+    let stop_words = ["ملف", "فايل", "file", "pdf", "بي", "دي", "اف", "مستند", "document", "افتح", "شغل", "بتاع", "اسمه", "ال"];
+    let tokens: Vec<String> = norm_raw
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty() && !stop_words.contains(t))
+        .map(|t| t.to_string())
+        .collect();
+    let compact_q = if tokens.is_empty() {
+        compact_alnum(&norm_raw)
+    } else {
+        tokens.join("")
+    };
+    if compact_q.is_empty() {
+        return (false, "حدد اسم الملف أو المشروع.".to_string(), json!({}));
+    }
+
     let home = std::env::var("USERPROFILE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
-    let roots = [PathBuf::from(workspace_dir), home.join("Documents"), home.join("Desktop"), home.join("Downloads")];
-    for r in roots {
-        if !r.is_dir() { continue; }
-        if let Ok(entries) = std::fs::read_dir(&r) {
+    let mut roots = vec![
+        PathBuf::from(workspace_dir),
+        home.join("Desktop"),
+        home.join("Downloads"),
+        home.join("Documents"),
+        home.join("OneDrive").join("Desktop"),
+        home.join("OneDrive").join("Documents"),
+    ];
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        roots.push(PathBuf::from(appdata).join(r"Microsoft\Windows\Recent"));
+    }
+
+    let skip_dirs = [".git", "node_modules", "__pycache__", ".venv", "venv", "appdata", ".cache", "target", "build", "dist"];
+    let mut best: Option<(i32, String, PathBuf)> = None;
+    let mut scanned = 0usize;
+
+    for root in roots {
+        if !root.is_dir() || scanned >= 5000 {
+            continue;
+        }
+        let mut queue: Vec<(PathBuf, u8)> = vec![(root, 0)];
+        while let Some((dir, depth)) = queue.pop() {
+            if scanned >= 5000 {
+                break;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
             for ent in entries.flatten() {
+                scanned += 1;
+                if scanned >= 5000 {
+                    break;
+                }
                 let p = ent.path();
-                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                if normalize_text(name).contains(&q) && spawn_hidden("cmd.exe", &["/C", "start", "", &p.to_string_lossy()]) {
-                    return (true, format!("تم فتح «{}».", name), json!({ "path": p.to_string_lossy() }));
+                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                if name.is_empty() || name.starts_with('.') {
+                    continue;
+                }
+                let is_dir = p.is_dir();
+                if is_dir {
+                    let low_d = name.to_lowercase();
+                    if depth < 4 && !skip_dirs.contains(&low_d.as_str()) {
+                        queue.push((p.clone(), depth + 1));
+                    }
+                }
+
+                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(&name);
+                let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+                let stem_cmp = compact_alnum(stem);
+                let name_norm = normalize_text(&name);
+
+                let mut score: i32 = 0;
+                if stem_cmp == compact_q {
+                    score = 120;
+                } else if !stem_cmp.is_empty() && stem_cmp.contains(&compact_q) {
+                    score = 95;
+                } else if !tokens.is_empty() {
+                    let hits = tokens.iter().filter(|t| name_norm.contains(t.as_str()) || stem_cmp.contains(t.as_str())).count();
+                    if hits == tokens.len() {
+                        score = 88;
+                    } else if hits > 0 && hits * 2 >= tokens.len() {
+                        score = 45 + (hits as i32 * 30 / tokens.len() as i32);
+                    }
+                }
+                if score == 0 && is_ordered_subseq(&compact_q, &stem_cmp) {
+                    // e.g. "m3l15" matches "Module_3_Lecture_15.pdf"
+                    score = 55;
+                }
+                if score > 0 {
+                    if let Some(wanted) = ext_hint {
+                        if wanted.contains(&ext.as_str()) {
+                            score += 25;
+                        } else if !is_dir {
+                            score -= 10;
+                        }
+                    }
+                    if !is_dir {
+                        score += 5;
+                    }
+                    if best.as_ref().map(|b| score > b.0).unwrap_or(true) {
+                        best = Some((score, name.clone(), p.clone()));
+                    }
                 }
             }
         }
     }
-    (false, format!("ملقتش ملف أو مشروع باسم «{}».", query), json!({}))
+
+    if let Some((sc, name, path)) = best {
+        if sc >= 45 && spawn_hidden("cmd.exe", &["/C", "start", "", &path.to_string_lossy()]) {
+            return (true, format!("تم فتح «{}».", name), json!({ "path": path.to_string_lossy(), "name": name }));
+        }
+    }
+    (false, format!("ملقتش ملف أو مشروع باسم «{}» على الجهاز.", query), json!({}))
 }
 
 pub fn execute_action(cfg: &AgentConfig, action: &str, params: &Value) -> (bool, String, Value) {
@@ -374,7 +507,7 @@ pub fn execute_action(cfg: &AgentConfig, action: &str, params: &Value) -> (bool,
             "الكمبيوتر متصل ويعمل بنجاح 🟢".to_string(),
             json!({ "device_name": cfg.device_name, "ver": PC_AGENT_VERSION, "workspace_dir": cfg.workspace_dir, "privacy_mode": cfg.privacy_mode }),
         ),
-        "app_launch" => app_launch(&get_str("query").if_empty_then(|| get_str("app_name"))),
+        "app_launch" => app_launch(&get_str("query").if_empty_then(|| get_str("app_name")), &cfg.workspace_dir),
         "app_close" => app_close(&get_str("query").if_empty_then(|| get_str("app_name"))),
         "web_open" => open_url_browser(&get_str("url"), &get_str("browser")),
         "file_open" => file_open(&get_str("query").if_empty_then(|| get_str("name")), &cfg.workspace_dir),

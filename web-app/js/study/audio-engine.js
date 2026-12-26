@@ -53,10 +53,11 @@ function base64ToInt16(b64) {
 }
 
 export class StudyAudioEngine {
-  constructor({ onPcmChunk, onLevel, onSpeakingChange }) {
+  constructor({ onPcmChunk, onLevel, onSpeakingChange, silenceGate = true }) {
     this.onPcmChunk = onPcmChunk;
     this.onLevel = onLevel;
     this.onSpeakingChange = onSpeakingChange;
+    this.silenceGate = silenceGate;
 
     this.inputCtx = null;
     this.outputCtx = null;
@@ -103,10 +104,12 @@ export class StudyAudioEngine {
       for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
       const rms = Math.sqrt(sum / Math.max(1, input.length));
       this.onLevel?.(rms, 'user');
-      // Client-side silence gate: send speech + 1.6s tail for server VAD, skip pure silence to save ~70% upload bandwidth
-      const now = performance.now();
-      if (rms >= 0.009) this.lastVoiceAt = now;
-      if (now - this.lastVoiceAt > 1600) return;
+      // Client-side silence gate (optional; disabled in Voice Call so even quiet laptop mics work 100%)
+      if (this.silenceGate) {
+        const now = performance.now();
+        if (rms >= 0.0025) this.lastVoiceAt = now;
+        if (now - this.lastVoiceAt > 1800) return;
+      }
       const pcm = floatTo16BitPCM(input);
       this.onPcmChunk?.(int16ToBase64(pcm));
     };

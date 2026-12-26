@@ -224,6 +224,7 @@ async function openVoiceCall() {
   }
 
   audioEngine = new StudyAudioEngine({
+    silenceGate: false,
     onPcmChunk: (b64) => {
       if (ws && ws.readyState === WebSocket.OPEN && !isMuted) {
         ws.send(JSON.stringify({ type: 'audio', data: b64 }));
@@ -242,11 +243,14 @@ async function openVoiceCall() {
     isMuted = false;
     updateMicUi();
     setCallStatus(overlay, '');
-  }).catch(() => {
+  }).catch((err) => {
     micReady = false;
     isMuted = true;
     updateMicUi();
-    setCallStatus(overlay, 'اضغط على أيقونة الصوت لتفعيل المايك', true);
+    const reason = err?.name === 'NotAllowedError'
+      ? 'اسمح بالمايك من إعدادات الخصوصية في ويندوز'
+      : (err?.name === 'NotFoundError' ? 'لا يوجد مايك متصل بالجهاز' : 'اضغط على أيقونة الصوت لتفعيل المايك');
+    setCallStatus(overlay, reason, true);
   });
   tryStartMic();
 
