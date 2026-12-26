@@ -29,6 +29,7 @@ from a3mely_pc.single_instance import (
     release_single_instance,
 )
 from a3mely_pc.system_control import FocusModeGuard, save_instant_drop_item
+from a3mely_pc.ui_action_hud import notify_command_hud
 from a3mely_pc.ui_dashboard import PcDashboardWindow
 from a3mely_pc.ui_tray import (
     PcTrayApp,
@@ -262,6 +263,8 @@ class A3melyPcAgent:
         params = cmd.get("params") if isinstance(cmd.get("params"), dict) else {}
         ok, msg, data = self.router.execute(action, params)
         self.relay.send_result(cmd_id, ok, msg, data)
+        if ok:
+            notify_command_hud(action, params, data)
         if self.dashboard:
             self.dashboard.record_activity(f"{'✓' if ok else '!'} {action}: {(msg or '')[:60]}")
 

@@ -329,9 +329,11 @@ def launch_installed_app(
 
 
 def close_installed_app(query: str, *, catalog: list[dict[str, str]] | None = None) -> tuple[bool, str, dict[str, Any]]:
-    """Gracefully request closing a user application by name (non-admin, skips protected OS processes)."""
+    """Gracefully close ANY user app by window title (<5ms, works for Java/Electron/UWP) or exe."""
     if sys.platform != "win32":
         return False, "إغلاق التطبيقات متاح على نظام Windows فقط.", {}
+    from a3mely_pc.file_launcher import close_windows_by_title
+
     matches = search_installed_apps(query, limit=3, catalog=catalog)
     exe_name = ""
     label = query.strip()
@@ -341,13 +343,16 @@ def close_installed_app(query: str, *, catalog: list[dict[str, str]] | None = No
         if not exe_name and matches[0].get("target", "").lower().endswith(".exe"):
             exe_name = Path(matches[0]["target"]).name
 
+    if close_windows_by_title([query, label, Path(exe_name).stem if exe_name else ""]) > 0:
+        return True, f"تم إغلاق «{label}» على الكمبيوتر.", {"app": label}
+
     if not exe_name:
         clean = re.sub(r"[^a-zA-Z0-9._-]+", "", normalize_app_text(query).replace(" ", ""))
         if clean:
             exe_name = clean if clean.lower().endswith(".exe") else f"{clean}.exe"
 
     if not exe_name or exe_name.lower() in _PROTECTED_PROCESSES:
-        return False, f"⚠️ مش مسموح أو تعذر تحديد عملية آمنة لإغلاق «{label}».", {}
+        return False, f"مش مسموح أو تعذر تحديد عملية آمنة لإغلاق «{label}».", {}
 
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -355,13 +360,13 @@ def close_installed_app(query: str, *, catalog: list[dict[str, str]] | None = No
             ["taskkill", "/IM", exe_name, "/T"],
             capture_output=True,
             text=True,
-            timeout=6,
+            timeout=5,
             creationflags=flags,
             encoding="utf-8",
             errors="replace",
         )
         if res.returncode == 0:
-            return True, f"✅ تم إغلاق «{label}» على الكمبيوتر.", {"app": label, "exe": exe_name}
-        return False, f"ℹ️ «{label}» مش مفتوح حالياً على الكمبيوتر.", {"app": label, "exe": exe_name}
+            return True, f"تم إغلاق «{label}» على الكمبيوتر.", {"app": label, "exe": exe_name}
+        return False, f"«{label}» مش مفتوح حالياً على الكمبيوتر.", {"app": label, "exe": exe_name}
     except Exception as exc:
-        return False, f"⚠️ تعذر إغلاق «{label}»: {exc}", {}
+        return False, f"تعذر إغلاق «{label}»: {exc}", {}

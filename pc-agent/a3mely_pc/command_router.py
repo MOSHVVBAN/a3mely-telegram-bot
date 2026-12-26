@@ -199,6 +199,15 @@ class PcCommandRouter:
             if act == "app_close":
                 return close_installed_app(str(p.get("query") or p.get("app_name") or ""))
 
+            if act == "file_open":
+                from a3mely_pc.file_launcher import open_project_or_file_on_pc
+
+                return open_project_or_file_on_pc(
+                    str(p.get("query") or p.get("name") or ""),
+                    app_name=str(p.get("app_name") or ""),
+                    workspace_dir=self.cfg.workspace_dir,
+                )
+
             if act == "web_open":
                 return open_url_in_pc_browser(str(p.get("url") or ""), browser=str(p.get("browser") or ""))
 

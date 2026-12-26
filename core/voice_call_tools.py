@@ -61,6 +61,21 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "open_file_or_project",
+        "description": (
+            "Find and open any local file or project folder on the user's PC (optionally inside a specific app/IDE "
+            "such as the app mentioned in the previous turn)."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "name": {"type": "STRING", "description": "File or project folder name."},
+                "app_name": {"type": "STRING", "description": "Optional app/IDE name to open it inside."},
+            },
+            "required": ["name"],
+        },
+    },
+    {
         "name": "play_media_or_video",
         "description": (
             "Play any audio, video, recitation, song, lecture, or podcast immediately by resolving "
@@ -175,6 +190,14 @@ async def _run_single_tool(
             client_ev, result_text = await exec_open_website(user_id, args)
         elif name == "open_app":
             client_ev, result_text = await exec_open_app(user_id, args)
+        elif name == "open_file_or_project":
+            from pc.pc_bridge import send_command_to_pc
+
+            q_name = str(args.get("name") or "").strip()
+            a_name = str(args.get("app_name") or "").strip()
+            ok, msg, _ = await send_command_to_pc(user_id, "file_open", {"query": q_name, "app_name": a_name}, timeout_sec=10.0)
+            client_ev = {"type": "call_action", "action": "badge", "label": f"تم فتح {q_name}"} if ok else None
+            result_text = msg or f"تم فتح {q_name}."
         elif name == "play_media_or_video":
             client_ev, result_text = await exec_play_media(user_id, args)
         elif name == "manage_alarm_or_timer":
