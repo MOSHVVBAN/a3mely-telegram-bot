@@ -22,27 +22,39 @@ from a3mely_pc import (
 from a3mely_pc.http_client import classify_network_error, download_file_resilient, http_request_json
 
 
+_FALLBACK_META_URL = "https://github.com/MOSHVVBAN/a3mely-telegram-bot/raw/main/static/pc_agent_meta.json"
+
+
 def check_for_update(timeout: float = 6.0) -> dict[str, Any]:
-    """Check if a newer A3MELY PC build is published (cache-busted for instant detection)."""
+    """Check if a newer A3MELY PC build is published (bypasses CDN stale cache)."""
     import time as _time
 
-    sep = "&" if "?" in UPDATE_META_URL else "?"
-    url = f"{UPDATE_META_URL}{sep}t={int(_time.time())}"
-    data, status, err = http_request_json("GET", url, timeout=timeout)
-    if status == 0 and err:
+    ts = int(_time.time())
+    best_data: dict[str, Any] | None = None
+    last_err = ""
+    for base_url in (_FALLBACK_META_URL, UPDATE_META_URL):
+        sep = "&" if "?" in base_url else "?"
+        data, status, err = http_request_json("GET", f"{base_url}{sep}t={ts}", timeout=timeout)
+        if isinstance(data, dict) and int(data.get("version_code") or 0) > 0:
+            if best_data is None or int(data.get("version_code") or 0) > int(best_data.get("version_code") or 0):
+                best_data = data
+            if int(data.get("version_code") or 0) > PC_AGENT_VERSION:
+                break
+        elif status == 0 and err:
+            last_err = err
+
+    if best_data is None:
         return {
             "available": False,
             "current_version": PC_AGENT_VERSION,
             "current_name": PC_AGENT_VERSION_NAME,
-            "error": f"تعذر الاتصال للتحقق من التحديث ({classify_network_error(err)}).",
+            "error": (
+                f"تعذر الاتصال للتحقق من التحديث ({classify_network_error(last_err)})."
+                if last_err
+                else "تعذر قراءة بيانات التحديث حالياً."
+            ),
         }
-    if not isinstance(data, dict):
-        return {
-            "available": False,
-            "current_version": PC_AGENT_VERSION,
-            "current_name": PC_AGENT_VERSION_NAME,
-            "error": "تعذر قراءة بيانات التحديث حالياً.",
-        }
+    data = best_data
 
     latest_ver = int(data.get("version_code") or 0)
     latest_name = str(data.get("version_name") or f"1.{latest_ver}")

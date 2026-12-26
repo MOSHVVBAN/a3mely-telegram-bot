@@ -96,13 +96,13 @@ public class WebPortalActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#222B3A"));
+        root.setBackgroundColor(Color.parseColor("#FFFFFF"));
 
-        // Clean A3MELY top bar
+        // Clean A3MELY top bar (matches Web App Light identity)
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(Color.parseColor("#222B3A"));
+        bar.setBackgroundColor(Color.parseColor("#F9F9FB"));
         bar.setPadding(dp(14), dp(10), dp(14), dp(10));
 
         titleView = new TextView(this);
@@ -115,7 +115,7 @@ public class WebPortalActivity extends Activity {
         } else {
             titleView.setText("A3MELY — متصفح الدخول الآمن");
         }
-        titleView.setTextColor(Color.parseColor("#F1F5F9"));
+        titleView.setTextColor(Color.parseColor("#111827"));
         titleView.setTextSize(14);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, -2, 1f);
@@ -126,7 +126,7 @@ public class WebPortalActivity extends Activity {
         doneBtn.setAllCaps(false);
         doneBtn.setTextSize(13);
         doneBtn.setTextColor(Color.WHITE);
-        doneBtn.setBackgroundColor(Color.parseColor("#0A84FF"));
+        doneBtn.setBackgroundColor(Color.parseColor("#18181B"));
         doneBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
         doneBtn.setOnClickListener(new DoneClickListener(this));
         bar.addView(doneBtn);

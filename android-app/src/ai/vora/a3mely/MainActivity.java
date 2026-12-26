@@ -74,10 +74,13 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
         }
-        getWindow().setStatusBarColor(Color.parseColor("#1D2533"));
+        getWindow().setStatusBarColor(Color.parseColor("#FFFFFF"));
+        if (Build.VERSION.SDK_INT >= 23) {
+            getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.parseColor("#1D2533"));
+        scroll.setBackgroundColor(Color.parseColor("#FFFFFF"));
 
         rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
@@ -91,8 +94,8 @@ public class MainActivity extends Activity {
         langBtn = new Button(this);
         langBtn.setAllCaps(false);
         langBtn.setTextSize(12);
-        langBtn.setTextColor(Color.parseColor("#CBD5E1"));
-        langBtn.setBackground(borderedBox("#2B3648", "#39475E", 20));
+        langBtn.setTextColor(Color.parseColor("#374151"));
+        langBtn.setBackground(borderedBox("#F3F4F6", "#E5E7EB", 20));
         langBtn.setPadding(dp(14), dp(6), dp(14), dp(6));
         langBtn.setMinHeight(0);
         langBtn.setMinimumHeight(0);
@@ -112,7 +115,7 @@ public class MainActivity extends Activity {
 
         subLabel = new TextView(this);
         subLabel.setTextSize(13);
-        subLabel.setTextColor(Color.parseColor("#94A3B8"));
+        subLabel.setTextColor(Color.parseColor("#6B7280"));
         subLabel.setGravity(Gravity.CENTER);
         subLabel.setPadding(0, 0, 0, dp(18));
         rootLayout.addView(subLabel);
@@ -130,13 +133,13 @@ public class MainActivity extends Activity {
         pairInputBox.setOrientation(LinearLayout.VERTICAL);
 
         codeInput = new EditText(this);
-        codeInput.setHintTextColor(Color.parseColor("#64748B"));
-        codeInput.setTextColor(Color.parseColor("#F8FAFC"));
+        codeInput.setHintTextColor(Color.parseColor("#9CA3AF"));
+        codeInput.setTextColor(Color.parseColor("#111827"));
         codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         codeInput.setGravity(Gravity.CENTER);
         codeInput.setTextSize(18);
         codeInput.setPadding(dp(12), dp(14), dp(12), dp(14));
-        codeInput.setBackground(borderedBox("#1B2330", "#39475E", 12));
+        codeInput.setBackground(borderedBox("#FFFFFF", "#D1D5DB", 12));
         LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(-1, -2);
         inLp.setMargins(0, dp(4), 0, dp(10));
         pairInputBox.addView(codeInput, inLp);
@@ -153,7 +156,7 @@ public class MainActivity extends Activity {
         pairCard.addView(pairInputBox);
 
         repairToggleBtn = makeOutlineBtn("");
-        repairToggleBtn.setTextColor(Color.parseColor("#94A3B8"));
+        repairToggleBtn.setTextColor(Color.parseColor("#4B5563"));
         repairToggleBtn.setOnClickListener(v -> {
             forceShowPairBox = !forceShowPairBox;
             refreshUiState();
@@ -168,14 +171,14 @@ public class MainActivity extends Activity {
         permCard.setLayoutParams(cardLp);
 
         permHeader = new TextView(this);
-        permHeader.setTextColor(Color.parseColor("#F1F5F9"));
+        permHeader.setTextColor(Color.parseColor("#111827"));
         permHeader.setTypeface(Typeface.DEFAULT_BOLD);
         permHeader.setTextSize(15);
         permHeader.setPadding(0, 0, 0, dp(4));
         permCard.addView(permHeader);
 
         permSubHeader = new TextView(this);
-        permSubHeader.setTextColor(Color.parseColor("#94A3B8"));
+        permSubHeader.setTextColor(Color.parseColor("#6B7280"));
         permSubHeader.setTextSize(12);
         permSubHeader.setPadding(0, 0, 0, dp(10));
         permCard.addView(permSubHeader);
@@ -271,14 +274,14 @@ public class MainActivity extends Activity {
         logCard.setLayoutParams(logLp);
 
         logHeader = new TextView(this);
-        logHeader.setTextColor(Color.parseColor("#F1F5F9"));
+        logHeader.setTextColor(Color.parseColor("#111827"));
         logHeader.setTypeface(Typeface.DEFAULT_BOLD);
         logHeader.setTextSize(15);
         logHeader.setPadding(0, 0, 0, dp(6));
         logCard.addView(logHeader);
 
         logBody = new TextView(this);
-        logBody.setTextColor(Color.parseColor("#CBD5E1"));
+        logBody.setTextColor(Color.parseColor("#4B5563"));
         logBody.setTextSize(12.5f);
         logBody.setLineSpacing(dp(4), 1.0f);
         logCard.addView(logBody);
@@ -291,20 +294,20 @@ public class MainActivity extends Activity {
         privCard.setLayoutParams(privLp);
 
         privacyHeader = new TextView(this);
-        privacyHeader.setTextColor(Color.parseColor("#F1F5F9"));
+        privacyHeader.setTextColor(Color.parseColor("#111827"));
         privacyHeader.setTypeface(Typeface.DEFAULT_BOLD);
         privacyHeader.setTextSize(15);
         privacyHeader.setPadding(0, 0, 0, dp(6));
         privCard.addView(privacyHeader);
 
         privacyBody = new TextView(this);
-        privacyBody.setTextColor(Color.parseColor("#CBD5E1"));
+        privacyBody.setTextColor(Color.parseColor("#4B5563"));
         privacyBody.setTextSize(12.5f);
         privacyBody.setLineSpacing(dp(4), 1.0f);
         privCard.addView(privacyBody);
 
         disconnectBtn = makeOutlineBtn("");
-        disconnectBtn.setTextColor(Color.parseColor("#FCA5A5"));
+        disconnectBtn.setTextColor(Color.parseColor("#DC2626"));
         disconnectBtn.setOnClickListener(v -> disconnectAndWipeAll());
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
         dlp.setMargins(0, dp(12), 0, 0);
@@ -323,7 +326,7 @@ public class MainActivity extends Activity {
         poweredLbl.setText("Powered by VORA");
         poweredLbl.setTextSize(13);
         poweredLbl.setTypeface(Typeface.DEFAULT_BOLD);
-        poweredLbl.setTextColor(Color.parseColor("#CBD5E1"));
+        poweredLbl.setTextColor(Color.parseColor("#374151"));
         poweredLbl.setGravity(Gravity.CENTER);
         poweredLbl.setOnClickListener(v -> openUrl("https://vora-portfolio.vercel.app"));
         footerBox.addView(poweredLbl);
@@ -424,7 +427,7 @@ public class MainActivity extends Activity {
 
         if (isPaired) {
             statusLabel.setText(t("● متصل وجاهز للتنفيذ", "● Connected & Ready"));
-            statusLabel.setTextColor(Color.parseColor("#1CC8A0"));
+            statusLabel.setTextColor(Color.parseColor("#059669"));
             startForegroundService(new Intent(this, BridgeService.class));
             pairInputBox.setVisibility(forceShowPairBox ? View.VISIBLE : View.GONE);
             repairToggleBtn.setVisibility(View.VISIBLE);
@@ -433,7 +436,7 @@ public class MainActivity extends Activity {
                     : t("تغيير الربط بحساب آخر", "Switch / Re-pair Account"));
         } else {
             statusLabel.setText(t("○ غير مربوط — اطلب الكود من /phone", "○ Not Paired — Get code via /phone"));
-            statusLabel.setTextColor(Color.parseColor("#F59E0B"));
+            statusLabel.setTextColor(Color.parseColor("#B45309"));
             pairInputBox.setVisibility(View.VISIBLE);
             repairToggleBtn.setVisibility(View.GONE);
         }
@@ -441,47 +444,47 @@ public class MainActivity extends Activity {
         boolean ov = Settings.canDrawOverlays(this);
         overlayBtn.setText(ov ? t("الظهور فوق التطبيقات مفعلة ✓ (اضغط للإيقاف)", "Display Over Apps ✓ (Tap to disable)")
                 : t("لو عايز منبهات ومؤقتات ← فعّل الظهور فوق التطبيقات", "For Alarms & Timers → Enable Display Over Apps"));
-        overlayBtn.setTextColor(Color.parseColor(ov ? "#4ADE80" : "#CBD5E1"));
+        overlayBtn.setTextColor(Color.parseColor(ov ? "#059669" : "#374151"));
 
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         boolean dnd = nm != null && nm.isNotificationPolicyAccessGranted();
         dndBtn.setText(dnd ? t("التحكم في الصامت مفعل ✓ (اضغط للإيقاف)", "Silent / DND Control ✓ (Tap to disable)")
                 : t("لو عايز تحويل الموبايل لصامت ← فعّل التحكم في الصوت", "For Silent Mode → Enable DND Control"));
-        dndBtn.setTextColor(Color.parseColor(dnd ? "#4ADE80" : "#CBD5E1"));
+        dndBtn.setTextColor(Color.parseColor(dnd ? "#059669" : "#374151"));
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         boolean bat = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
         batBtn.setText(bat ? t("العمل بالخلفية مفعل ✓ (اضغط للإيقاف)", "Background Keep-Alive ✓ (Tap to disable)")
                 : t("لو عايز استجابة فورية دايماً ← فعّل العمل في الخلفية", "For Instant Response → Allow Background"));
-        batBtn.setTextColor(Color.parseColor(bat ? "#4ADE80" : "#CBD5E1"));
+        batBtn.setTextColor(Color.parseColor(bat ? "#059669" : "#374151"));
 
         boolean loc = checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED
                 || checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION") == PackageManager.PERMISSION_GRANTED;
         locBtn.setText(loc ? t("العثور على الهاتف مفعل ✓ (اضغط للإيقاف)", "Find My Phone (GPS) ✓ (Tap to disable)")
                 : t("لو عايز العثور على موبايلك ← فعّل صلاحية الموقع", "For Find My Phone → Enable Location"));
-        locBtn.setTextColor(Color.parseColor(loc ? "#4ADE80" : "#CBD5E1"));
+        locBtn.setTextColor(Color.parseColor(loc ? "#059669" : "#374151"));
 
         boolean cam = checkSelfPermission("android.permission.CAMERA") == PackageManager.PERMISSION_GRANTED;
         camBtn.setText(cam ? t("الكاميرا والحماية مفعلة ✓ (اضغط للإيقاف)", "Camera & Safety Snap ✓ (Tap to disable)")
                 : t("لو عايز سيلفي الأمان وضد السرقة ← فعّل الكاميرا", "For Safety Selfie & Anti-Theft → Enable Camera"));
-        camBtn.setTextColor(Color.parseColor(cam ? "#4ADE80" : "#CBD5E1"));
+        camBtn.setTextColor(Color.parseColor(cam ? "#059669" : "#374151"));
 
         boolean mic = checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED;
         micBtn.setText(mic ? t("الأوامر الصوتية السريعة مفعلة ✓ (اضغط للإيقاف)", "Quick Voice Commands ✓ (Tap to disable)")
                 : t("لو عايز أوامر صوتية من أي شاشة ← فعّل الميكروفون", "For Quick Voice Commands → Enable Mic"));
-        micBtn.setTextColor(Color.parseColor(mic ? "#4ADE80" : "#CBD5E1"));
+        micBtn.setTextColor(Color.parseColor(mic ? "#059669" : "#374151"));
 
         boolean bubbleOn = sp.getBoolean(FloatingVoiceService.KEY_BUBBLE_ENABLED, false) && ov;
         voiceBubbleBtn.setText(bubbleOn ? t("الزر العائم للأوامر الصوتية مفعل ✓ (اضغط للإخفاء)", "Floating Voice Bubble ON ✓ (Tap to hide)")
                 : t("إظهار زر عائم للأوامر الصوتية السريعة 🎙️", "Show Floating Quick-Voice Bubble 🎙️"));
-        voiceBubbleBtn.setTextColor(Color.parseColor(bubbleOn ? "#4ADE80" : "#CBD5E1"));
+        voiceBubbleBtn.setTextColor(Color.parseColor(bubbleOn ? "#059669" : "#374151"));
 
         DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
         ComponentName comp = new ComponentName(this, A3melyDeviceAdminReceiver.class);
         boolean adm = dpm != null && dpm.isAdminActive(comp);
         adminBtn.setText(adm ? t("قفل الشاشة والأمان مفعل ✓ (اضغط للإيقاف)", "Screen Lock Admin ✓ (Tap to disable)")
                 : t("لو عايز قفل الشاشة للمذاكرة وضد السرقة ← فعّل قفل الشاشة", "For Focus Lock & Anti-Theft → Enable Screen Lock"));
-        adminBtn.setTextColor(Color.parseColor(adm ? "#4ADE80" : "#CBD5E1"));
+        adminBtn.setTextColor(Color.parseColor(adm ? "#059669" : "#374151"));
     }
 
     private void toggleFloatingVoiceBubble() {
@@ -510,7 +513,7 @@ public class MainActivity extends Activity {
             return;
         }
         statusLabel.setText(t("جاري الاتصال...", "Connecting..."));
-        statusLabel.setTextColor(Color.parseColor("#94A3B8"));
+        statusLabel.setTextColor(Color.parseColor("#6B7280"));
         new Thread(() -> {
             try {
                 URL url = new URL(SERVER_URL + "/pair_codes/" + code + ".json");
@@ -544,7 +547,7 @@ public class MainActivity extends Activity {
                     JSONObject info = new JSONObject();
                     info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
                     info.put("last_seen", System.currentTimeMillis() / 1000L);
-                    info.put("ver", 55);
+                    info.put("ver", 56);
                     info.put("paired", true);
                     URL infoUrl = new URL(SERVER_URL + "/devices/" + token + "/info.json");
                     HttpURLConnection ic = (HttpURLConnection) infoUrl.openConnection();
@@ -588,7 +591,7 @@ public class MainActivity extends Activity {
     private LinearLayout makeCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(borderedBox("#222B3A", "#2E3A4E", 14));
+        card.setBackground(borderedBox("#F9F9FB", "#E5E7EB", 14));
         int p = dp(16);
         card.setPadding(p, p, p, p);
         return card;
@@ -598,11 +601,11 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextColor(Color.parseColor("#0F172A"));
+        b.setTextColor(Color.parseColor("#FFFFFF"));
         b.setTextSize(14);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         GradientDrawable gd = new GradientDrawable();
-        gd.setColor(Color.parseColor("#F8FAFC"));
+        gd.setColor(Color.parseColor("#18181B"));
         gd.setCornerRadius(dp(10));
         b.setBackground(gd);
         b.setPadding(dp(12), dp(13), dp(12), dp(13));
@@ -613,10 +616,10 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextColor(Color.parseColor("#F8FAFC"));
+        b.setTextColor(Color.parseColor("#111827"));
         b.setTextSize(14);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(borderedBox("#2B3648", "#3B4A62", 10));
+        b.setBackground(borderedBox("#F3F4F6", "#D1D5DB", 10));
         b.setPadding(dp(12), dp(12), dp(12), dp(12));
         return b;
     }
@@ -626,7 +629,7 @@ public class MainActivity extends Activity {
         b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(13.5f);
-        b.setBackground(borderedBox("#18202C", "#2D384B", 10));
+        b.setBackground(borderedBox("#FFFFFF", "#E5E7EB", 10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(0, dp(6), 0, dp(4));
         b.setLayoutParams(lp);
@@ -647,9 +650,9 @@ public class MainActivity extends Activity {
         tv.setText(label);
         tv.setTextSize(12);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setTextColor(Color.parseColor(textHex));
+        tv.setTextColor(Color.parseColor("#374151"));
         tv.setGravity(Gravity.CENTER);
-        tv.setBackground(borderedBox("#2B3648", "#39475E", 18));
+        tv.setBackground(borderedBox("#F3F4F6", "#E5E7EB", 18));
         tv.setPadding(dp(11), dp(7), dp(11), dp(7));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.setMargins(dp(4), 0, dp(4), 0);

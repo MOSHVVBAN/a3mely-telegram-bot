@@ -21,17 +21,47 @@ _UA = (
 )
 
 
-def _fetch_first_youtube_watch_url_sync(query: str, timeout: float = 3.5) -> str:
+def _fetch_first_youtube_watch_url_sync(query: str, timeout: float = 4.0) -> str:
+    """Resolve the first playable YouTube `watch?v=...` URL via Innertube API (immune to cloud consent walls)."""
+    import json
+
     search_url = f"https://www.youtube.com/results?search_query={quote_plus(query)}"
+    # Tier 1: YouTube Innertube JSON API (~200-500ms, never blocked by EU/cloud consent page)
     try:
-        req = Request(search_url, headers={"User-Agent": _UA, "Accept-Language": "ar,en;q=0.9"})
+        payload = json.dumps({
+            "context": {"client": {"clientName": "WEB", "clientVersion": "2.20240726.00.00", "hl": "ar", "gl": "EG"}},
+            "query": query,
+        }).encode("utf-8")
+        api_req = Request(
+            "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
+            data=payload,
+            headers={"Content-Type": "application/json", "User-Agent": _UA},
+        )
+        with urlopen(api_req, timeout=timeout) as resp:
+            raw = resp.read(320_000).decode("utf-8", errors="ignore")
+        match = _YT_VIDEO_ID_RE.search(raw)
+        if match:
+            return f"https://www.youtube.com/watch?v={match.group(1)}"
+    except Exception as exc:
+        logger.debug("voice_call youtube innertube fallback: %s", exc)
+
+    # Tier 2: HTML search with CONSENT cookie bypass
+    try:
+        req = Request(
+            search_url,
+            headers={
+                "User-Agent": _UA,
+                "Accept-Language": "ar,en;q=0.9",
+                "Cookie": "CONSENT=YES+cb; SOCS=CAI",
+            },
+        )
         with urlopen(req, timeout=timeout) as resp:
             html = resp.read(350_000).decode("utf-8", errors="ignore")
         match = _YT_VIDEO_ID_RE.search(html)
         if match:
             return f"https://www.youtube.com/watch?v={match.group(1)}"
     except Exception as exc:
-        logger.debug("voice_call youtube resolve fallback: %s", exc)
+        logger.debug("voice_call youtube html fallback: %s", exc)
     return search_url
 
 
