@@ -200,7 +200,7 @@ class PcCommandRouter:
                 return close_installed_app(str(p.get("query") or p.get("app_name") or ""))
 
             if act == "web_open":
-                return open_url_in_pc_browser(str(p.get("url") or ""))
+                return open_url_in_pc_browser(str(p.get("url") or ""), browser=str(p.get("browser") or ""))
 
             if act == "web_hitl_handoff":
                 from a3mely_pc.pc_edge_session import launch_pc_hitl_handoff
@@ -258,7 +258,13 @@ class PcCommandRouter:
                 return False, "ℹ️ ملقتش منبه أو مؤقت مطابق على الكمبيوتر لإلغائه.", {"removed": 0}
 
             if act == "media_control":
-                return control_pc_media(str(p.get("media_action") or p.get("action") or ""), steps=int(p.get("steps") or 3))
+                raw_lvl = p.get("level")
+                lvl = int(raw_lvl) if raw_lvl is not None and str(raw_lvl).strip() != "" else None
+                return control_pc_media(
+                    str(p.get("media_action") or p.get("command") or p.get("action") or ""),
+                    steps=int(p.get("steps") or 5),
+                    level=lvl,
+                )
 
             if act == "notes_action":
                 return manage_pc_notes(

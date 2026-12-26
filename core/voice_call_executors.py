@@ -44,6 +44,7 @@ def resolve_call_url(raw: str) -> tuple[str, str]:
 async def exec_open_website(user_id: int, args: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
     raw = str(args.get("url_or_name") or args.get("url") or "").strip()
     target = str(args.get("target") or "auto").strip().lower()
+    browser = str(args.get("browser") or "").strip()
     url, label = resolve_call_url(raw)
     if not url:
         return None, "يرجى تحديد اسم الموقع أو الرابط."
@@ -62,7 +63,10 @@ async def exec_open_website(user_id: int, args: dict[str, Any]) -> tuple[dict[st
     if chosen in ("pc", "both") and (choice.get("pc_online") or target == "pc"):
         from pc.pc_bridge import send_command_to_pc
 
-        tasks.append(("pc", send_command_to_pc(user_id, "web_open", {"url": url}, timeout_sec=_ACTION_TIMEOUT_SEC)))
+        pc_params: dict[str, Any] = {"url": url}
+        if browser:
+            pc_params["browser"] = browser
+        tasks.append(("pc", send_command_to_pc(user_id, "web_open", pc_params, timeout_sec=_ACTION_TIMEOUT_SEC)))
     if chosen in ("phone", "both") and (choice.get("phone_online") or target == "phone"):
         from phone.android_bridge import send_command_to_phone
 
@@ -296,14 +300,20 @@ async def exec_device_quick_control(user_id: int, args: dict[str, Any]) -> tuple
 
     from pc.device_orchestrator import choose_best_device
 
-    if action in ("play_pause", "next", "prev", "vol_up", "vol_down", "mute"):
+    if action in ("play_pause", "next", "prev", "vol_up", "vol_down", "volume_up", "volume_down", "mute", "set_volume"):
         choice = await choose_best_device(user_id, "media", preferred=target)
         if choice.get("chosen") in ("pc", "both"):
             from pc.pc_bridge import send_command_to_pc
 
-            ok, msg, _ = await send_command_to_pc(user_id, "media_control", {"command": action}, timeout_sec=_ACTION_TIMEOUT_SEC)
-            return ({"type": "call_action", "action": "badge", "label": f"تحكم ميديا: {action}"} if ok else None), (msg or "تم تنفيذ أمر الميديا.")
-        return None, "محتاج الكمبيوتر يكون متصل لتنفيذ أمر الميديا."
+            params: dict[str, Any] = {"media_action": action, "steps": 6}
+            if action == "set_volume":
+                m_num = re.search(r"\d+", value)
+                lvl = int(m_num.group(0)) if m_num else (50 if ("نص" in value or "half" in value) else 50)
+                params["level"] = max(0, min(100, lvl))
+            ok, msg, _ = await send_command_to_pc(user_id, "media_control", params, timeout_sec=_ACTION_TIMEOUT_SEC)
+            lbl = f"الصوت: {params['level']}%" if action == "set_volume" else f"تحكم ميديا: {action}"
+            return ({"type": "call_action", "action": "badge", "label": lbl} if ok else None), (msg or "تم تنفيذ أمر الصوت.")
+        return None, "محتاج الكمبيوتر يكون متصل لتنفيذ أمر الصوت."
 
     if action in ("flashlight", "ringer", "find_phone"):
         from phone.android_bridge import send_command_to_phone

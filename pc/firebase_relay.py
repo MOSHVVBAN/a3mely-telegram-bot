@@ -85,7 +85,7 @@ async def send_pc_command_via_firebase(
                 if ok:
                     return True, msg or "تم التنفيذ على الكمبيوتر ✅", data
                 return False, msg or "تعذر التنفيذ على الكمبيوتر ⚠️", data
-            await asyncio.sleep(0.35)
+            await asyncio.sleep(0.12)
         return (
             False,
             "💻 الكمبيوتر غير متصل حالياً — اتأكد إن تطبيق اعملي شغال على الكمبيوتر وجرب تاني.",

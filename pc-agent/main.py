@@ -339,6 +339,11 @@ class A3melyPcAgent:
         threading.Thread(target=self._poll_loop, name="A3MELY-RelayPoller", daemon=True).start()
         threading.Thread(target=self._background_update_loop, name="A3MELY-Updater", daemon=True).start()
         threading.Thread(target=self._signal_watcher_loop, name="A3MELY-WakeWatcher", daemon=True).start()
+        threading.Thread(
+            target=lambda: __import__("a3mely_pc.app_discovery", fromlist=["discover_installed_apps"]).discover_installed_apps(),
+            name="A3MELY-AppWarmup",
+            daemon=True,
+        ).start()
 
         on_pick_ws = lambda: pick_workspace_folder(
             self.cfg,

@@ -27,7 +27,9 @@ _MEDIA_VK_MAP: dict[str, int] = {
     "volume_mute": 0xAD,
     "mute": 0xAD,
     "volume_down": 0xAE,
+    "vol_down": 0xAE,
     "volume_up": 0xAF,
+    "vol_up": 0xAF,
     "next": 0xB0,
     "next_track": 0xB0,
     "prev": 0xB1,
@@ -53,13 +55,12 @@ def validate_http_url(url: str) -> str:
     return raw
 
 
-def open_url_in_pc_browser(url: str) -> tuple[bool, str, dict[str, Any]]:
-    """Open a webpage visibly in the user's default PC browser."""
+def open_url_in_pc_browser(url: str, browser: str = "") -> tuple[bool, str, dict[str, Any]]:
+    """Open a webpage visibly in the requested PC browser (Chrome/Brave/Edge) or default."""
+    from a3mely_pc.browser_launcher import open_url_in_specific_browser
+
     safe_url = validate_http_url(url)
-    ok = webbrowser.open(safe_url, new=2)
-    if ok:
-        return True, f"🌐 تم فتح الموقع في متصفح الكمبيوتر:\n{safe_url}", {"url": safe_url}
-    return False, f"⚠️ تعذر فتح المتصفح على الرابط: {safe_url}", {"url": safe_url}
+    return open_url_in_specific_browser(safe_url, browser=browser)
 
 
 def fetch_webpage_html(url: str, timeout: float = 12.0) -> tuple[str, str]:
@@ -266,25 +267,39 @@ def read_webpage_from_pc(url: str, max_chars: int = 7000) -> tuple[bool, str, di
     )
 
 
-def control_pc_media(action: str, steps: int = 3) -> tuple[bool, str, dict[str, Any]]:
-    """Control Windows volume & media playback using standard user-mode virtual media keys."""
+def control_pc_media(action: str, steps: int = 3, level: int | None = None) -> tuple[bool, str, dict[str, Any]]:
+    """Control Windows volume (relative or exact 0-100%) & media playback via user-mode VK keys."""
     act = (action or "").strip().lower()
-    vk = _MEDIA_VK_MAP.get(act)
-    if vk is None:
-        return False, f"أمر صوت/ميديا غير معروف: {act}", {}
     if sys.platform != "win32":
         return False, "التحكم في صوت الكمبيوتر متاح على Windows فقط.", {}
 
-    repeat = max(1, min(int(steps or 3), 15)) if act in ("volume_up", "volume_down") else 1
     user32 = ctypes.windll.user32
     KEYEVENTF_KEYUP = 0x0002
+
+    if act == "set_volume" and level is not None:
+        pct = max(0, min(100, int(level)))
+        for _ in range(50):
+            user32.keybd_event(0xAE, 0, 0, 0)
+            user32.keybd_event(0xAE, 0, KEYEVENTF_KEYUP, 0)
+        for _ in range(round(pct / 2)):
+            user32.keybd_event(0xAF, 0, 0, 0)
+            user32.keybd_event(0xAF, 0, KEYEVENTF_KEYUP, 0)
+        return True, f"تم ضبط صوت الكمبيوتر على {pct}%.", {"action": "set_volume", "level": pct}
+
+    vk = _MEDIA_VK_MAP.get(act)
+    if vk is None:
+        return False, f"أمر صوت/ميديا غير معروف: {act}", {}
+
+    repeat = max(1, min(int(steps or 3), 25)) if act in ("volume_up", "volume_down", "vol_up", "vol_down") else 1
     for _ in range(repeat):
         user32.keybd_event(vk, 0, 0, 0)
         user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
 
     labels = {
-        "volume_up": f"🔊 تم رفع صوت الكمبيوتر ({repeat} درجات).",
-        "volume_down": f"🔉 تم خفض صوت الكمبيوتر ({repeat} درجات).",
+        "volume_up": f"تم رفع صوت الكمبيوتر ({repeat} درجات).",
+        "vol_up": f"تم رفع صوت الكمبيوتر ({repeat} درجات).",
+        "volume_down": f"تم خفض صوت الكمبيوتر ({repeat} درجات).",
+        "vol_down": f"تم خفض صوت الكمبيوتر ({repeat} درجات).",
         "mute": "🔇 تم كتم/تشغيل صوت الكمبيوتر.",
         "volume_mute": "🔇 تم كتم/تشغيل صوت الكمبيوتر.",
         "play_pause": "⏯️ تم تشغيل/إيقاف الميديا على الكمبيوتر.",

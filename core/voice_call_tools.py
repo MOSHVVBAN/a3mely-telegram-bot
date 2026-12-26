@@ -34,6 +34,7 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
             "type": "OBJECT",
             "properties": {
                 "url_or_name": {"type": "STRING", "description": "Website name, domain, or full URL."},
+                "browser": {"type": "STRING", "description": "Optional specific browser name if user asked for one (e.g. chrome, brave, edge, firefox)."},
                 "target": {
                     "type": "STRING",
                     "enum": ["auto", "browser", "pc", "phone", "both"],
@@ -69,6 +70,7 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
             "type": "OBJECT",
             "properties": {
                 "query": {"type": "STRING", "description": "Exact media title/artist/reciter/topic to play."},
+                "browser": {"type": "STRING", "description": "Optional specific browser requested by user (e.g. chrome, brave, edge, firefox)."},
                 "platform": {"type": "STRING", "enum": ["youtube", "spotify", "soundcloud"]},
                 "target": {"type": "STRING", "enum": ["auto", "pc", "phone", "browser"]},
             },
@@ -116,11 +118,11 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
                 "action": {
                     "type": "STRING",
                     "enum": [
-                        "play_pause", "next", "prev", "vol_up", "vol_down", "mute",
+                        "play_pause", "next", "prev", "vol_up", "vol_down", "mute", "set_volume",
                         "flashlight", "ringer", "find_phone", "lock", "sleep", "focus_mode", "toggle_theme",
                     ],
                 },
-                "value": {"type": "STRING", "description": "Optional state like 'on', 'off', 'silent', 'vibrate'."},
+                "value": {"type": "STRING", "description": "For set_volume pass percentage 0-100 (e.g. '50' for half); for flashlight/ringer pass 'on'/'off'/'silent'."},
                 "target": {"type": "STRING", "enum": ["auto", "pc", "phone", "both"]},
             },
             "required": ["action"],

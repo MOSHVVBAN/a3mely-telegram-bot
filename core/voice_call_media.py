@@ -51,10 +51,11 @@ async def resolve_playable_media_url(query: str, platform: str = "youtube") -> t
 
 
 async def exec_play_media(user_id: int, args: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
-    """Resolve and launch playable media on the user's online PC, Phone, or Browser."""
+    """Resolve and launch playable media on the user's online PC (specific browser if requested), Phone, or Browser."""
     query = str(args.get("query") or args.get("title") or "").strip()
     platform = str(args.get("platform") or "youtube").strip().lower()
     target = str(args.get("target") or "auto").strip().lower()
+    browser = str(args.get("browser") or "").strip()
     if not query:
         return None, "حدد اسم الفيديو أو الصوت المطلوب تشغيله."
 
@@ -76,11 +77,15 @@ async def exec_play_media(user_id: int, args: dict[str, Any]) -> tuple[dict[str,
     if chosen in ("pc", "both") and choice.get("pc_online"):
         from pc.pc_bridge import send_command_to_pc
 
-        ok, _, _ = await send_command_to_pc(user_id, "web_open", {"url": url}, timeout_sec=10.0)
+        params: dict[str, Any] = {"url": url}
+        if browser:
+            params["browser"] = browser
+        ok, _, _ = await send_command_to_pc(user_id, "web_open", params, timeout_sec=10.0)
         if ok:
+            br_txt = f" في {browser}" if browser else ""
             return (
-                {"type": "call_action", "action": "badge", "url": url, "label": f"تشغيل: {label} (الكمبيوتر)"},
-                f"تمام، شغّلتلك {label} على الكمبيوتر.",
+                {"type": "call_action", "action": "badge", "url": url, "label": f"تشغيل: {label}{br_txt}"},
+                f"تمام، شغّلتلك {label}{br_txt} على الكمبيوتر.",
             )
 
     if chosen in ("phone", "both") and choice.get("phone_online"):
