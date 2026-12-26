@@ -1,8 +1,8 @@
 {
-  "version_code": 24,
-  "version_name": "4.0",
-  "size_bytes": 24450344,
+  "version_code": 25,
+  "version_name": "4.1",
+  "size_bytes": 24455075,
   "size_mb": 23.32,
-  "sha256": "fd0008f9e90439970bd72da5c6a8a9fce50224b3b0079a72da9b38d2ba281779",
-  "built_at": 1798286663
+  "sha256": "84d965c400cb9e54bc4e52d21cf59f19af478446d8599735e6e7fbdd17889785",
+  "built_at": 1798287326
 }
