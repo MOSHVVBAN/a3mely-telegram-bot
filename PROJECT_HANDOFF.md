@@ -1,7 +1,7 @@
 # A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
-> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v54.0`**, **PC Agent `v1.8` (`ver=9`)**, **105/105 automated tests**).
+> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v56.0`**, **Windows Desktop App `v4.4` (`ver=28`)**, **132 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
 > 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines; **strictly `< 500` lines for ALL production `.py` files**, `< 400` enforced by test for `pc/` & `pc-agent/`). NEVER build monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 
@@ -15,8 +15,8 @@
 | **Production Runtime** | Private Hugging Face Space `moshvvban/a3mely-bot` (Gradio SDK 6.33.0, Python 3.12, ZeroGPU) |
 | **Git Repository** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` (push: `env -u GITHUB_TOKEN git push origin main`) |
 | **Database & Backup** | Async SQLite (`a3mely.db`, WAL mode) via `core/db.py` -> Private HF Dataset `moshvvban/a3mely-brain-db` |
-| **Android Companion APK** | **`v54.0`** (`versionCode=54`), Pure Java + Android SDK 34 (`minSdk=26`, ZERO AndroidX, Play Protect clean, BAL-proof HITL notification + `open_url`) |
-| **Windows PC Companion** | **`v1.8`** (`version_code=9`, `pc-agent/`), Lightweight Windows Tray Agent (`pystray` + Win32 `ctypes` + WinHTTP, strict single-instance mutex, auto-fallback hotkey, topmost update dialog, proactive Telegram update alerts, single `.exe` with in-place auto-updater, Defender clean) |
+| **Android Companion APK** | **`v56.0`** (`versionCode=56`), Pure Java + Android SDK 34 (`minSdk=26`, ZERO AndroidX, Play Protect clean, Light Web App identity, `allowBackup=false`, hardened WebView, socket hygiene + backoff) |
+| **Windows Desktop App** | **`v4.4`** (`version_code=28`, `pc-agent/`), Native Edge WebView2 Desktop App (`pywebview` hosting live `https://a3mely-ai.vercel.app/`, zero-click auto-pairing bridge, frameless Win32 Always-On-Top floating Voice Call pill w/ DWM rounded corners, `pystray`, version-aware single-instance auto-replace, quiet Windows toast updater, Defender clean) |
 | **Device Relay ($0 Forever)** | Firebase RTDB REST (`phone/firebase_relay.py` + `pc/firebase_relay.py` on `pair_codes/{code}` & `devices/{pc_token}`) — ZERO HF URLs inside binaries |
 | **AI Cascade Stack** | Tier 1: `$0` Local Brain + Voyager Skills -> Tier 2: Student LoRA (`moshvvban/a3mely-qwen2.5-7b-lora`) -> Tier 3: Cloud Gemini + Groq Failover |
 | **Voice STT (Local)** | `faster-whisper` (`base`, `int8`, `ar`) in `voice/local_stt.py` |
@@ -36,6 +36,8 @@
 │   ├── api_usage_tracker.py            # Per-provider API usage counters (`api_usage_log`) & instant Admin error notifications (Web OS + Telegram)
 │   ├── self_hosted_models.py           # Admin-toggleable Self-Hosted LLM/Vision (`SELF_HOSTED_LLM_URL`) & local CPU `faster-whisper` STT + LoRA distillation flywheel
 │   ├── study_live_ws.py / study_live_protocol.py / study_tools.py / study_prompts.py / study_memory.py / study_vision_sync.py / study_voice_fallback.py / study_voice_stt.py  # Modular Live Study Room (<500 lines each)
+│   ├── voice_call_ws.py / voice_call_protocol.py / voice_call_tools.py / voice_call_executors.py / voice_call_media.py / voice_call_prompts.py  # Ultra-low-latency Normal Voice Call (`WS /api/web/call/live`, parallel `asyncio.gather` multi-command, Innertube direct YouTube playback, exact % volume, IDE file/project opener)
+│   ├── web_devices_api.py              # Telegram-free PC/Android pairing & status router (`/api/web/devices/status`, `/api/web/devices/pair`)
 │   ├── web_telemetry.py                # Lightweight SQLite Telemetry, Error Tracking & Feature Flags (`web_feature_flags`, `web_telemetry_events`)
 │   ├── web_telemetry_api.py            # FastAPI router (`/api/web/flags`, `/api/web/telemetry*`) for live feature toggles & click/error analytics
 │   ├── web_chat_stream.py              # SSE router `POST /api/web/chat/stream` (live reaction/status/token deltas + server-side cancel on Stop)
@@ -152,34 +154,37 @@
 │       ├── MainActivity.java           # `info.put("ver", 54)`, pairing UI & status dashboard
 │       └── PhoneNotesHelper.java / NoteViewerActivity.java / FloatingVoiceService.java / VoiceCommandActivity.java / ...
 │
-├── pc/                                 # Server-side Windows PC Companion & Smart Cross-Device Orchestrator (`v1.8`, `LATEST_PC_AGENT_VERSION = 9`, `pc_update_notifier.py`)
+├── pc/                                 # Server-side Windows Desktop App & Smart Cross-Device Orchestrator (`v4.4`, `LATEST_PC_AGENT_VERSION = 28`, `pc_update_notifier.py`)
 │   ├── crypto.py                       # Zero-dependency Encrypt-then-MAC (nonce + SHA-256 CTR + HMAC-SHA256)
-│   ├── firebase_relay.py               # Encrypted $0 Firebase RTDB relay (`pair_codes/{code}`, `devices/{pc_token}/{info,cmds,results,inbox,drops}`)
+│   ├── firebase_relay.py               # Encrypted $0 Firebase RTDB relay (`pair_codes/{code}`, `devices/{pc_token}/{info,cmds,results,inbox,drops}`, fast 0.12s result poll)
 │   ├── pc_bridge.py / pc_sessions.py   # `paired_pcs` (with legacy auto-migration), `pc_pairing_codes`, `pc_copilot_sessions`, 6-digit pairing & Instant Drop
 │   ├── device_orchestrator.py          # Live PC+Phone availability check & `choose_best_device` smart cross-device router + failover
 │   ├── pc_web_auth_helper.py           # Unified `execute_smart_web_read` (saved session -> `click_text` SPA nav -> PC/Phone edge -> Playwright JS upgrade), logged-in PC visual reader, auto CAPTCHA->HITL & Vercel Secure Portal fallback
-│   ├── pc_inbox_sync.py                # Alt+Space Screen Co-Pilot -> `vision_screen_agent`, Smart Clipboard, PC->Telegram Drop, `pc_paired`, `pc_alarm_fired` & `pc_hitl_done` auto-resume
+│   ├── pc_inbox_sync.py                # Alt+Space Screen Co-Pilot -> `vision_screen_agent`, `pc_quick_cmd`, Smart Clipboard, PC->Telegram Drop, `pc_paired`, `pc_alarm_fired` & `pc_hitl_done` auto-resume
 │   ├── pc_tools.py                     # Core 5 PC tools (`inspect_pc_screen_copilot`, `search_or_fetch_pc_workspace_files`, `control_pc_session_and_power`, `activate_unified_focus_mode`, `send_instant_drop_to_pc`) + re-exports `pc_smart_tools`
 │   ├── pc_smart_tools.py               # 5 smart parity tools (`find_installed_pc_apps`, `launch_or_close_pc_app`, `browse_or_open_website_smart` with `open`/`read`/`hitl` + `click_text` SPA navigation, `manage_pc_alarms_and_timers`, `control_pc_media_notes_and_study`)
 │   └── pc_ui.py                        # Clean AI-first `/pc` Control Hub (smart hide download when online & up-to-date, show download when offline, 1-tap `pc:self_update`, minimal buttons)
 │
-├── pc-agent/                           # Lightweight Windows PC Companion v1.8 (`ver=9`, single `.exe`, ZERO keyloggers/hooks, in-place self-updater)
-│   ├── main.py / build_windows.spec    # Main-thread pairing + Named Mutex single-instance + Defender-clean PyInstaller spec (`upx=False`, BMP `.ico`, `certifi`, `winsound`, `winreg`)
+├── pc-agent/                           # Native Windows Desktop App v4.4 (`ver=28`, `pywebview` Edge WebView2 + `pystray`, single `.exe`, ZERO hooks, silent auto-updater, ALL files `< 400` lines)
+│   ├── main.py / build_windows.spec    # Main-thread WebView2 app + daemon Tray + sub-second adaptive polling (0.45s active / 1.5s idle) + concurrent command threads + startup app catalog warmup (`upx=False`, BMP `.ico`)
 │   ├── assets/ / scripts/build_icon.py # Branded A3MELY logo + multi-size BMP Windows `.ico` generator
 │   └── a3mely_pc/
+│       ├── ui_webapp_window.py         # Native Edge WebView2 host (`https://a3mely-ai.vercel.app/`), `DesktopBridgeApi` zero-click auto-pairing, frameless Win32 Always-On-Top Voice Call pill morph (`set_call_mode`, `resize_call_pill`, DWM rounded corners)
+│       ├── ui_dashboard.py / ui_modals.py / ui_action_hud.py / ui_tray.py / ui_update_dialog.py / ui_dialogs.py  # Fallback Light dashboard, single-thread Toplevel pairing/unpair/update modals, draggable white floating pill HUD, quiet Light popups
+│       ├── browser_launcher.py / file_launcher.py  # `<1ms` exact browser targeting (Chrome/Brave/Edge/Firefox/Opera), `.lnk` -> `.exe` IDE project/file opener & `<5ms` Win32 `WM_CLOSE` for Java/Electron/GUI apps
 │       ├── winhttp_client.py / http_client.py / win_net.py  # Native WinHTTP + 6-layer adaptive HTTPS (IPv4, OS/certifi, Schannel `curl.exe`, Cloudflare/Google DoH)
-│       ├── single_instance.py / updater.py / ui_update_dialog.py / ui_dialogs.py / ui_tray.py  # Strict `ERROR_ALREADY_EXISTS` mutex guard, fast 512KB SHA-256 in-place self-updater (`--replace`), topmost update dialog, clean paired tray menu
+│       ├── single_instance.py / updater.py  # Version-aware mutex (`agent.ver` auto-replaces older running `.exe` on relaunch, wake-on-relaunch signal), LFS `media.githubusercontent.com` per-mirror MZ updater + invisible PowerShell swap (zero black CMD)
 │       ├── pc_edge_session.py          # Real-default-browser-first HITL (`open_url_for_hitl_on_pc`, fallback persistent `%APPDATA%\A3MELY\BrowserProfile`), disk `LWPCookieJar`, blocking challenge detector & `launch_pc_hitl_handoff` (`already_open`, 3-min popup)
-│       ├── app_discovery.py            # Start Menu `.lnk`, Registry `Uninstall`, UWP `Get-StartApps` discovery + Arabic/English fuzzy launch & safe close
+│       ├── app_discovery.py            # Start Menu `.lnk`, Registry `Uninstall`, UWP `Get-StartApps` discovery + Arabic/English fuzzy launch & instant `WM_CLOSE` close
 │       ├── pc_alarms.py                # Persistent `%APPDATA%\A3MELY\alarms.json` alarms/timers/study scheduler + chime + snooze popup + Telegram push
-│       ├── pc_web_and_media.py         # Default browser open, fast HTTP 403/429/503 & `JS_SPA_REQUIRES_BROWSER` cookie-persistent `web_read` DOM extractor, Win32 media/volume keys, open windows, sandboxed `A3mely_Notes`
-│       └── config.py / crypto.py / relay_client.py / screen_capture.py / workspace_rag.py / system_control.py / clipboard_watcher.py / command_router.py
+│       ├── pc_web_and_media.py         # Strict URL validator (blocks `javascript:`/`file:`/`ms-msdt:`), exact browser opener, cookie-persistent `web_read` DOM extractor, Win32 media + exact `set_volume` (0–100%), open windows, sandboxed `A3mely_Notes`
+│       └── config.py (atomic 0o600 save) / crypto.py / relay_client.py (256-cmd replay guard + 5m freshness) / screen_capture.py / workspace_rag.py / system_control.py / clipboard_watcher.py / command_router.py
 │
 ├── training/                           # Daily Kaggle QLoRA trainer (`training/kaggle/train_a3mely.py`) & `eval_suite.py`
-├── web-app/                            # Standalone Responsive Vercel PWA (Monochrome Obsidian light+dark UI, rotating time-aware greeting, inline bottom-docked Split Camera w/ lens chips (`0.5×`/`1×`/`2×`/`3×`), optical+digital zoom, pinch-to-zoom, mirrored selfie & auto-hidden composer, Camera/Gallery/Doc attach menu w/ client-side image compression & pre-upload progress bar, KaTeX math + Markdown tables, 1-click Export PDF, Shareable Links, live 15s Laptop<->Mobile thread sync, Email+Password & Telegram auth, custom Obsidian DatePicker w/ region-aware 12h/24h clock, `/version.json` auto-update watcher — Root Directory=`web-app`)
+├── web-app/                            # Standalone Responsive Vercel PWA (`https://a3mely-ai.vercel.app/`, `/download/*` Vercel rewrite hiding backend URL, 0ms synchronous theme/name hydration, Email-First `auth-modal.js` + Logout, Telegram-free `devices.js` + Desktop zero-click auto-pair, floating `Talk or type` Voice Call HUD `js/call/*` w/ `ResizeObserver`, Live Study Room `js/study/*`, KaTeX + PDF/Excel export — Root Directory=`web-app`)
 ├── web-secure-login/                   # Clean A3MELY-branded Vercel Secure Login Portal (`index.html`, navy/blue/teal brand palette, flat non-AI UI, auto-locks & hides form on submit, AES-256-GCM)
-├── .github/workflows/                  # `build_apk.yml`, `build_pc_agent.yml` (Windows `.exe` + `static/pc_agent_meta.json`), `sync-to-huggingface.yml`
-└── tests/                              # `test_evolution.py` (82) + `test_pc_companion.py` (7) + `test_pc_smart_v15.py` (8) + `test_edge_hitl_hygiene.py` (5) + `test_spa_autonomous_nav.py` (3) + `test_study_live_resilience.py` (6) + `test_study_voice_fallback.py` (6) + `test_threads_and_admin_usage.py` (5) + `test_repo_integrity.py` (4) = 126 tests
+├── .github/workflows/                  # `build_apk.yml`, `build_pc_agent.yml` (Windows `.exe` + `static/pc_agent_meta.json`), `sync-to-huggingface.yml`, `repo_integrity.yml`
+└── tests/                              # `test_evolution.py` (82) + `test_pc_companion.py` (7) + `test_pc_smart_v15.py` (8) + `test_edge_hitl_hygiene.py` (5) + `test_spa_autonomous_nav.py` (3) + `test_study_live_resilience.py` (6) + `test_study_voice_fallback.py` (6) + `test_threads_and_admin_usage.py` (5) + `test_repo_integrity.py` (4) + `test_voice_call.py` (6) = 132 tests
 ```
 
 ---
@@ -325,6 +330,13 @@ env -u GITHUB_TOKEN git push origin main
     - Clean HF Spaces ops: `import spaces` + hidden `@spaces.GPU` binding in `app.py`, `SIGTERM` `dp.stop_polling()` + `_wait_for_free_polling_slot` (fixes `TelegramConflictError`), `AiohttpSession` NAT keepalive tuning (fixes `Errno 104`), root log level `WARNING` + disabled tqdm/HF progress bars, and serialized UUID snapshots (`_BACKUP_LOCK`) in `core/brain_backup.py` (fixes `os error 2`).
     - Self-hosted toggleable stack (`core/self_hosted_models.py`) supporting dedicated `SELF_HOSTED_LLM_URL` + $0 local CPU `faster-whisper` (abandoned free HF ZeroGPU 50s/day IP quota & paid HF Router).
   - **Automated Tests:** Added `tests/test_study_live_resilience.py` (6), `tests/test_study_voice_fallback.py` (6), and `tests/test_threads_and_admin_usage.py` (5) — 21/21 passing alongside `test_repo_integrity.py`.
+
+- **Normal Voice Call, Native WebView2 Desktop App (`v4.4`), Android Light Identity (`v56.0`) & Email-First Auth (`b71e85d` → `8f56690`, Dec 26, 2026):**
+  - **Ultra-Low-Latency Normal Voice Call (`core/voice_call_*` + `web-app/js/call/*`):** Dedicated general assistant voice call (`WS /api/web/call/live`, snappy `450ms` VAD, parallel `asyncio.gather` multi-command execution, Innertube direct YouTube `watch?v=...` playback, exact browser targeting, exact 0–100% Windows `set_volume`, `.lnk`-resolving IDE file/project opener, call-history-aware `deep_action`, auto typo/pronoun resolution, and compact floating white `Talk or type` pill HUD w/ `ResizeObserver`).
+  - **Native Windows Desktop App (`pc-agent/` `v4.4`, `ver=28`, ALL files `< 400` lines):** Upgraded from tray-only agent to a native Edge WebView2 Desktop App (`pywebview` hosting live `https://a3mely-ai.vercel.app/` so web updates arrive automatically), zero-click auto-pairing (`DesktopBridgeApi` + `syncDesktopAppAutoPair`), frameless Win32 Always-On-Top floating pill morph during calls (`WS_CAPTION` strip + Windows 11 DWM rounded corners), `<5ms` `WM_CLOSE` for Java/IDE/GUI apps, sub-second adaptive polling (`0.45s` active), concurrent command threads, replay/staleness protection, atomic `0o600` config save, LFS per-mirror MZ updater w/ invisible PowerShell swap, version-aware single-instance auto-replace (`agent.ver`), and quiet Windows toast update alerts.
+  - **Android Companion Security & Light Identity (`android-app/` `v56.0`, `versionCode=56`):** Redesigned `MainActivity.java` & `WebPortalActivity.java` to match the exact A3MELY Web App Light identity (`#FFFFFF`, `#F9F9FB`, `#18181B`, light status bar); added `android:allowBackup="false"`, WebView file/content access lockdown + `isSafeHttpUrl`, and `BridgeService` socket cleanup + exponential backoff.
+  - **Email-First Auth, Zero Backend URL Leaks & 0ms Web Hydration:** Added `web-app/js/auth-modal.js` (1-click Email+Password login/signup modal + Logout, Telegram optional), `core/web_devices_api.py` (Telegram-free PC/Android pairing + Web↔Telegram `user_id` device migration in `core/web_api.py`), Vercel `/download/*` rewrite in `web-app/vercel.json` hiding the `hf.space` backend URL, and 0ms inline `localStorage` hydration + logo preload in `web-app/index.html`.
+  - **Automated Tests:** Added `tests/test_voice_call.py` (6 tests covering parallel multi-command execution, VAD/tools, URL resolution, Telegram-free pairing, and `< 500` line modularity) — 132 total tests.
 
 ### Quick Next Ideas (High Impact)
 1. **Pre-join Lobby** (choose topic, mode, and mic test before entering the call — just like Meet/Zoom).
