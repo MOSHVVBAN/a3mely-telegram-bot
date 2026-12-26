@@ -17,7 +17,12 @@ function pushActionChip(overlay, { label, url = '', ms = 0, blocked = false }) {
   textSpan.textContent = blocked ? `اضغط لفتح ${label}` : `✓ ${label}`;
   el.appendChild(textSpan);
   feed.prepend(el);
-  while (feed.children.length > 6) feed.lastElementChild?.remove();
+  while (feed.children.length > 3) feed.lastElementChild?.remove();
+  if (!blocked) {
+    setTimeout(() => {
+      try { el.remove(); } catch (_) {}
+    }, 3500);
+  }
 }
 
 function buildDeviceSetupRow(title, downloadUrl, code) {

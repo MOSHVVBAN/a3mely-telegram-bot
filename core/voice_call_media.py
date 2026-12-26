@@ -104,7 +104,7 @@ async def exec_play_media(user_id: int, args: dict[str, Any]) -> tuple[dict[str,
     choice = await choose_best_device(user_id, "web_open", preferred=target, hint=url)
     chosen = choice.get("chosen", "none")
 
-    if chosen in ("pc", "both") and choice.get("pc_online"):
+    if chosen in ("pc", "both") and (choice.get("pc_online") or choice.get("pc_paired")):
         from pc.pc_bridge import send_command_to_pc
 
         params: dict[str, Any] = {"url": url}

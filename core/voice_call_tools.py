@@ -227,6 +227,36 @@ async def _run_single_tool(
     return client_ev, fn_resp
 
 
+_BROWSER_HINTS = ("chrome", "كروم", "brave", "بريف", "firefox", "فايرفوكس", "edge", "ايدج", "إيدج", "opera", "اوبرا")
+
+
+def _merge_browser_app_into_web_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """If Gemini emits `open_app(chrome)` + `play_media_or_video(...)` together, inject `browser='chrome'` directly."""
+    requested_browser = ""
+    has_web_call = any(c.get("name") in ("play_media_or_video", "open_website") for c in calls)
+    if not has_web_call:
+        return calls
+    for c in calls:
+        if c.get("name") == "open_app":
+            args = c.get("args") if isinstance(c.get("args"), dict) else {}
+            app_low = str(args.get("app_name") or "").strip().lower()
+            if str(args.get("action") or "open").lower() != "close" and any(b in app_low for b in _BROWSER_HINTS):
+                requested_browser = str(args.get("app_name") or "").strip()
+                break
+    if not requested_browser:
+        return calls
+    merged: list[dict[str, Any]] = []
+    for c in calls:
+        name = c.get("name")
+        args = dict(c.get("args") or {}) if isinstance(c.get("args"), dict) else {}
+        if name in ("play_media_or_video", "open_website") and not args.get("browser"):
+            args["browser"] = requested_browser
+            merged.append({**c, "args": args})
+        else:
+            merged.append(c)
+    return merged
+
+
 async def execute_voice_call_tools_parallel(
     function_calls: list[dict[str, Any]],
     *,
@@ -240,6 +270,7 @@ async def execute_voice_call_tools_parallel(
     valid = [fc for fc in (function_calls or []) if isinstance(fc, dict) and fc.get("name")]
     if not valid:
         return [], None
+    valid = _merge_browser_app_into_web_calls(valid)
 
     results = await asyncio.gather(
         *(_run_single_tool(user_id, fc, recent_turns=recent_turns) for fc in valid),
