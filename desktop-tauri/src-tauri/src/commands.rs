@@ -6,11 +6,15 @@ use crate::win_actions::execute_action;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tauri::{AppHandle, LogicalPosition, LogicalSize, State, WebviewWindow};
+use tauri::{
+    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow,
+};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
-const TRUSTED_HOST: &str = "a3mely-ai.vercel.app";
+pub const TRUSTED_HOST: &str = "a3mely-ai.vercel.app";
+const CALL_PILL_WIDTH: f64 = 428.0;
+const CALL_PILL_INIT_HEIGHT: f64 = 128.0;
 
 const ALLOWED_LOCAL_ACTIONS: &[&str] = &[
     "app_launch",
@@ -29,17 +33,88 @@ const ALLOWED_LOCAL_ACTIONS: &[&str] = &[
     "capture_screen",
 ];
 
+#[derive(Clone, Default)]
+pub struct PreCallGeometry {
+    pub pos: Option<PhysicalPosition<i32>>,
+    pub size: Option<PhysicalSize<u32>>,
+    pub maximized: bool,
+}
+
 pub struct AppState {
     pub cfg: Arc<Mutex<AgentConfig>>,
     pub call_mode: Mutex<bool>,
-    pub mic: NativeMicState,
+    pub pre_call: Mutex<Option<PreCallGeometry>>,
+    pub mic: Arc<NativeMicState>,
 }
 
-fn is_trusted_window(win: &WebviewWindow) -> bool {
-    match win.url() {
-        Ok(u) => u.scheme() == "https" && u.host_str().map(|h| h.eq_ignore_ascii_case(TRUSTED_HOST)).unwrap_or(false),
-        Err(_) => false,
+pub fn is_trusted_url(u: &url::Url) -> bool {
+    u.scheme() == "https"
+        && u.host_str()
+            .map(|h| h.eq_ignore_ascii_case(TRUSTED_HOST))
+            .unwrap_or(false)
+}
+
+pub fn is_trusted_window(win: &WebviewWindow) -> bool {
+    win.url().map(|u| is_trusted_url(&u)).unwrap_or(false)
+}
+
+fn read_cfg(cfg_arc: &Arc<Mutex<AgentConfig>>) -> AgentConfig {
+    match cfg_arc.lock() {
+        Ok(g) => g.clone(),
+        Err(p) => p.into_inner().clone(),
     }
+}
+
+pub fn dispatch_toast_notification(app: &AppHandle, title: &str, body: &str) -> bool {
+    let clean_title = if title.trim().is_empty() {
+        "A3MELY | اعملي"
+    } else {
+        title.trim()
+    };
+    let clean_body = body.trim();
+
+    // Primary <1ms native WinRT toast (works for portable .exe via registered HKCU AUMID)
+    if app
+        .notification()
+        .builder()
+        .title(clean_title)
+        .body(clean_body)
+        .show()
+        .is_ok()
+    {
+        return true;
+    }
+
+    // Emergency fallback via hidden PowerShell (reaped cleanly so zero zombie handles leak)
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let ps_script = r#"
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$t = [System.Security.SecurityElement]::Escape($env:A3MELY_TOAST_TITLE)
+$b = [System.Security.SecurityElement]::Escape($env:A3MELY_TOAST_BODY)
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
+$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show($toast)
+"#;
+        let t_owned = clean_title.to_string();
+        let b_owned = clean_body.to_string();
+        std::thread::spawn(move || {
+            let _ = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_script])
+                .env("A3MELY_TOAST_TITLE", &t_owned)
+                .env("A3MELY_TOAST_BODY", &b_owned)
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        });
+        return true;
+    }
+
+    #[cfg(not(windows))]
+    false
 }
 
 #[tauri::command]
@@ -55,7 +130,7 @@ pub fn is_paired(win: WebviewWindow, state: State<'_, AppState>) -> bool {
     if !is_trusted_window(&win) {
         return false;
     }
-    state.cfg.lock().unwrap().is_paired()
+    read_cfg(&state.cfg).is_paired()
 }
 
 #[tauri::command]
@@ -63,17 +138,24 @@ pub fn get_paired_user_id(win: WebviewWindow, state: State<'_, AppState>) -> i64
     if !is_trusted_window(&win) {
         return 0;
     }
-    let cfg = state.cfg.lock().unwrap();
+    let cfg = read_cfg(&state.cfg);
     if cfg.is_paired() { cfg.user_id } else { 0 }
 }
 
 #[tauri::command]
-pub fn auto_pair_with_code(win: WebviewWindow, state: State<'_, AppState>, code: String) -> Value {
+pub async fn auto_pair_with_code(
+    app: AppHandle,
+    win: WebviewWindow,
+    code: String,
+) -> Result<Value, String> {
     if !is_trusted_window(&win) {
-        return json!({ "ok": false, "message": "Untrusted origin" });
+        return Ok(json!({ "ok": false, "message": "Untrusted origin" }));
     }
-    let (ok, msg) = pair_with_code(&state.cfg, &code);
-    json!({ "ok": ok, "message": msg })
+    let cfg_arc = app.state::<AppState>().cfg.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || pair_with_code(&cfg_arc, &code))
+        .await
+        .unwrap_or_else(|_| (false, "تعذر إكمال عملية الربط.".to_string()));
+    Ok(json!({ "ok": res.0, "message": res.1 }))
 }
 
 #[tauri::command]
@@ -81,64 +163,130 @@ pub fn set_call_mode(win: WebviewWindow, state: State<'_, AppState>, active: boo
     if !is_trusted_window(&win) {
         return false;
     }
-    *state.call_mode.lock().unwrap() = active;
+    let mut cm = match state.call_mode.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    let was_active = *cm;
+    *cm = active;
+    drop(cm);
+
     if active {
+        if !was_active {
+            let saved = PreCallGeometry {
+                maximized: win.is_maximized().unwrap_or(false),
+                pos: win.outer_position().ok(),
+                size: win.inner_size().ok(),
+            };
+            if let Ok(mut pg) = state.pre_call.lock() {
+                *pg = Some(saved);
+            }
+        }
+        let mon = win.current_monitor().ok().flatten();
+        let scale = mon.as_ref().map(|m| m.scale_factor()).unwrap_or(1.0).max(0.5);
+        let mon_x = mon.as_ref().map(|m| m.position().x).unwrap_or(0);
+        let mon_y = mon.as_ref().map(|m| m.position().y).unwrap_or(0);
+        let mon_w = mon
+            .as_ref()
+            .map(|m| m.size().width as i32)
+            .unwrap_or((1366.0 * scale) as i32);
+
         let _ = win.unmaximize();
         let _ = win.set_decorations(false);
         let _ = win.set_shadow(false);
         let _ = win.set_always_on_top(true);
         let _ = win.set_resizable(false);
-        let pw = 424.0_f64;
-        let ph = 128.0_f64;
-        let _ = win.set_size(LogicalSize::new(pw, ph));
-        let sw = win
-            .current_monitor()
-            .ok()
-            .flatten()
-            .map(|m| (m.size().width as f64) / m.scale_factor())
-            .unwrap_or(1366.0);
-        let _ = win.set_position(LogicalPosition::new(((sw - pw) / 2.0).max(16.0), 14.0));
+
+        let phys_pw = (CALL_PILL_WIDTH * scale).round() as u32;
+        let phys_ph = (CALL_PILL_INIT_HEIGHT * scale).round() as u32;
+        let target_x = mon_x + ((mon_w - phys_pw as i32) / 2).max(16);
+        let target_y = mon_y + (14.0 * scale).round() as i32;
+
+        let _ = win.set_size(PhysicalSize::new(phys_pw, phys_ph));
+        let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
+
+        #[cfg(windows)]
+        if let Some(hwnd) = crate::win_input::find_own_main_hwnd() {
+            crate::win_shell::set_window_capture_excluded(hwnd, true);
+        }
     } else {
+        #[cfg(windows)]
+        if let Some(hwnd) = crate::win_input::find_own_main_hwnd() {
+            crate::win_shell::set_window_capture_excluded(hwnd, false);
+        }
         let _ = win.set_always_on_top(false);
         let _ = win.set_decorations(true);
         let _ = win.set_shadow(true);
         let _ = win.set_resizable(true);
-        let _ = win.set_size(LogicalSize::new(1180.0, 780.0));
-        let _ = win.center();
+
+        let saved = state.pre_call.lock().ok().and_then(|mut g| g.take());
+        if let Some(geo) = saved {
+            if let Some(sz) = geo.size {
+                if sz.width >= 600 && sz.height >= 420 {
+                    let _ = win.set_size(sz);
+                } else {
+                    let _ = win.set_size(LogicalSize::new(1180.0, 780.0));
+                }
+            } else {
+                let _ = win.set_size(LogicalSize::new(1180.0, 780.0));
+            }
+            if let Some(pos) = geo.pos {
+                let _ = win.set_position(pos);
+            } else {
+                let _ = win.center();
+            }
+            if geo.maximized {
+                let _ = win.maximize();
+            }
+        } else {
+            let _ = win.set_size(LogicalSize::new(1180.0, 780.0));
+            let _ = win.center();
+        }
     }
     true
 }
 
 #[tauri::command]
 pub fn resize_call_pill(win: WebviewWindow, state: State<'_, AppState>, height: i32) -> bool {
-    if !is_trusted_window(&win) || !*state.call_mode.lock().unwrap() {
+    let in_call = state.call_mode.lock().map(|g| *g).unwrap_or(false);
+    if !is_trusted_window(&win) || !in_call {
         return false;
     }
     let h = height.clamp(72, 260) as f64;
-    let _ = win.set_size(LogicalSize::new(430.0, h));
+    let _ = win.set_size(LogicalSize::new(CALL_PILL_WIDTH, h));
     true
 }
 
 #[tauri::command]
-pub fn execute_local_command(
+pub async fn execute_local_command(
+    app: AppHandle,
     win: WebviewWindow,
-    state: State<'_, AppState>,
     action: String,
     params: Option<Value>,
-) -> Value {
+) -> Result<Value, String> {
     if !is_trusted_window(&win) {
-        return json!({ "ok": false, "message": "Untrusted origin", "data": {}, "ms": 0 });
+        return Ok(json!({ "ok": false, "message": "Untrusted origin", "data": {}, "ms": 0 }));
     }
     let act = action.trim().to_lowercase();
     if !ALLOWED_LOCAL_ACTIONS.contains(&act.as_str()) {
-        return json!({ "ok": false, "message": format!("Action not allowed: {}", act), "data": {}, "ms": 0 });
+        return Ok(json!({
+            "ok": false,
+            "message": format!("Action not allowed: {}", act),
+            "data": {},
+            "ms": 0
+        }));
     }
-    let t0 = Instant::now();
-    let cfg = state.cfg.lock().unwrap().clone();
+    let cfg = read_cfg(&app.state::<AppState>().cfg);
     let p = params.unwrap_or_else(|| json!({}));
-    let (ok, msg, data) = execute_action(&cfg, &act, &p);
-    let ms = t0.elapsed().as_millis() as u64;
-    json!({ "ok": ok, "message": msg, "data": data, "ms": ms })
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        let t0 = Instant::now();
+        let (ok, msg, data) = execute_action(&cfg, &act, &p);
+        let ms = t0.elapsed().as_millis() as u64;
+        json!({ "ok": ok, "message": msg, "data": data, "ms": ms })
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "ok": false, "message": "تعذر تنفيذ الأمر المحلي.", "data": {}, "ms": 0 }));
+    Ok(out)
 }
 
 #[tauri::command]
@@ -157,13 +305,18 @@ pub fn get_capabilities(win: WebviewWindow) -> Value {
 }
 
 #[tauri::command]
-pub fn get_desktop_settings(app: AppHandle, win: WebviewWindow, state: State<'_, AppState>) -> Value {
+pub async fn get_desktop_settings(app: AppHandle, win: WebviewWindow) -> Result<Value, String> {
     if !is_trusted_window(&win) {
-        return json!({ "trusted": false });
+        return Ok(json!({ "trusted": false }));
     }
-    let cfg = state.cfg.lock().unwrap().clone();
-    let startup = app.autolaunch().is_enabled().unwrap_or(false);
-    json!({
+    let cfg = read_cfg(&app.state::<AppState>().cfg);
+    let app_clone = app.clone();
+    let startup = tauri::async_runtime::spawn_blocking(move || {
+        app_clone.autolaunch().is_enabled().unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false);
+    Ok(json!({
         "trusted": true,
         "version": PC_AGENT_VERSION_NAME,
         "startup_enabled": startup,
@@ -171,100 +324,115 @@ pub fn get_desktop_settings(app: AppHandle, win: WebviewWindow, state: State<'_,
         "clipboard_watch": cfg.clipboard_watch,
         "workspace_dir": cfg.workspace_dir,
         "device_name": cfg.device_name,
-    })
+    }))
 }
 
 #[tauri::command]
-pub fn set_startup_enabled(app: AppHandle, win: WebviewWindow, enabled: bool) -> Value {
+pub async fn set_startup_enabled(
+    app: AppHandle,
+    win: WebviewWindow,
+    enabled: bool,
+) -> Result<Value, String> {
     if !is_trusted_window(&win) {
-        return json!({ "ok": false, "message": "Untrusted origin" });
+        return Ok(json!({ "ok": false, "message": "Untrusted origin" }));
     }
-    let res = if enabled {
-        app.autolaunch().enable()
-    } else {
-        app.autolaunch().disable()
-    };
+    let app_clone = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        if enabled {
+            app_clone.autolaunch().enable()
+        } else {
+            app_clone.autolaunch().disable()
+        }
+    })
+    .await;
+
     match res {
-        Ok(_) => json!({
+        Ok(Ok(_)) => Ok(json!({
             "ok": true,
             "startup_enabled": enabled,
             "message": if enabled { "تم تفعيل التشغيل التلقائي مع ويندوز ✅" } else { "تم إيقاف التشغيل التلقائي مع ويندوز." }
-        }),
-        Err(e) => json!({ "ok": false, "message": format!("تعذر تعديل الإعداد: {}", e) }),
+        })),
+        Ok(Err(e)) => Ok(json!({ "ok": false, "message": format!("تعذر تعديل الإعداد: {}", e) })),
+        Err(_) => Ok(json!({ "ok": false, "message": "تعذر تعديل إعداد التشغيل التلقائي." })),
     }
 }
 
 #[tauri::command]
-pub fn set_privacy_mode(win: WebviewWindow, state: State<'_, AppState>, enabled: bool) -> Value {
+pub async fn set_privacy_mode(
+    app: AppHandle,
+    win: WebviewWindow,
+    enabled: bool,
+) -> Result<Value, String> {
     if !is_trusted_window(&win) {
-        return json!({ "ok": false });
+        return Ok(json!({ "ok": false }));
     }
-    let mut cfg = state.cfg.lock().unwrap();
-    cfg.privacy_mode = enabled;
-    save_config(&cfg);
-    json!({ "ok": true, "privacy_mode": enabled })
+    let cfg_arc = app.state::<AppState>().cfg.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let mut cfg = match cfg_arc.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        cfg.privacy_mode = enabled;
+        save_config(&cfg);
+    })
+    .await;
+    Ok(json!({ "ok": true, "privacy_mode": enabled }))
 }
 
 #[tauri::command]
-pub fn set_clipboard_watch(win: WebviewWindow, state: State<'_, AppState>, enabled: bool) -> Value {
+pub async fn set_clipboard_watch(
+    app: AppHandle,
+    win: WebviewWindow,
+    enabled: bool,
+) -> Result<Value, String> {
     if !is_trusted_window(&win) {
-        return json!({ "ok": false });
+        return Ok(json!({ "ok": false }));
     }
-    let mut cfg = state.cfg.lock().unwrap();
-    cfg.clipboard_watch = enabled;
-    save_config(&cfg);
-    json!({ "ok": true, "clipboard_watch": enabled })
+    let cfg_arc = app.state::<AppState>().cfg.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let mut cfg = match cfg_arc.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        cfg.clipboard_watch = enabled;
+        save_config(&cfg);
+    })
+    .await;
+    Ok(json!({ "ok": true, "clipboard_watch": enabled }))
 }
 
 #[tauri::command]
-pub fn show_notification(app: AppHandle, win: WebviewWindow, title: String, body: String) -> bool {
+pub async fn show_notification(
+    app: AppHandle,
+    win: WebviewWindow,
+    title: String,
+    body: String,
+) -> Result<bool, String> {
     if !is_trusted_window(&win) {
-        return false;
+        return Ok(false);
     }
-    let clean_title = if title.trim().is_empty() { "A3MELY | اعملي" } else { title.trim() }.to_string();
-    let clean_body = body.trim().to_string();
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let ps_script = r#"
-[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-$t = [System.Security.SecurityElement]::Escape($env:A3MELY_TOAST_TITLE)
-$b = [System.Security.SecurityElement]::Escape($env:A3MELY_TOAST_BODY)
-$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-$xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
-$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show($toast)
-"#;
-        let spawned = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_script])
-            .env("A3MELY_TOAST_TITLE", &clean_title)
-            .env("A3MELY_TOAST_BODY", &clean_body)
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
-        if spawned.is_ok() {
-            return true;
-        }
-    }
-
-    app.notification()
-        .builder()
-        .title(&clean_title)
-        .body(&clean_body)
-        .show()
-        .is_ok()
+    let app_clone = app.clone();
+    let ok = tauri::async_runtime::spawn_blocking(move || {
+        dispatch_toast_notification(&app_clone, &title, &body)
+    })
+    .await
+    .unwrap_or(false);
+    Ok(ok)
 }
 
 #[tauri::command]
-pub fn start_native_mic(app: AppHandle, win: WebviewWindow, state: State<'_, AppState>) -> Value {
+pub async fn start_native_mic(app: AppHandle, win: WebviewWindow) -> Result<Value, String> {
     if !is_trusted_window(&win) {
-        return json!({ "ok": false, "message": "Untrusted origin" });
+        return Ok(json!({ "ok": false, "message": "Untrusted origin" }));
     }
-    match state.mic.start(app) {
-        Ok(info) => json!({ "ok": true, "info": info }),
-        Err(msg) => json!({ "ok": false, "message": msg }),
+    let mic = app.state::<AppState>().mic.clone();
+    let app_clone = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || mic.start(app_clone))
+        .await
+        .unwrap_or_else(|_| Err("تعذر بدء المايك".to_string()));
+    match res {
+        Ok(info) => Ok(json!({ "ok": true, "info": info })),
+        Err(msg) => Ok(json!({ "ok": false, "message": msg })),
     }
 }
 
@@ -287,9 +455,13 @@ pub fn set_native_mic_muted(win: WebviewWindow, state: State<'_, AppState>, mute
 }
 
 #[tauri::command]
-pub fn check_update(win: WebviewWindow, apply: Option<bool>) -> Value {
+pub async fn check_update(win: WebviewWindow, apply: Option<bool>) -> Result<Value, String> {
     if !is_trusted_window(&win) {
-        return json!({ "ok": false, "message": "Untrusted origin" });
+        return Ok(json!({ "ok": false, "message": "Untrusted origin" }));
     }
-    check_and_apply_update(apply.unwrap_or(false))
+    let should_apply = apply.unwrap_or(false);
+    let res = tauri::async_runtime::spawn_blocking(move || check_and_apply_update(should_apply))
+        .await
+        .unwrap_or_else(|_| json!({ "ok": false, "message": "تعذر التحقق من التحديثات." }));
+    Ok(res)
 }

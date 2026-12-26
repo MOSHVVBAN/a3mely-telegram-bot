@@ -376,9 +376,10 @@ async def exec_device_quick_control(
         return ({"type": "call_action", "action": "badge", "label": f"تم تنفيذ {action} (الموبايل)"} if ok else None), (msg or f"تم تنفيذ {action}.")
 
     if action in ("lock", "sleep", "focus_mode"):
-        if is_desktop and target in ("auto", "pc") and action in ("lock", "focus_mode"):
-            pc_act = "focus_mode" if action == "focus_mode" else action
-            return _local_pc_event(pc_act, {"minutes": 25}, f"تم تنفيذ {action}"), f"تم تنفيذ {action}."
+        if is_desktop and target in ("auto", "pc") and action == "lock":
+            return _local_pc_event("lock", {}, "قفل الشاشة"), "تم قفل شاشة الكمبيوتر."
+        if is_desktop and target in ("auto", "pc") and action == "focus_mode":
+            return _local_pc_event("window_control", {"window_action": "minimize_all"}, "وضع التركيز"), "تم تفعيل وضع التركيز وتصغير النوافذ المشتتة."
         from pc.device_orchestrator import choose_best_device
 
         choice = await choose_best_device(user_id, "focus", preferred=target)

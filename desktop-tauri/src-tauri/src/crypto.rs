@@ -90,3 +90,19 @@ pub fn decrypt_payload(envelope: &Value, secret: &str) -> Option<Value> {
     let parsed: Value = serde_json::from_slice(&plain).ok()?;
     if parsed.is_object() { Some(parsed) } else { None }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encrypt_decrypt_roundtrip_and_tamper_rejection() {
+        let secret = "a3mely-session-secret-test-999";
+        let payload = json!({ "action": "capture_screen", "arabic": "افتح النوتباد", "ts": 1798310000 });
+        let enc = encrypt_payload(&payload, secret);
+        assert!(enc.get("enc").and_then(|v| v.as_str()).unwrap_or("").starts_with("v1:"));
+        assert_eq!(decrypt_payload(&enc, secret), Some(payload));
+        assert_eq!(decrypt_payload(&enc, "wrong-secret"), None);
+        assert_eq!(decrypt_payload(&json!({"action": "plain"}), secret), None);
+    }
+}

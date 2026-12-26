@@ -23,6 +23,7 @@ let reconnectAttempts = 0;
 let pingInterval = null;
 let pillResizeObserver = null;
 let usingNativeMic = false;
+let aiSpeakingUntil = 0;
 
 function stopPing() {
   if (pingInterval) {
@@ -97,10 +98,14 @@ function connectSocket() {
     }
     if (msg.type === 'audio' && msg.data) {
       bar?.classList.remove('is-running');
+      const approxBytes = Math.floor((String(msg.data).length * 3) / 4);
+      const chunkMs = Math.max(80, Math.round((approxBytes / 48000) * 1000));
+      aiSpeakingUntil = Math.max(aiSpeakingUntil, Date.now()) + chunkMs;
       audioEngine?.playPcmBase64(msg.data);
       return;
     }
     if (msg.type === 'interrupted') {
+      aiSpeakingUntil = 0;
       audioEngine?.interruptPlayback();
       setCallStatus(overlay, 'بيستمعلك...');
       return;
@@ -254,8 +259,24 @@ async function openVoiceCall() {
   const tryStartMic = async () => {
     if (window.pywebview?.api?.start_native_mic) {
       window.__a3melyOnNativeMic = (chunk) => {
-        if (!chunk || isMuted || isClosing) return;
-        updateWaveBars(overlay, Number(chunk.rms || 0));
+        if (!chunk || isClosing) return;
+        if (chunk.err) {
+          micReady = false;
+          usingNativeMic = false;
+          isMuted = true;
+          updateMicUi();
+          setCallStatus(overlay, String(chunk.err), true);
+          return;
+        }
+        if (isMuted) return;
+        const rms = Number(chunk.rms || 0);
+        // Raw WASAPI (`cpal`) has no hardware AEC: suppress speaker echo while A3MELY is speaking
+        // unless the user speaks loudly to barge in (`rms >= 0.24`).
+        if (Date.now() < aiSpeakingUntil + 220 && rms < 0.24) {
+          updateWaveBars(overlay, 0);
+          return;
+        }
+        updateWaveBars(overlay, rms);
         if (chunk.b64 && isReady && ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'audio', data: chunk.b64 }));
         }

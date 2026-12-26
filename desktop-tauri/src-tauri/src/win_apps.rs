@@ -1,6 +1,9 @@
+pub use crate::win_app_catalog::PROTECTED_SYSTEM_EXES;
+use crate::win_app_catalog::{APP_CATALOG, BUILTINS};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -15,13 +18,21 @@ pub enum AppTarget {
     ShellAppId(String),
 }
 
-static APP_INDEX: OnceLock<Mutex<Vec<(String, AppTarget)>>> = OnceLock::new();
-static INDEX_BUILT: OnceLock<bool> = OnceLock::new();
+pub struct CloseSpec {
+    pub exact_exes: Vec<String>,
+    pub title_phrases: Vec<String>,
+}
+
+struct AppIndexCache {
+    built_at: Option<Instant>,
+    items: Vec<(String, AppTarget)>,
+}
+
+static APP_CACHE: OnceLock<Mutex<AppIndexCache>> = OnceLock::new();
 
 pub fn normalize_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
-        // Strip Arabic tashkeel / tatweel
         if ('\u{064B}'..='\u{065F}').contains(&ch) || ch == '\u{0670}' || ch == '\u{0640}' {
             continue;
         }
@@ -40,56 +51,31 @@ pub fn normalize_text(s: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Preserves `+` and `#` so `Notepad++`, `C++`, and `C#` never collapse into `notepad` or `c`.
 pub fn compact_alnum(s: &str) -> String {
     normalize_text(s)
         .chars()
-        .filter(|c| c.is_alphanumeric())
+        .filter(|c| c.is_alphanumeric() || *c == '+' || *c == '#')
         .collect()
 }
 
-fn strip_filler_words(raw: &str) -> String {
+pub fn strip_filler_words(raw: &str) -> String {
     const FILLERS: &[&str] = &[
-        "برنامج",
-        "البرنامج",
-        "تطبيق",
-        "التطبيق",
-        "ابلكيشن",
-        "الابلكيشن",
-        "ابليكيشن",
-        "الابليكيشن",
-        "اب",
-        "افتح",
-        "افتحلي",
-        "شغل",
-        "شغلي",
-        "اقفل",
-        "اقفلي",
-        "سكر",
-        "اغلق",
-        "app",
-        "application",
-        "program",
-        "open",
-        "launch",
-        "start",
-        "close",
-        "the",
+        "برنامج", "البرنامج", "تطبيق", "التطبيق", "ابلكيشن", "الابلكيشن", "ابليكيشن", "الابليكيشن",
+        "اب", "نافذه", "النافذه", "افتح", "افتحلي", "شغل", "شغلي", "اقفل", "اقفلي", "سكر", "اغلق",
+        "هات", "وريني", "app", "application", "program", "window", "open", "launch", "start",
+        "close", "quit", "exit", "the",
     ];
     let norm = normalize_text(raw);
     let kept: Vec<&str> = norm
         .split_whitespace()
         .filter(|w| !FILLERS.contains(w))
         .collect();
-    if kept.is_empty() {
-        norm
-    } else {
-        kept.join(" ")
-    }
+    if kept.is_empty() { norm } else { kept.join(" ") }
 }
 
 fn strip_ar_def_article(s: &str) -> String {
-    let parts: Vec<String> = s
-        .split_whitespace()
+    s.split_whitespace()
         .map(|w| {
             if let Some(rest) = w.strip_prefix("ال") {
                 if rest.chars().count() >= 3 {
@@ -98,12 +84,12 @@ fn strip_ar_def_article(s: &str) -> String {
             }
             w.to_string()
         })
-        .collect();
-    parts.join(" ")
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn is_ordered_subseq(needle: &str, haystack: &str) -> bool {
-    if needle.chars().count() < 3 {
+    if needle.chars().count() < 4 {
         return false;
     }
     let mut it = haystack.chars();
@@ -115,117 +101,92 @@ fn is_ordered_subseq(needle: &str, haystack: &str) -> bool {
     true
 }
 
-const BUILTINS: &[(&[&str], &str, bool, &str)] = &[
-    // (keywords, label, is_start_cmd, target)
-    (&["notepad", "note pad", "نوتباد", "نوت باد", "مفكره", "المفكره", "دفتر"], "Notepad", false, "notepad.exe"),
-    (&["calculator", "calc", "حاسبه", "اله حاسبه", "الحاسبه", "كالك"], "Calculator", false, "calc.exe"),
-    (&["paint", "mspaint", "الرسام", "رسام", "بينت"], "Paint", false, "mspaint.exe"),
-    (&["snipping", "snipping tool", "snip", "قص الشاشه", "اسكرين شوت", "سكرين شوت", "التقاط الشاشه"], "Snipping Tool", true, "ms-screenclip:"),
-    (&["sound settings", "اعدادات الصوت"], "Sound Settings", true, "ms-settings:sound"),
-    (&["display settings", "اعدادات الشاشه"], "Display Settings", true, "ms-settings:display"),
-    (&["wifi settings", "واي فاي", "اعدادات الواي فاي"], "Wi-Fi Settings", true, "ms-settings:network-wifi"),
-    (&["bluetooth settings", "بلوتوث", "اعدادات البلوتوث"], "Bluetooth Settings", true, "ms-settings:bluetooth"),
-    (&["settings", "الاعدادات", "اعدادات", "سيتنج"], "Settings", true, "ms-settings:"),
-    (&["explorer", "file explorer", "الملفات", "فايل اكسبلورر", "ماي كمبيوتر", "جهاز الكمبيوتر", "this pc"], "File Explorer", false, "explorer.exe"),
-    (&["taskmgr", "task manager", "مدير المهام", "تاسك مانجر", "التاسك مانجر"], "Task Manager", false, "taskmgr.exe"),
-    (&["control panel", "لوحه التحكم", "كنترول بانل", "الكنترول بانل"], "Control Panel", false, "control.exe"),
-    (&["command prompt", "cmd", "موجه الاوامر", "سي ام دي"], "Command Prompt", false, "cmd.exe"),
-    (&["powershell", "باور شيل", "باورشيل"], "PowerShell", false, "powershell.exe"),
-    (&["terminal", "windows terminal", "تيرمينال", "ترمينال", "wt"], "Windows Terminal", false, "wt.exe"),
-    (&["wordpad", "ووردباد", "وورد باد"], "WordPad", true, "write.exe"),
-    (&["camera", "كاميرا", "الكاميرا"], "Camera", true, "microsoft.windows.camera:"),
-    (&["photos", "الصور", "معرض الصور", "فوتوز"], "Photos", true, "ms-photos:"),
-    (&["clock", "alarms", "ساعه", "الساعه", "المنبه"], "Clock", true, "ms-clock:"),
-    (&["microsoft store", "store", "متجر", "المتجر", "ستور"], "Microsoft Store", true, "ms-windows-store:"),
-    (&["sticky notes", "ملاحظات", "ستيكي نوتس", "ستيكي"], "Sticky Notes", true, "stikynot"),
-];
-
-const ALIASES: &[(&[&str], &[&str])] = &[
-    (&["notepad++", "نوتباد بلس"], &["notepad++", "notepadplusplus"]),
-    (&["notepad", "نوتباد", "نوت باد", "مفكره"], &["notepad"]),
-    (&["calculator", "calc", "حاسبه", "اله حاسبه"], &["calculator", "calc", "calculatorapp"]),
-    (&["paint", "رسام", "mspaint"], &["mspaint", "paint"]),
-    (&["vs code", "vscode", "في اس كود", "فيجوال ستوديو كود", "كود"], &["visual studio code", "code"]),
-    (&["visual studio", "فيجوال ستوديو"], &["visual studio", "devenv"]),
-    (&["cursor", "كيرسر"], &["cursor"]),
-    (&["chrome", "google chrome", "كروم", "جوجل كروم"], &["google chrome", "chrome"]),
-    (&["edge", "microsoft edge", "ايدج", "مايكروسوفت ايدج"], &["microsoft edge", "msedge"]),
-    (&["brave", "بريف"], &["brave"]),
-    (&["firefox", "mozilla firefox", "فايرفوكس"], &["firefox", "mozilla firefox"]),
-    (&["opera", "اوبرا"], &["opera"]),
-    (&["whatsapp", "واتس", "واتساب", "واتس اب"], &["whatsapp"]),
-    (&["telegram", "تليجرام", "تيليجرام", "تلجرام"], &["telegram"]),
-    (&["discord", "ديسكورد"], &["discord"]),
-    (&["spotify", "سبوتيفاي"], &["spotify"]),
-    (&["word", "مايكروسوفت وورد", "وورد", "ورد"], &["word", "winword"]),
-    (&["excel", "اكسل", "اكسيل"], &["excel"]),
-    (&["powerpoint", "باوربوينت", "باور بوينت"], &["powerpoint", "powerpnt"]),
-    (&["outlook", "اوتلوك", "اوت لوك"], &["outlook"]),
-    (&["onenote", "ون نوت", "وان نوت"], &["onenote"]),
-    (&["teams", "تيمز", "مايكروسوفت تيمز"], &["teams", "ms-teams"]),
-    (&["pycharm", "باي شارم", "بايتشارم"], &["pycharm"]),
-    (&["intellij", "انتيليج", "انتلي جي"], &["intellij"]),
-    (&["android studio", "اندرويد ستوديو"], &["android studio", "studio64"]),
-    (&["postman", "بوستمان"], &["postman"]),
-    (&["docker", "دوكر"], &["docker desktop", "docker"]),
-    (&["figma", "فيجما"], &["figma"]),
-    (&["photoshop", "فوتوشوب"], &["photoshop"]),
-    (&["premiere", "بريمير"], &["premiere"]),
-    (&["after effects", "افتر افكت", "افتر افكتس"], &["after effects", "afterfx"]),
-    (&["illustrator", "اليستريتور"], &["illustrator"]),
-    (&["blender", "بلندر"], &["blender"]),
-    (&["obs", "obs studio", "او بي اس"], &["obs studio", "obs64"]),
-    (&["vlc", "في ال سي"], &["vlc"]),
-    (&["zoom", "زوم"], &["zoom"]),
-    (&["slack", "سلاك"], &["slack"]),
-    (&["notion", "نوشن"], &["notion"]),
-    (&["steam", "ستيم"], &["steam"]),
-    (&["epic games", "epic", "ايبك", "ايبك جيمز"], &["epic games launcher", "epicgameslauncher", "epic games"]),
-    (&["minecraft", "ماينكرافت", "ماين كرافت"], &["minecraft"]),
-    (&["roblox", "روبلوكس"], &["roblox"]),
-    (&["valorant", "فالورانت"], &["valorant"]),
-    (&["anydesk", "اني ديسك", "انيديسك"], &["anydesk"]),
-    (&["7-zip", "7zip", "سفن زيب"], &["7-zip", "7zfm"]),
-    (&["winrar", "وينرار", "ونرار"], &["winrar"]),
-    (&["terminal", "تيرمينال", "ترمينال", "windows terminal"], &["windowsterminal", "terminal", "wt"]),
-    (&["task manager", "مدير المهام", "تاسك مانجر"], &["taskmgr", "task manager"]),
-    (&["settings", "الاعدادات", "اعدادات"], &["systemsettings", "settings"]),
-];
-
 fn expand_terms(query: &str) -> Vec<String> {
     let stripped = strip_filler_words(query);
     let no_art = strip_ar_def_article(&stripped);
     let q_cmp = compact_alnum(&no_art);
     let mut terms: Vec<String> = Vec::new();
-    let push_uniq = |vec: &mut Vec<String>, s: String| {
-        let t = normalize_text(&s);
+    let push_uniq = |vec: &mut Vec<String>, s: &str| {
+        let t = normalize_text(s);
         if !t.is_empty() && !vec.contains(&t) {
             vec.push(t);
         }
     };
-    push_uniq(&mut terms, stripped.clone());
-    push_uniq(&mut terms, no_art.clone());
-    for (keys, canons) in ALIASES {
+    push_uniq(&mut terms, &stripped);
+    push_uniq(&mut terms, &no_art);
+    for (keys, canons, _exes) in APP_CATALOG {
         let hit = keys.iter().chain(canons.iter()).any(|k| {
             let kn = normalize_text(k);
             let kc = compact_alnum(&kn);
-            (!kn.is_empty() && (no_art == kn || stripped == kn || no_art.contains(&kn)))
-                || (!kc.is_empty() && (q_cmp == kc || (kc.chars().count() >= 4 && q_cmp.contains(&kc))))
+            (!kn.is_empty() && (no_art == kn || stripped == kn))
+                || (!kc.is_empty() && q_cmp == kc)
         });
         if hit {
             for c in *canons {
-                push_uniq(&mut terms, (*c).to_string());
+                push_uniq(&mut terms, c);
             }
             for k in *keys {
-                push_uniq(&mut terms, (*k).to_string());
+                push_uniq(&mut terms, k);
             }
         }
     }
     terms
 }
 
-pub fn resolve_process_terms(query: &str) -> Vec<String> {
-    expand_terms(query)
+/// Strict canonical resolver for `app_close` (prevents `"word"` from closing a browser tab titled `"password"`).
+pub fn resolve_close_targets(query: &str) -> CloseSpec {
+    let stripped = strip_filler_words(query);
+    let no_art = strip_ar_def_article(&stripped);
+    let q_cmp = compact_alnum(&no_art);
+    if q_cmp.is_empty() {
+        return CloseSpec {
+            exact_exes: Vec::new(),
+            title_phrases: Vec::new(),
+        };
+    }
+
+    for (keys, canons, exes) in APP_CATALOG {
+        let hit = keys.iter().chain(canons.iter()).chain(exes.iter()).any(|k| {
+            let kn = normalize_text(k);
+            let kc = compact_alnum(&kn);
+            (!kn.is_empty() && (no_art == kn || stripped == kn))
+                || (!kc.is_empty() && q_cmp == kc)
+        });
+        if hit {
+            let exact_exes = exes
+                .iter()
+                .map(|e| e.to_lowercase())
+                .filter(|e| !PROTECTED_SYSTEM_EXES.contains(&e.as_str()))
+                .collect();
+            return CloseSpec {
+                exact_exes,
+                title_phrases: Vec::new(),
+            };
+        }
+    }
+
+    let raw_exe = no_art.trim_end_matches(".exe").trim().to_lowercase();
+    let mut exact_exes = Vec::new();
+    if !raw_exe.contains(' ')
+        && raw_exe.chars().count() >= 2
+        && !PROTECTED_SYSTEM_EXES.contains(&raw_exe.as_str())
+    {
+        exact_exes.push(raw_exe);
+    }
+    let mut title_phrases = Vec::new();
+    if no_art.chars().count() >= 4 && !PROTECTED_SYSTEM_EXES.contains(&no_art.as_str()) {
+        title_phrases.push(no_art);
+    }
+    CloseSpec {
+        exact_exes,
+        title_phrases,
+    }
+}
+
+pub fn resolve_focus_targets(query: &str) -> (Vec<String>, Vec<String>) {
+    let spec = resolve_close_targets(query);
+    let terms = expand_terms(query);
+    (spec.exact_exes, terms)
 }
 
 fn scan_shortcuts() -> Vec<(String, AppTarget)> {
@@ -245,7 +206,8 @@ fn scan_shortcuts() -> Vec<(String, AppTarget)> {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for ent in entries.flatten() {
             let p = ent.path();
-            if p.is_dir() && depth < 3 {
+            let Ok(ft) = ent.file_type() else { continue };
+            if ft.is_dir() && depth < 3 {
                 stack.push((p, depth + 1));
                 continue;
             }
@@ -289,12 +251,7 @@ fn scan_start_apps() -> Vec<(String, AppTarget)> {
                         let n = name.trim();
                         let id = app_id.trim();
                         let low = normalize_text(n);
-                        if n.is_empty()
-                            || id.is_empty()
-                            || low.contains("uninstall")
-                            || low.contains("readme")
-                            || low.contains("help")
-                        {
+                        if n.is_empty() || id.is_empty() || low.contains("uninstall") || low.contains("readme") || low.contains("help") {
                             continue;
                         }
                         list.push((n.to_string(), AppTarget::ShellAppId(id.to_string())));
@@ -307,29 +264,33 @@ fn scan_start_apps() -> Vec<(String, AppTarget)> {
     Vec::new()
 }
 
-fn build_index_now() -> Vec<(String, AppTarget)> {
+fn get_or_refresh_index(force_if_older_than: Option<Duration>) -> Vec<(String, AppTarget)> {
+    let lock = APP_CACHE.get_or_init(|| {
+        Mutex::new(AppIndexCache {
+            built_at: None,
+            items: Vec::new(),
+        })
+    });
+    let mut guard = match lock.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    let max_age = force_if_older_than.unwrap_or(Duration::from_secs(300));
+    if let Some(built) = guard.built_at {
+        if built.elapsed() < max_age && !guard.items.is_empty() {
+            return guard.items.clone();
+        }
+    }
     let mut items = scan_start_apps();
     items.extend(scan_shortcuts());
-    items
-}
-
-fn get_or_build_index() -> Vec<(String, AppTarget)> {
-    let lock = APP_INDEX.get_or_init(|| Mutex::new(Vec::new()));
-    let already = INDEX_BUILT.get().copied().unwrap_or(false);
-    if already {
-        return lock.lock().map(|g| g.clone()).unwrap_or_default();
-    }
-    let items = build_index_now();
-    if let Ok(mut g) = lock.lock() {
-        *g = items.clone();
-    }
-    let _ = INDEX_BUILT.set(true);
+    guard.built_at = Some(Instant::now());
+    guard.items = items.clone();
     items
 }
 
 pub fn warmup_app_index() {
     std::thread::spawn(|| {
-        let _ = get_or_build_index();
+        let _ = get_or_refresh_index(None);
     });
 }
 
@@ -344,19 +305,19 @@ fn score_candidate(name: &str, terms: &[String]) -> i32 {
             continue;
         }
         let sc = if name_norm == *t {
-            120
+            125
         } else if name_cmp == t_cmp {
-            110
+            115
         } else if name_norm.starts_with(t) || name_cmp.starts_with(&t_cmp) {
-            90
-        } else if name_norm.contains(t) || name_cmp.contains(&t_cmp) {
-            75
+            92
+        } else if t_cmp.chars().count() >= 3 && (name_norm.contains(t) || name_cmp.contains(&t_cmp)) {
+            76
         } else {
             let tokens: Vec<&str> = t.split_whitespace().collect();
             if !tokens.is_empty() && tokens.iter().all(|tok| name_norm.contains(tok)) {
-                65
-            } else if is_ordered_subseq(&t_cmp, &name_cmp) && t_cmp.chars().count() >= 4 {
-                50
+                68
+            } else if is_ordered_subseq(&t_cmp, &name_cmp) {
+                52
             } else {
                 0
             }
@@ -371,12 +332,15 @@ fn score_candidate(name: &str, terms: &[String]) -> i32 {
 fn where_exe_lookup(query: &str) -> Option<(String, AppTarget)> {
     #[cfg(windows)]
     {
-        let clean = strip_filler_words(query);
-        if clean.is_empty() || clean.contains(' ') {
+        let clean = query.trim();
+        if clean.is_empty()
+            || clean.contains(' ')
+            || clean.chars().any(|c| matches!(c, '/' | '\\' | ':' | '&' | '|' | ';'))
+        {
             return None;
         }
-        let candidate = if clean.ends_with(".exe") {
-            clean.clone()
+        let candidate = if clean.to_lowercase().ends_with(".exe") {
+            clean.to_string()
         } else {
             format!("{}.exe", clean)
         };
@@ -388,13 +352,31 @@ fn where_exe_lookup(query: &str) -> Option<(String, AppTarget)> {
         if out.status.success() {
             let first = String::from_utf8_lossy(&out.stdout).lines().next()?.trim().to_string();
             if !first.is_empty() {
-                return Some((clean, AppTarget::Direct(first)));
+                return Some((clean.to_string(), AppTarget::Direct(first)));
             }
         }
     }
     #[cfg(not(windows))]
     let _ = query;
     None
+}
+
+fn search_index_entries(index: &[(String, AppTarget)], terms: &[String]) -> Option<(String, AppTarget)> {
+    let mut best: Option<(i32, usize, String, AppTarget)> = None;
+    for (name, target) in index {
+        let sc = score_candidate(name, terms);
+        if sc >= 52 {
+            let len_penalty = name.len();
+            let take = match &best {
+                None => true,
+                Some((bsc, blen, _, _)) => sc > *bsc || (sc == *bsc && len_penalty < *blen),
+            };
+            if take {
+                best = Some((sc, len_penalty, name.clone(), target.clone()));
+            }
+        }
+    }
+    best.map(|(_, _, label, target)| (label, target))
 }
 
 pub fn resolve_app_target(query: &str) -> Option<(String, AppTarget)> {
@@ -405,15 +387,11 @@ pub fn resolve_app_target(query: &str) -> Option<(String, AppTarget)> {
         return None;
     }
 
-    // 1. Built-in Windows apps (matched both spaced and compact!)
     for (keys, label, is_start_cmd, target) in BUILTINS {
         let matched = keys.iter().any(|k| {
             let kn = normalize_text(k);
             let kc = compact_alnum(&kn);
-            no_art == kn
-                || stripped == kn
-                || (!kc.is_empty() && q_cmp == kc)
-                || (kn.chars().count() >= 4 && (no_art.contains(&kn) || q_cmp.contains(&kc)))
+            no_art == kn || stripped == kn || (!kc.is_empty() && q_cmp == kc)
         });
         if matched {
             let app_target = if *is_start_cmd {
@@ -425,27 +403,43 @@ pub fn resolve_app_target(query: &str) -> Option<(String, AppTarget)> {
         }
     }
 
-    // 2. Universal cached index (Windows UWP/MSIX StartApps + Start Menu & Desktop .lnk)
     let terms = expand_terms(query);
-    let index = get_or_build_index();
-    let mut best: Option<(i32, usize, String, AppTarget)> = None;
-    for (name, target) in index {
-        let sc = score_candidate(&name, &terms);
-        if sc >= 50 {
-            let len_penalty = name.len();
-            let take = match &best {
-                None => true,
-                Some((bsc, blen, _, _)) => sc > *bsc || (sc == *bsc && len_penalty < *blen),
-            };
-            if take {
-                best = Some((sc, len_penalty, name, target));
-            }
-        }
+    let index = get_or_refresh_index(None);
+    if let Some(hit) = search_index_entries(&index, &terms) {
+        return Some(hit);
     }
-    if let Some((_, _, label, target)) = best {
-        return Some((label, target));
+    let refreshed = get_or_refresh_index(Some(Duration::from_secs(25)));
+    if let Some(hit) = search_index_entries(&refreshed, &terms) {
+        return Some(hit);
     }
 
-    // 3. Direct PATH executable lookup (`where.exe`)
     where_exe_lookup(&no_art)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notepad_plus_plus_never_collapses_to_notepad() {
+        assert_eq!(compact_alnum("Notepad++"), "notepad++");
+        assert!(resolve_app_target("افتح برنامج Notepad++").is_none());
+        assert_eq!(resolve_app_target("افتح النوتباد").map(|p| p.0), Some("Notepad".to_string()));
+    }
+
+    #[test]
+    fn settings_compound_query_does_not_hijack_generic_settings() {
+        assert!(resolve_app_target("chrome settings").is_none());
+        assert_eq!(resolve_app_target("افتح الاعدادات").map(|p| p.0), Some("Settings".to_string()));
+    }
+
+    #[test]
+    fn close_word_never_matches_password_window_titles() {
+        let spec = resolve_close_targets("اقفل الوورد");
+        assert_eq!(spec.exact_exes, vec!["winword".to_string()]);
+        assert!(spec.title_phrases.is_empty());
+        let explorer_spec = resolve_close_targets("close explorer");
+        assert!(explorer_spec.exact_exes.is_empty());
+        assert!(explorer_spec.title_phrases.is_empty());
+    }
 }

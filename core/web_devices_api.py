@@ -23,6 +23,7 @@ APK_DOWNLOAD_PATH = "/download/a3mely-companion.apk"
 class PairDeviceRequest(BaseModel):
     device: str = "pc"
     force_new: bool = False
+    auto_ticket: bool = False
 
 
 def build_web_devices_router() -> APIRouter:
@@ -66,12 +67,16 @@ def build_web_devices_router() -> APIRouter:
             if dev == "pc":
                 from pc.pc_bridge import create_pc_pairing_code
 
-                code = await create_pc_pairing_code(auth_uid, force_new=bool(req.force_new))
+                code = await create_pc_pairing_code(
+                    auth_uid,
+                    force_new=bool(req.force_new),
+                    high_entropy_ticket=bool(req.auto_ticket),
+                )
                 return {
                     "ok": True,
                     "device": "pc",
                     "code": code,
-                    "expires_in": 600,
+                    "expires_in": 90 if req.auto_ticket else 300,
                     "download_path": PC_DOWNLOAD_PATH,
                 }
             from phone.android_bridge import create_pairing_code

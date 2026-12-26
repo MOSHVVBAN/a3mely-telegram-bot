@@ -1,10 +1,17 @@
 use crate::config::PC_AGENT_VERSION;
+use crate::logger::{log_error, log_info};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    OnceLock,
+};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const META_URL: &str = "https://a3mely-ai.vercel.app/download/pc-agent-meta.json";
 const EXE_URL: &str = "https://a3mely-ai.vercel.app/download/a3mely-pc-agent.exe";
+
+static UPDATE_BUSY: OnceLock<AtomicBool> = OnceLock::new();
 
 fn unix_ts() -> u64 {
     SystemTime::now()
@@ -25,6 +32,24 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 pub fn check_and_apply_update(apply_now: bool) -> Value {
+    let busy = UPDATE_BUSY.get_or_init(|| AtomicBool::new(false));
+    if apply_now && busy.swap(true, Ordering::SeqCst) {
+        return json!({
+            "ok": true,
+            "updating": true,
+            "message": "جاري تنزيل وتثبيت التحديث بالفعل..."
+        });
+    }
+    struct BusyReset<'a>(&'a AtomicBool, bool);
+    impl Drop for BusyReset<'_> {
+        fn drop(&mut self) {
+            if self.1 {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+    }
+    let _reset = BusyReset(busy, apply_now);
+
     let client = match reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(45))
         .build()
@@ -34,13 +59,22 @@ pub fn check_and_apply_update(apply_now: bool) -> Value {
     };
 
     let meta_url = format!("{}?t={}", META_URL, unix_ts());
-    let meta: Value = match client.get(&meta_url).send().and_then(|r| r.error_for_status()).and_then(|r| r.json()) {
+    let meta: Value = match client
+        .get(&meta_url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.json())
+    {
         Ok(v) => v,
         Err(e) => return json!({ "ok": false, "message": format!("تعذر التحقق من التحديثات: {}", e) }),
     };
 
     let latest_code = meta.get("version_code").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-    let latest_name = meta.get("version_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let latest_name = meta
+        .get("version_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let expected_sha = meta
         .get("sha256")
         .and_then(|v| v.as_str())
@@ -78,7 +112,12 @@ pub fn check_and_apply_update(apply_now: bool) -> Value {
     }
 
     let exe_url = format!("{}?t={}", EXE_URL, unix_ts());
-    let bytes = match client.get(&exe_url).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes()) {
+    let bytes = match client
+        .get(&exe_url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.bytes())
+    {
         Ok(b) => b,
         Err(e) => return json!({ "ok": false, "message": format!("فشل تنزيل التحديث: {}", e) }),
     };
@@ -89,6 +128,7 @@ pub fn check_and_apply_update(apply_now: bool) -> Value {
 
     let actual_sha = sha256_hex(&bytes);
     if actual_sha != expected_sha {
+        log_error(&format!("Updater SHA mismatch: expected {} got {}", expected_sha, actual_sha));
         return json!({ "ok": false, "message": "فشل التحقق من سلامة ملف التحديث (SHA-256 mismatch)." });
     }
 
@@ -111,7 +151,7 @@ pub fn check_and_apply_update(apply_now: bool) -> Value {
         let dst_ps = cur_exe.to_string_lossy().replace('\'', "''");
         let ps_cmd = format!(
             "$src='{src}';$dst='{dst}';\
-             for($i=0;$i -lt 10;$i++){{\
+             for($i=0;$i -lt 16;$i++){{\
                Start-Sleep -Milliseconds 350;\
                try{{ Move-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop; break }}catch{{}}\
              }}\
@@ -126,10 +166,8 @@ pub fn check_and_apply_update(apply_now: bool) -> Value {
         if let Err(e) = spawn_res {
             return json!({ "ok": false, "message": format!("تعذر تشغيل التحديث: {}", e) });
         }
-        std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(350));
-            std::process::exit(0);
-        });
+        log_info(&format!("Applying update to v{}, exiting cleanly", latest_name));
+        crate::request_clean_app_exit(300);
     }
 
     json!({

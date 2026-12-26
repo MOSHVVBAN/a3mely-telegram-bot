@@ -95,6 +95,14 @@ class TestPcCompanionSuite(unittest.IsolatedAsyncioTestCase):
         arabic_code = code.translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
         self.assertEqual(extract_pairing_code(arabic_code), code)
 
+        # High-entropy 256-bit Desktop Auto-Pair ticket writes ONLY to `pair_tickets/pt_...` (never 6-digit `pair_codes`)
+        ticket_published: dict = {}
+        with patch("pc.firebase_relay._fb_put", side_effect=lambda p, d: ticket_published.setdefault(p, d) is not None):
+            ticket = await create_pc_pairing_code(777123, high_entropy_ticket=True)
+        self.assertTrue(ticket.startswith("pt_") and len(ticket) >= 36)
+        self.assertIn(f"pair_tickets/{ticket}", ticket_published)
+        self.assertEqual(len([k for k in ticket_published if k.startswith("pair_codes/")]), 0)
+
         with patch("pc.firebase_relay._fb_get", return_value=None):
             dev = await get_paired_pc(777123)
         self.assertIsNotNone(dev)

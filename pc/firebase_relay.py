@@ -25,6 +25,8 @@ async def publish_pc_pairing_code(
     device_token: str,
     session_secret: str,
     expires_at: int,
+    *,
+    is_ticket: bool = False,
 ) -> bool:
     payload = {
         "user_id": int(user_id),
@@ -34,7 +36,8 @@ async def publish_pc_pairing_code(
         "node_path": pc_node_root(device_token),
         "expires_at": int(expires_at),
     }
-    return await asyncio.to_thread(_fb_put, f"pair_codes/{code}", payload)
+    fb_path = f"pair_tickets/{code}" if is_ticket else f"pair_codes/{code}"
+    return await asyncio.to_thread(_fb_put, fb_path, payload)
 
 
 async def fetch_pc_device_info(device_token: str) -> dict[str, Any] | None:

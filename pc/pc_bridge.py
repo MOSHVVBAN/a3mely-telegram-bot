@@ -19,7 +19,7 @@ from pc.firebase_relay import (
     send_pc_command_via_firebase,
 )
 
-LATEST_PC_AGENT_VERSION = 40
+LATEST_PC_AGENT_VERSION = 41
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
@@ -62,12 +62,16 @@ def build_pc_qr_payload(code: str) -> str:
 
 
 async def create_pc_pairing_code(
-    user_id: int, force_new: bool = False, rotate_token: bool = False
+    user_id: int,
+    force_new: bool = False,
+    rotate_token: bool = False,
+    *,
+    high_entropy_ticket: bool = False,
 ) -> str:
-    """Return a 6-digit PC pairing code valid for 10 minutes (published to Firebase `pair_codes`)."""
+    """Return a 6-digit PC pairing code (5 min TTL) or a 256-bit `pt_...` ticket (90s TTL for Desktop Auto-Pair)."""
     await init_pc_tables()
     now = int(time.time())
-    expires = now + 600
+    expires = (now + 90) if high_entropy_ticket else (now + 300)
     db = await get_db()
 
     existing_token = ""
@@ -86,28 +90,32 @@ async def create_pc_pairing_code(
     token = existing_token if (existing_token.startswith("pc_") and len(existing_token) >= 32) else f"pc_{int(user_id)}_{secrets.token_urlsafe(24)}"
     secret = existing_secret or secrets.token_urlsafe(32)
 
-    code = ""
-    if not force_new:
-        code_row = await (
-            await db.execute(
-                "SELECT code FROM pc_pairing_codes WHERE user_id = ? AND expires_at > ?",
-                (int(user_id), now + 30),
-            )
-        ).fetchone()
-        if code_row and code_row["code"]:
-            code = str(code_row["code"])
+    if high_entropy_ticket:
+        code = f"pt_{secrets.token_urlsafe(32)}"
+    else:
+        code = ""
+        if not force_new:
+            code_row = await (
+                await db.execute(
+                    "SELECT code FROM pc_pairing_codes WHERE user_id = ? AND expires_at > ?",
+                    (int(user_id), now + 30),
+                )
+            ).fetchone()
+            if code_row and code_row["code"]:
+                code = str(code_row["code"])
 
-    if not code:
-        code = f"{secrets.randbelow(900000) + 100000}"
+        if not code:
+            code = f"{secrets.randbelow(900000) + 100000}"
 
-    await db.execute(
-        "DELETE FROM pc_pairing_codes WHERE user_id = ? OR expires_at < ?",
-        (int(user_id), now),
-    )
-    await db.execute(
-        "INSERT INTO pc_pairing_codes (code, user_id, expires_at) VALUES (?, ?, ?)",
-        (code, int(user_id), expires),
-    )
+        await db.execute(
+            "DELETE FROM pc_pairing_codes WHERE user_id = ? OR expires_at < ?",
+            (int(user_id), now),
+        )
+        await db.execute(
+            "INSERT INTO pc_pairing_codes (code, user_id, expires_at) VALUES (?, ?, ?)",
+            (code, int(user_id), expires),
+        )
+
     if token != existing_token:
         await db.execute(
             """
@@ -125,7 +133,9 @@ async def create_pc_pairing_code(
             (secret, int(user_id)),
         )
     await db.commit()
-    await publish_pc_pairing_code(code, int(user_id), token, secret, expires)
+    await publish_pc_pairing_code(
+        code, int(user_id), token, secret, expires, is_ticket=high_entropy_ticket
+    )
     if token != existing_token:
         asyncio.create_task(backup_db_snapshot())
     return code

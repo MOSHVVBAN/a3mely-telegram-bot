@@ -33,7 +33,7 @@ _LAST_GOOD_CALL_MODEL: str | None = None
 _CALL_MODEL_COOLDOWN: dict[str, float] = {}
 
 
-async def _load_call_context(user_id: int) -> tuple[str, str]:
+async def _load_call_context(user_id: int, *, is_desktop: bool = False) -> tuple[str, str]:
     """Load compact device status & user dossier concurrently with tight timeouts."""
     async def _get_devices() -> str:
         try:
@@ -41,7 +41,10 @@ async def _load_call_context(user_id: int) -> tuple[str, str]:
 
             av = await asyncio.wait_for(get_devices_availability(user_id), timeout=1.5)
             lines = []
-            if av.get("pc_paired"):
+            if is_desktop:
+                pc_name = av.get("pc_name") or "Windows PC"
+                lines.append(f"- كمبيوتر ويندوز ({pc_name}): متصل محلياً وفورياً (<20ms — كل أوامر الكمبيوتر تعمل مباشرة الآن)")
+            elif av.get("pc_paired"):
                 st = "متصل أونلاين" if av.get("pc_online") else "مربوط (أوفلاين)"
                 lines.append(f"- كمبيوتر ({av.get('pc_name', 'PC')}): {st}")
             if av.get("phone_paired"):
@@ -49,6 +52,8 @@ async def _load_call_context(user_id: int) -> tuple[str, str]:
                 lines.append(f"- موبايل ({av.get('phone_name', 'Phone')}): {st}")
             return "\n".join(lines) if lines else "المتصفح الحالي فقط (لا يوجد كمبيوتر/موبايل متصل حالياً)."
         except Exception:
+            if is_desktop:
+                return "- كمبيوتر ويندوز: متصل محلياً وفورياً (<20ms — كل أوامر الكمبيوتر تعمل مباشرة الآن)."
             return "المتصفح الحالي."
 
     async def _get_dossier() -> str:
@@ -101,7 +106,7 @@ def build_voice_call_router() -> APIRouter:
             return
 
         global _LAST_GOOD_CALL_MODEL
-        devices_summary, dossier_context = await _load_call_context(uid)
+        devices_summary, dossier_context = await _load_call_context(uid, is_desktop=is_desktop)
         gemini_url = f"{_GEMINI_WS_URL}?key={api_key}"
         recent_turns: list[str] = []
         pending_local_exec: dict[str, asyncio.Future] = {}
@@ -241,17 +246,26 @@ def build_voice_call_router() -> APIRouter:
                                     else []
                                 )
 
+                                exec_seq = 0
+
                                 async def _dispatch_and_await(batch: list[dict[str, Any]]) -> None:
-                                    awaited: list[tuple[str, str, asyncio.Future]] = []
-                                    for idx, act in enumerate(batch):
+                                    nonlocal exec_seq
+                                    awaited: list[tuple[str, str, str, asyncio.Future]] = []
+                                    for act in batch:
                                         if act.get("action") == "pc_local_exec":
-                                            eid = f"loc_{idx}_{int(time.monotonic() * 1000)}"
+                                            exec_seq += 1
+                                            eid = f"loc_{exec_seq}_{int(time.monotonic() * 1000)}"
                                             act["exec_id"] = eid
                                             fut = loop.create_future()
                                             pending_local_exec[eid] = fut
-                                            awaited.append((eid, str(act.get("tool") or ""), fut))
+                                            awaited.append((
+                                                eid,
+                                                str(act.get("call_id") or ""),
+                                                str(act.get("tool") or ""),
+                                                fut,
+                                            ))
                                         await websocket.send_json(act)
-                                    for eid, tool_name, fut in awaited:
+                                    for eid, cid, tool_name, fut in awaited:
                                         wait_sec = 6.5 if tool_name == "see_screen" else 4.0
                                         try:
                                             loc_ok, loc_msg, loc_data = await asyncio.wait_for(fut, timeout=wait_sec)
@@ -267,12 +281,15 @@ def build_voice_call_router() -> APIRouter:
                                                     }
                                                 }
                                             })
-                                        for fr in fn_resps:
-                                            if fr.get("name") == tool_name and loc_msg:
-                                                fr["response"]["result"] = (
-                                                    loc_msg if loc_ok else f"فشل التنفيذ على الكمبيوتر: {loc_msg}"
-                                                )
-                                                break
+                                        matched_fr = None
+                                        if cid:
+                                            matched_fr = next((fr for fr in fn_resps if str(fr.get("id") or "") == cid), None)
+                                        if matched_fr is None:
+                                            matched_fr = next((fr for fr in fn_resps if fr.get("name") == tool_name), None)
+                                        if matched_fr is not None and loc_msg:
+                                            matched_fr["response"]["result"] = (
+                                                loc_msg if loc_ok else f"فشل التنفيذ على الكمبيوتر: {loc_msg}"
+                                            )
 
                                 openers = [
                                     a for a in client_actions
@@ -287,7 +304,7 @@ def build_voice_call_router() -> APIRouter:
                                 if openers and comp_acts:
                                     others = [a for a in client_actions if a not in openers and a not in comp_acts]
                                     await _dispatch_and_await(openers + others)
-                                    await asyncio.sleep(0.45)
+                                    await asyncio.sleep(1.15)
                                     await _dispatch_and_await(comp_acts)
                                 else:
                                     await _dispatch_and_await(client_actions)

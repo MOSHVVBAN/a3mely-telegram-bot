@@ -127,6 +127,42 @@ class TestRepoIntegrity(unittest.TestCase):
         self.assertTrue(check({"report": "CAPTCHA_SCREEN_VISIBLE"}))
         self.assertTrue(check({"report": "Verify you are human - press & hold"}))
 
+    def test_tauri_desktop_security_modularity_and_version_sync(self) -> None:
+        import re
+
+        tauri_src = _ROOT / "desktop-tauri" / "src-tauri" / "src"
+        self.assertTrue(tauri_src.is_dir(), "Missing desktop-tauri/src-tauri/src")
+
+        for rs_file in sorted(tauri_src.glob("*.rs")):
+            txt = rs_file.read_text(encoding="utf-8")
+            lines = len(txt.splitlines())
+            self.assertLess(
+                lines,
+                500,
+                f"Rust module {rs_file.relative_to(_ROOT)} has {lines} lines (keep < 500 lines)!",
+            )
+            # Strip comments before checking for banned `cmd.exe /C start` command-injection sink
+            code_only = "\n".join(
+                ln for ln in txt.splitlines() if not ln.lstrip().startswith("//")
+            )
+            self.assertIsNone(
+                re.search(r'"/C"\s*,\s*"start"', code_only, flags=re.IGNORECASE),
+                f"Unsafe cmd.exe /C start found in {rs_file.relative_to(_ROOT)} — use ShellExecuteW!",
+            )
+
+        tauri_conf = (_ROOT / "desktop-tauri" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
+        self.assertNotIn("--use-fake-ui-for-media-stream", tauri_conf)
+
+        cfg_rs = (tauri_src / "config.rs").read_text(encoding="utf-8")
+        bridge_py = (_ROOT / "pc" / "pc_bridge.py").read_text(encoding="utf-8")
+        wf_yml = (_ROOT / ".github" / "workflows" / "build_desktop_tauri.yml").read_text(encoding="utf-8")
+
+        ver_rs = int(re.search(r"PC_AGENT_VERSION:\s*u32\s*=\s*(\d+)", cfg_rs).group(1))
+        ver_py = int(re.search(r"LATEST_PC_AGENT_VERSION\s*=\s*(\d+)", bridge_py).group(1))
+        ver_wf = int(re.search(r"'version_code':\s*(\d+)", wf_yml).group(1))
+        self.assertEqual(ver_rs, ver_py, "PC_AGENT_VERSION (Rust) != LATEST_PC_AGENT_VERSION (Python)")
+        self.assertEqual(ver_rs, ver_wf, "PC_AGENT_VERSION (Rust) != version_code (build_desktop_tauri.yml)")
+
 
 if __name__ == "__main__":
     unittest.main()

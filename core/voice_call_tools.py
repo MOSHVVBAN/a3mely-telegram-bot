@@ -259,7 +259,11 @@ async def _run_single_tool(
                 client_ev = {"type": "call_action", "action": "badge", "label": f"تم فتح {q_name}"} if ok else None
                 result_text = msg or f"تم فتح {q_name}."
         elif name == "play_media_or_video":
-            client_ev, result_text = await exec_play_media(user_id, args)
+            client_ev, result_text = (
+                await exec_play_media(user_id, args, is_desktop=True)
+                if is_desktop
+                else await exec_play_media(user_id, args)
+            )
         elif name == "manage_alarm_or_timer":
             client_ev, result_text = await exec_alarm_or_timer(user_id, args)
         elif name == "manage_tasks_and_notes":
@@ -318,6 +322,8 @@ async def _run_single_tool(
     ms = int((time.monotonic() - t0) * 1000)
     if client_ev is not None:
         client_ev.setdefault("tool", name)
+        if call_id:
+            client_ev.setdefault("call_id", call_id)
         client_ev["ms"] = ms
 
     fn_resp: dict[str, Any] = {"name": name, "response": {"result": result_text}}

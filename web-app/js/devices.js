@@ -17,10 +17,11 @@ export async function syncDesktopAppAutoPair(opts = {}) {
   try {
     const pairedUid = Number((await api.get_paired_user_id?.()) || 0);
     if (!force && pairedUid === uid) return;
+    const isTauri = Boolean(window.__A3MELY_TAURI__);
     const resp = await fetch(`${getApiBase()}/api/web/devices/pair`, {
       method: 'POST',
       headers: authHeaders(),
-      body: JSON.stringify({ device: 'pc', force_new: !!force }),
+      body: JSON.stringify({ device: 'pc', force_new: !!force, auto_ticket: isTauri }),
     });
     const data = await resp.json();
     if (resp.ok && data?.code) {

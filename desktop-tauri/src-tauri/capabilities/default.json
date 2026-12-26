@@ -20,6 +20,7 @@
     "core:window:allow-set-always-on-top",
     "core:window:allow-set-shadow",
     "core:window:allow-set-resizable",
+    "core:window:allow-maximize",
     "core:window:allow-unmaximize",
     "core:window:allow-center",
     "core:window:allow-show",

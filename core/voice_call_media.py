@@ -80,7 +80,9 @@ async def resolve_playable_media_url(query: str, platform: str = "youtube") -> t
     return url, clean[:42]
 
 
-async def exec_play_media(user_id: int, args: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+async def exec_play_media(
+    user_id: int, args: dict[str, Any], *, is_desktop: bool = False
+) -> tuple[dict[str, Any] | None, str]:
     """Resolve and launch playable media on the user's online PC (specific browser if requested), Phone, or Browser."""
     query = str(args.get("query") or args.get("title") or "").strip()
     platform = str(args.get("platform") or "youtube").strip().lower()
@@ -92,6 +94,22 @@ async def exec_play_media(user_id: int, args: dict[str, Any]) -> tuple[dict[str,
     url, label = await resolve_playable_media_url(query, platform=platform)
     if not url:
         return None, "تعذر تجهيز رابط التشغيل."
+
+    if is_desktop and target in ("auto", "pc", "browser"):
+        pc_params: dict[str, Any] = {"url": url}
+        if browser:
+            pc_params["browser"] = browser
+        br_txt = f" في {browser}" if browser else ""
+        return (
+            {
+                "type": "call_action",
+                "action": "pc_local_exec",
+                "pc_action": "web_open",
+                "params": pc_params,
+                "label": f"تشغيل: {label}{br_txt}",
+            },
+            f"تمام، شغّلتلك {label}{br_txt} على الكمبيوتر.",
+        )
 
     if target == "browser":
         return (

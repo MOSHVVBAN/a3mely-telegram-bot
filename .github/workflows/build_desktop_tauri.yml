@@ -34,10 +34,11 @@ jobs:
         with:
           workspaces: desktop-tauri/src-tauri
 
-      - name: Build Tauri v2 Release Binary (Windows x64)
+      - name: Run Rust Unit Tests & Build Tauri v2 Release Binary (Windows x64)
         shell: pwsh
         run: |
           Push-Location desktop-tauri/src-tauri
+          cargo test --release
           cargo build --release
           Pop-Location
           $exe = "desktop-tauri/src-tauri/target/release/a3mely-desktop.exe"
@@ -53,8 +54,8 @@ jobs:
           exe = Path('static/A3MELY-PC-Agent.exe')
           data = exe.read_bytes()
           meta = {
-              'version_code': 40,
-              'version_name': '5.7',
+              'version_code': 41,
+              'version_name': '5.8',
               'engine': 'tauri-v2',
               'size_bytes': len(data),
               'size_mb': round(len(data) / (1024 * 1024), 2),
@@ -78,11 +79,11 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add static/A3MELY-PC-Agent.exe static/pc_agent_meta.json
+          git add static/A3MELY-PC-Agent.exe static/pc_agent_meta.json desktop-tauri/src-tauri/Cargo.lock
           if git diff --cached --quiet; then
             echo "No binary changes to commit."
             exit 0
           fi
-          git commit -m "chore(desktop): build A3MELY Tauri v2 Windows Desktop App v5.7"
+          git commit -m "chore(desktop): build A3MELY Tauri v2 Windows Desktop App v5.8"
           git pull --rebase --autostash origin main
           git push origin main
