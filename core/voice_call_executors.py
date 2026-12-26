@@ -486,5 +486,5 @@ async def exec_full_assistant_task(
         # Internal deep_action does not need a noisy badge chip — A3MELY speaks the result directly
         return None, clean
     except Exception as exc:
-        logger.warning("voice_call deep_action error: %s", exc)
+        logger.warning("voice_call deep_action error (%s): %s", type(exc).__name__, exc)
         return None, "الخدمة بتاخد وقت أطول من المعتاد حالياً — جرب تسألني تاني بعد لحظات."

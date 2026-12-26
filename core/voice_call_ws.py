@@ -248,10 +248,76 @@ def build_voice_call_router() -> APIRouter:
 
                                 exec_seq = 0
 
+                                async def _run_local_pc_once(pc_act: str, params: dict[str, Any], label: str, wait_sec: float = 4.5) -> tuple[bool, str, dict[str, Any]]:
+                                    nonlocal exec_seq
+                                    exec_seq += 1
+                                    eid = f"loc_{exec_seq}_{int(time.monotonic() * 1000)}"
+                                    fut = loop.create_future()
+                                    pending_local_exec[eid] = fut
+                                    await websocket.send_json({
+                                        "type": "call_action",
+                                        "action": "pc_local_exec",
+                                        "pc_action": pc_act,
+                                        "params": params,
+                                        "label": label,
+                                        "exec_id": eid,
+                                    })
+                                    try:
+                                        return await asyncio.wait_for(fut, timeout=wait_sec)
+                                    except Exception:
+                                        pending_local_exec.pop(eid, None)
+                                        return False, "انتهت مهلة التنفيذ على الكمبيوتر.", {}
+
                                 async def _dispatch_and_await(batch: list[dict[str, Any]]) -> None:
                                     nonlocal exec_seq
                                     awaited: list[tuple[str, str, str, asyncio.Future]] = []
                                     for act in batch:
+                                        # Vision-Grounded Click: whenever clicking a UI target label (or missing coords),
+                                        # capture a live <25ms screenshot and resolve exact (x, y) via Vision before clicking!
+                                        if (
+                                            act.get("action") == "pc_local_exec"
+                                            and act.get("pc_action") == "mouse_action"
+                                            and isinstance(act.get("params"), dict)
+                                            and str(act["params"].get("mode") or "") in ("click", "double_click", "right_click")
+                                            and (
+                                                str(act["params"].get("target") or "").strip()
+                                                or not act["params"].get("has_explicit_xy")
+                                            )
+                                        ):
+                                            p_dict = dict(act["params"])
+                                            tgt_label = str(p_dict.get("target") or "").strip()
+                                            cid = str(act.get("call_id") or "")
+                                            matched_fr = (
+                                                next((fr for fr in fn_resps if str(fr.get("id") or "") == cid), None)
+                                                if cid
+                                                else next((fr for fr in fn_resps if fr.get("name") == "computer_action"), None)
+                                            )
+                                            if tgt_label:
+                                                cap_ok, cap_msg, cap_data = await _run_local_pc_once(
+                                                    "capture_screen", {}, "تحديد مكان الزرار...", wait_sec=5.0
+                                                )
+                                                img_b64 = str((cap_data or {}).get("image_b64") or "")
+                                                if not cap_ok or not img_b64:
+                                                    if matched_fr is not None:
+                                                        matched_fr["response"]["result"] = f"تعذر قراءة الشاشة لتحديد «{tgt_label}»: {cap_msg}"
+                                                    continue
+                                                from core.voice_call_vision import locate_ui_target_on_screen
+
+                                                loc = await locate_ui_target_on_screen(
+                                                    img_b64, tgt_label, mime=str(cap_data.get("mime") or "image/jpeg")
+                                                )
+                                                if not loc.get("found"):
+                                                    if matched_fr is not None:
+                                                        matched_fr["response"]["result"] = f"ملقتش زرار أو عنصر باسم «{tgt_label}» ظاهر على الشاشة حالياً."
+                                                    continue
+                                                p_dict["x"] = int(loc["x"])
+                                                p_dict["y"] = int(loc["y"])
+                                                act = {
+                                                    **act,
+                                                    "params": p_dict,
+                                                    "label": f"ضغط على {loc.get('label') or tgt_label}",
+                                                }
+
                                         if act.get("action") == "pc_local_exec":
                                             exec_seq += 1
                                             eid = f"loc_{exec_seq}_{int(time.monotonic() * 1000)}"

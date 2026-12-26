@@ -172,8 +172,9 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
                 "text": {"type": "STRING", "description": "Text to type when action='type_text'."},
                 "press_enter": {"type": "BOOLEAN", "description": "If true, presses Enter right after typing (e.g. to send a message or search)."},
                 "keys": {"type": "STRING", "description": "Key or shortcut when action='press_keys' (e.g. 'enter', 'ctrl+z', 'space', 'up')."},
-                "x": {"type": "INTEGER", "description": "Optional normalized X coordinate (0-1000) for click actions."},
-                "y": {"type": "INTEGER", "description": "Optional normalized Y coordinate (0-1000) for click actions."},
+                "target": {"type": "STRING", "description": "ALWAYS pass the visible button/link/field label or description when clicking (e.g. 'متابعة', 'Continue', 'Search box', 'Send') so Vision locates the exact pixel center before clicking!"},
+                "x": {"type": "INTEGER", "description": "Optional normalized X coordinate (0-1000) only if target label is not applicable."},
+                "y": {"type": "INTEGER", "description": "Optional normalized Y coordinate (0-1000) only if target label is not applicable."},
             },
             "required": ["action"],
         },
@@ -289,7 +290,17 @@ async def _run_single_tool(
                 k = str(args.get("keys") or "enter").strip()
                 pc_act, params, lbl = "press_keys", {"keys": k}, f"اختصار: {k}"
             else:
-                pc_act, params, lbl = "mouse_action", {"mode": act, "x": int(args.get("x") or 500), "y": int(args.get("y") or 500)}, f"تحكم: {act}"
+                tgt = str(args.get("target") or args.get("text") or "").strip()
+                has_xy = args.get("x") is not None and args.get("y") is not None
+                params = {
+                    "mode": act,
+                    "x": int(args.get("x") or 500),
+                    "y": int(args.get("y") or 500),
+                    "target": tgt,
+                    "has_explicit_xy": has_xy,
+                }
+                pc_act = "mouse_action"
+                lbl = f"ضغط على {tgt[:28]}" if tgt else f"تحكم: {act}"
             if is_desktop:
                 client_ev = {"type": "call_action", "action": "pc_local_exec", "pc_action": pc_act, "params": params, "label": lbl}
                 result_text = f"تم تنفيذ {lbl}."
