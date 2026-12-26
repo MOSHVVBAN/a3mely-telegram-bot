@@ -1,6 +1,12 @@
 {
   "cleanUrls": true,
   "trailingSlash": false,
+  "rewrites": [
+    {
+      "source": "/download/:file*",
+      "destination": "https://moshvvban-a3mely-bot.hf.space/download/:file*"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

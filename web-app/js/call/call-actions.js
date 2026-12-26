@@ -53,7 +53,6 @@ function pushDeviceSetupCard(overlay, msg) {
   if (!feed) return;
   feed.querySelector('.vc-setup-card')?.remove();
 
-  const base = getApiBase();
   const card = document.createElement('div');
   card.className = 'vc-setup-card';
 
@@ -64,8 +63,8 @@ function pushDeviceSetupCard(overlay, msg) {
 
   const pcPath = String(msg.pc_download || '/download/a3mely-pc-agent.exe');
   const phPath = String(msg.phone_download || '/download/a3mely-companion.apk');
-  card.appendChild(buildDeviceSetupRow('تحميل للكمبيوتر (.exe)', `${base}${pcPath}`, String(msg.pc_code || '')));
-  card.appendChild(buildDeviceSetupRow('تحميل للأندرويد (.apk)', `${base}${phPath}`, String(msg.phone_code || '')));
+  card.appendChild(buildDeviceSetupRow('تحميل للكمبيوتر (.exe)', pcPath, String(msg.pc_code || '')));
+  card.appendChild(buildDeviceSetupRow('تحميل للأندرويد (.apk)', phPath, String(msg.phone_code || '')));
 
   feed.prepend(card);
 }

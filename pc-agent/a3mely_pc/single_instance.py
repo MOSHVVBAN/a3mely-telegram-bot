@@ -81,11 +81,28 @@ def _kill_stale_instances_windows(my_pid: int) -> None:
 _ERROR_ALREADY_EXISTS = 183
 
 
+def _ver_file() -> Path:
+    return get_config_dir() / "agent.ver"
+
+
+def _running_version_code() -> int:
+    try:
+        vf = _ver_file()
+        if vf.is_file():
+            return int(vf.read_text(encoding="utf-8").strip() or 0)
+    except Exception:
+        pass
+    return 0
+
+
 def ensure_single_instance() -> None:
-    """Guarantee strictly ONE A3MELY PC instance runs at a time using a named Windows mutex."""
+    """Guarantee strictly ONE A3MELY PC instance runs at a time; auto-replaces older running versions."""
     global _MUTEX_HANDLE
+    from a3mely_pc import PC_AGENT_VERSION
+
     my_pid = os.getpid()
-    force_replace = "--replace" in sys.argv
+    running_ver = _running_version_code()
+    force_replace = ("--replace" in sys.argv) or (PC_AGENT_VERSION > running_ver and running_ver > 0)
 
     if sys.platform == "win32":
         if force_replace:
@@ -97,7 +114,7 @@ def ensure_single_instance() -> None:
             handle = kernel32.CreateMutexW(None, True, _MUTEX_NAME)
             last_err = int(kernel32.GetLastError())
             if handle and last_err == _ERROR_ALREADY_EXISTS and not force_replace:
-                # Another instance is already running — wake up its Control Dashboard and exit cleanly
+                # Same or newer version already running — wake up its Control Dashboard and exit cleanly
                 signal_running_instance_show_ui()
                 try:
                     kernel32.CloseHandle(handle)
@@ -112,6 +129,7 @@ def ensure_single_instance() -> None:
 
     try:
         _pid_file().write_text(str(my_pid), encoding="utf-8")
+        _ver_file().write_text(str(PC_AGENT_VERSION), encoding="utf-8")
     except Exception:
         pass
 

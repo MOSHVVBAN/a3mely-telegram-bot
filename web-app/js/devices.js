@@ -29,8 +29,8 @@ export async function refreshWebDevicesStatus() {
   const base = getApiBase();
   const pcDl = document.getElementById('dev-pc-download');
   const phDl = document.getElementById('dev-phone-download');
-  if (pcDl) pcDl.href = `${base}/download/a3mely-pc-agent.exe`;
-  if (phDl) phDl.href = `${base}/download/a3mely-companion.apk`;
+  if (pcDl) pcDl.href = '/download/a3mely-pc-agent.exe';
+  if (phDl) phDl.href = '/download/a3mely-companion.apk';
 
   if (!getSessionToken()) return;
   try {
