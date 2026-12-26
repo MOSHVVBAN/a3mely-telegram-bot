@@ -1,4 +1,4 @@
-// Main controller for the A3MELY Normal Voice Call (ultra-low-latency multi-command call).
+// Floating "Talk or type" Voice Call controller (non-blocking HUD over the app).
 // Reuses StudyAudioEngine for 16kHz PCM mic capture + 24kHz gapless playback + instant barge-in.
 import { getApiBase, getSessionToken, getUserName } from '../config.js';
 import { StudyAudioEngine } from '../study/audio-engine.js';
@@ -9,8 +9,8 @@ import {
   buildVoiceCallHtml,
   buildVoiceCallWsUrl,
   finishCallCaptionTurn,
-  formatCallSeconds,
   setCallStatus,
+  updateWaveBars,
 } from './call-template.js';
 
 let overlay = null;
@@ -19,15 +19,9 @@ let audioEngine = null;
 let isMuted = false;
 let isClosing = false;
 let reconnectAttempts = 0;
-let startedAt = 0;
-let timerInterval = null;
 let pingInterval = null;
 
-function stopTimers() {
-  if (timerInterval) {
-    clearInterval(timerInterval);
-    timerInterval = null;
-  }
+function stopPing() {
   if (pingInterval) {
     clearInterval(pingInterval);
     pingInterval = null;
@@ -39,13 +33,6 @@ function updateMicUi() {
   if (!btn) return;
   btn.classList.toggle('is-muted', isMuted);
   btn.title = isMuted ? 'تشغيل المايك' : 'كتم المايك';
-}
-
-function setOrbScale(rms) {
-  const ring = overlay?.querySelector('#vc-orb-ring');
-  if (!ring) return;
-  const scale = 1 + Math.min(0.28, (rms || 0) * 3.2);
-  ring.style.transform = `scale(${scale.toFixed(3)})`;
 }
 
 function connectSocket() {
@@ -69,7 +56,7 @@ function connectSocket() {
   socket.onopen = () => {
     if (socket !== ws) return;
     reconnectAttempts = 0;
-    if (pingInterval) clearInterval(pingInterval);
+    stopPing();
     pingInterval = setInterval(() => {
       if (ws === socket && socket.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({ type: 'ping' }));
@@ -85,14 +72,14 @@ function connectSocket() {
     } catch (_) {
       return;
     }
-    const orb = overlay?.querySelector('#vc-orb-wrap');
+    const bar = overlay?.querySelector('#vc-pill-bar');
 
     if (msg.type === 'ready') {
-      setCallStatus(overlay, 'متصل — اتكلم الآن');
+      setCallStatus(overlay, 'متصل — اتكلم أو اكتب');
       return;
     }
     if (msg.type === 'audio' && msg.data) {
-      orb?.classList.remove('is-running');
+      bar?.classList.remove('is-running');
       audioEngine?.playPcmBase64(msg.data);
       return;
     }
@@ -110,7 +97,7 @@ function connectSocket() {
       return;
     }
     if (msg.type === 'tools_running') {
-      orb?.classList.add('is-running');
+      bar?.classList.add('is-running');
       const count = Number(msg.count || 1);
       setCallStatus(overlay, count > 1 ? `بينفذ ${count} أوامر مع بعض...` : 'بينفذ الأمر...');
       return;
@@ -120,13 +107,13 @@ function connectSocket() {
       return;
     }
     if (msg.type === 'turn_complete') {
-      orb?.classList.remove('is-running');
+      bar?.classList.remove('is-running');
       finishCallCaptionTurn(overlay);
-      setCallStatus(overlay, isMuted ? 'المايك مكتوم' : 'جاهز — اتكلم الآن');
+      setCallStatus(overlay, isMuted ? 'المايك مكتوم — اكتب أمرك' : 'متصل — اتكلم أو اكتب');
       return;
     }
     if (msg.type === 'error') {
-      orb?.classList.remove('is-running');
+      bar?.classList.remove('is-running');
       setCallStatus(overlay, msg.message || 'حدث خطأ مؤقت', true);
     }
   };
@@ -151,7 +138,7 @@ function connectSocket() {
 
 function closeVoiceCall() {
   isClosing = true;
-  stopTimers();
+  stopPing();
   try {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'stop' }));
@@ -165,11 +152,13 @@ function closeVoiceCall() {
   audioEngine = null;
   overlay?.remove();
   overlay = null;
-  document.body.style.overflow = '';
 }
 
 async function openVoiceCall() {
-  if (overlay) return;
+  if (overlay) {
+    closeVoiceCall();
+    return;
+  }
   if (!getSessionToken()) {
     showToast('سجّل دخولك أولاً لبدء المكالمة');
     return;
@@ -184,7 +173,6 @@ async function openVoiceCall() {
   overlay.id = 'vc-overlay';
   overlay.innerHTML = buildVoiceCallHtml();
   document.body.appendChild(overlay);
-  document.body.style.overflow = 'hidden';
 
   audioEngine = new StudyAudioEngine({
     onPcmChunk: (b64) => {
@@ -192,42 +180,26 @@ async function openVoiceCall() {
         ws.send(JSON.stringify({ type: 'audio', data: b64 }));
       }
     },
-    onLevel: (rms) => setOrbScale(rms),
+    onLevel: (rms) => updateWaveBars(overlay, rms),
     onSpeakingChange: (speaking) => {
-      overlay?.querySelector('#vc-orb-wrap')?.classList.toggle('is-speaking', !!speaking);
+      overlay?.querySelector('#vc-pill-bar')?.classList.toggle('is-speaking', !!speaking);
       if (speaking) setCallStatus(overlay, 'اعملي بيتكلم...');
     },
   });
   audioEngine.unlockAudio();
 
-  // Start WebSocket and Microphone concurrently for zero perceived startup lag
   connectSocket();
   audioEngine.startMic().catch(() => {
     isMuted = true;
     updateMicUi();
-    setCallStatus(overlay, 'المايك غير متاح — يمكنك الكتابة', true);
-    overlay?.querySelector('#vc-text-form')?.classList.add('open');
+    setCallStatus(overlay, 'المايك غير متاح — اكتب أمرك');
   });
-
-  startedAt = Date.now();
-  timerInterval = setInterval(() => {
-    const el = overlay?.querySelector('#vc-timer');
-    if (el) el.textContent = formatCallSeconds((Date.now() - startedAt) / 1000);
-  }, 1000);
 
   overlay.querySelector('#vc-mic-btn')?.addEventListener('click', () => {
     isMuted = !isMuted;
     audioEngine?.setMuted(isMuted);
     updateMicUi();
-    setCallStatus(overlay, isMuted ? 'المايك مكتوم' : 'جاهز — اتكلم الآن');
-  });
-
-  overlay.querySelector('#vc-text-toggle')?.addEventListener('click', () => {
-    const form = overlay?.querySelector('#vc-text-form');
-    form?.classList.toggle('open');
-    if (form?.classList.contains('open')) {
-      overlay?.querySelector('#vc-text-input')?.focus();
-    }
+    setCallStatus(overlay, isMuted ? 'المايك مكتوم — اكتب أمرك' : 'متصل — اتكلم أو اكتب');
   });
 
   overlay.querySelector('#vc-text-form')?.addEventListener('submit', (e) => {

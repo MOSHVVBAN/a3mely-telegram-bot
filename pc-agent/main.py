@@ -29,7 +29,7 @@ from a3mely_pc.single_instance import (
     release_single_instance,
 )
 from a3mely_pc.system_control import FocusModeGuard, save_instant_drop_item
-from a3mely_pc.ui_action_hud import notify_command_hud
+from a3mely_pc.ui_action_hud import notify_command_hud, start_persistent_hud
 from a3mely_pc.ui_dashboard import PcDashboardWindow
 from a3mely_pc.ui_tray import (
     PcTrayApp,
@@ -373,6 +373,7 @@ class A3melyPcAgent:
         )
         if "--minimized" not in sys.argv:
             self.dashboard.show()
+        start_persistent_hud()
 
         self.tray = PcTrayApp(
             self.cfg,
