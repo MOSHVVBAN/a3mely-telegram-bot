@@ -1,8 +1,8 @@
 {
-  "version_code": 55,
-  "version_name": "55.0",
+  "version_code": 56,
+  "version_name": "56.0",
   "size_bytes": 213963,
-  "sha256": "59fe268c3ffa46087133473476712cbdeaaa1fe3e7803ceefd5034d3698b124f",
+  "sha256": "1d0ef17990e121ce5046e74f2094641f8eb164385b737e03179e10e8eeea26d4",
   "cert_sha256": "2be1089ef8bcccce2a2d75cb859e3f7ff0829252261058decc7054deed0158a9",
-  "built_at": 1798281509
+  "built_at": 1798282881
 }
