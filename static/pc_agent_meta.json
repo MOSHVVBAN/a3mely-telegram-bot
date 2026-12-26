@@ -1,8 +1,9 @@
 {
-  "version_code": 32,
-  "version_name": "4.8",
-  "size_bytes": 24541910,
-  "size_mb": 23.4,
-  "sha256": "2cf06c81f0f9eebde5b995be2e2ac581c199e02da66ce13fd1d90b627987ad61",
-  "built_at": 1798297433
+  "version_code": 33,
+  "version_name": "5.0",
+  "engine": "tauri-v2",
+  "size_bytes": 6095872,
+  "size_mb": 5.81,
+  "sha256": "9893dd027a2622b095b4c4ec29013e46f0c7d8cd7438b32db7db47aea72f1a59",
+  "built_at": 1798299159
 }
