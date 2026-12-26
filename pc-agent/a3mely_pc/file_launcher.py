@@ -128,13 +128,57 @@ def close_windows_by_title(keywords: list[str]) -> int:
     return closed
 
 
+def _resolve_real_exe(target_path: str) -> str:
+    """Resolve a Windows `.lnk` shortcut (or direct `.exe`) to the actual executable path."""
+    p = Path(target_path)
+    if p.suffix.lower() == ".exe" and p.is_file():
+        return str(p)
+    if p.suffix.lower() == ".lnk" and p.is_file() and sys.platform == "win32":
+        try:
+            escaped = str(p).replace("'", "''")
+            cmd = f"(New-Object -ComObject WScript.Shell).CreateShortcut('{escaped}').TargetPath"
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            res = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-Command", cmd],
+                capture_output=True,
+                text=True,
+                timeout=4,
+                creationflags=flags,
+            )
+            resolved = (res.stdout or "").strip()
+            if resolved and Path(resolved).is_file():
+                return resolved
+        except Exception:
+            pass
+    return ""
+
+
+def _pick_main_source_file(project_dir: Path) -> Path | None:
+    """Pick the most relevant source file inside a project folder (e.g. `src/.../*.java`)."""
+    exts = (".java", ".py", ".cs", ".cpp", ".c", ".js", ".ts", ".html")
+    stem_low = normalize_app_text(project_dir.name).replace(" ", "")
+    candidates: list[Path] = []
+    search_root = project_dir / "src" if (project_dir / "src").is_dir() else project_dir
+    try:
+        for f in search_root.rglob("*"):
+            if f.is_file() and f.suffix.lower() in exts:
+                if normalize_app_text(f.stem).replace(" ", "") == stem_low:
+                    return f
+                candidates.append(f)
+                if len(candidates) >= 12:
+                    break
+    except Exception:
+        pass
+    return candidates[0] if candidates else None
+
+
 def open_project_or_file_on_pc(
     query: str,
     *,
     app_name: str = "",
     workspace_dir: str = "",
 ) -> tuple[bool, str, dict[str, Any]]:
-    """Find and open any local file or project folder directly (optionally inside a specific app)."""
+    """Find and open any local file or project folder directly (resolving `.lnk` -> real `.exe`)."""
     if sys.platform != "win32":
         return False, "فتح الملفات والمشاريع المحلية متاح على Windows فقط.", {}
     target = find_project_or_file(query, workspace_dir=workspace_dir)
@@ -144,13 +188,18 @@ def open_project_or_file_on_pc(
     if app_name.strip():
         matches = search_installed_apps(app_name, limit=2)
         if matches:
-            exe = str(matches[0].get("target") or "")
-            if exe and Path(exe).is_file():
+            exe = _resolve_real_exe(str(matches[0].get("target") or ""))
+            if exe:
                 try:
                     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                    cmd = [exe, "--open", str(target)] if "netbeans" in exe.lower() else [exe, str(target)]
+                    open_arg = target
+                    if target.is_dir() and "netbeans" in exe.lower():
+                        src_file = _pick_main_source_file(target)
+                        if src_file is not None:
+                            open_arg = src_file
+                    cmd = [exe, "--open", str(open_arg)] if "netbeans" in exe.lower() else [exe, str(open_arg)]
                     subprocess.Popen(cmd, creationflags=flags, close_fds=True)
-                    return True, f"تم فتح «{target.name}» داخل {matches[0]['name']}.", {"path": str(target), "app": matches[0]["name"]}
+                    return True, f"تم فتح «{open_arg.name}» داخل {matches[0]['name']}.", {"path": str(open_arg), "app": matches[0]["name"]}
                 except Exception:
                     pass
 
