@@ -66,7 +66,7 @@
           </div>
         </div>
         <script>
-          (function(){try{var n=(localStorage.getItem('a3mely_user_name')||'').trim();var u=document.getElementById('sidebar-user-name');var a=document.getElementById('user-avatar');if(u)u.textContent=n||'حسابي';if(a)a.textContent=(n||'A').charAt(0).toUpperCase();}catch(_){}})();
+          (function(){try{var n=(localStorage.getItem('a3mely_user_name')||'').trim();var u=document.getElementById('sidebar-user-name');var a=document.getElementById('user-avatar');if(u)u.textContent=n||'تسجيل الدخول';if(a)a.textContent=(n||'A').charAt(0).toUpperCase();}catch(_){}})();
         </script>
         <div class="sidebar-footer-actions">
           <button class="ghost-icon-btn" id="sidebar-settings-btn" data-nav="settings" title="الإعدادات" aria-label="الإعدادات">
@@ -224,46 +224,47 @@
 
           <div class="card settings-card">
             <div class="settings-card-head">
-              <h3>طرق الربط والمزامنة</h3>
-              <span class="settings-sub">اختار الطريقة اللي تناسبك — تيليجرام أو البريد الإلكتروني</span>
+              <h3>الحساب والمزامنة</h3>
+              <span class="settings-sub">سجّل دخولك بالبريد الإلكتروني لمزامنة محادثاتك وأجهزتك تلقائياً — بدون الحاجة لتيليجرام</span>
             </div>
 
             <div class="auth-methods">
+              <div class="auth-row auth-email-block">
+                <div class="auth-row-head">
+                  <div class="auth-row-info">
+                    <strong class="pref-title">البريد الإلكتروني وكلمة المرور</strong>
+                    <p class="pref-desc" id="email-link-desc">سجّل دخولك أو أنشئ حساب جديد في ثواني</p>
+                  </div>
+                  <div class="auth-row-actions">
+                    <span class="status-badge" id="email-link-status">غير مسجّل</span>
+                    <button type="button" class="small-btn" id="email-switch-btn" style="display:none;">تبديل الحساب</button>
+                    <button type="button" class="small-btn danger" id="account-logout-btn" style="display:none;">تسجيل الخروج</button>
+                  </div>
+                </div>
+                <form id="email-auth-form" class="email-auth-form">
+                  <div class="email-auth-tabs" role="group">
+                    <button type="button" class="active" data-auth-mode="login">تسجيل الدخول</button>
+                    <button type="button" data-auth-mode="register">إنشاء حساب جديد</button>
+                  </div>
+                  <input type="text" id="auth-name-input" class="field-input" placeholder="الاسم (اختياري)" style="display:none;" />
+                  <input type="email" id="auth-email-input" class="field-input" placeholder="name@example.com" dir="ltr" required />
+                  <input type="password" id="auth-pass-input" class="field-input" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="ltr" minlength="6" required />
+                  <div class="email-auth-footer">
+                    <button type="submit" class="primary-btn" id="auth-submit-btn">تسجيل الدخول</button>
+                    <span class="auth-feedback" id="email-auth-feedback"></span>
+                  </div>
+                </form>
+              </div>
+
               <div class="auth-row">
                 <div class="auth-row-info">
-                  <strong class="pref-title">تيليجرام</strong>
-                  <p class="pref-desc" id="tg-link-desc">مزامنة فورية مع بوت اعملي على تيليجرام</p>
+                  <strong class="pref-title">تيليجرام (اختياري)</strong>
+                  <p class="pref-desc" id="tg-link-desc">اربط حسابك بتيليجرام فقط لو حابب تستخدم البوت من تيليجرام كمان</p>
                 </div>
                 <div class="auth-row-actions">
                   <span class="status-badge" id="tg-link-status">غير مربوط</span>
                   <button type="button" class="small-btn" id="tg-link-btn">ربط تيليجرام</button>
                 </div>
-              </div>
-
-              <div class="auth-row auth-email-block">
-                <div class="auth-row-head">
-                  <div class="auth-row-info">
-                    <strong class="pref-title">البريد الإلكتروني وكلمة المرور</strong>
-                    <p class="pref-desc" id="email-link-desc">بديل تيليجرام للمزامنة على أي جهاز أو متصفح</p>
-                  </div>
-                  <div class="auth-row-actions">
-                    <span class="status-badge" id="email-link-status">غير مربوط</span>
-                    <button type="button" class="small-btn" id="email-switch-btn" style="display:none;">تبديل الحساب</button>
-                  </div>
-                </div>
-                <form id="email-auth-form" class="email-auth-form">
-                  <div class="email-auth-tabs" role="group">
-                    <button type="button" class="active" data-auth-mode="register">إنشاء / ربط بريد</button>
-                    <button type="button" data-auth-mode="login">تسجيل دخول</button>
-                  </div>
-                  <input type="text" id="auth-name-input" class="field-input" placeholder="الاسم (اختياري)" />
-                  <input type="email" id="auth-email-input" class="field-input" placeholder="name@example.com" dir="ltr" required />
-                  <input type="password" id="auth-pass-input" class="field-input" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="ltr" minlength="6" required />
-                  <div class="email-auth-footer">
-                    <button type="submit" class="primary-btn" id="auth-submit-btn">حفظ وربط البريد</button>
-                    <span class="auth-feedback" id="email-auth-feedback"></span>
-                  </div>
-                </form>
               </div>
             </div>
           </div>

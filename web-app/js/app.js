@@ -10,10 +10,11 @@ import {
   shareConversation,
   startTelegramLink,
 } from './api.js';
+import { logoutCurrentAccount, openAuthModal } from './auth-modal.js';
 import { bindChatComposer, renderWelcomeAndHistory, setDynamicSuggestions } from './chat.js';
 import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailLinked, setTelegramLinked } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
-import { initWebDevicesSettings } from './devices.js';
+import { initWebDevicesSettings, syncDesktopAppAutoPair } from './devices.js';
 import { initSearchModal } from './search-modal.js';
 import { getActiveThread, initThreads, mergeCloudThreads, renderThreadsSidebar, setThreadSelectHandler, toggleShowArchived } from './threads.js';
 import { initProactiveFeatures, checkProactiveAlerts } from './proactive.js';
@@ -77,25 +78,43 @@ function syncUserBadge() {
   }
   if (emailDesc) {
     emailDesc.textContent = emailLinked
-      ? `مربوط بالبريد: ${linkedEmail}`
-      : 'بديل تيليجرام للمزامنة على أي جهاز أو متصفح';
+      ? `مسجّل بالبريد: ${linkedEmail}`
+      : 'سجّل دخولك أو أنشئ حساب جديد في ثواني';
   }
   const emailForm = document.getElementById('email-auth-form');
   const emailSwitchBtn = document.getElementById('email-switch-btn');
+  const logoutBtn = document.getElementById('account-logout-btn');
   if (emailForm) emailForm.style.display = emailLinked ? 'none' : '';
   if (emailSwitchBtn) {
     emailSwitchBtn.style.display = emailLinked ? '' : 'none';
     emailSwitchBtn.textContent = 'تبديل الحساب';
   }
+  if (logoutBtn) logoutBtn.style.display = (emailLinked || tgLinked) ? '' : 'none';
 }
 
 function bindEmailAuthAndPrefs() {
-  let mode = 'register';
+  let mode = 'login';
   const form = document.getElementById('email-auth-form');
   const nameInput = document.getElementById('auth-name-input');
   const submitBtn = document.getElementById('auth-submit-btn');
   const feedbackEl = document.getElementById('email-auth-feedback');
   const switchBtn = document.getElementById('email-switch-btn');
+  document.getElementById('account-logout-btn')?.addEventListener('click', () => logoutCurrentAccount());
+
+  // Clicking the sidebar user pill when guest opens the clean Email Login/Sign-up modal immediately
+  document.querySelector('.sidebar-footer .user-pill')?.addEventListener('click', (e) => {
+    if (!isEmailLinked() && !isTelegramLinked()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      openAuthModal('login', {
+        onSuccess: () => loadInitialState(),
+        onTelegram: () => {
+          switchView('settings');
+          document.getElementById('tg-link-btn')?.click();
+        },
+      });
+    }
+  });
 
   switchBtn?.addEventListener('click', () => {
     if (!form) return;
@@ -137,8 +156,9 @@ function bindEmailAuthAndPrefs() {
         setEmailLinked(res.user_id, res.user_name || userName || email.split('@')[0], res.email || email, res.session_token);
         if (feedbackEl) feedbackEl.textContent = 'تم بنجاح ✓';
         document.getElementById('auth-pass-input').value = '';
-        showToast(mode === 'login' ? 'تم تسجيل الدخول ومزامنة حسابك' : 'تم ربط البريد الإلكتروني بنجاح');
+        showToast(mode === 'login' ? 'تم تسجيل الدخول ومزامنة حسابك' : 'تم إنشاء حسابك بنجاح');
         await loadInitialState();
+        syncDesktopAppAutoPair();
       }
     } catch (err) {
       if (feedbackEl) feedbackEl.textContent = err?.message || 'تحقق من البريد أو كلمة المرور وجرب تاني';
