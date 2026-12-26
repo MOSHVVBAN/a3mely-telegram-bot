@@ -22,9 +22,13 @@ from a3mely_pc import (
 from a3mely_pc.http_client import classify_network_error, download_file_resilient, http_request_json
 
 
-def check_for_update(timeout: float = 10.0) -> dict[str, Any]:
-    """Check if a newer A3MELY PC build is published."""
-    data, status, err = http_request_json("GET", UPDATE_META_URL, timeout=timeout)
+def check_for_update(timeout: float = 6.0) -> dict[str, Any]:
+    """Check if a newer A3MELY PC build is published (cache-busted for instant detection)."""
+    import time as _time
+
+    sep = "&" if "?" in UPDATE_META_URL else "?"
+    url = f"{UPDATE_META_URL}{sep}t={int(_time.time())}"
+    data, status, err = http_request_json("GET", url, timeout=timeout)
     if status == 0 and err:
         return {
             "available": False,

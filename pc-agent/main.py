@@ -339,6 +339,7 @@ class A3melyPcAgent:
         self.dashboard = PcDashboardWindow(
             self.cfg,
             on_pair=self._open_pairing_dialog,
+            on_pair_submit=self._handle_pair_submit,
             on_copilot=self.trigger_screen_copilot,
             on_toggle_focus=self._toggle_focus_mode,
             on_toggle_clipboard=self._toggle_clipboard,

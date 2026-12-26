@@ -290,7 +290,7 @@ def build_web_api_router() -> APIRouter:
         }
 
     @router.get("/link/poll")
-    async def web_link_poll(code: str = "") -> dict[str, Any]:
+    async def web_link_poll(request: Request, code: str = "") -> dict[str, Any]:
         clean = (code or "").strip().upper()
         if not clean:
             return {"ok": False, "linked": False}
@@ -304,6 +304,26 @@ def build_web_api_router() -> APIRouter:
             uid, uname = int(row[0] or 0), str(row[1] or "")
             if uid > 0:
                 conn.execute("DELETE FROM web_link_codes WHERE code = ?", (clean,))
+                # Sync any existing Web Email account & paired PC/Phone onto the unified Telegram user_id
+                # so pairing once from EITHER Web or Telegram works seamlessly on BOTH!
+                auth_hdr = (request.headers.get("authorization") or "").strip()
+                if auth_hdr.lower().startswith("bearer "):
+                    from core.web_security import verify_web_session_token
+
+                    old_uid = verify_web_session_token(auth_hdr[7:].strip())
+                    if old_uid and int(old_uid) != uid:
+                        for tbl in ("web_accounts", "paired_pcs", "paired_devices"):
+                            try:
+                                exists_new = conn.execute(
+                                    f"SELECT 1 FROM {tbl} WHERE user_id = ? LIMIT 1", (uid,)
+                                ).fetchone()
+                                if not exists_new:
+                                    conn.execute(
+                                        f"UPDATE {tbl} SET user_id = ? WHERE user_id = ?",
+                                        (uid, int(old_uid)),
+                                    )
+                            except Exception:
+                                pass
                 conn.commit()
                 token = issue_web_session_token(uid, ttl_seconds=30 * 86400)
                 return {

@@ -75,7 +75,12 @@ export async function startTelegramLink() {
 }
 
 export async function pollTelegramLink(code) {
-  return requestJson(`/api/web/link/poll?code=${encodeURIComponent(code)}`, {}, { requireAuth: false });
+  const tok = getSessionToken();
+  return requestJson(
+    `/api/web/link/poll?code=${encodeURIComponent(code)}`,
+    tok ? { headers: { Authorization: `Bearer ${tok}` } } : {},
+    { requireAuth: false },
+  );
 }
 
 export async function fetchDashboard() {

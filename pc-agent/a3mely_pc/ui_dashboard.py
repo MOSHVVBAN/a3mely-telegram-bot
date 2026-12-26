@@ -13,6 +13,7 @@ from a3mely_pc import PC_AGENT_VERSION_NAME
 from a3mely_pc.config import AgentConfig
 from a3mely_pc.pc_web_and_media import control_pc_media
 from a3mely_pc.ui_dialogs import apply_window_icon, asset_path
+from a3mely_pc.ui_modals import open_pairing_modal, open_update_modal
 
 _WEB_APP_URL = "https://a3mely-telegram-bot.vercel.app"
 
@@ -44,6 +45,7 @@ class PcDashboardWindow:
         cfg: AgentConfig,
         *,
         on_pair: Callable[[], None],
+        on_pair_submit: Callable[[str], tuple[bool, str]] | None = None,
         on_copilot: Callable[[], None],
         on_toggle_focus: Callable[[], None],
         on_toggle_clipboard: Callable[[], None],
@@ -57,6 +59,7 @@ class PcDashboardWindow:
     ) -> None:
         self.cfg = cfg
         self._on_pair = on_pair
+        self._on_pair_submit = on_pair_submit
         self._on_copilot = on_copilot
         self._on_toggle_focus = on_toggle_focus
         self._on_toggle_clipboard = on_toggle_clipboard
@@ -174,10 +177,13 @@ class PcDashboardWindow:
         badge = self._widgets.get("badge")
         if badge:
             badge.config(
-                text=f"متصل  •  {self.cfg.device_name}" if paired else "غير مربوط",
+                text="متصل" if paired else "غير مربوط",
                 bg=_OK_BG if paired else _WARN_BG,
                 fg=_OK_FG if paired else _WARN_FG,
             )
+        dev_lbl = self._widgets.get("dev_name")
+        if dev_lbl:
+            dev_lbl.config(text=str(self.cfg.device_name or "") if paired else "")
         act_lbl = self._widgets.get("activity")
         if act_lbl:
             act_lbl.config(text=self._last_activity)
@@ -260,9 +266,10 @@ class PcDashboardWindow:
 
         row_st = tk.Frame(card, bg=_SURFACE)
         row_st.pack(fill="x")
-        badge = tk.Label(row_st, text="", bg=_OK_BG, fg=_OK_FG, font=("Segoe UI", 9, "bold"), padx=9, pady=3)
+        badge = tk.Label(row_st, text="", bg=_OK_BG, fg=_OK_FG, font=("Segoe UI", 9, "bold"), padx=10, pady=3)
         badge.pack(side="right")
-        tk.Label(row_st, text="حالة الاتصال", bg=_SURFACE, fg=_MUTED, font=("Segoe UI", 8)).pack(side="left")
+        dev_lbl = tk.Label(row_st, text="", bg=_SURFACE, fg=_MUTED, font=("Segoe UI", 9))
+        dev_lbl.pack(side="left")
 
         act_lbl = tk.Label(
             card,
@@ -276,6 +283,7 @@ class PcDashboardWindow:
         )
         act_lbl.pack(fill="x", pady=(8, 0))
         self._widgets["badge"] = badge
+        self._widgets["dev_name"] = dev_lbl
         self._widgets["activity"] = act_lbl
 
         # Primary Action (matches Web App solid obsidian button)
@@ -325,10 +333,27 @@ class PcDashboardWindow:
         foot.columnconfigure(0, weight=1, uniform="f")
         foot.columnconfigure(1, weight=1, uniform="f")
 
-        self._make_btn(foot, "ربط / تغيير الحساب", self._on_pair, variant="secondary", pady=7).grid(
+        def _open_pair_here() -> None:
+            if self._on_pair_submit is not None:
+                root.after(
+                    0,
+                    lambda: open_pairing_modal(
+                        root,
+                        self.cfg,
+                        on_submit=self._on_pair_submit,
+                        on_changed=self._sync_labels,
+                    ),
+                )
+            else:
+                self._on_pair()
+
+        def _open_update_here() -> None:
+            root.after(0, lambda: open_update_modal(root, on_shutdown=self._on_quit))
+
+        self._make_btn(foot, "ربط / تغيير الحساب", _open_pair_here, variant="secondary", pady=7).grid(
             row=0, column=1, sticky="ew", padx=3, pady=3
         )
-        upd_btn = self._make_btn(foot, "التحقق من التحديثات", self._on_update, variant="secondary", pady=7)
+        upd_btn = self._make_btn(foot, "التحقق من التحديثات", _open_update_here, variant="secondary", pady=7)
         upd_btn.grid(row=0, column=0, sticky="ew", padx=3, pady=3)
         self._widgets["update_btn"] = upd_btn
 
