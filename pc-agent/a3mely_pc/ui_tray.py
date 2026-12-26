@@ -103,6 +103,7 @@ class PcTrayApp:
         cfg: AgentConfig,
         *,
         on_pair: Callable[[], None],
+        on_open_dashboard: Callable[[], None] | None = None,
         on_copilot_now: Callable[[], None],
         on_pick_workspace: Callable[[], None],
         on_toggle_clipboard: Callable[[], None],
@@ -114,6 +115,7 @@ class PcTrayApp:
     ) -> None:
         self.cfg = cfg
         self._on_pair = on_pair
+        self._on_open_dashboard = on_open_dashboard
         self._on_copilot_now = on_copilot_now
         self._on_pick_workspace = on_pick_workspace
         self._on_toggle_clipboard = on_toggle_clipboard
@@ -126,24 +128,27 @@ class PcTrayApp:
 
     def _build_menu(self) -> pystray.Menu:
         paired = self.cfg.is_paired()
-        status_txt = "متصل بتليجرام ✓" if paired else "غير مربوط — اضغط للربط"
+        status_txt = "متصل بحساب A3MELY ✓" if paired else "غير مربوط — اضغط للربط"
         clip_txt = "مراقب الحافظة الذكي: مفعّل" if self.cfg.clipboard_watch else "مراقب الحافظة الذكي: متوقف"
         focus_txt = "وضع التركيز: نشط" if self._is_focus_active() else "وضع التركيز: متوقف"
         upd_txt = self._get_update_label() if self._get_update_label else "التحقق من التحديثات"
-        items: list = [
+        items: list = []
+        if self._on_open_dashboard:
+            items.append(pystray.MenuItem("فتح لوحة التحكم", lambda _i, _m: self._on_open_dashboard(), default=True))
+        items.extend([
             pystray.MenuItem(status_txt, lambda _i, _m: self._on_pair(), enabled=not paired),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("تحليل الشاشة الآن", lambda _i, _m: self._on_copilot_now()),
-            pystray.MenuItem("إرسال ملف لتليجرام", lambda _i, _m: self._on_send_file()),
+            pystray.MenuItem("إرسال ملف فوري", lambda _i, _m: self._on_send_file()),
             pystray.MenuItem("فتح فولدر التنزيلات", lambda _i, _m: open_folder_in_explorer(self.cfg.drop_dir)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(clip_txt, lambda _i, _m: self._on_toggle_clipboard()),
             pystray.MenuItem(focus_txt, lambda _i, _m: None, enabled=False),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(upd_txt, lambda _i, _m: self._on_update()),
-        ]
+        ])
         if not paired:
-            items.append(pystray.MenuItem("ربط بحساب تليجرام", lambda _i, _m: self._on_pair()))
+            items.append(pystray.MenuItem("ربط حساب A3MELY", lambda _i, _m: self._on_pair()))
         items.append(pystray.MenuItem("خروج", lambda _i, _m: self._quit()))
         return pystray.Menu(*items)
 

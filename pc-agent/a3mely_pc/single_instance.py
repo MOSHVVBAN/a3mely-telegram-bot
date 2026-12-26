@@ -22,6 +22,30 @@ def _pid_file() -> Path:
     return get_config_dir() / "agent.pid"
 
 
+def _show_ui_signal_file() -> Path:
+    return get_config_dir() / "show_ui.signal"
+
+
+def signal_running_instance_show_ui() -> None:
+    """Ask the already-running instance to pop its Control Dashboard to the front."""
+    try:
+        _show_ui_signal_file().write_text(str(time.time()), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def consume_show_ui_signal() -> bool:
+    """Return True and consume the signal file if a second launch requested the dashboard."""
+    sig = _show_ui_signal_file()
+    if not sig.is_file():
+        return False
+    try:
+        sig.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return True
+
+
 def _kill_stale_instances_windows(my_pid: int) -> None:
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     # 1. Kill previously recorded PID if still running
@@ -73,7 +97,8 @@ def ensure_single_instance() -> None:
             handle = kernel32.CreateMutexW(None, True, _MUTEX_NAME)
             last_err = int(kernel32.GetLastError())
             if handle and last_err == _ERROR_ALREADY_EXISTS and not force_replace:
-                # Another instance is already running — exit cleanly without spawning a duplicate tray icon
+                # Another instance is already running — wake up its Control Dashboard and exit cleanly
+                signal_running_instance_show_ui()
                 try:
                     kernel32.CloseHandle(handle)
                 except Exception:

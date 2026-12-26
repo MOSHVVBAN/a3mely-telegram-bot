@@ -23,10 +23,16 @@ from a3mely_pc.screen_capture import (
     capture_screen_b64,
     get_active_window_title,
 )
-from a3mely_pc.single_instance import ensure_single_instance, release_single_instance
+from a3mely_pc.single_instance import (
+    consume_show_ui_signal,
+    ensure_single_instance,
+    release_single_instance,
+)
 from a3mely_pc.system_control import FocusModeGuard, save_instant_drop_item
+from a3mely_pc.ui_dashboard import PcDashboardWindow
 from a3mely_pc.ui_tray import (
     PcTrayApp,
+    open_folder_in_explorer,
     pick_file_to_send_to_telegram,
     pick_workspace_folder,
     show_copilot_popup,
@@ -75,6 +81,7 @@ class A3melyPcAgent:
             on_popup=show_copilot_popup,
         )
         self.tray: PcTrayApp | None = None
+        self.dashboard: PcDashboardWindow | None = None
         self.router = PcCommandRouter(
             self.cfg,
             self.focus_guard,
@@ -109,6 +116,23 @@ class A3melyPcAgent:
     def _refresh_ui(self) -> None:
         if self.tray:
             self.tray.refresh()
+        if self.dashboard:
+            self.dashboard.refresh()
+
+    def _open_dashboard(self) -> None:
+        if self.dashboard:
+            self.dashboard.show()
+
+    def _toggle_focus_mode(self) -> None:
+        if self.focus_guard.is_active:
+            self.focus_guard.stop()
+            if self.dashboard:
+                self.dashboard.record_activity("تم إيقاف وضع التركيز")
+        else:
+            self.focus_guard.start(25)
+            if self.dashboard:
+                self.dashboard.record_activity("وضع التركيز نشط لمدة 25 دقيقة 🎯")
+        self._refresh_ui()
 
     def _update_menu_label(self) -> str:
         if self._available_update and self._available_update.get("available"):
@@ -238,6 +262,8 @@ class A3melyPcAgent:
                     params = cmd.get("params") if isinstance(cmd.get("params"), dict) else {}
                     ok, msg, data = self.router.execute(action, params)
                     self.relay.send_result(cmd_id, ok, msg, data)
+                    if self.dashboard:
+                        self.dashboard.record_activity(f"{'✓' if ok else '⚠️'} {action}: {(msg or '')[:60]}")
 
                 for drop in self.relay.poll_drops():
                     try:
@@ -253,8 +279,16 @@ class A3melyPcAgent:
             else:
                 time.sleep(2.5)
 
+    def _signal_watcher_loop(self) -> None:
+        while not self._stop.is_set():
+            if consume_show_ui_signal():
+                self._open_dashboard()
+            time.sleep(0.5)
+
     def shutdown(self) -> None:
         self._stop.set()
+        if self.dashboard:
+            self.dashboard.close()
         self.hotkey.stop()
         self.clipboard_watcher.stop()
         self.alarm_manager.stop()
@@ -281,19 +315,41 @@ class A3melyPcAgent:
         self.alarm_manager.start()
         threading.Thread(target=self._poll_loop, name="A3MELY-RelayPoller", daemon=True).start()
         threading.Thread(target=self._background_update_loop, name="A3MELY-Updater", daemon=True).start()
+        threading.Thread(target=self._signal_watcher_loop, name="A3MELY-WakeWatcher", daemon=True).start()
+
+        on_pick_ws = lambda: pick_workspace_folder(
+            self.cfg,
+            lambda: self.relay.send_heartbeat(
+                active_window=get_active_window_title(), focus_until=self.focus_guard.until_ts
+            ),
+        )
+        on_send = lambda: pick_file_to_send_to_telegram(self._send_file_to_telegram)
+
+        self.dashboard = PcDashboardWindow(
+            self.cfg,
+            on_pair=self._open_pairing_dialog,
+            on_copilot=self.trigger_screen_copilot,
+            on_toggle_focus=self._toggle_focus_mode,
+            on_toggle_clipboard=self._toggle_clipboard,
+            on_send_file=on_send,
+            on_open_drops=lambda: open_folder_in_explorer(self.cfg.drop_dir),
+            on_pick_workspace=on_pick_ws,
+            on_update=self._open_update_dialog,
+            on_quit=self._shutdown_and_exit,
+            is_focus_active=lambda: self.focus_guard.is_active,
+            get_update_label=self._update_menu_label,
+        )
+        if "--minimized" not in sys.argv:
+            self.dashboard.show()
 
         self.tray = PcTrayApp(
             self.cfg,
             on_pair=self._open_pairing_dialog,
+            on_open_dashboard=self._open_dashboard,
             on_copilot_now=self.trigger_screen_copilot,
-            on_pick_workspace=lambda: pick_workspace_folder(
-                self.cfg,
-                lambda: self.relay.send_heartbeat(
-                    active_window=get_active_window_title(), focus_until=self.focus_guard.until_ts
-                ),
-            ),
+            on_pick_workspace=on_pick_ws,
             on_toggle_clipboard=self._toggle_clipboard,
-            on_send_file=lambda: pick_file_to_send_to_telegram(self._send_file_to_telegram),
+            on_send_file=on_send,
             on_update=self._open_update_dialog,
             on_quit=self.shutdown,
             is_focus_active=lambda: self.focus_guard.is_active,
