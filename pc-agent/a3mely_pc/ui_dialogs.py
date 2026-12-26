@@ -146,52 +146,56 @@ def show_copilot_popup(
             root.title("A3MELY | اعملي")
             apply_window_icon(root)
             root.attributes("-topmost", True)
-            root.configure(bg="#0f172a")
+            root.configure(bg="#FFFFFF")
             root.resizable(False, False)
 
-            width, height = 400, 220
-            sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-            root.geometry(f"{width}x{height}+{sw - width - 20}+{sh - height - 60}")
-
             tk.Label(
-                root, text=(title or "اعملي")[:48], fg="#38bdf8", bg="#0f172a",
+                root, text=(title or "اعملي")[:48], fg="#111827", bg="#FFFFFF",
                 font=("Segoe UI", 10, "bold"), anchor="e", justify="right",
-            ).pack(fill="x", padx=14, pady=(12, 4))
+            ).pack(fill="x", padx=16, pady=(14, 6))
 
-            body = tk.Text(
-                root, height=6, wrap="word", bg="#1e293b", fg="#f8fafc",
-                relief="flat", font=("Segoe UI", 9), padx=10, pady=8,
+            body = tk.Label(
+                root, text=(summary or copy_text or "")[:420], bg="#F9F9FB", fg="#374151",
+                font=("Segoe UI", 9), wraplength=340, justify="right", anchor="e",
+                padx=12, pady=10, highlightthickness=1, highlightbackground="#E5E7EB",
             )
-            body.insert("1.0", (summary or copy_text or "")[:650])
-            body.configure(state="disabled")
-            body.pack(fill="both", expand=True, padx=14, pady=4)
+            body.pack(fill="x", padx=16, pady=(0, 12))
 
-            btn_bar = tk.Frame(root, bg="#0f172a")
-            btn_bar.pack(fill="x", padx=14, pady=(6, 12))
+            btn_bar = tk.Frame(root, bg="#FFFFFF")
+            btn_bar.pack(fill="x", padx=16, pady=(0, 14))
             if action_label and on_action:
                 def _run_action():
                     root.destroy()
                     on_action()
 
                 tk.Button(
-                    btn_bar, text=action_label, command=_run_action, bg="#0284c7", fg="white",
-                    activebackground="#0369a1", relief="flat", cursor="hand2", padx=12, pady=4,
+                    btn_bar, text=action_label, command=_run_action, bg="#18181B", fg="#FFFFFF",
+                    activebackground="#27272A", activeforeground="#FFFFFF", relief="flat",
+                    font=("Segoe UI", 9, "bold"), cursor="hand2", padx=14, pady=6,
                 ).pack(side="left")
             elif copy_text:
                 def _do_copy():
                     set_clipboard_text(copy_text)
-                    copy_btn.configure(text="تم النسخ ✓")
+                    copy_btn.configure(text="تم النسخ")
 
                 copy_btn = tk.Button(
-                    btn_bar, text="نسخ الحل", command=_do_copy, bg="#0284c7", fg="white",
-                    activebackground="#0369a1", relief="flat", cursor="hand2", padx=12, pady=4,
+                    btn_bar, text="نسخ", command=_do_copy, bg="#18181B", fg="#FFFFFF",
+                    activebackground="#27272A", activeforeground="#FFFFFF", relief="flat",
+                    font=("Segoe UI", 9, "bold"), cursor="hand2", padx=14, pady=6,
                 )
                 copy_btn.pack(side="left")
 
             tk.Button(
-                btn_bar, text="إغلاق", command=root.destroy, bg="#334155", fg="white",
-                activebackground="#475569", relief="flat", cursor="hand2", padx=12, pady=4,
+                btn_bar, text="إغلاق", command=root.destroy, bg="#F3F4F6", fg="#111827",
+                activebackground="#E5E7EB", relief="flat", font=("Segoe UI", 9),
+                cursor="hand2", padx=14, pady=6,
             ).pack(side="right")
+
+            root.update_idletasks()
+            width = max(390, root.winfo_reqwidth())
+            height = root.winfo_reqheight() + 4
+            sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+            root.geometry(f"{width}x{height}+{sw - width - 20}+{sh - height - 60}")
             if int(timeout_ms or 0) > 0:
                 root.after(int(timeout_ms), root.destroy)
             root.mainloop()

@@ -182,17 +182,11 @@ class A3melyPcAgent:
                         if self.tray and self.tray.icon is not None:
                             try:
                                 self.tray.icon.notify(
-                                    f"تتوفر نسخة جديدة ({ver_lbl}) — اضغط للتحديث السريع.",
+                                    f"تتوفر نسخة جديدة ({ver_lbl}) — اضغط على الأيقونة للتحديث السريع.",
                                     "تحديث جديد لبرنامج A3MELY",
                                 )
                             except Exception:
                                 pass
-                        show_copilot_popup(
-                            "تحديث جديد لبرنامج A3MELY",
-                            f"تتوفر نسخة جديدة ({ver_lbl}) — اضغط «تحديث الآن» للتثبيت السريع في ثواني.",
-                            action_label="تحديث الآن",
-                            on_action=self._open_update_dialog,
-                        )
             except Exception:
                 pass
             if self._stop.wait(30 * 60):
