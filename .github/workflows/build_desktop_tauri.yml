@@ -83,6 +83,6 @@ jobs:
             echo "No binary changes to commit."
             exit 0
           fi
-          git commit -m "chore(desktop): build A3MELY Tauri v2 Windows Desktop App v5.0 [skip ci]"
+          git commit -m "chore(desktop): build A3MELY Tauri v2 Windows Desktop App v5.0"
           git pull --rebase --autostash origin main
           git push origin main
