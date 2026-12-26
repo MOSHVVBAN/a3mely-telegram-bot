@@ -257,8 +257,17 @@ class A3melyPcAgent:
         if ok:
             show_copilot_popup("A3MELY Instant Drop ✅", f"تم إرسال «{path.name}» لتليجرام فوراً!")
 
+    def _execute_command_async(self, cmd_id: str, cmd: dict) -> None:
+        action = str(cmd.get("action") or "")
+        params = cmd.get("params") if isinstance(cmd.get("params"), dict) else {}
+        ok, msg, data = self.router.execute(action, params)
+        self.relay.send_result(cmd_id, ok, msg, data)
+        if self.dashboard:
+            self.dashboard.record_activity(f"{'✓' if ok else '!'} {action}: {(msg or '')[:60]}")
+
     def _poll_loop(self) -> None:
         last_hb = 0.0
+        last_cmd_ts = 0.0
         while not self._stop.is_set():
             if self.cfg.is_paired():
                 now = time.monotonic()
@@ -268,25 +277,28 @@ class A3melyPcAgent:
                         active_window=get_active_window_title(),
                         focus_until=self.focus_guard.until_ts,
                     )
-                for cmd_id, cmd in self.relay.poll_commands():
-                    action = str(cmd.get("action") or "")
-                    params = cmd.get("params") if isinstance(cmd.get("params"), dict) else {}
-                    ok, msg, data = self.router.execute(action, params)
-                    self.relay.send_result(cmd_id, ok, msg, data)
-                    if self.dashboard:
-                        self.dashboard.record_activity(f"{'✓' if ok else '⚠️'} {action}: {(msg or '')[:60]}")
+                cmds = self.relay.poll_commands()
+                if cmds:
+                    last_cmd_ts = now
+                    for cmd_id, cmd in cmds:
+                        threading.Thread(
+                            target=self._execute_command_async,
+                            args=(cmd_id, cmd),
+                            daemon=True,
+                        ).start()
 
                 for drop in self.relay.poll_drops():
                     try:
                         saved = save_instant_drop_item(drop, self.cfg.drop_dir)
                         if saved:
                             show_copilot_popup(
-                                "A3MELY Instant Drop 📥",
-                                f"وصل ملف جديد من تليجرام واتحفظ في:\n{saved}",
+                                "A3MELY Instant Drop",
+                                f"وصل ملف جديد واتحفظ في:\n{saved}",
                             )
                     except Exception:
                         logging.debug("Failed saving drop", exc_info=True)
-                time.sleep(1.2)
+                # Adaptive sub-second polling: 0.45s while active, 1.5s when idle
+                time.sleep(0.45 if (now - last_cmd_ts) < 45.0 else 1.5)
             else:
                 time.sleep(2.5)
 

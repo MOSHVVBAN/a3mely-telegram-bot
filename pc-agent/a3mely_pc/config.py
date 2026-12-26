@@ -95,7 +95,13 @@ def load_config(path: Path | None = None) -> AgentConfig:
 def save_config(cfg: AgentConfig, path: Path | None = None) -> None:
     cfg_path = path or get_config_path()
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg_path.write_text(
+    tmp_path = cfg_path.with_suffix(".tmp")
+    tmp_path.write_text(
         json.dumps(asdict(cfg), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+    try:
+        os.chmod(tmp_path, 0o600)
+    except Exception:
+        pass
+    os.replace(tmp_path, cfg_path)

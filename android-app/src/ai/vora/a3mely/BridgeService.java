@@ -30,7 +30,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 54;
+    private static final int APP_VERSION_CODE = 55;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
@@ -291,6 +291,7 @@ public class BridgeService extends Service {
 
     private void pollLoop() {
         long lastHeartbeatMs = 0L;
+        int consecutiveErrors = 0;
         while (running) {
             String token = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
                     .getString("device_token", "");
@@ -298,6 +299,7 @@ public class BridgeService extends Service {
                 sleepMs(4000);
                 continue;
             }
+            HttpURLConnection conn = null;
             try {
                 long nowMs = System.currentTimeMillis();
                 if (nowMs - lastHeartbeatMs > 45_000L) {
@@ -307,7 +309,7 @@ public class BridgeService extends Service {
 
                 // Short REST GET (closes in ~80ms): scales to 1,000+ phones on $0 Firebase Spark without hitting the 100-SSE cap!
                 URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/cmds.json");
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn = (HttpURLConnection) url.openConnection();
                 activeConn = conn;
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(8000);
@@ -315,8 +317,14 @@ public class BridgeService extends Service {
 
                 int status = conn.getResponseCode();
                 if (status == 200) {
+                    consecutiveErrors = 0;
+                    String raw = "null";
                     Scanner sc = new Scanner(conn.getInputStream(), "UTF-8").useDelimiter("\\A");
-                    String raw = sc.hasNext() ? sc.next().trim() : "null";
+                    try {
+                        raw = sc.hasNext() ? sc.next().trim() : "null";
+                    } finally {
+                        sc.close();
+                    }
                     if (!raw.isEmpty() && !"null".equals(raw)) {
                         lastActivityMs = System.currentTimeMillis();
                         pulseWakeLock(25_000L);
@@ -337,11 +345,20 @@ public class BridgeService extends Service {
                     }
                     sleepMs(computeAdaptivePollIntervalMs());
                 } else {
+                    consecutiveErrors = Math.min(consecutiveErrors + 1, 4);
                     sleepMs(Math.max(4000L, computeAdaptivePollIntervalMs()));
                 }
             } catch (Exception e) {
-                sleepMs(3000);
+                consecutiveErrors = Math.min(consecutiveErrors + 1, 4);
+                long backoffMs = Math.min(20_000L, 3000L << (consecutiveErrors - 1));
+                sleepMs(backoffMs);
             } finally {
+                if (conn != null) {
+                    try {
+                        conn.disconnect();
+                    } catch (Exception ignored) {
+                    }
+                }
                 activeConn = null;
             }
         }

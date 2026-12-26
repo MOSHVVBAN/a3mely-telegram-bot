@@ -141,7 +141,7 @@ public class WebPortalActivity extends Activity {
         root.addView(webView, wLp);
         setContentView(root);
 
-        if (url != null && !url.isEmpty()) {
+        if (BackgroundWebReader.isSafeHttpUrl(url)) {
             webView.loadUrl(url);
         } else {
             finishWithResult("");

@@ -41,9 +41,11 @@ _MEDIA_VK_MAP: dict[str, int] = {
 
 def validate_http_url(url: str) -> str:
     raw = (url or "").strip()
-    if not raw:
-        raise ValueError("الرابط فاضي.")
-    if not raw.startswith(("http://", "https://")):
+    if not raw or any(ch in raw for ch in ("\r", "\n", "\x00")):
+        raise ValueError("الرابط غير صالح.")
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", raw) and not raw.lower().startswith(("http://", "https://")):
+        raise ValueError("بروتوكول الرابط غير مسموح به.")
+    if not raw.lower().startswith(("http://", "https://")):
         raw = "https://" + raw
     parsed = urllib.parse.urlparse(raw)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:

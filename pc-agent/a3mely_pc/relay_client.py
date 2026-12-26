@@ -6,6 +6,7 @@ Communicates exclusively via Firebase RTDB:
 """
 from __future__ import annotations
 
+from collections import deque
 import platform
 import re
 import secrets
@@ -37,6 +38,7 @@ def extract_pairing_code(raw_input: str) -> str:
 class FirebasePcRelayClient:
     def __init__(self, cfg: AgentConfig) -> None:
         self.cfg = cfg
+        self._seen_cmd_ids: deque[str] = deque(maxlen=256)
 
     @property
     def base_url(self) -> str:
@@ -129,13 +131,20 @@ class FirebasePcRelayClient:
         if not isinstance(raw, dict):
             return []
         out: list[tuple[str, dict[str, Any]]] = []
+        now_ts = int(time.time())
         for cmd_id, envelope in list(raw.items()):
             self._delete(f"{self.node_root}/cmds/{cmd_id}")
+            if cmd_id in self._seen_cmd_ids:
+                continue
             cmd = decrypt_payload(envelope, self.cfg.session_secret)
             if not isinstance(cmd, dict):
                 continue
             if str(cmd.get("device_token") or "") not in ("", self.cfg.device_token):
                 continue
+            cmd_ts = int(cmd.get("ts") or 0)
+            if cmd_ts > 0 and (now_ts - cmd_ts) > 300:
+                continue
+            self._seen_cmd_ids.append(cmd_id)
             out.append((cmd_id, cmd))
         return out
 

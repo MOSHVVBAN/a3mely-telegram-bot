@@ -103,6 +103,12 @@ public class BackgroundWebReader {
         }
     }
 
+    public static boolean isSafeHttpUrl(String rawUrl) {
+        if (rawUrl == null) return false;
+        String u = rawUrl.trim().toLowerCase(java.util.Locale.ROOT);
+        return u.startsWith("https://") || u.startsWith("http://");
+    }
+
     public static void configureStealthSettings(WebView wv) {
         WebSettings ws = wv.getSettings();
         ws.setJavaScriptEnabled(true);
@@ -111,6 +117,11 @@ public class BackgroundWebReader {
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
         ws.setJavaScriptCanOpenWindowsAutomatically(true);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setAllowFileAccessFromFileURLs(false);
+        ws.setAllowUniversalAccessFromFileURLs(false);
+        ws.setGeolocationEnabled(false);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         try {
             String ua = ws.getUserAgentString();
@@ -296,6 +307,11 @@ public class BackgroundWebReader {
 
             webView.setWebChromeClient(new AutoConfirmChromeClient());
             webView.setWebViewClient(new SilentClient(this));
+            if (!isSafeHttpUrl(url)) {
+                lastErrorRef.set("Blocked non-HTTP URL scheme");
+                latch.countDown();
+                return;
+            }
             webView.loadUrl(url);
 
             // Safety fallback: start DOM polling even if a slow analytics script delays `onPageFinished`
