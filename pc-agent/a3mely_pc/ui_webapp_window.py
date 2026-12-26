@@ -6,12 +6,15 @@ DPI-aware frameless Always-On-Top Voice Call pill, and origin-locked JS bridge.
 """
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 from typing import Any, Callable
 
 from a3mely_pc.config import AgentConfig, get_config_dir
 from a3mely_pc.desktop_bridge_api import DesktopBridgeApi, is_trusted_webapp_url
+from a3mely_pc.ui_action_hud import configure_floating_hud, set_native_call_pill
 from a3mely_pc.win_native_ux import (
     apply_native_window_icon,
     build_offline_html,
@@ -105,106 +108,39 @@ class A3melyDesktopAppWindow:
         except Exception as exc:
             logger.debug("WebView2 permission hook skipped: %s", exc)
 
-    def _apply_pill_region(self, win, enable: bool) -> None:
-        """Clip the entire HWND + DirectComposition WebView2 surface to an exact OS pill shape via SetWindowRgn."""
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            hwnd = self._hwnd(win)
-            if not hwnd:
-                return
-            user32 = ctypes.windll.user32
-            if not enable:
-                user32.SetWindowRgn(hwnd, None, True)
-                return
-            rect = wintypes.RECT()
-            if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-                return
-            w = max(60, rect.right - rect.left)
-            h = max(36, rect.bottom - rect.top)
-            rgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, w + 1, h + 1, h, h)
-            if rgn:
-                user32.SetWindowRgn(hwnd, rgn, True)
-        except Exception as exc:
-            logger.debug("SetWindowRgn skipped: %s", exc)
-
-    def _toggle_win32_frameless(self, win, frameless: bool) -> None:
-        """Strip or restore Windows titlebar (WS_CAPTION | WS_THICKFRAME) for zero-frame pill."""
-        try:
-            import ctypes
-
-            hwnd = self._hwnd(win)
-            if not hwnd:
-                return
-            user32 = ctypes.windll.user32
-            GWL_STYLE, WS_CAPTION, WS_THICKFRAME = -16, 0x00C00000, 0x00040000
-            SWP_FLAGS = 0x0002 | 0x0001 | 0x0004 | 0x0020
-            cur = int(user32.GetWindowLongW(hwnd, GWL_STYLE))
-            if frameless:
-                if self._saved_style is None:
-                    self._saved_style = cur
-                new_style = cur & ~(WS_CAPTION | WS_THICKFRAME)
-            else:
-                new_style = self._saved_style if self._saved_style is not None else (cur | WS_CAPTION | WS_THICKFRAME)
-                self._saved_style = None
-            user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
-            user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_FLAGS)
-        except Exception as exc:
-            logger.debug("frameless toggle skipped: %s", exc)
-
-    def resize_call_pill(self, height: int) -> None:
-        """Keep the OS-clipped pill compact & flush (toasts float transparently below via native HUD)."""
-        if not self._in_call_mode:
-            return
+    def _eval_js(self, script: str) -> None:
         with self._lock:
             win = self._window
         if win is not None:
             try:
-                self._apply_pill_region(win, True)
+                win.evaluate_js(script)
             except Exception:
                 pass
 
+    def resize_call_pill(self, height: int) -> None:
+        return
+
     def set_call_mode(self, active: bool) -> None:
-        """Morph native window into a DPI-aware frameless Always-On-Top floating pill, or restore."""
+        """Hide WebView2 cleanly (keeping Mic/Audio/WS alive) and float the 100% transparent native Win32 pill."""
         with self._lock:
             win = self._window
         if win is None:
             return
         try:
-            import ctypes
-
-            user32 = ctypes.windll.user32
-            phys_sw = int(user32.GetSystemMetrics(0)) if hasattr(ctypes, "windll") else 1366
-            hwnd = self._hwnd(win)
-            dpi = int(user32.GetDpiForWindow(hwnd)) if (hwnd and hasattr(user32, "GetDpiForWindow")) else 96
-            sw = int(round(phys_sw * 96 / max(96, dpi)))
-        except Exception:
-            sw = 1366
-        try:
             if active:
                 self._in_call_mode = True
-                if self._saved_geo is None:
-                    self._saved_geo = (int(win.x or 100), int(win.y or 60), int(win.width or 1180), int(win.height or 780))
-                self._toggle_win32_frameless(win, True)
-                pw, ph = 384, 48
-                win.on_top = True
-                win.resize(pw, ph)
-                win.move(max(16, (sw - pw) // 2), 14)
-                self._apply_pill_region(win, True)
-                threading.Timer(0.08, lambda w=win: self._apply_pill_region(w, True)).start()
+                configure_floating_hud(
+                    on_call_text=lambda t: self._eval_js(f"window.__a3melyCallText && window.__a3melyCallText({json.dumps(t)})"),
+                    on_call_stop=lambda: self._eval_js("window.__a3melyCallStop && window.__a3melyCallStop()"),
+                    on_call_mute=lambda: self._eval_js("window.__a3melyCallToggleMute && window.__a3melyCallToggleMute()"),
+                )
+                win.hide()
+                set_native_call_pill(True)
             else:
                 self._in_call_mode = False
-                win.on_top = False
-                self._apply_pill_region(win, False)
-                self._toggle_win32_frameless(win, False)
-                if self._saved_geo is not None:
-                    x, y, w, h = self._saved_geo
-                    self._saved_geo = None
-                    win.resize(max(900, w), max(640, h))
-                    win.move(max(20, x), max(20, y))
-                else:
-                    win.resize(1180, 780)
+                set_native_call_pill(False)
+                win.show()
+                win.restore()
         except Exception as exc:
             logger.debug("set_call_mode error: %s", exc)
 
@@ -247,6 +183,13 @@ class A3melyDesktopAppWindow:
             logger.warning("pywebview unavailable, falling back to dashboard: %s", exc)
             return False
 
+        # Official Microsoft WebView2 flags: auto-grant real hardware Mic/Camera + keep background audio alive!
+        os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
+            "--use-fake-ui-for-media-stream "
+            "--autoplay-policy=no-user-gesture-required "
+            "--disable-background-timer-throttling "
+            "--disable-renderer-backgrounding"
+        )
         profile_dir = get_config_dir() / "WebView2Profile"
         profile_dir.mkdir(parents=True, exist_ok=True)
         geo = load_window_geometry()

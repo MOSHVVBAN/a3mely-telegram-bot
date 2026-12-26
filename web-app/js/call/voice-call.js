@@ -178,6 +178,9 @@ function closeVoiceCall() {
   pillResizeObserver = null;
   overlay?.remove();
   overlay = null;
+  delete window.__a3melyCallText;
+  delete window.__a3melyCallStop;
+  delete window.__a3melyCallToggleMute;
   document.documentElement.classList.remove('desktop-pill-mode');
   document.body.classList.remove('desktop-pill-mode');
   try {
@@ -258,15 +261,32 @@ async function openVoiceCall() {
     setCallStatus(overlay, isMuted ? 'المايك مكتوم' : '');
   });
 
+  const sendCallText = (txt) => {
+    const clean = String(txt || '').trim();
+    if (!clean || !ws || ws.readyState !== WebSocket.OPEN) return;
+    audioEngine?.interruptPlayback();
+    ws.send(JSON.stringify({ type: 'text', text: clean }));
+    appendCallCaption(overlay, 'user', clean);
+  };
+
+  window.__a3melyCallText = (txt) => sendCallText(txt);
+  window.__a3melyCallStop = () => closeVoiceCall();
+  window.__a3melyCallToggleMute = () => {
+    if (!micReady) {
+      tryStartMic();
+      return;
+    }
+    isMuted = !isMuted;
+    audioEngine?.setMuted(isMuted);
+    updateMicUi();
+    window.pywebview?.api?.show_native_toast?.(isMuted ? 'المايك مكتوم' : 'المايك شغال', isMuted ? 'كتم' : 'صوت');
+  };
+
   overlay.querySelector('#vc-text-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const input = overlay?.querySelector('#vc-text-input');
-    const txt = (input?.value || '').trim();
-    if (!txt || !ws || ws.readyState !== WebSocket.OPEN) return;
-    audioEngine?.interruptPlayback();
-    ws.send(JSON.stringify({ type: 'text', text: txt }));
-    appendCallCaption(overlay, 'user', txt);
-    input.value = '';
+    sendCallText(input?.value || '');
+    if (input) input.value = '';
   });
 
   overlay.querySelector('#vc-hangup-btn')?.addEventListener('click', () => closeVoiceCall());

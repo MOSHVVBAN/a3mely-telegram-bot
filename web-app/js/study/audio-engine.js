@@ -72,16 +72,24 @@ export class StudyAudioEngine {
   }
 
   async startMic() {
-    this.micStream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-        channelCount: 1,
-      },
-    });
+    try {
+      this.micStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
+    } catch (_) {
+      this.micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    this.inputCtx = new AudioCtx({ sampleRate: 16000 });
+    try {
+      this.inputCtx = new AudioCtx({ sampleRate: 16000 });
+    } catch (_) {
+      this.inputCtx = new AudioCtx();
+    }
     if (this.inputCtx.state === 'suspended') await this.inputCtx.resume();
 
     this.source = this.inputCtx.createMediaStreamSource(this.micStream);
