@@ -32,6 +32,10 @@
 ├── PROJECT_HANDOFF.md                  # THIS FILE — master path & invariant map
 │
 ├── core/                               # Bot dispatcher, Agent runtime, routing, safety gates, skills, DOM healing
+│   ├── admin_identity.py               # Single canonical admin identity with one-time permanent lock (`GET /api/web/admin/me`, `POST /api/web/admin/claim`)
+│   ├── api_usage_tracker.py            # Per-provider API usage counters (`api_usage_log`) & instant Admin error notifications (Web OS + Telegram)
+│   ├── self_hosted_models.py           # Admin-toggleable Self-Hosted LLM/Vision (`SELF_HOSTED_LLM_URL`) & local CPU `faster-whisper` STT + LoRA distillation flywheel
+│   ├── study_live_ws.py / study_live_protocol.py / study_tools.py / study_prompts.py / study_memory.py / study_vision_sync.py / study_voice_fallback.py / study_voice_stt.py  # Modular Live Study Room (<500 lines each)
 │   ├── web_telemetry.py                # Lightweight SQLite Telemetry, Error Tracking & Feature Flags (`web_feature_flags`, `web_telemetry_events`)
 │   ├── web_telemetry_api.py            # FastAPI router (`/api/web/flags`, `/api/web/telemetry*`) for live feature toggles & click/error analytics
 │   ├── web_chat_stream.py              # SSE router `POST /api/web/chat/stream` (live reaction/status/token deltas + server-side cancel on Stop)
@@ -175,7 +179,7 @@
 ├── web-app/                            # Standalone Responsive Vercel PWA (Monochrome Obsidian light+dark UI, rotating time-aware greeting, inline bottom-docked Split Camera w/ lens chips (`0.5×`/`1×`/`2×`/`3×`), optical+digital zoom, pinch-to-zoom, mirrored selfie & auto-hidden composer, Camera/Gallery/Doc attach menu w/ client-side image compression & pre-upload progress bar, KaTeX math + Markdown tables, 1-click Export PDF, Shareable Links, live 15s Laptop<->Mobile thread sync, Email+Password & Telegram auth, custom Obsidian DatePicker w/ region-aware 12h/24h clock, `/version.json` auto-update watcher — Root Directory=`web-app`)
 ├── web-secure-login/                   # Clean A3MELY-branded Vercel Secure Login Portal (`index.html`, navy/blue/teal brand palette, flat non-AI UI, auto-locks & hides form on submit, AES-256-GCM)
 ├── .github/workflows/                  # `build_apk.yml`, `build_pc_agent.yml` (Windows `.exe` + `static/pc_agent_meta.json`), `sync-to-huggingface.yml`
-└── tests/                              # `test_evolution.py` (facade over `tests/evolution/{base,part1..4}`, 82) + `test_pc_companion.py` (7) + `test_pc_smart_v15.py` (8) + `test_edge_hitl_hygiene.py` (5) + `test_spa_autonomous_nav.py` (3) = 105 tests
+└── tests/                              # `test_evolution.py` (82) + `test_pc_companion.py` (7) + `test_pc_smart_v15.py` (8) + `test_edge_hitl_hygiene.py` (5) + `test_spa_autonomous_nav.py` (3) + `test_study_live_resilience.py` (6) + `test_study_voice_fallback.py` (6) + `test_threads_and_admin_usage.py` (5) + `test_repo_integrity.py` (4) = 126 tests
 ```
 
 ---
@@ -241,10 +245,13 @@
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Full syntax compile + 105-test automated suite (SQLite + mocks + SPA/Playwright + Java/XML/PC Defender/Edge Hygiene/HITL/Cross-Device audits)
-python3 -m compileall -q app.py core features phone pc pc-agent handlers voice knowledge training tests && python3 -m unittest tests/test_spa_autonomous_nav.py tests/test_pc_companion.py tests/test_pc_smart_v15.py tests/test_edge_hitl_hygiene.py tests/test_evolution.py -v
+# 1. Core Study Room, Admin, Thread & Repo-Integrity fast suite (zero-dependency, 21 tests)
+python3 -m compileall -q app.py core features phone pc pc-agent handlers voice knowledge training tests && python3 -m unittest tests/test_study_live_resilience.py tests/test_study_voice_fallback.py tests/test_threads_and_admin_usage.py tests/test_repo_integrity.py -v
 
-# 2. Push to private GitHub (triggers build_apk.yml if android-app/ changed, build_pc_agent.yml if pc-agent/ changed -> sync-to-huggingface.yml)
+# 2. Full legacy evolution + PC/SPA/HITL suite (in full dependency env)
+python3 -m unittest tests/test_spa_autonomous_nav.py tests/test_pc_companion.py tests/test_pc_smart_v15.py tests/test_edge_hitl_hygiene.py tests/test_evolution.py -v
+
+# 3. Push to private GitHub (triggers build_apk.yml if android-app/ changed, build_pc_agent.yml if pc-agent/ changed -> sync-to-huggingface.yml)
 env -u GITHUB_TOKEN git push origin main
 ```
 
@@ -304,6 +311,20 @@ env -u GITHUB_TOKEN git push origin main
   - Relaxed VAD start sensitivity (`START_SENSITIVITY_HIGH`, `prefixPaddingMs=300`, `silenceDurationMs=700`) and made `contextWindowCompression` opt-in (`STUDY_LIVE_COMPRESSION=1`).
   - Added 4s HF Spaces rolling-deploy grace wait before `start_polling` in `app.py` (eliminates startup `TelegramConflictError`).
   - Fixed `web-app/js/study/room.js` to skip empty recap screens when the student hasn't spoken/typed yet and to stop/prevent overlapping fallback MP3 audio on new messages or hangup.
+
+- **Full Study Room Hardening, Master-Teacher Pedagogy, Admin Identity & Bandwidth Optimization (`add16d1` → `17e3f19`, Dec 25–26, 2026):**
+  - **Strict Modularity (<500 lines):** Split `core/study_live_ws.py` (`487` lines) + `core/study_live_protocol.py` (`332` lines) + `core/study_tools.py` (`202` lines); split `web-app/js/study/room.js` (`486` lines) + `room-template.js` + `room-events.js` + `room-recap.js`.
+  - **Gemini Live Primary + Rock-Solid Fallback:** Restored Gemini Live Native Audio (`STUDY_FORCE_FALLBACK=0`, voice `Aoede`) with model chain `12-2025` → `gemini-3.1-flash-live-preview` → `09-2025`, per-model `handle_model` `sessionResumption` (prevents `1008 session not found`), never mixing `resume_handle` with `clientContent` restore (prevents `1007 CONTENT_TYPE_AUDIO`), clean `goAway` end-of-turn reconnect, 9s `silence_watchdog`, and seamless failover to `core/study_voice_fallback.py` (with `core/study_voice_stt.py` PCM16 VAD + 3-tier STT, 8s Vision timeout, 12s TTS timeout, and ElevenLabs/Edge fallback).
+  - **Master-Teacher Pedagogy (`core/study_prompts.py`):** Upgraded tutoring loop to teach 1 concept deeply at a time: everyday analogy first → why + live numeric example + active `write_whiteboard` KaTeX cards → exam traps → 5-second active-recall check-in (instead of generic "فاهم؟").
+  - **PDF Viewer & Tooling:** Fixed Chromium RTL `<canvas>` text/kerning scrambling (`dir="ltr"`, `ctx.direction='ltr'`, `useSystemFonts: false`) in `web-app/js/study/pdf-viewer.js`; added `navigate_pdf_page` AI tool (`next`/`prev`/`goto`); removed imprecise AI `draw_on_board`/`laser_point` scribbling while keeping user manual Samsung Notes drawing + `write_whiteboard`.
+  - **~70% Bandwidth Reduction:** Added client-side mic silence gate (`audio-engine.js`, speech + 1.6s tail only) + 32×18 pixel-diff change detection for screen share (`board.js`) & camera (`camera-feed.js`, 0 KB/s on static pages) + `unlockAudio()` inside user click gestures + `GainNode(0)` mic sink (zero loopback hum).
+  - **Recap & UX Polish:** KaTeX LaTeX rendering in recaps/exports/chat (`room-recap.js`, `notebook-export.js`, `renderers.js`), expressive `TITLE:` auto-naming, `NO_STUDY_CONTENT` filter + «خروج بدون ملخص» quick exit, muted-by-default start (`isMuted=true`), mobile responsive CSS, and reconnect frame/timer preservation.
+  - **Admin Panel, Notifications & Platform Stability:**
+    - Canonical one-time permanent admin claim (`core/admin_identity.py`), `data-admin-only` gating, 0ms localStorage-cached Admin panel (`web-app/js/telemetry.js`), grouped Arabic Feature Flags (`web-app/js/admin-labels.js`), and `core/api_usage_tracker.py` with instant Web/Telegram error alerts.
+    - Deleted-thread tombstones (`deleted_at` server + client + `keepalive: true`) preventing resurrection on refresh; distinct connected site keys in `features/login_diagnostics.py`.
+    - Clean HF Spaces ops: `import spaces` + hidden `@spaces.GPU` binding in `app.py`, `SIGTERM` `dp.stop_polling()` + `_wait_for_free_polling_slot` (fixes `TelegramConflictError`), `AiohttpSession` NAT keepalive tuning (fixes `Errno 104`), root log level `WARNING` + disabled tqdm/HF progress bars, and serialized UUID snapshots (`_BACKUP_LOCK`) in `core/brain_backup.py` (fixes `os error 2`).
+    - Self-hosted toggleable stack (`core/self_hosted_models.py`) supporting dedicated `SELF_HOSTED_LLM_URL` + $0 local CPU `faster-whisper` (abandoned free HF ZeroGPU 50s/day IP quota & paid HF Router).
+  - **Automated Tests:** Added `tests/test_study_live_resilience.py` (6), `tests/test_study_voice_fallback.py` (6), and `tests/test_threads_and_admin_usage.py` (5) — 21/21 passing alongside `test_repo_integrity.py`.
 
 ### Quick Next Ideas (High Impact)
 1. **Pre-join Lobby** (choose topic, mode, and mic test before entering the call — just like Meet/Zoom).
