@@ -257,58 +257,61 @@ async function openVoiceCall() {
 
   connectSocket();
   const tryStartMic = async () => {
-    if (window.pywebview?.api?.start_native_mic) {
-      window.__a3melyOnNativeMic = (chunk) => {
-        if (!chunk || isClosing) return;
-        if (chunk.err) {
-          micReady = false;
-          usingNativeMic = false;
-          isMuted = true;
-          updateMicUi();
-          setCallStatus(overlay, String(chunk.err), true);
-          return;
-        }
-        if (isMuted) return;
-        const rms = Number(chunk.rms || 0);
-        // Raw WASAPI (`cpal`) has no hardware AEC: suppress speaker echo while A3MELY is speaking
-        // unless the user speaks loudly to barge in (`rms >= 0.24`).
-        if (Date.now() < aiSpeakingUntil + 220 && rms < 0.24) {
-          updateWaveBars(overlay, 0);
-          return;
-        }
-        updateWaveBars(overlay, rms);
-        if (chunk.b64 && isReady && ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'audio', data: chunk.b64 }));
-        }
-      };
-      try {
-        const res = await window.pywebview.api.start_native_mic();
-        if (res?.ok) {
-          usingNativeMic = true;
-          micReady = true;
-          isMuted = false;
-          updateMicUi();
-          setCallStatus(overlay, '');
-          return;
-        }
-      } catch (_) {}
-      delete window.__a3melyOnNativeMic;
+    // Primary: Chromium/WebView2 WebRTC getUserMedia (full hardware AEC, noise suppression, AGC — same as Chrome/Edge!)
+    try {
+      await audioEngine.startMic();
       usingNativeMic = false;
-    }
-    return audioEngine.startMic().then(() => {
       micReady = true;
       isMuted = false;
       updateMicUi();
       setCallStatus(overlay, '');
-    }).catch((err) => {
+      return;
+    } catch (webErr) {
+      // Fallback inside Desktop App: Native Rust WASAPI mic if WebView2 getUserMedia is blocked
+      if (window.pywebview?.api?.start_native_mic) {
+        window.__a3melyOnNativeMic = (chunk) => {
+          if (!chunk || isClosing) return;
+          if (chunk.err) {
+            micReady = false;
+            usingNativeMic = false;
+            isMuted = true;
+            updateMicUi();
+            setCallStatus(overlay, String(chunk.err), true);
+            return;
+          }
+          if (isMuted) return;
+          const rms = Number(chunk.rms || 0);
+          if (Date.now() < aiSpeakingUntil + 220 && rms < 0.24) {
+            updateWaveBars(overlay, 0);
+            return;
+          }
+          updateWaveBars(overlay, rms);
+          if (chunk.b64 && isReady && ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'audio', data: chunk.b64 }));
+          }
+        };
+        try {
+          const res = await window.pywebview.api.start_native_mic();
+          if (res?.ok) {
+            usingNativeMic = true;
+            micReady = true;
+            isMuted = false;
+            updateMicUi();
+            setCallStatus(overlay, '');
+            return;
+          }
+        } catch (_) {}
+        delete window.__a3melyOnNativeMic;
+        usingNativeMic = false;
+      }
       micReady = false;
       isMuted = true;
       updateMicUi();
-      const reason = err?.name === 'NotAllowedError'
+      const reason = webErr?.name === 'NotAllowedError'
         ? 'اسمح بالمايك من إعدادات الخصوصية في ويندوز'
-        : (err?.name === 'NotFoundError' ? 'لا يوجد مايك متصل بالجهاز' : 'اضغط على أيقونة الصوت لتفعيل المايك');
+        : (webErr?.name === 'NotFoundError' ? 'لا يوجد مايك متصل بالجهاز' : 'اضغط على أيقونة الصوت لتفعيل المايك');
       setCallStatus(overlay, reason, true);
-    });
+    }
   };
   tryStartMic();
 

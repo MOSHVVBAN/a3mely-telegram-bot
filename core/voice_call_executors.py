@@ -45,13 +45,40 @@ def _local_pc_event(pc_action: str, params: dict[str, Any], label: str) -> dict[
     return {"type": "call_action", "action": "pc_local_exec", "pc_action": pc_action, "params": params, "label": label}
 
 
+async def resolve_call_url_smart(raw: str) -> tuple[str, str]:
+    """Resolve any site/service name to its REAL official website URL (not a Google search page!)."""
+    url, label = resolve_call_url(raw)
+    if not url or not url.startswith("https://www.google.com/search?"):
+        return url, label
+    q = (raw or "").strip()
+    # If user explicitly asked to search Google, keep the search URL
+    if re.search(r"(?:ابحث|سيرش|دور على|search\s+for|google\s+search)", q, re.I):
+        return url, label
+    # Universal live domain lookup: resolve any Arabic/English site/game/service to its #1 official URL
+    try:
+        from features.live_search_engines import search_live_web_multi_engine_sync
+
+        hits = await asyncio.wait_for(
+            asyncio.to_thread(search_live_web_multi_engine_sync, f"{q} official website", 4),
+            timeout=2.8,
+        )
+        for h in hits or []:
+            cand = str(h.get("url") or h.get("href") or "").strip()
+            if cand.startswith(("http://", "https://")) and "google.com/search" not in cand.lower():
+                clean_lbl = re.sub(r"^https?://(www\.)?", "", cand, flags=re.I).split("/")[0]
+                return cand, clean_lbl or label
+    except Exception:
+        pass
+    return url, label
+
+
 async def exec_open_website(
     user_id: int, args: dict[str, Any], *, is_desktop: bool = False
 ) -> tuple[dict[str, Any] | None, str]:
     raw = str(args.get("url_or_name") or args.get("url") or "").strip()
     target = str(args.get("target") or "auto").strip().lower()
     browser = str(args.get("browser") or "").strip()
-    url, label = resolve_call_url(raw)
+    url, label = await resolve_call_url_smart(raw)
     if not url:
         return None, "يرجى تحديد اسم الموقع أو الرابط."
 

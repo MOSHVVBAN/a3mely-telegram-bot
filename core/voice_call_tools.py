@@ -33,7 +33,13 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "url_or_name": {"type": "STRING", "description": "Website name, domain, or full URL."},
+                "url_or_name": {
+                    "type": "STRING",
+                    "description": (
+                        "ALWAYS pass the full official direct URL (e.g. 'https://...' of the exact site/game/service) "
+                        "so it opens directly instead of searching Google. Only pass a search query if the user explicitly asked to search."
+                    ),
+                },
                 "browser": {"type": "STRING", "description": "Optional specific browser name if user asked for one (e.g. chrome, brave, edge, firefox)."},
                 "target": {
                     "type": "STRING",

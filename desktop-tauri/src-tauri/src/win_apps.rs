@@ -1,6 +1,5 @@
 pub use crate::win_app_catalog::PROTECTED_SYSTEM_EXES;
 use crate::win_app_catalog::{APP_CATALOG, BUILTINS};
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -189,57 +188,37 @@ pub fn resolve_focus_targets(query: &str) -> (Vec<String>, Vec<String>) {
     (spec.exact_exes, terms)
 }
 
-fn scan_shortcuts() -> Vec<(String, AppTarget)> {
-    let mut out = Vec::new();
-    let mut roots = Vec::new();
-    for env_key in ["APPDATA", "PROGRAMDATA"] {
-        if let Ok(v) = std::env::var(env_key) {
-            roots.push(PathBuf::from(v).join(r"Microsoft\Windows\Start Menu\Programs"));
-        }
-    }
-    if let Ok(home) = std::env::var("USERPROFILE") {
-        roots.push(PathBuf::from(home).join("Desktop"));
-    }
-
-    let mut stack: Vec<(PathBuf, u8)> = roots.into_iter().map(|r| (r, 0)).collect();
-    while let Some((dir, depth)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for ent in entries.flatten() {
-            let p = ent.path();
-            let Ok(ft) = ent.file_type() else { continue };
-            if ft.is_dir() && depth < 3 {
-                stack.push((p, depth + 1));
-                continue;
-            }
-            if p.extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("lnk"))
-                .unwrap_or(false)
-            {
-                let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
-                let low = normalize_text(&name);
-                if name.is_empty() || low.contains("uninstall") || low.contains("readme") || low.contains("help") {
-                    continue;
-                }
-                out.push((name, AppTarget::StartCmd(p.to_string_lossy().to_string())));
-            }
-        }
-    }
-    out
-}
-
 fn scan_start_apps() -> Vec<(String, AppTarget)> {
     #[cfg(windows)]
     {
+        // Single fast PowerShell pass: collects valid StartApps (MSIX/UWP/Win32) AND validates
+        // Start Menu / Desktop `.lnk` shortcuts via WScript.Shell so broken/dead shortcuts
+        // (e.g. pointing to an unavailable drive) are NEVER indexed or launched!
+        let ps = r#"
+[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
+Get-StartApps | ForEach-Object { "APP`t$($_.Name)`t$($_.AppID)" }
+try {
+  $sh = New-Object -ComObject WScript.Shell
+  $roots = @(
+    (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
+    (Join-Path $env:PROGRAMDATA 'Microsoft\Windows\Start Menu\Programs'),
+    (Join-Path $env:USERPROFILE 'Desktop')
+  )
+  foreach ($r in $roots) {
+    if (-not (Test-Path -LiteralPath $r)) { continue }
+    Get-ChildItem -LiteralPath $r -Filter '*.lnk' -Recurse -Depth 3 -ErrorAction SilentlyContinue | ForEach-Object {
+      try {
+        $tp = $sh.CreateShortcut($_.FullName).TargetPath
+        if ([string]::IsNullOrWhiteSpace($tp) -or (Test-Path -LiteralPath $tp)) {
+          "LNK`t$($_.BaseName)`t$($_.FullName)"
+        }
+      } catch {}
+    }
+  }
+} catch {}
+"#;
         let out = Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-StartApps | ForEach-Object { \"$($_.Name)`t$($_.AppID)\" }",
-            ])
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
         if let Ok(o) = out {
@@ -247,14 +226,23 @@ fn scan_start_apps() -> Vec<(String, AppTarget)> {
                 let txt = String::from_utf8_lossy(&o.stdout);
                 let mut list = Vec::new();
                 for line in txt.lines() {
-                    if let Some((name, app_id)) = line.split_once('\t') {
-                        let n = name.trim();
-                        let id = app_id.trim();
-                        let low = normalize_text(n);
-                        if n.is_empty() || id.is_empty() || low.contains("uninstall") || low.contains("readme") || low.contains("help") {
-                            continue;
-                        }
-                        list.push((n.to_string(), AppTarget::ShellAppId(id.to_string())));
+                    let mut parts = line.splitn(3, '\t');
+                    let kind = parts.next().unwrap_or("").trim();
+                    let n = parts.next().unwrap_or("").trim();
+                    let target = parts.next().unwrap_or("").trim();
+                    let low = normalize_text(n);
+                    if n.is_empty()
+                        || target.is_empty()
+                        || low.contains("uninstall")
+                        || low.contains("readme")
+                        || low.contains("help")
+                    {
+                        continue;
+                    }
+                    if kind == "APP" {
+                        list.push((n.to_string(), AppTarget::ShellAppId(target.to_string())));
+                    } else if kind == "LNK" {
+                        list.push((n.to_string(), AppTarget::StartCmd(target.to_string())));
                     }
                 }
                 return list;
@@ -281,8 +269,7 @@ fn get_or_refresh_index(force_if_older_than: Option<Duration>) -> Vec<(String, A
             return guard.items.clone();
         }
     }
-    let mut items = scan_start_apps();
-    items.extend(scan_shortcuts());
+    let items = scan_start_apps();
     guard.built_at = Some(Instant::now());
     guard.items = items.clone();
     items

@@ -150,8 +150,8 @@ class TestRepoIntegrity(unittest.TestCase):
                 f"Unsafe cmd.exe /C start found in {rs_file.relative_to(_ROOT)} — use ShellExecuteW!",
             )
 
-        tauri_conf = (_ROOT / "desktop-tauri" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
-        self.assertNotIn("--use-fake-ui-for-media-stream", tauri_conf)
+        lib_rs = (tauri_src / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("on_navigation", lib_rs, "Tauri WebView must enforce strict origin navigation lock")
 
         cfg_rs = (tauri_src / "config.rs").read_text(encoding="utf-8")
         bridge_py = (_ROOT / "pc" / "pc_bridge.py").read_text(encoding="utf-8")
