@@ -63,6 +63,14 @@ class PcFloatingPillHud:
         self._ensure_started()
         self._q.put(("action", clean, (tag or "تم التنفيذ")[:20]))
 
+    def show_toast_only(self, title: str, tag: str = "تم التنفيذ") -> None:
+        """Show ONLY the 100% transparent dark glossy toast right below the WebView2 Call Pill."""
+        clean = (title or "").strip()[:46]
+        if not clean:
+            return
+        self._ensure_started()
+        self._q.put(("toast_only", clean, (tag or "تم التنفيذ")[:18]))
+
     def _ensure_started(self) -> None:
         with self._lock:
             if not self._started:
@@ -128,7 +136,11 @@ class PcFloatingPillHud:
             justify="right",
             font=("Segoe UI", 10),
         )
-        canvas.create_window(228, 27, window=entry, width=265, height=30)
+        entry_win_id = canvas.create_window(228, 27, window=entry, width=265, height=30)
+        top_pill_items = [pill_id, stop_oval, entry_win_id, *bar_ids]
+        for cid in canvas.find_withtag("stop"):
+            if cid not in top_pill_items:
+                top_pill_items.append(cid)
 
         def _focus_in(_e) -> None:
             if entry_var.get() == _PLACEHOLDER:
@@ -190,22 +202,30 @@ class PcFloatingPillHud:
                     if state["visible"]:
                         _hide()
                     else:
+                        for it in top_pill_items:
+                            canvas.itemconfigure(it, state="normal")
                         state["visible"] = True
                         root.deiconify()
                         root.lift()
                 elif kind == "open":
+                    for it in top_pill_items:
+                        canvas.itemconfigure(it, state="normal")
                     state["visible"] = True
                     root.deiconify()
                     root.lift()
-                elif kind == "action":
+                elif kind in ("action", "toast_only"):
+                    if kind == "toast_only" and not state["visible"]:
+                        for it in top_pill_items:
+                            canvas.itemconfigure(it, state="hidden")
                     canvas.itemconfigure(toast_title, text=a)
                     canvas.itemconfigure(toast_tag, text=b)
                     for it in toast_items:
                         canvas.itemconfigure(it, state="normal")
-                    state["toast_until"] = now + 2.8
+                    state["toast_until"] = now + 3.0
                     state["busy_until"] = now + 0.6
                     if not state["visible"]:
                         root.deiconify()
+                        root.lift()
 
             if state["toast_until"] > 0 and now >= state["toast_until"]:
                 state["toast_until"] = 0.0
@@ -245,6 +265,10 @@ def toggle_floating_hud() -> None:
 
 def show_action_hud(title: str, tag: str = "تم التنفيذ") -> None:
     _HUD.show_action(title, tag)
+
+
+def show_native_action_toast(title: str, tag: str = "تم التنفيذ") -> None:
+    _HUD.show_toast_only(title, tag)
 
 
 def notify_command_hud(action: str, params: dict, data: dict | None) -> None:

@@ -139,6 +139,18 @@ class DesktopBridgeApi:
         except Exception:
             return False
 
+    def show_native_toast(self, title: str, tag: str = "تم التنفيذ") -> bool:
+        """Display a 100% transparent native Windows dark glossy toast right below the Call Pill."""
+        if not self._is_caller_trusted():
+            return False
+        try:
+            from a3mely_pc.ui_action_hud import show_native_action_toast
+
+            show_native_action_toast(str(title or ""), str(tag or "تم التنفيذ"))
+            return True
+        except Exception:
+            return False
+
     def get_capabilities(self) -> dict[str, Any]:
         if not self._is_caller_trusted():
             return {"trusted": False}

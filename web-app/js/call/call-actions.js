@@ -4,6 +4,14 @@ import { getApiBase } from '../config.js';
 import { showToast } from '../ui.js';
 
 function pushActionChip(overlay, { label, tag = '', url = '', ms = 0, blocked = false, ok = true }) {
+  const cleanLabel = blocked ? `اضغط لفتح ${label}` : String(label || '').replace(/^[✓✔🔍🚀⚠️🖥️☀️📌]+/u, '').trim();
+  const badgeText = tag || (ok ? 'تم' : 'غير متاح');
+  if (document.body.classList.contains('desktop-pill-mode') && window.pywebview?.api?.show_native_toast) {
+    try {
+      window.pywebview.api.show_native_toast(cleanLabel, badgeText);
+    } catch (_) {}
+    return;
+  }
   const feed = overlay?.querySelector('#vc-actions-feed');
   if (!feed) return;
   const el = url ? document.createElement('a') : document.createElement('div');
@@ -19,10 +27,9 @@ function pushActionChip(overlay, { label, tag = '', url = '', ms = 0, blocked = 
 
   const textSpan = document.createElement('span');
   textSpan.className = 'vc-chip-text';
-  textSpan.textContent = blocked ? `اضغط لفتح ${label}` : String(label || '').replace(/^[✓✔🔍🚀⚠️🖥️☀️📌]+/u, '').trim();
+  textSpan.textContent = cleanLabel;
   el.appendChild(textSpan);
 
-  const badgeText = tag || (ok ? 'تم' : 'غير متاح');
   if (badgeText) {
     const tagSpan = document.createElement('span');
     tagSpan.className = 'vc-chip-tag';

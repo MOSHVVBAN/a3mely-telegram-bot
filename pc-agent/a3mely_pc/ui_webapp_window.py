@@ -105,8 +105,32 @@ class A3melyDesktopAppWindow:
         except Exception as exc:
             logger.debug("WebView2 permission hook skipped: %s", exc)
 
+    def _apply_pill_region(self, win, enable: bool) -> None:
+        """Clip the entire HWND + DirectComposition WebView2 surface to an exact OS pill shape via SetWindowRgn."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            hwnd = self._hwnd(win)
+            if not hwnd:
+                return
+            user32 = ctypes.windll.user32
+            if not enable:
+                user32.SetWindowRgn(hwnd, None, True)
+                return
+            rect = wintypes.RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return
+            w = max(60, rect.right - rect.left)
+            h = max(36, rect.bottom - rect.top)
+            rgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, w + 1, h + 1, h, h)
+            if rgn:
+                user32.SetWindowRgn(hwnd, rgn, True)
+        except Exception as exc:
+            logger.debug("SetWindowRgn skipped: %s", exc)
+
     def _toggle_win32_frameless(self, win, frameless: bool) -> None:
-        """Strip titlebar + apply chroma-key transparency (#010203) for a true floating pill with ZERO white box."""
+        """Strip or restore Windows titlebar (WS_CAPTION | WS_THICKFRAME) for zero-frame pill."""
         try:
             import ctypes
 
@@ -114,36 +138,30 @@ class A3melyDesktopAppWindow:
             if not hwnd:
                 return
             user32 = ctypes.windll.user32
-            GWL_STYLE, GWL_EXSTYLE = -16, -20
-            WS_CAPTION, WS_THICKFRAME, WS_EX_LAYERED = 0x00C00000, 0x00040000, 0x00080000
+            GWL_STYLE, WS_CAPTION, WS_THICKFRAME = -16, 0x00C00000, 0x00040000
             SWP_FLAGS = 0x0002 | 0x0001 | 0x0004 | 0x0020
             cur = int(user32.GetWindowLongW(hwnd, GWL_STYLE))
-            ex = int(user32.GetWindowLongW(hwnd, GWL_EXSTYLE))
             if frameless:
                 if self._saved_style is None:
                     self._saved_style = cur
                 new_style = cur & ~(WS_CAPTION | WS_THICKFRAME)
-                user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
-                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED)
-                # Chroma-key #010203 (COLORREF BGR = 0x00030201) -> 100% transparent outside the pill!
-                user32.SetLayeredWindowAttributes(hwnd, 0x00030201, 0, 0x00000001)
             else:
                 new_style = self._saved_style if self._saved_style is not None else (cur | WS_CAPTION | WS_THICKFRAME)
                 self._saved_style = None
-                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED)
-                user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
+            user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
             user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_FLAGS)
         except Exception as exc:
             logger.debug("frameless toggle skipped: %s", exc)
 
     def resize_call_pill(self, height: int) -> None:
+        """Keep the OS-clipped pill compact & flush (toasts float transparently below via native HUD)."""
         if not self._in_call_mode:
             return
         with self._lock:
             win = self._window
         if win is not None:
             try:
-                win.resize(410, max(62, min(260, int(height))))
+                self._apply_pill_region(win, True)
             except Exception:
                 pass
 
@@ -169,13 +187,16 @@ class A3melyDesktopAppWindow:
                 if self._saved_geo is None:
                     self._saved_geo = (int(win.x or 100), int(win.y or 60), int(win.width or 1180), int(win.height or 780))
                 self._toggle_win32_frameless(win, True)
-                pw, ph = 410, 66
+                pw, ph = 384, 48
                 win.on_top = True
                 win.resize(pw, ph)
                 win.move(max(16, (sw - pw) // 2), 14)
+                self._apply_pill_region(win, True)
+                threading.Timer(0.08, lambda w=win: self._apply_pill_region(w, True)).start()
             else:
                 self._in_call_mode = False
                 win.on_top = False
+                self._apply_pill_region(win, False)
                 self._toggle_win32_frameless(win, False)
                 if self._saved_geo is not None:
                     x, y, w, h = self._saved_geo
@@ -236,7 +257,7 @@ class A3melyDesktopAppWindow:
             "js_api": self.api,
             "width": geo["width"],
             "height": geo["height"],
-            "min_size": (420, 68),
+            "min_size": (320, 44),
             "resizable": True,
             "hidden": self._start_minimized,
             "text_select": True,
