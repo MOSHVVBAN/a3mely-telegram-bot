@@ -107,7 +107,7 @@ fn dpapi_protect(plain: &str) -> String {
     use windows_sys::Win32::Security::Cryptography::{
         CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
-    use windows_sys::Win32::System::Memory::LocalFree;
+    use windows_sys::Win32::Foundation::LocalFree;
 
     if plain.is_empty() || plain.starts_with(DPAPI_PREFIX) {
         return plain.to_string();
@@ -153,7 +153,7 @@ fn dpapi_unprotect(stored: &str) -> String {
     use windows_sys::Win32::Security::Cryptography::{
         CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
-    use windows_sys::Win32::System::Memory::LocalFree;
+    use windows_sys::Win32::Foundation::LocalFree;
 
     let Some(b64) = stored.strip_prefix(DPAPI_PREFIX) else {
         return stored.to_string();

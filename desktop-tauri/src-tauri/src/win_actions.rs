@@ -394,7 +394,7 @@ pub fn execute_action(cfg: &AgentConfig, action: &str, params: &Value) -> (bool,
         "lock" => {
             #[cfg(windows)]
             unsafe {
-                windows_sys::Win32::UI::WindowsAndMessaging::LockWorkStation();
+                windows_sys::Win32::System::Shutdown::LockWorkStation();
             }
             (true, "تم قفل شاشة الكمبيوتر 🔒".to_string(), json!({}))
         }
