@@ -3,26 +3,30 @@ import { getApiBase, getSessionToken, getUserId } from './config.js';
 import { showToast } from './ui.js';
 
 let _desktopAutoPairRunning = false;
+let _lastForcePairAt = 0;
 
-export async function syncDesktopAppAutoPair() {
+export async function syncDesktopAppAutoPair(opts = {}) {
+  const { force = false } = opts || {};
   const api = window.pywebview?.api;
   const token = getSessionToken();
   const uid = Number(getUserId() || 0);
   if (!api || !token || !uid || _desktopAutoPairRunning) return;
+  if (force && Date.now() - _lastForcePairAt < 60_000) return;
   _desktopAutoPairRunning = true;
+  if (force) _lastForcePairAt = Date.now();
   try {
     const pairedUid = Number((await api.get_paired_user_id?.()) || 0);
-    if (pairedUid === uid) return;
+    if (!force && pairedUid === uid) return;
     const resp = await fetch(`${getApiBase()}/api/web/devices/pair`, {
       method: 'POST',
       headers: authHeaders(),
-      body: JSON.stringify({ device: 'pc', force_new: false }),
+      body: JSON.stringify({ device: 'pc', force_new: !!force }),
     });
     const data = await resp.json();
     if (resp.ok && data?.code) {
       const res = await api.auto_pair_with_code(String(data.code));
       if (res?.ok) {
-        refreshWebDevicesStatus();
+        setTimeout(() => refreshWebDevicesStatus({ skipAutoPair: true }), 450);
       }
     }
   } catch (_) {
@@ -54,20 +58,39 @@ function setBadge(id, paired, online, name) {
   }
 }
 
-export async function refreshWebDevicesStatus() {
+export async function refreshWebDevicesStatus(opts = {}) {
+  const { skipAutoPair = false } = opts || {};
   const base = getApiBase();
+  const hasDesktopBridge = Boolean(window.pywebview?.api?.execute_local_command);
   const pcDl = document.getElementById('dev-pc-download');
   const phDl = document.getElementById('dev-phone-download');
   if (pcDl) pcDl.href = '/download/a3mely-pc-agent.exe';
   if (phDl) phDl.href = '/download/a3mely-companion.apk';
 
-  if (!getSessionToken()) return;
+  if (!getSessionToken()) {
+    if (hasDesktopBridge) {
+      const el = document.getElementById('dev-pc-badge');
+      if (el) {
+        el.textContent = 'متصل محلياً (سجّل دخولك للمزامنة)';
+        el.className = 'status-badge linked';
+      }
+    }
+    return;
+  }
   try {
     const resp = await fetch(`${base}/api/web/devices/status`, { headers: authHeaders() });
     if (!resp.ok) return;
     const data = await resp.json();
     const d = data?.devices || {};
-    setBadge('dev-pc-badge', d.pc_paired, d.pc_online, d.pc_name || 'الكمبيوتر');
+    if (hasDesktopBridge && !d.pc_online) {
+      const pcLabel = d.pc_name && d.pc_name !== 'الكمبيوتر' ? d.pc_name : 'تطبيق الكمبيوتر';
+      setBadge('dev-pc-badge', true, true, pcLabel);
+      if (!skipAutoPair) {
+        syncDesktopAppAutoPair({ force: true });
+      }
+    } else {
+      setBadge('dev-pc-badge', d.pc_paired, d.pc_online, d.pc_name || 'الكمبيوتر');
+    }
     setBadge('dev-phone-badge', d.phone_paired, d.phone_online, d.phone_name || 'الموبايل');
   } catch (_) {}
 }
@@ -184,8 +207,10 @@ async function initDesktopSettingsCard() {
       document.getElementById('desktop-workspace-btn')?.addEventListener('click', () => {
         api.pick_workspace_folder?.();
       });
-      document.getElementById('desktop-update-btn')?.addEventListener('click', () => {
-        api.check_update?.();
+      document.getElementById('desktop-update-btn')?.addEventListener('click', async () => {
+        showToast('جاري التحقق من التحديثات...');
+        const res = await api.check_update?.(true);
+        if (res?.message) showToast(res.message);
       });
     }
   } catch (_) {}
@@ -207,10 +232,12 @@ export function initWebDevicesSettings() {
   syncDesktopAppAutoPair();
   window.addEventListener('pywebviewready', () => {
     initDesktopNativeFeel();
+    refreshWebDevicesStatus();
     syncDesktopAppAutoPair();
   });
   setTimeout(() => {
     initDesktopNativeFeel();
+    refreshWebDevicesStatus();
     syncDesktopAppAutoPair();
   }, 2500);
 }
