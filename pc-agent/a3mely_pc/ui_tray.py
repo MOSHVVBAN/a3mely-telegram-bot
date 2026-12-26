@@ -104,6 +104,7 @@ class PcTrayApp:
         *,
         on_pair: Callable[[], None],
         on_open_dashboard: Callable[[], None] | None = None,
+        on_toggle_hud: Callable[[], None] | None = None,
         on_copilot_now: Callable[[], None],
         on_pick_workspace: Callable[[], None],
         on_toggle_clipboard: Callable[[], None],
@@ -116,6 +117,7 @@ class PcTrayApp:
         self.cfg = cfg
         self._on_pair = on_pair
         self._on_open_dashboard = on_open_dashboard
+        self._on_toggle_hud = on_toggle_hud
         self._on_copilot_now = on_copilot_now
         self._on_pick_workspace = on_pick_workspace
         self._on_toggle_clipboard = on_toggle_clipboard
@@ -134,7 +136,9 @@ class PcTrayApp:
         upd_txt = self._get_update_label() if self._get_update_label else "التحقق من التحديثات"
         items: list = []
         if self._on_open_dashboard:
-            items.append(pystray.MenuItem("فتح لوحة التحكم", lambda _i, _m: self._on_open_dashboard(), default=True))
+            items.append(pystray.MenuItem("فتح A3MELY", lambda _i, _m: self._on_open_dashboard(), default=True))
+        if self._on_toggle_hud:
+            items.append(pystray.MenuItem("الشريط العائم", lambda _i, _m: self._on_toggle_hud()))
         items.extend([
             pystray.MenuItem(status_txt, lambda _i, _m: self._on_pair(), enabled=not paired),
             pystray.Menu.SEPARATOR,

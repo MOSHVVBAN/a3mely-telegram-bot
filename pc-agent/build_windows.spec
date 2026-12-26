@@ -2,7 +2,7 @@
 # PyInstaller spec for A3MELY Lightweight Windows System Tray Agent (UPX disabled for Defender safety)
 
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 block_cipher = None
 SPEC_DIR = Path(SPECPATH).resolve()
@@ -12,7 +12,7 @@ if not ICON_PATH.is_file():
 
 datas = [
     (str(SPEC_DIR / "assets"), "assets"),
-] + collect_data_files("certifi")
+] + collect_data_files("certifi") + collect_data_files("webview")
 
 a = Analysis(
     ["main.py"],
@@ -30,7 +30,12 @@ a = Analysis(
         "a3mely_pc.app_discovery",
         "a3mely_pc.pc_alarms",
         "a3mely_pc.pc_web_and_media",
-    ],
+        "a3mely_pc.ui_webapp_window",
+        "a3mely_pc.ui_action_hud",
+        "a3mely_pc.file_launcher",
+        "a3mely_pc.browser_launcher",
+        "clr",
+    ] + collect_submodules("webview"),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

@@ -31,6 +31,7 @@ from a3mely_pc.single_instance import (
 from a3mely_pc.system_control import FocusModeGuard, save_instant_drop_item
 from a3mely_pc.ui_action_hud import configure_floating_hud, notify_command_hud, toggle_floating_hud
 from a3mely_pc.ui_dashboard import PcDashboardWindow
+from a3mely_pc.ui_webapp_window import A3melyDesktopAppWindow
 from a3mely_pc.ui_tray import (
     PcTrayApp,
     open_folder_in_explorer,
@@ -83,6 +84,7 @@ class A3melyPcAgent:
         )
         self.tray: PcTrayApp | None = None
         self.dashboard: PcDashboardWindow | None = None
+        self.desktop_app: A3melyDesktopAppWindow | None = None
         self.router = PcCommandRouter(
             self.cfg,
             self.focus_guard,
@@ -121,19 +123,11 @@ class A3melyPcAgent:
             self.dashboard.refresh()
 
     def _open_dashboard(self) -> None:
+        if self.desktop_app:
+            self.desktop_app.show()
+            return
         if self.dashboard:
             self.dashboard.show()
-
-    def _toggle_focus_mode(self) -> None:
-        if self.focus_guard.is_active:
-            self.focus_guard.stop()
-            if self.dashboard:
-                self.dashboard.record_activity("تم إيقاف وضع التركيز")
-        else:
-            self.focus_guard.start(25)
-            if self.dashboard:
-                self.dashboard.record_activity("وضع التركيز نشط لمدة 25 دقيقة")
-        self._refresh_ui()
 
     def _update_menu_label(self) -> str:
         if self._available_update and self._available_update.get("available"):
@@ -149,6 +143,8 @@ class A3melyPcAgent:
 
     def _shutdown_and_exit(self) -> None:
         self.shutdown()
+        if self.desktop_app:
+            self.desktop_app.destroy()
         if self.tray and self.tray.icon is not None:
             try:
                 self.tray.icon.stop()
@@ -324,18 +320,6 @@ class A3melyPcAgent:
     def run(self) -> None:
         ensure_single_instance()
 
-        # When not yet paired, run pairing dialog directly on the main thread first so it ALWAYS
-        # appears cleanly in front — and if the user closes it without pairing, exit with 0 ghost processes!
-        if not self.cfg.is_paired():
-            show_pairing_dialog(
-                self._handle_pair_submit,
-                on_check_update=self._open_update_dialog,
-                blocking=True,
-            )
-            if not self.cfg.is_paired():
-                release_single_instance()
-                return
-
         self.hotkey.start()
         self.clipboard_watcher.start()
         self.alarm_manager.start()
@@ -355,41 +339,55 @@ class A3melyPcAgent:
             ),
         )
         on_send = lambda: pick_file_to_send_to_telegram(self._send_file_to_telegram)
-
-        self.dashboard = PcDashboardWindow(
-            self.cfg,
-            on_pair=self._open_pairing_dialog,
-            on_pair_submit=self._handle_pair_submit,
-            on_toggle_hud=toggle_floating_hud,
-            on_open_drops=lambda: open_folder_in_explorer(self.cfg.drop_dir),
-            on_pick_workspace=on_pick_ws,
-            on_update=self._open_update_dialog,
-            on_quit=self._shutdown_and_exit,
-            get_update_label=self._update_menu_label,
-        )
         configure_floating_hud(
             on_submit=lambda txt: self.relay.push_inbox("pc_quick_cmd", {"text": txt}) if self.cfg.is_paired() else None
         )
-        if "--minimized" not in sys.argv:
-            self.dashboard.show()
 
         self.tray = PcTrayApp(
             self.cfg,
             on_pair=self._open_pairing_dialog,
             on_open_dashboard=self._open_dashboard,
+            on_toggle_hud=toggle_floating_hud,
             on_copilot_now=self.trigger_screen_copilot,
             on_pick_workspace=on_pick_ws,
             on_toggle_clipboard=self._toggle_clipboard,
             on_send_file=on_send,
             on_update=self._open_update_dialog,
-            on_quit=self.shutdown,
+            on_quit=self._shutdown_and_exit,
             is_focus_active=lambda: self.focus_guard.is_active,
             get_update_label=self._update_menu_label,
         )
+
+        self.desktop_app = A3melyDesktopAppWindow(
+            self.cfg,
+            on_pair_submit=self._handle_pair_submit,
+            on_toggle_pill=toggle_floating_hud,
+            on_check_update=self._open_update_dialog,
+            start_minimized=("--minimized" in sys.argv),
+        )
+
         try:
-            self.tray.run()
+            threading.Thread(target=self.tray.run, name="A3MELY-Tray", daemon=True).start()
+            ok_webview = self.desktop_app.run_blocking()
+            if not ok_webview:
+                self.desktop_app = None
+                self.dashboard = PcDashboardWindow(
+                    self.cfg,
+                    on_pair=self._open_pairing_dialog,
+                    on_pair_submit=self._handle_pair_submit,
+                    on_toggle_hud=toggle_floating_hud,
+                    on_open_drops=lambda: open_folder_in_explorer(self.cfg.drop_dir),
+                    on_pick_workspace=on_pick_ws,
+                    on_update=self._open_update_dialog,
+                    on_quit=self._shutdown_and_exit,
+                    get_update_label=self._update_menu_label,
+                )
+                if "--minimized" not in sys.argv:
+                    self.dashboard.show()
+                while not self._stop.is_set():
+                    time.sleep(0.5)
         finally:
-            release_single_instance()
+            self.shutdown()
 
 
 if __name__ == "__main__":

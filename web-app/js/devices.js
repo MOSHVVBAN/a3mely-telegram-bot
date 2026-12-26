@@ -1,6 +1,35 @@
 // Telegram-free PC & Android Companion pairing UI inside Web App Settings.
-import { getApiBase, getSessionToken } from './config.js';
+import { getApiBase, getSessionToken, getUserId } from './config.js';
 import { showToast } from './ui.js';
+
+let _desktopAutoPairRunning = false;
+
+export async function syncDesktopAppAutoPair() {
+  const api = window.pywebview?.api;
+  const token = getSessionToken();
+  const uid = Number(getUserId() || 0);
+  if (!api || !token || !uid || _desktopAutoPairRunning) return;
+  _desktopAutoPairRunning = true;
+  try {
+    const pairedUid = Number((await api.get_paired_user_id?.()) || 0);
+    if (pairedUid === uid) return;
+    const resp = await fetch(`${getApiBase()}/api/web/devices/pair`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ device: 'pc', force_new: false }),
+    });
+    const data = await resp.json();
+    if (resp.ok && data?.code) {
+      const res = await api.auto_pair_with_code(String(data.code));
+      if (res?.ok) {
+        refreshWebDevicesStatus();
+      }
+    }
+  } catch (_) {
+  } finally {
+    _desktopAutoPairRunning = false;
+  }
+}
 
 function authHeaders() {
   const token = getSessionToken();
@@ -99,4 +128,8 @@ export function initWebDevicesSettings() {
     phBtn.addEventListener('click', () => generatePairCode('phone', 'dev-phone-code-box'));
   }
   refreshWebDevicesStatus();
+  syncDesktopAppAutoPair();
+  window.addEventListener('pywebviewready', () => syncDesktopAppAutoPair());
+  // Re-check once after login/session hydration settles
+  setTimeout(() => syncDesktopAppAutoPair(), 2500);
 }
