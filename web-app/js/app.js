@@ -19,6 +19,7 @@ import { initProactiveFeatures, checkProactiveAlerts } from './proactive.js';
 import { initTelemetryAndFlags, loadAdminTelemetryPanel } from './telemetry.js';
 import { closeDrawer, initTheme, setConnectionStatus, showToast, switchView, toggleDrawer } from './ui.js';
 import { startAutoUpdateWatcher } from './updater.js';
+import { initVoiceCallButton } from './call/voice-call.js';
 import { initStudyRoomButton } from './study/room.js';
 import { initVoiceButton } from './voice.js';
 
@@ -360,6 +361,7 @@ document.addEventListener('DOMContentLoaded', () => {
   bindDashboardForms();
   bindTelegramLink();
   initVoiceButton(document.getElementById('voice-btn'), document.getElementById('chat-input'));
+  initVoiceCallButton('open-voice-call-btn');
   initStudyRoomButton('open-study-room-btn');
   loadInitialState();
   initTelemetryAndFlags();

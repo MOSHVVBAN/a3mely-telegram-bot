@@ -1,6 +1,7 @@
 // Human-readable Arabic labels for Admin Telemetry (buttons, APIs, and error sources).
 
 export const BUTTON_LABELS = {
+  'open-voice-call-btn': 'فتح المكالمة الصوتية السريعة',
   'open-study-room-btn': 'فتح ميتنج المذاكرة',
   'sr-screen-btn': 'مشاركة الشاشة (المذاكرة)',
   'sr-quick-screen': 'اختصار مشاركة الشاشة',
@@ -35,6 +36,7 @@ export const API_LABELS = {
   self_hosted_vision: 'قراءة الشاشة الذاتية (Qwen2.5-VL)',
   self_hosted_stt: 'تحويل الصوت محلياً (Whisper)',
   gemini_live: 'صوت المذاكرة اللايف (Gemini Live)',
+  voice_live_call: 'المكالمة الصوتية السريعة (Gemini Live)',
   gemini_vision: 'قراءة الشاشة والصور (Gemini Vision)',
   gemini_tts: 'نطق صوتي بديل (Gemini TTS)',
   gemini_stt: 'تحويل الصوت لنص (Gemini STT)',
@@ -54,8 +56,8 @@ export const FLAG_GROUPS = [
   },
   {
     id: 'study',
-    title: 'ميتنج المذاكرة اللايف',
-    keys: ['study_live_room', 'study_screen_share', 'study_camera', 'study_whiteboard', 'study_pdf_upload'],
+    title: 'المكالمات اللايف والمذاكرة',
+    keys: ['voice_live_call', 'study_live_room', 'study_screen_share', 'study_camera', 'study_whiteboard', 'study_pdf_upload'],
   },
   {
     id: 'chat',

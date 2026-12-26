@@ -1,0 +1,112 @@
+"""Unit tests for the A3MELY Normal Voice Call (low-latency parallel multi-command)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from core.voice_call_executors import resolve_call_url
+from core.voice_call_protocol import build_voice_call_setup, parse_voice_call_event
+from core.voice_call_tools import execute_voice_call_tools_parallel
+
+
+class TestVoiceCall(unittest.TestCase):
+    def test_setup_uses_low_latency_vad_and_tools(self) -> None:
+        payload = build_voice_call_setup(user_name="محمد", devices_summary="PC online")
+        setup = payload["setup"]
+        vad = setup["realtimeInputConfig"]["automaticActivityDetection"]
+        self.assertEqual(vad["startOfSpeechSensitivity"], "START_SENSITIVITY_HIGH")
+        self.assertEqual(vad["endOfSpeechSensitivity"], "END_SENSITIVITY_HIGH")
+        self.assertLessEqual(vad["silenceDurationMs"], 500)
+        self.assertIn("tools", setup)
+        names = {d["name"] for d in setup["tools"][0]["functionDeclarations"]}
+        self.assertTrue({"open_website", "open_app", "manage_alarm_or_timer", "manage_tasks_and_notes", "device_quick_control"}.issubset(names))
+
+    def test_parse_event_extracts_multiple_parallel_tool_calls(self) -> None:
+        raw = json.dumps({
+            "toolCall": {
+                "functionCalls": [
+                    {"id": "c1", "name": "open_website", "args": {"url_or_name": "youtube.com"}},
+                    {"id": "c2", "name": "device_quick_control", "args": {"action": "toggle_theme"}},
+                ]
+            }
+        })
+        events, fn_calls = parse_voice_call_event(raw)
+        self.assertEqual(events, [])
+        self.assertEqual(len(fn_calls), 2)
+        self.assertEqual([c["id"] for c in fn_calls], ["c1", "c2"])
+
+    def test_resolve_call_url_universal(self) -> None:
+        url1, label1 = resolve_call_url("https://github.com/openai")
+        self.assertEqual(url1, "https://github.com/openai")
+        self.assertEqual(label1, "github.com")
+
+        url2, label2 = resolve_call_url("notion.so")
+        self.assertEqual(url2, "https://notion.so")
+        self.assertEqual(label2, "notion.so")
+
+        url3, _ = resolve_call_url("سعر الدولار اليوم")
+        self.assertTrue(url3.startswith("https://www.google.com/search?q="))
+
+    def test_parallel_multi_command_execution_runs_concurrently(self) -> None:
+        async def _slow_site(user_id: int, args: dict):
+            await asyncio.sleep(0.08)
+            return {"type": "call_action", "action": "open_url", "url": "https://example.com", "label": "example.com"}, "تم فتح example.com."
+
+        async def _slow_task(user_id: int, args: dict):
+            await asyncio.sleep(0.08)
+            return {"type": "call_action", "action": "badge", "label": "مهمة #1"}, "تم إضافة المهمة."
+
+        async def _slow_ctrl(user_id: int, args: dict):
+            await asyncio.sleep(0.08)
+            return {"type": "call_action", "action": "toggle_theme", "label": "تم تبديل المظهر"}, "تم التبديل."
+
+        calls = [
+            {"id": "1", "name": "open_website", "args": {"url_or_name": "example.com"}},
+            {"id": "2", "name": "manage_tasks_and_notes", "args": {"action": "add_task", "title": "إنهاء التقرير"}},
+            {"id": "3", "name": "device_quick_control", "args": {"action": "toggle_theme"}},
+        ]
+
+        async def _run():
+            with (
+                patch("core.voice_call_tools.exec_open_website", new=AsyncMock(side_effect=_slow_site)),
+                patch("core.voice_call_tools.exec_tasks_and_notes", new=AsyncMock(side_effect=_slow_task)),
+                patch("core.voice_call_tools.exec_device_quick_control", new=AsyncMock(side_effect=_slow_ctrl)),
+            ):
+                t0 = time.monotonic()
+                actions, resp = await execute_voice_call_tools_parallel(calls, user_id=1001)
+                elapsed = time.monotonic() - t0
+                return actions, resp, elapsed
+
+        actions, resp, elapsed = asyncio.run(_run())
+        self.assertEqual(len(actions), 3)
+        self.assertIsNotNone(resp)
+        fn_resps = resp["toolResponse"]["functionResponses"]
+        self.assertEqual([r["id"] for r in fn_resps], ["1", "2", "3"])
+        # 3 x 0.08s in parallel should finish well under sequential 0.24s
+        self.assertLess(elapsed, 0.20)
+
+    def test_strict_modularity_under_500_lines(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        files = [
+            root / "core/voice_call_prompts.py",
+            root / "core/voice_call_executors.py",
+            root / "core/voice_call_tools.py",
+            root / "core/voice_call_protocol.py",
+            root / "core/voice_call_ws.py",
+            root / "web-app/css/voice-call.css",
+            root / "web-app/js/call/call-template.js",
+            root / "web-app/js/call/call-actions.js",
+            root / "web-app/js/call/voice-call.js",
+        ]
+        for path in files:
+            self.assertTrue(path.exists(), f"Missing {path}")
+            line_count = len(path.read_text(encoding="utf-8").splitlines())
+            self.assertLess(line_count, 500, f"{path.name} exceeded 500 lines ({line_count})")
+
+
+if __name__ == "__main__":
+    unittest.main()

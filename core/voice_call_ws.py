@@ -1,0 +1,299 @@
+"""FastAPI WebSocket router for the A3MELY Normal Voice Call (`/api/web/call/live`).
+
+Ultra-low-latency bidirectional Gemini Multimodal Live bridge with concurrent
+parallel multi-command tool execution (`asyncio.gather`) and instant browser actions.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import time
+from typing import Any
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+from core.study_live_protocol import _append_recent_turn, _extract_ws_error_msg
+from core.voice_call_protocol import (
+    _FALLBACK_LIVE_MODELS,
+    _GEMINI_WS_URL,
+    VOICE_CALL_MAX_SECONDS,
+    build_voice_call_restore_payload,
+    build_voice_call_setup,
+    client_to_voice_call_payload,
+    parse_voice_call_event,
+)
+from core.voice_call_tools import execute_voice_call_tools_parallel
+from core.web_security import verify_web_session_token
+
+logger = logging.getLogger("a3mely.voice_call")
+
+_LAST_GOOD_CALL_MODEL: str | None = None
+_CALL_MODEL_COOLDOWN: dict[str, float] = {}
+
+
+async def _load_call_context(user_id: int) -> tuple[str, str]:
+    """Load compact device status & user dossier concurrently with tight timeouts."""
+    async def _get_devices() -> str:
+        try:
+            from pc.device_orchestrator import get_devices_availability
+
+            av = await asyncio.wait_for(get_devices_availability(user_id), timeout=1.5)
+            lines = []
+            if av.get("pc_paired"):
+                st = "متصل أونلاين" if av.get("pc_online") else "مربوط (أوفلاين)"
+                lines.append(f"- كمبيوتر ({av.get('pc_name', 'PC')}): {st}")
+            if av.get("phone_paired"):
+                st = "متصل أونلاين" if av.get("phone_online") else "مربوط (أوفلاين)"
+                lines.append(f"- موبايل ({av.get('phone_name', 'Phone')}): {st}")
+            return "\n".join(lines) if lines else "المتصفح الحالي فقط (لا يوجد كمبيوتر/موبايل متصل حالياً)."
+        except Exception:
+            return "المتصفح الحالي."
+
+    async def _get_dossier() -> str:
+        try:
+            from features.user_dossier import build_compact_user_dossier
+
+            return await asyncio.wait_for(build_compact_user_dossier(user_id), timeout=1.5) or ""
+        except Exception:
+            return ""
+
+    dev_txt, dos_txt = await asyncio.gather(_get_devices(), _get_dossier())
+    return dev_txt, dos_txt
+
+
+def _ordered_call_models() -> list[str]:
+    now = time.monotonic()
+    base = list(dict.fromkeys(([m for m in (_LAST_GOOD_CALL_MODEL,) if m] + list(_FALLBACK_LIVE_MODELS))))
+    fresh = [m for m in base if _CALL_MODEL_COOLDOWN.get(m, 0.0) <= now]
+    cooling = [m for m in base if m not in fresh]
+    return fresh + cooling
+
+
+def build_voice_call_router() -> APIRouter:
+    router = APIRouter(prefix="/api/web/call", tags=["web-voice-call"])
+
+    @router.websocket("/live")
+    async def voice_call_live_ws(websocket: WebSocket) -> None:
+        token = websocket.query_params.get("token", "")
+        uid = verify_web_session_token(token)
+        if uid is None:
+            await websocket.close(code=4401, reason="Unauthorized")
+            return
+
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            await websocket.accept()
+            await websocket.send_json({"type": "error", "message": "مفتاح Gemini غير متوفر على السيرفر"})
+            await websocket.close(code=1011)
+            return
+
+        user_name = (websocket.query_params.get("name") or "")[:40]
+        await websocket.accept()
+
+        try:
+            import websockets
+        except ImportError:
+            await websocket.send_json({"type": "error", "message": "حزمة websockets غير مثبتة على السيرفر"})
+            await websocket.close(code=1011)
+            return
+
+        global _LAST_GOOD_CALL_MODEL
+        devices_summary, dossier_context = await _load_call_context(uid)
+        gemini_url = f"{_GEMINI_WS_URL}?key={api_key}"
+        recent_turns: list[str] = []
+        session_state: dict[str, Any] = {
+            "handle": "",
+            "handle_model": "",
+            "tool_busy": False,
+            "audio_pause_until": 0.0,
+            "enable_compression": True,
+            "enable_tools": True,
+            "go_away": False,
+        }
+        session_deadline = time.monotonic() + VOICE_CALL_MAX_SECONDS
+        silent_retries = 0
+        max_silent_retries = 6
+
+        async def _run_bridge(gemini_ws: Any, model_name: str, is_reconnect: bool) -> bool:
+            """Return True if upstream dropped transiently and should silently reconnect."""
+            client_closed = False
+            transient_drop = False
+            got_ready = False
+            send_lock = asyncio.Lock()
+
+            async def _safe_gemini_send(payload: dict[str, Any]) -> None:
+                async with send_lock:
+                    await gemini_ws.send(json.dumps(payload))
+
+            use_handle = (
+                session_state["handle"]
+                if (session_state["handle"] and session_state.get("handle_model") == model_name)
+                else ""
+            )
+            setup_payload = build_voice_call_setup(
+                model_name=model_name,
+                user_name=user_name,
+                dossier_context=dossier_context,
+                devices_summary=devices_summary,
+                resume_handle=use_handle,
+                enable_compression=bool(session_state.get("enable_compression", True)),
+                enable_tools=bool(session_state.get("enable_tools", True)),
+            )
+            await _safe_gemini_send(setup_payload)
+
+            if is_reconnect and not use_handle:
+                restore = build_voice_call_restore_payload(recent_turns)
+                if restore:
+                    await _safe_gemini_send(restore)
+
+            async def _client_to_gemini() -> None:
+                nonlocal client_closed
+                try:
+                    while time.monotonic() < session_deadline:
+                        raw_msg = await websocket.receive_text()
+                        try:
+                            msg = json.loads(raw_msg)
+                        except Exception:
+                            continue
+                        kind = msg.get("type")
+                        if kind == "stop":
+                            client_closed = True
+                            return
+                        if kind == "ping":
+                            await websocket.send_json({"type": "pong"})
+                            continue
+                        if kind == "audio" and (
+                            session_state["tool_busy"] or time.monotonic() < session_state["audio_pause_until"]
+                        ):
+                            continue
+                        payload = client_to_voice_call_payload(msg)
+                        if payload:
+                            if kind == "text":
+                                _append_recent_turn(recent_turns, "المستخدم", str(msg.get("text") or ""))
+                            await _safe_gemini_send(payload)
+                except WebSocketDisconnect:
+                    client_closed = True
+                except Exception as exc:
+                    logger.debug("voice_call client_to_gemini ended: %s", exc)
+
+            async def _gemini_to_client() -> None:
+                nonlocal got_ready, transient_drop
+                try:
+                    async for raw in gemini_ws:
+                        events, fn_calls = parse_voice_call_event(raw)
+                        for ev in events:
+                            ev_type = ev.get("type")
+                            if ev_type == "ready":
+                                got_ready = True
+                                if is_reconnect:
+                                    continue
+                            elif ev_type == "_session_handle":
+                                session_state["handle"] = str(ev.get("handle") or "")
+                                session_state["handle_model"] = model_name
+                                continue
+                            elif ev_type == "_go_away":
+                                session_state["go_away"] = True
+                                continue
+                            elif ev_type == "user_transcript":
+                                _append_recent_turn(recent_turns, "المستخدم", str(ev.get("text") or ""))
+                            elif ev_type == "ai_transcript":
+                                _append_recent_turn(recent_turns, "اعملي", str(ev.get("text") or ""))
+                            elif ev_type == "turn_complete" and session_state.get("go_away"):
+                                session_state["go_away"] = False
+                                await websocket.send_json(ev)
+                                transient_drop = True
+                                return
+                            await websocket.send_json(ev)
+
+                        if fn_calls:
+                            session_state["tool_busy"] = True
+                            try:
+                                await websocket.send_json({
+                                    "type": "tools_running",
+                                    "count": len(fn_calls),
+                                    "names": [str(fc.get("name") or "") for fc in fn_calls],
+                                })
+                                client_actions, tool_resp = await execute_voice_call_tools_parallel(
+                                    fn_calls, user_id=uid
+                                )
+                                for act in client_actions:
+                                    await websocket.send_json(act)
+                                if tool_resp:
+                                    await _safe_gemini_send(tool_resp)
+                            finally:
+                                session_state["tool_busy"] = False
+                                session_state["audio_pause_until"] = time.monotonic() + 0.35
+                except Exception as exc:
+                    code = getattr(exc, "code", None) or getattr(getattr(exc, "rcvd", None), "code", None)
+                    logger.warning("voice_call gemini_to_client ended (model=%s, code=%s): %s", model_name, code, exc)
+                    if code == 1007:
+                        session_state["handle"] = ""
+                        session_state["handle_model"] = ""
+                        session_state["enable_compression"] = False
+                    elif code == 1008:
+                        session_state["handle"] = ""
+                        session_state["handle_model"] = ""
+                    if got_ready and not client_closed and code in (1000, 1001, 1006, 1007, 1008, 1011, 1012, 1013, None):
+                        transient_drop = True
+
+            t1 = asyncio.create_task(_client_to_gemini())
+            t2 = asyncio.create_task(_gemini_to_client())
+            try:
+                _, pending = await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
+                for p in pending:
+                    p.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+            finally:
+                for t in (t1, t2):
+                    if not t.done():
+                        t.cancel()
+            return transient_drop and not client_closed
+
+        last_err: Exception | None = None
+        is_reconnect = False
+        while time.monotonic() < session_deadline:
+            connected_this_round = False
+            should_retry = False
+            for model_name in _ordered_call_models():
+                try:
+                    async with websockets.connect(
+                        gemini_url,
+                        max_size=8 * 1024 * 1024,
+                        open_timeout=10,
+                        ping_interval=15,
+                        ping_timeout=20,
+                    ) as gemini_ws:
+                        _LAST_GOOD_CALL_MODEL = model_name
+                        connected_this_round = True
+                        from core.api_usage_tracker import record_api_call
+
+                        record_api_call("voice_live_call", ok=True, detail=model_name)
+                        should_retry = await _run_bridge(gemini_ws, model_name, is_reconnect)
+                        break
+                except Exception as exc:
+                    last_err = exc
+                    _CALL_MODEL_COOLDOWN[model_name] = time.monotonic() + 20.0
+                    logger.warning("voice_call connect failed for %s: %s", model_name, exc)
+                    continue
+
+            if should_retry and silent_retries < max_silent_retries:
+                silent_retries += 1
+                is_reconnect = True
+                await asyncio.sleep(0.25)
+                continue
+
+            if not connected_this_round and last_err is not None:
+                try:
+                    await websocket.send_json({"type": "error", "message": _extract_ws_error_msg(last_err)})
+                except Exception:
+                    pass
+            break
+
+        try:
+            await websocket.close()
+        except Exception:
+            pass
+
+    return router

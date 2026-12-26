@@ -1,0 +1,203 @@
+"""Tool declarations & concurrent parallel executor for A3MELY Normal Voice Call.
+
+Executes multiple Gemini Live `functionCalls` simultaneously via `asyncio.gather`
+so chained user commands run in parallel in sub-second wall-clock time.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any
+
+from core.voice_call_executors import (
+    exec_alarm_or_timer,
+    exec_device_quick_control,
+    exec_full_assistant_task,
+    exec_open_app,
+    exec_open_website,
+    exec_quick_web_search,
+    exec_tasks_and_notes,
+)
+
+logger = logging.getLogger("a3mely.voice_call_tools")
+
+VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
+    {
+        "name": "open_website",
+        "description": (
+            "Open any website, URL, or online service immediately in the browser or on the user's PC/Phone. "
+            "Can be called multiple times in parallel to open several sites at once."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "url_or_name": {"type": "STRING", "description": "Website name, domain, or full URL."},
+                "target": {
+                    "type": "STRING",
+                    "enum": ["auto", "browser", "pc", "phone", "both"],
+                    "description": "Where to open it (default 'auto' opens instantly in browser).",
+                },
+            },
+            "required": ["url_or_name"],
+        },
+    },
+    {
+        "name": "open_app",
+        "description": (
+            "Launch or close any installed application on the user's paired PC or Android phone "
+            "(falls back to opening its web version in the browser if no device is online)."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "app_name": {"type": "STRING", "description": "Application name in Arabic or English."},
+                "action": {"type": "STRING", "enum": ["open", "close"], "description": "Open or close the app."},
+                "target": {"type": "STRING", "enum": ["auto", "pc", "phone", "both"]},
+            },
+            "required": ["app_name"],
+        },
+    },
+    {
+        "name": "manage_alarm_or_timer",
+        "description": "Set or list alarms, countdown timers, or reminders on the user's devices and account.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "kind": {"type": "STRING", "enum": ["alarm", "timer", "reminder"]},
+                "action": {"type": "STRING", "enum": ["set", "list"]},
+                "time_or_duration": {
+                    "type": "STRING",
+                    "description": "24h time like '07:30' for alarm, or duration like '10 minutes' for timer/reminder.",
+                },
+                "label": {"type": "STRING", "description": "Short label for the alarm, timer, or reminder."},
+                "target": {"type": "STRING", "enum": ["auto", "pc", "phone", "both"]},
+            },
+            "required": ["kind", "action"],
+        },
+    },
+    {
+        "name": "manage_tasks_and_notes",
+        "description": "Add, list, or complete to-do tasks, or save a quick voice note/memory.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {"type": "STRING", "enum": ["add_task", "list_tasks", "complete_task", "save_note"]},
+                "title": {"type": "STRING", "description": "Task title."},
+                "content": {"type": "STRING", "description": "Note content to remember."},
+                "task_id": {"type": "INTEGER", "description": "Task ID when completing a task."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "device_quick_control",
+        "description": "Instant media, volume, hardware, focus mode, or UI theme control.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {
+                    "type": "STRING",
+                    "enum": [
+                        "play_pause", "next", "prev", "vol_up", "vol_down", "mute",
+                        "flashlight", "ringer", "find_phone", "lock", "sleep", "focus_mode", "toggle_theme",
+                    ],
+                },
+                "value": {"type": "STRING", "description": "Optional state like 'on', 'off', 'silent', 'vibrate'."},
+                "target": {"type": "STRING", "enum": ["auto", "pc", "phone", "both"]},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "quick_web_search",
+        "description": "Run a fast live web search for current news, prices, weather, scores, or facts.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "query": {"type": "STRING", "description": "Concise search query."},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "run_full_assistant_task",
+        "description": "Delegate complex multi-step requests not covered by the direct fast tools to the full A3MELY agent.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "request": {"type": "STRING", "description": "Clear natural-language description of the request."},
+            },
+            "required": ["request"],
+        },
+    },
+]
+
+VOICE_CALL_TOOL_DECL: dict[str, Any] = {"functionDeclarations": VOICE_CALL_FUNCTION_DECLARATIONS}
+
+
+async def _run_single_tool(user_id: int, fc: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Run a single Gemini Live functionCall and return `(client_event, functionResponse_item)`."""
+    name = str(fc.get("name") or "").strip()
+    call_id = str(fc.get("id") or "")
+    args = fc.get("args") if isinstance(fc.get("args"), dict) else {}
+    t0 = time.monotonic()
+
+    try:
+        if name == "open_website":
+            client_ev, result_text = await exec_open_website(user_id, args)
+        elif name == "open_app":
+            client_ev, result_text = await exec_open_app(user_id, args)
+        elif name == "manage_alarm_or_timer":
+            client_ev, result_text = await exec_alarm_or_timer(user_id, args)
+        elif name == "manage_tasks_and_notes":
+            client_ev, result_text = await exec_tasks_and_notes(user_id, args)
+        elif name == "device_quick_control":
+            client_ev, result_text = await exec_device_quick_control(user_id, args)
+        elif name == "quick_web_search":
+            client_ev, result_text = await exec_quick_web_search(args)
+        elif name == "run_full_assistant_task":
+            client_ev, result_text = await exec_full_assistant_task(user_id, args)
+        else:
+            client_ev, result_text = None, f"الأداة {name} غير معروفة."
+    except Exception as exc:
+        logger.warning("voice_call tool %s failed: %s", name, exc)
+        client_ev, result_text = None, f"تعذر تنفيذ {name} حالياً."
+
+    ms = int((time.monotonic() - t0) * 1000)
+    if client_ev is not None:
+        client_ev.setdefault("tool", name)
+        client_ev["ms"] = ms
+
+    fn_resp: dict[str, Any] = {"name": name, "response": {"result": result_text}}
+    if call_id:
+        fn_resp["id"] = call_id
+    return client_ev, fn_resp
+
+
+async def execute_voice_call_tools_parallel(
+    function_calls: list[dict[str, Any]],
+    *,
+    user_id: int,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Execute ALL functionCalls concurrently via `asyncio.gather`.
+
+    Returns `(client_events, gemini_tool_response_payload)`.
+    """
+    valid = [fc for fc in (function_calls or []) if isinstance(fc, dict) and fc.get("name")]
+    if not valid:
+        return [], None
+
+    results = await asyncio.gather(
+        *(_run_single_tool(user_id, fc) for fc in valid),
+        return_exceptions=False,
+    )
+    client_events: list[dict[str, Any]] = []
+    fn_responses: list[dict[str, Any]] = []
+    for ev, resp in results:
+        if ev is not None:
+            client_events.append(ev)
+        fn_responses.append(resp)
+
+    payload = {"toolResponse": {"functionResponses": fn_responses}} if fn_responses else None
+    return client_events, payload

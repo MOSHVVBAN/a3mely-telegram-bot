@@ -14,6 +14,7 @@ DEFAULT_FEATURE_FLAGS: dict[str, tuple[str, bool]] = {
     "self_hosted_vision": ("قراءة الشاشة والصور الذاتية (Qwen-VL)", False),
     "self_hosted_stt": ("تحويل الصوت لنص محلي (Whisper)", False),
     "auto_distill_training": ("التدريب والتطوير المستمر (LoRA)", True),
+    "voice_live_call": ("المكالمة الصوتية السريعة", True),
     "study_live_room": ("ميتنج المذاكرة اللايف", True),
     "study_screen_share": ("مشاركة الشاشة (المذاكرة)", True),
     "study_camera": ("كاميرا الكشكول (المذاكرة)", True),
