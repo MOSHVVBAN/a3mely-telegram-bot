@@ -127,22 +127,26 @@ def download_and_apply_update(
     current_exe = Path(sys.executable).resolve()
     staged_exe = current_exe.with_name(f"{current_exe.stem}.update.exe")
 
-    ok, dl_err = download_file_resilient(
-        UPDATE_DOWNLOAD_URLS,
-        staged_exe,
-        timeout=25.0,
-        on_progress=on_progress,
-    )
-    if not ok or not staged_exe.is_file():
+    dl_ok = False
+    dl_err = ""
+    for mirror in UPDATE_DOWNLOAD_URLS:
+        ok, err = download_file_resilient((mirror,), staged_exe, timeout=45.0, on_progress=on_progress)
+        if ok and staged_exe.is_file():
+            try:
+                if staged_exe.stat().st_size >= 2_000_000 and staged_exe.read_bytes()[:2] == b"MZ":
+                    dl_ok = True
+                    break
+            except Exception:
+                pass
+            staged_exe.unlink(missing_ok=True)
+            dl_err = "LFS pointer or incomplete binary"
+        else:
+            dl_err = err or dl_err
+
+    if not dl_ok or not staged_exe.is_file():
         return False, f"تعذر تحميل التحديث ({classify_network_error(dl_err)})."
 
     try:
-        size = staged_exe.stat().st_size
-        head = staged_exe.read_bytes()[:2]
-        if size < 2_000_000 or head != b"MZ":
-            staged_exe.unlink(missing_ok=True)
-            return False, "ملف التحديث غير مكتمل — جرب مرة أخرى."
-
         expected_sha = str(info.get("sha256") or "").strip().lower()
         if expected_sha and _sha256_file(staged_exe) != expected_sha:
             staged_exe.unlink(missing_ok=True)
