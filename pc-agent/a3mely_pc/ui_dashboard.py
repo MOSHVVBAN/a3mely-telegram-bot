@@ -1,8 +1,7 @@
-"""Full Desktop Control Dashboard Window (Tkinter) for A3MELY PC Companion.
+"""Clean Desktop Control Window for A3MELY PC Companion — matching the Web App identity.
 
-Gives the user a real, modern Monochrome Obsidian desktop window on launch,
-tray click, or second-instance double-click — with live status, quick actions,
-media controls, focus toggle, pairing, and updates (strictly < 400 lines).
+Uses the exact A3MELY Web App Light palette (`tokens.css`: #FFFFFF canvas, #F9F9FB
+cards, #E5E7EB hairline borders, #18181B primary CTA, zero cluttered emojis).
 """
 from __future__ import annotations
 
@@ -13,23 +12,32 @@ from typing import Callable
 from a3mely_pc import PC_AGENT_VERSION_NAME
 from a3mely_pc.config import AgentConfig
 from a3mely_pc.pc_web_and_media import control_pc_media
-from a3mely_pc.ui_dialogs import apply_window_icon
+from a3mely_pc.ui_dialogs import apply_window_icon, asset_path
 
 _WEB_APP_URL = "https://a3mely-telegram-bot.vercel.app"
 
-_BG = "#09090b"
-_SURFACE = "#18181b"
-_BORDER = "#27272a"
-_HOVER = "#27272a"
-_FG = "#fafafa"
-_MUTED = "#a1a1aa"
-_GREEN = "#22c55e"
-_AMBER = "#f59e0b"
-_RED = "#ef4444"
+# Exact A3MELY Web App tokens (web-app/css/tokens.css)
+_BG = "#FFFFFF"
+_SURFACE = "#F9F9FB"
+_SUBTLE = "#F3F4F6"
+_HOVER = "#ECEEF2"
+_BORDER = "#E5E7EB"
+_BORDER_STRONG = "#D1D5DB"
+_PRIMARY = "#18181B"
+_PRIMARY_HOVER = "#27272A"
+_TEXT = "#111827"
+_MUTED = "#6B7280"
+_OK_BG = "#ECFDF5"
+_OK_FG = "#059669"
+_WARN_BG = "#FFFBEB"
+_WARN_FG = "#B45309"
+_DANGER_BG = "#FEF2F2"
+_DANGER_FG = "#DC2626"
+_DANGER_BORDER = "#FECACA"
 
 
 class PcDashboardWindow:
-    """Thread-safe Tkinter control window that minimizes cleanly to the system tray."""
+    """Thread-safe Tkinter control window styled identically to the A3MELY Web App."""
 
     def __init__(
         self,
@@ -63,7 +71,8 @@ class PcDashboardWindow:
         self._lock = threading.Lock()
         self._root = None
         self._alive = False
-        self._last_activity = "جاهز لاستقبال أوامرك من الويب أو المكالمة الصوتية"
+        self._logo_img = None
+        self._last_activity = "جاهز لاستقبال أوامرك من التطبيق والمكالمة الصوتية"
         self._widgets: dict = {}
 
     def record_activity(self, text: str) -> None:
@@ -108,35 +117,51 @@ class PcDashboardWindow:
             self._root.deiconify()
             self._root.lift()
             self._root.attributes("-topmost", True)
-            self._root.after(220, lambda: self._root and self._root.attributes("-topmost", False))
+            self._root.after(200, lambda: self._root and self._root.attributes("-topmost", False))
             self._root.focus_force()
             self._sync_labels()
         except Exception:
             pass
 
-    def _make_btn(self, parent, text: str, command: Callable[[], None], *, primary: bool = False, danger: bool = False):
+    def _make_btn(
+        self,
+        parent,
+        text: str,
+        command: Callable[[], None],
+        *,
+        variant: str = "secondary",
+        pady: int = 8,
+    ):
         import tkinter as tk
 
-        bg = _FG if primary else (_RED if danger else _SURFACE)
-        fg = _BG if primary else _FG
-        act_bg = "#e4e4e7" if primary else ("#dc2626" if danger else _HOVER)
+        if variant == "primary":
+            bg, fg, hov, bdr = _PRIMARY, "#FFFFFF", _PRIMARY_HOVER, _PRIMARY
+        elif variant == "danger":
+            bg, fg, hov, bdr = _DANGER_BG, _DANGER_FG, "#FEE2E2", _DANGER_BORDER
+        elif variant == "subtle":
+            bg, fg, hov, bdr = _SUBTLE, _TEXT, _HOVER, _BORDER
+        else:
+            bg, fg, hov, bdr = _BG, _TEXT, _HOVER, _BORDER_STRONG
+
         btn = tk.Button(
             parent,
             text=text,
             command=lambda: threading.Thread(target=command, daemon=True).start(),
             bg=bg,
             fg=fg,
-            activebackground=act_bg,
+            activebackground=hov,
             activeforeground=fg,
             relief="flat",
             bd=0,
             highlightthickness=1,
-            highlightbackground=_BORDER,
-            font=("Segoe UI", 10, "bold" if primary else "normal"),
+            highlightbackground=bdr,
+            font=("Segoe UI", 9, "bold" if variant == "primary" else "normal"),
             cursor="hand2",
             padx=12,
-            pady=8,
+            pady=pady,
         )
+        btn.bind("<Enter>", lambda _e: btn.configure(bg=hov))
+        btn.bind("<Leave>", lambda _e: btn.configure(bg=bg))
         return btn
 
     def _sync_labels(self) -> None:
@@ -146,24 +171,37 @@ class PcDashboardWindow:
         focus_on = self._is_focus_active()
         clip_on = bool(self.cfg.clipboard_watch)
 
-        st_lbl = self._widgets.get("status")
-        if st_lbl:
-            st_lbl.config(
-                text=f"● متصل بحساب A3MELY ({self.cfg.device_name})" if paired else "● غير مربوط — اضغط ربط الحساب",
-                fg=_GREEN if paired else _AMBER,
+        badge = self._widgets.get("badge")
+        if badge:
+            badge.config(
+                text=f"متصل  •  {self.cfg.device_name}" if paired else "غير مربوط",
+                bg=_OK_BG if paired else _WARN_BG,
+                fg=_OK_FG if paired else _WARN_FG,
             )
         act_lbl = self._widgets.get("activity")
         if act_lbl:
             act_lbl.config(text=self._last_activity)
         f_btn = self._widgets.get("focus_btn")
         if f_btn:
-            f_btn.config(text="🎯 إيقاف وضع التركيز" if focus_on else "🎯 وضع التركيز (25 دقيقة)")
+            f_btn.config(text="إيقاف وضع التركيز" if focus_on else "وضع التركيز (25 دقيقة)")
         c_btn = self._widgets.get("clip_btn")
         if c_btn:
-            c_btn.config(text="📋 مراقب الحافظة: مفعّل ✓" if clip_on else "📋 مراقب الحافظة: متوقف")
+            c_btn.config(text="مراقب الحافظة: مفعّل" if clip_on else "مراقب الحافظة: متوقف")
         u_btn = self._widgets.get("update_btn")
         if u_btn:
             u_btn.config(text=self._get_update_label())
+
+    def _load_logo(self):
+        try:
+            from PIL import Image, ImageTk
+
+            png = asset_path("a3mely_icon.png")
+            if png.is_file():
+                im = Image.open(png).convert("RGBA").resize((26, 26), Image.Resampling.LANCZOS)
+                return ImageTk.PhotoImage(im)
+        except Exception:
+            pass
+        return None
 
     def _run_tk(self) -> None:
         try:
@@ -177,13 +215,9 @@ class PcDashboardWindow:
         with self._lock:
             self._root = root
         apply_window_icon(root)
-        root.title(f"A3MELY | اعملي — لوحة تحكم الكمبيوتر (v{PC_AGENT_VERSION_NAME})")
+        root.title("A3MELY | اعملي")
         root.configure(bg=_BG)
         root.resizable(False, False)
-
-        w, h = 470, 510
-        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        root.geometry(f"{w}x{h}+{max(40, (sw - w) // 2)}+{max(40, (sh - h) // 2)}")
 
         def _hide_to_tray() -> None:
             try:
@@ -193,77 +227,124 @@ class PcDashboardWindow:
 
         root.protocol("WM_DELETE_WINDOW", _hide_to_tray)
 
-        # Header
-        hdr = tk.Frame(root, bg=_SURFACE, padx=18, pady=14, highlightthickness=1, highlightbackground=_BORDER)
-        hdr.pack(fill="x", padx=16, pady=(16, 10))
+        # Clean Top Brand Header (matches Web App topbar)
+        topbar = tk.Frame(root, bg=_BG, padx=20, pady=14)
+        topbar.pack(fill="x")
 
-        top_row = tk.Frame(hdr, bg=_SURFACE)
-        top_row.pack(fill="x")
-        tk.Label(top_row, text="A3MELY | اعملي", bg=_SURFACE, fg=_FG, font=("Segoe UI", 14, "bold")).pack(side="right")
-        tk.Label(top_row, text=f"v{PC_AGENT_VERSION_NAME}", bg=_BORDER, fg=_MUTED, font=("Segoe UI", 9, "bold"), padx=8, pady=2).pack(side="left")
+        brand_right = tk.Frame(topbar, bg=_BG)
+        brand_right.pack(side="right")
+        self._logo_img = self._load_logo()
+        if self._logo_img is not None:
+            tk.Label(brand_right, image=self._logo_img, bg=_BG).pack(side="right", padx=(8, 0))
+        tk.Label(brand_right, text="A3MELY", bg=_BG, fg=_TEXT, font=("Segoe UI", 12, "bold")).pack(side="right")
 
-        status_lbl = tk.Label(hdr, text="", bg=_SURFACE, fg=_GREEN, font=("Segoe UI", 10, "bold"), anchor="e")
-        status_lbl.pack(fill="x", pady=(6, 2))
-        act_lbl = tk.Label(hdr, text="", bg=_SURFACE, fg=_MUTED, font=("Segoe UI", 9), anchor="e", wraplength=410, justify="right")
-        act_lbl.pack(fill="x")
-        self._widgets["status"] = status_lbl
+        ver_pill = tk.Label(
+            topbar,
+            text=f"v{PC_AGENT_VERSION_NAME}",
+            bg=_SUBTLE,
+            fg=_MUTED,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=3,
+        )
+        ver_pill.pack(side="left")
+
+        tk.Frame(root, bg=_BORDER, height=1).pack(fill="x")
+
+        body = tk.Frame(root, bg=_BG, padx=20, pady=16)
+        body.pack(fill="both", expand=True)
+
+        # Status Card
+        card = tk.Frame(body, bg=_SURFACE, padx=14, pady=12, highlightthickness=1, highlightbackground=_BORDER)
+        card.pack(fill="x", pady=(0, 14))
+
+        row_st = tk.Frame(card, bg=_SURFACE)
+        row_st.pack(fill="x")
+        badge = tk.Label(row_st, text="", bg=_OK_BG, fg=_OK_FG, font=("Segoe UI", 9, "bold"), padx=9, pady=3)
+        badge.pack(side="right")
+        tk.Label(row_st, text="حالة الاتصال", bg=_SURFACE, fg=_MUTED, font=("Segoe UI", 8)).pack(side="left")
+
+        act_lbl = tk.Label(
+            card,
+            text="",
+            bg=_SURFACE,
+            fg=_MUTED,
+            font=("Segoe UI", 9),
+            anchor="e",
+            justify="right",
+            wraplength=390,
+        )
+        act_lbl.pack(fill="x", pady=(8, 0))
+        self._widgets["badge"] = badge
         self._widgets["activity"] = act_lbl
 
-        # Primary CTA: Open A3MELY Web App / Voice Call
-        cta_row = tk.Frame(root, bg=_BG)
-        cta_row.pack(fill="x", padx=16, pady=(0, 10))
+        # Primary Action (matches Web App solid obsidian button)
         self._make_btn(
-            cta_row,
-            "🌐 فتح تطبيق اعملي والمكالمة الصوتية",
+            body,
+            "فتح تطبيق اعملي والمكالمة الصوتية",
             lambda: webbrowser.open(_WEB_APP_URL),
-            primary=True,
-        ).pack(fill="x")
+            variant="primary",
+            pady=9,
+        ).pack(fill="x", pady=(0, 14))
 
-        # Controls Grid (2 columns)
-        grid = tk.Frame(root, bg=_BG)
-        grid.pack(fill="x", padx=16, pady=(0, 10))
+        # Section: Quick Controls
+        tk.Label(body, text="التحكم السريع", bg=_BG, fg=_MUTED, font=("Segoe UI", 8, "bold"), anchor="e").pack(fill="x", pady=(0, 6))
+        grid = tk.Frame(body, bg=_BG)
+        grid.pack(fill="x", pady=(0, 14))
         grid.columnconfigure(0, weight=1, uniform="g")
         grid.columnconfigure(1, weight=1, uniform="g")
 
-        btn_specs = [
-            ("👁️ تحليل الشاشة الآن", self._on_copilot, None),
-            ("🎯 وضع التركيز (25 دقيقة)", self._on_toggle_focus, "focus_btn"),
-            ("📋 مراقب الحافظة", self._on_toggle_clipboard, "clip_btn"),
-            ("📤 إرسال ملف فوري", self._on_send_file, None),
-            ("📂 فولدر التنزيلات", self._on_open_drops, None),
-            ("📁 فولدر مساحة العمل", self._on_pick_workspace, None),
+        specs = [
+            ("تحليل الشاشة الآن", self._on_copilot, None),
+            ("وضع التركيز (25 دقيقة)", self._on_toggle_focus, "focus_btn"),
+            ("مراقب الحافظة", self._on_toggle_clipboard, "clip_btn"),
+            ("إرسال ملف فوري", self._on_send_file, None),
+            ("فولدر التنزيلات", self._on_open_drops, None),
+            ("فولدر مساحة العمل", self._on_pick_workspace, None),
         ]
-        for idx, (lbl, fn, key) in enumerate(btn_specs):
-            b = self._make_btn(grid, lbl, fn)
-            b.grid(row=idx // 2, column=1 - (idx % 2), sticky="ew", padx=4, pady=4)
+        for idx, (lbl, fn, key) in enumerate(specs):
+            b = self._make_btn(grid, lbl, fn, variant="secondary", pady=7)
+            b.grid(row=idx // 2, column=1 - (idx % 2), sticky="ew", padx=3, pady=3)
             if key:
                 self._widgets[key] = b
 
-        # Quick Media Controls Strip
-        media_box = tk.Frame(root, bg=_SURFACE, padx=10, pady=10, highlightthickness=1, highlightbackground=_BORDER)
-        media_box.pack(fill="x", padx=16, pady=(0, 10))
-        tk.Label(media_box, text="تحكم سريع في الصوت والميديا", bg=_SURFACE, fg=_MUTED, font=("Segoe UI", 9, "bold"), anchor="e").pack(fill="x", pady=(0, 6))
-        m_row = tk.Frame(media_box, bg=_SURFACE)
-        m_row.pack(fill="x")
-        for label, cmd in (("🔇 كتم", "mute"), ("🔉 خفض", "vol_down"), ("🔊 رفع", "vol_up"), ("⏭️ التالي", "next"), ("⏯️ تشغيل", "play_pause")):
-            b = self._make_btn(m_row, label, lambda c=cmd: control_pc_media(c))
-            b.pack(side="left", expand=True, fill="x", padx=2)
+        # Section: Media & Volume
+        tk.Label(body, text="الصوت والميديا", bg=_BG, fg=_MUTED, font=("Segoe UI", 8, "bold"), anchor="e").pack(fill="x", pady=(0, 6))
+        m_row = tk.Frame(body, bg=_BG)
+        m_row.pack(fill="x", pady=(0, 16))
+        for lbl, cmd in (("كتم", "mute"), ("خفض", "vol_down"), ("رفع", "vol_up"), ("التالي", "next"), ("تشغيل", "play_pause")):
+            self._make_btn(m_row, lbl, lambda c=cmd: control_pc_media(c), variant="subtle", pady=6).pack(
+                side="left", expand=True, fill="x", padx=2
+            )
 
-        # Footer: Pairing, Updates, Minimize, Exit
-        foot = tk.Frame(root, bg=_BG)
-        foot.pack(fill="x", padx=16, pady=(4, 14))
-        foot.columnconfigure(0, weight=1)
-        foot.columnconfigure(1, weight=1)
+        tk.Frame(body, bg=_BORDER, height=1).pack(fill="x", pady=(0, 12))
 
-        self._make_btn(foot, "🔗 ربط / تغيير الحساب", self._on_pair).grid(row=0, column=1, sticky="ew", padx=4, pady=3)
-        upd_btn = self._make_btn(foot, "⬆️ التحقق من التحديثات", self._on_update)
-        upd_btn.grid(row=0, column=0, sticky="ew", padx=4, pady=3)
+        # Footer Actions (never clipped!)
+        foot = tk.Frame(body, bg=_BG)
+        foot.pack(fill="x")
+        foot.columnconfigure(0, weight=1, uniform="f")
+        foot.columnconfigure(1, weight=1, uniform="f")
+
+        self._make_btn(foot, "ربط / تغيير الحساب", self._on_pair, variant="secondary", pady=7).grid(
+            row=0, column=1, sticky="ew", padx=3, pady=3
+        )
+        upd_btn = self._make_btn(foot, "التحقق من التحديثات", self._on_update, variant="secondary", pady=7)
+        upd_btn.grid(row=0, column=0, sticky="ew", padx=3, pady=3)
         self._widgets["update_btn"] = upd_btn
 
-        self._make_btn(foot, "إخفاء في الخلفية", _hide_to_tray).grid(row=1, column=1, sticky="ew", padx=4, pady=3)
-        self._make_btn(foot, "خروج نهائي", self._on_quit, danger=True).grid(row=1, column=0, sticky="ew", padx=4, pady=3)
+        self._make_btn(foot, "إخفاء في الخلفية", _hide_to_tray, variant="subtle", pady=7).grid(
+            row=1, column=1, sticky="ew", padx=3, pady=3
+        )
+        self._make_btn(foot, "خروج نهائي", self._on_quit, variant="danger", pady=7).grid(
+            row=1, column=0, sticky="ew", padx=3, pady=3
+        )
 
         self._sync_labels()
+        root.update_idletasks()
+        w = max(448, root.winfo_reqwidth())
+        h = root.winfo_reqheight() + 6
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        root.geometry(f"{w}x{h}+{max(40, (sw - w) // 2)}+{max(40, (sh - h) // 2)}")
         self._bring_to_front()
         try:
             root.mainloop()
@@ -272,3 +353,4 @@ class PcDashboardWindow:
                 self._alive = False
                 self._root = None
                 self._widgets = {}
+                self._logo_img = None

@@ -131,7 +131,7 @@ class A3melyPcAgent:
         else:
             self.focus_guard.start(25)
             if self.dashboard:
-                self.dashboard.record_activity("وضع التركيز نشط لمدة 25 دقيقة 🎯")
+                self.dashboard.record_activity("وضع التركيز نشط لمدة 25 دقيقة")
         self._refresh_ui()
 
     def _update_menu_label(self) -> str:
@@ -181,7 +181,7 @@ class A3melyPcAgent:
                     if first_seen:
                         ver_lbl = f"v{info['latest_name']}"
                         if self.dashboard:
-                            self.dashboard.record_activity(f"⬆️ تحديث جديد متاح ({ver_lbl}) — اضغط للتحديث")
+                            self.dashboard.record_activity(f"تحديث جديد متاح ({ver_lbl}) — اضغط للتحديث")
                         if self.tray and self.tray.icon is not None:
                             try:
                                 self.tray.icon.notify(
