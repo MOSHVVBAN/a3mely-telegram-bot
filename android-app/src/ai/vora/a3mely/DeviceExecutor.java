@@ -170,8 +170,12 @@ public class DeviceExecutor {
                     return ringFindPhone();
                 case "status":
                     return getPhoneStatus();
-                case "open_app":
-                    return openApp(params.optString("package", ""), params.optString("label", ""));
+                case "open_app": {
+                    String lbl = params.optString("label", "");
+                    if (lbl.trim().isEmpty()) lbl = params.optString("app_name", "");
+                    if (lbl.trim().isEmpty()) lbl = params.optString("query", "");
+                    return openApp(params.optString("package", ""), lbl);
+                }
                 case "play_store_open":
                     return openPlayStore(params.optString("package", ""), params.optString("query", ""));
                 case "list_apps":
@@ -818,31 +822,36 @@ public class DeviceExecutor {
         Intent mainIntent = new Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> installed = pm.queryIntentActivities(mainIntent, 0);
 
-        // Pass 1: exact label or package match
+        String bestPkg = null;
+        int bestScore = 0;
+
         for (ResolveInfo ri : installed) {
             CharSequence lbl = ri.loadLabel(pm);
             String name = normalizeAppToken(lbl != null ? lbl.toString() : "");
             String pkg = ri.activityInfo.packageName.toLowerCase(Locale.ROOT);
+            int score = 0;
             for (String cand : candidates) {
                 if (cand.length() < 2) continue;
-                if (name.equals(cand) || pkg.equals(cand)) {
-                    return pm.getLaunchIntentForPackage(ri.activityInfo.packageName);
+                if (name.equals(cand)) {
+                    score = Math.max(score, 1000);
+                } else if (pkg.equals(cand)) {
+                    score = Math.max(score, 950);
+                } else if (cand.length() >= 3 && name.startsWith(cand)) {
+                    score = Math.max(score, 500 - Math.min(200, Math.abs(name.length() - cand.length()) * 10));
+                } else if (cand.length() >= 3 && name.contains(cand)) {
+                    score = Math.max(score, 260 - Math.min(140, Math.abs(name.length() - cand.length()) * 6));
+                } else if (cand.length() >= 3 && name.length() >= 3 && cand.contains(name)) {
+                    score = Math.max(score, 200);
+                } else if (cand.length() >= 3 && pkg.endsWith("." + cand)) {
+                    score = Math.max(score, 140);
                 }
             }
-        }
-        // Pass 2: safe substring match (never allow tiny 1-2 char labels to match random names)
-        for (ResolveInfo ri : installed) {
-            CharSequence lbl = ri.loadLabel(pm);
-            String name = normalizeAppToken(lbl != null ? lbl.toString() : "");
-            String pkg = ri.activityInfo.packageName.toLowerCase(Locale.ROOT);
-            for (String cand : candidates) {
-                if (cand.length() < 3) continue;
-                if (name.contains(cand) || (name.length() >= 3 && cand.contains(name)) || pkg.endsWith("." + cand)) {
-                    return pm.getLaunchIntentForPackage(ri.activityInfo.packageName);
-                }
+            if (score > bestScore) {
+                bestScore = score;
+                bestPkg = ri.activityInfo.packageName;
             }
         }
-        return null;
+        return bestPkg != null ? pm.getLaunchIntentForPackage(bestPkg) : null;
     }
 
     private ExecResult listInstalledApps() {

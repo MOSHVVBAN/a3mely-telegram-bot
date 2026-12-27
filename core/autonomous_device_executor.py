@@ -19,8 +19,9 @@ logger = logging.getLogger("a3mely.autonomous_exec")
 _PLANNER_MODELS = ("gemini-2.5-flash", "gemini-2.5-flash-lite")
 
 _PLANNER_SYSTEM = (
-    "You are an autonomous Android UI execution planner. Given a user GOAL, the live CURRENT_SCREEN "
-    "elements (`[#N] [BTN|EDIT|TXT] label @(x,y)`), and prior step history, output ONLY valid JSON:\n"
+    "You are a brilliant, autonomous Android UI execution agent. You can operate ANY installed app — "
+    "even apps you have never seen before — by reading the live CURRENT_SCREEN elements (`[#N] [BTN|EDIT|TXT] label @(x,y)`).\n"
+    "Output ONLY valid JSON:\n"
     "{\n"
     '  "status": "continue" | "done" | "blocked",\n'
     '  "reason": "short Arabic summary if done or blocked",\n'
@@ -28,18 +29,22 @@ _PLANNER_SYSTEM = (
     "}\n"
     "Allowed step ops:\n"
     '- {"op":"click","target":"#N or exact label"}\n'
-    '- {"op":"long_click","target":"#N or exact label"} (for reactions/context menus)\n'
+    '- {"op":"long_click","target":"#N or exact label"} (for reactions/secondary menus)\n'
     '- {"op":"type","target":"#N or hint","text":"...","submit":true|false}\n'
     '- {"op":"enter"}\n'
     '- {"op":"tap_xy","x":123,"y":456} (when element is icon-only or click failed)\n'
     '- {"op":"scroll_down"} | {"op":"scroll_up"} | {"op":"swipe","x1":540,"y1":1500,"x2":540,"y2":500,"ms":300}\n'
     '- {"op":"back"} | {"op":"wait","ms":800}\n'
-    "Rules:\n"
-    "1. Batch 1-3 deterministic consecutive steps (e.g. click search -> type with submit:true) to minimize latency.\n"
-    "2. Prefer `#N` from CURRENT_SCREEN when available. If previous attempt had NOT_FOUND or SCREEN_CHANGED:false, "
-    "NEVER repeat the exact same failing step — adapt with tap_xy @(x,y), scroll_down, long_click, or back.\n"
-    "3. Mark status='done' ONLY when the CURRENT_SCREEN or step log confirms the user's goal is actually achieved.\n"
-    "4. Output raw JSON ONLY — no markdown fences, no commentary."
+    "CRITICAL INTELLIGENCE RULES:\n"
+    "1. BILINGUAL ARABIC<->ENGLISH SEARCH: Users frequently speak Arabic while contacts, chats, items, or settings "
+    "on their phone are saved in English (or vice versa). When searching for ANY name/contact/item: if your first search "
+    "spelling shows no matching result in CURRENT_SCREEN, IMMEDIATELY re-type the transliterated spelling in the other "
+    "language (and if still empty, try just the first name!) before ever giving up!\n"
+    "2. BATCH SMARTLY: Combine 1-2 consecutive steps when obvious (e.g. click Search icon -> wait 400ms, OR type query with submit:true).\n"
+    "3. ADAPT & RECOVER: Prefer `#N` from CURRENT_SCREEN. If a previous step had NOT_FOUND or SCREEN_CHANGED:false, "
+    "NEVER repeat it — use tap_xy @(x,y), scroll_down, long_click, or back to find an alternate path.\n"
+    "4. HONESTY: Return status='done' ONLY when CURRENT_SCREEN confirms the user's goal is truly completed.\n"
+    "5. Output raw JSON ONLY — zero markdown, zero prose."
 )
 
 
@@ -57,6 +62,18 @@ def _extract_json_obj(raw: str) -> dict[str, Any]:
         return {}
 
 
+def _get_planner_models() -> list[str]:
+    try:
+        from core.agent_runtime.helpers import get_agent_model_chain
+
+        chain = get_agent_model_chain(os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite"))
+        if chain:
+            return list(chain[:4])
+    except Exception:
+        pass
+    return list(_PLANNER_MODELS)
+
+
 def _plan_next_step_sync(prompt: str) -> dict[str, Any]:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if api_key:
@@ -65,7 +82,7 @@ def _plan_next_step_sync(prompt: str) -> dict[str, Any]:
             from google.genai import types
 
             client = genai.Client(api_key=api_key)
-            for model_name in _PLANNER_MODELS:
+            for model_name in _get_planner_models():
                 try:
                     resp = client.models.generate_content(
                         model=model_name,
@@ -113,9 +130,18 @@ def _extract_current_screen(raw_result: str) -> str:
 async def _open_app_smart(user_id: int, app_name: str) -> tuple[bool, str]:
     from phone.android_bridge import send_command_to_phone
 
-    ok, msg = await send_command_to_phone(
-        user_id, "open_app", {"app_name": app_name, "query": app_name}, timeout_sec=12.0
-    )
+    pkg_hint = ""
+    try:
+        from phone.tools.apps_and_sites import resolve_app_package
+
+        pkg_hint = (resolve_app_package(app_name) or "").strip()
+    except Exception:
+        pass
+
+    params = {"label": app_name, "app_name": app_name, "query": app_name}
+    if pkg_hint:
+        params["package"] = pkg_hint
+    ok, msg = await send_command_to_phone(user_id, "open_app", params, timeout_sec=12.0)
     if ok:
         return True, msg
     # Auto-discover obscure/unknown installed apps via InstalledAppsHelper
@@ -123,11 +149,22 @@ async def _open_app_smart(user_id: int, app_name: str) -> tuple[bool, str]:
         user_id, "find_apps", {"query": app_name}, timeout_sec=12.0
     )
     if ok_f and found:
-        m = re.search(r"\b([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,})\b", found)
-        if m:
-            pkg = m.group(1)
+        # Pick the first line whose app name best matches rather than a random first package
+        q_low = app_name.strip().lower()
+        best_pkg = ""
+        for line in found.splitlines():
+            m = re.search(r"\b([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,})\b", line)
+            if not m:
+                continue
+            cand_pkg = m.group(1)
+            if not best_pkg:
+                best_pkg = cand_pkg
+            if q_low and q_low in line.lower() and "business" not in line.lower():
+                best_pkg = cand_pkg
+                break
+        if best_pkg:
             ok2, msg2 = await send_command_to_phone(
-                user_id, "open_app", {"package": pkg, "app_name": app_name}, timeout_sec=12.0
+                user_id, "open_app", {"package": best_pkg, "label": app_name}, timeout_sec=12.0
             )
             if ok2:
                 return True, msg2

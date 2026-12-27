@@ -412,7 +412,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
     }
 
     private static void collectVisibleNodes(AccessibilityNodeInfo node, List<NodeEntry> out, int depth) {
-        if (node == null || depth > 16 || out.size() >= 70) return;
+        if (node == null || depth > 28 || out.size() >= 120) return;
         if (!node.isVisibleToUser()) return;
 
         boolean editable = node.isEditable();
