@@ -55,6 +55,15 @@ async def exec_phone_screen_action(
     """
     _ = is_android
     act = str(args.get("action") or "read").strip().lower()
+    if act == "run_task":
+        from core.autonomous_device_executor import run_autonomous_mobile_task
+
+        goal = str(args.get("goal") or "").strip()
+        app_name = str(args.get("app_name") or "").strip()
+        ok, msg = await run_autonomous_mobile_task(user_id, goal, app_name=app_name)
+        lbl = f"تنفيذ: {goal[:28]}" if goal else "تنفيذ على الموبايل"
+        return ({"type": "call_action", "action": "badge", "label": lbl} if ok else None), msg
+
     from phone.android_bridge import send_command_to_phone
 
     if act == "read":

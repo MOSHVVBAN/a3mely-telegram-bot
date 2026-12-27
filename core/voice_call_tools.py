@@ -158,16 +158,18 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
     {
         "name": "phone_screen_action",
         "description": (
-            "Read visible UI elements on the user's Android phone screen or execute multi-step Accessibility "
-            "UI actions (click, type, scroll_down, scroll_up, back, home, wait) inside ANY mobile app."
+            "Autonomously complete ANY multi-step task inside ANY Android app (even obscure/unknown apps) "
+            "via action='run_task' (pass `goal` + optional `app_name`), OR manually read/automate the phone screen."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action": {"type": "STRING", "enum": ["read", "automate"]},
+                "action": {"type": "STRING", "enum": ["run_task", "read", "automate"]},
+                "goal": {"type": "STRING", "description": "Full natural-language goal for action='run_task' (what to accomplish inside the mobile app)."},
+                "app_name": {"type": "STRING", "description": "Optional app name to open first before executing `goal`."},
                 "steps_json": {
                     "type": "STRING",
-                    "description": "JSON array of steps when action='automate', e.g. [{\"op\":\"click\",\"target\":\"Search\"},{\"op\":\"type\",\"target\":\"Search\",\"text\":\"...\"}]",
+                    "description": "JSON array of steps when action='automate' (click, long_click, type, enter, tap_xy, swipe, scroll_down, back).",
                 },
             },
             "required": ["action"],

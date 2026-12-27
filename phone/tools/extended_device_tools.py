@@ -262,13 +262,20 @@ def build_extended_device_tools(user_id: int, _mark, bot=None, chat_id: int = 0)
     async def control_phone_screen_ui(
         action: str = "read",
         steps_json: str = "",
+        goal: str = "",
+        app_name: str = "",
     ) -> str:
-        """Read visible UI elements on the active Android screen or execute multi-step Accessibility UI actions inside ANY mobile app.
-        - action='read': returns the active app package and all visible clickable/editable elements on the phone screen.
-        - action='automate': runs a JSON array `steps_json` of up to 15 steps, each with `op` in
-          ('click', 'type', 'scroll_down', 'scroll_up', 'back', 'home', 'wait'), plus `target` (element label/hint) and `text` (for 'type')."""
+        """Autonomously execute multi-step tasks or read/automate UI elements inside ANY Android app.
+        - action='run_task': autonomous Observe->Plan->Act->Verify loop for `goal` (optional `app_name` opened & auto-discovered first).
+        - action='read': returns active app package and visible clickable/editable elements with @(x,y) coords.
+        - action='automate': runs a JSON array `steps_json` of up to 15 steps (click, long_click, type, enter, tap_xy, swipe, scroll_down, back, home, wait)."""
         act = (action or "read").strip().lower()
         _mark("control_phone_screen_ui", action=act)
+        if act == "run_task":
+            from core.autonomous_device_executor import run_autonomous_mobile_task
+
+            _, msg = await run_autonomous_mobile_task(user_id, goal, app_name=app_name)
+            return msg
         if act == "read":
             _, msg = await send_command_to_phone(user_id, "screen_read", {}, timeout_sec=14.0)
             return msg

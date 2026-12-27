@@ -1,6 +1,9 @@
 package ai.vora.a3mely;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.graphics.Path;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -31,8 +34,10 @@ public class A3melyScreenAgentService extends AccessibilityService {
         final String resId;
         final boolean editable;
         final boolean clickable;
+        final int cx;
+        final int cy;
 
-        NodeEntry(int index, AccessibilityNodeInfo node, String tag, String label, String resId, boolean editable, boolean clickable) {
+        NodeEntry(int index, AccessibilityNodeInfo node, String tag, String label, String resId, boolean editable, boolean clickable, int cx, int cy) {
             this.index = index;
             this.node = node;
             this.tag = tag;
@@ -40,6 +45,8 @@ public class A3melyScreenAgentService extends AccessibilityService {
             this.resId = resId;
             this.editable = editable;
             this.clickable = clickable;
+            this.cx = cx;
+            this.cy = cy;
         }
     }
 
@@ -102,6 +109,9 @@ public class A3melyScreenAgentService extends AccessibilityService {
             if (!e.resId.isEmpty()) {
                 sb.append(" (id:").append(e.resId).append(")");
             }
+            if (e.cx > 0 || e.cy > 0) {
+                sb.append(" @(").append(e.cx).append(",").append(e.cy).append(")");
+            }
             sb.append("\n");
         }
         if (entries.isEmpty()) {
@@ -122,6 +132,8 @@ public class A3melyScreenAgentService extends AccessibilityService {
             return readScreenSnapshot();
         }
 
+        DeviceExecutor.ExecResult beforeSnap = readScreenSnapshot();
+        String beforeText = beforeSnap.ok ? beforeSnap.message : "";
         StringBuilder log = new StringBuilder();
         int maxSteps = Math.min(steps.length(), 15);
         int succeeded = 0;
@@ -162,10 +174,38 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 continue;
             }
             if ("click".equals(op)) {
-                boolean ok = clickMatchingNode(svc, target);
+                boolean ok = clickMatchingNode(svc, target, false);
                 log.append("• click(").append(target).append("): ").append(ok ? "OK" : "NOT_FOUND").append("\n");
                 if (ok) succeeded++;
                 sleepQuiet(Math.max(350, Math.min(waitMs, 2000)));
+                continue;
+            }
+            if ("long_click".equals(op) || "long_press".equals(op)) {
+                boolean ok = clickMatchingNode(svc, target, true);
+                log.append("• long_click(").append(target).append("): ").append(ok ? "OK" : "NOT_FOUND").append("\n");
+                if (ok) succeeded++;
+                sleepQuiet(Math.max(450, Math.min(waitMs, 2000)));
+                continue;
+            }
+            if ("tap_xy".equals(op)) {
+                int x = st.optInt("x", -1);
+                int y = st.optInt("y", -1);
+                boolean ok = x >= 0 && y >= 0 && dispatchTapGesture(svc, x, y, 80);
+                log.append("• tap_xy(").append(x).append(",").append(y).append("): ").append(ok ? "OK" : "FAIL").append("\n");
+                if (ok) succeeded++;
+                sleepQuiet(Math.max(350, Math.min(waitMs, 2000)));
+                continue;
+            }
+            if ("swipe".equals(op)) {
+                int x1 = st.optInt("x1", 540);
+                int y1 = st.optInt("y1", 1500);
+                int x2 = st.optInt("x2", 540);
+                int y2 = st.optInt("y2", 500);
+                int dur = Math.max(120, Math.min(st.optInt("ms", 320), 1200));
+                boolean ok = dispatchSwipeGesture(svc, x1, y1, x2, y2, dur);
+                log.append("• swipe: ").append(ok ? "OK" : "FAIL").append("\n");
+                if (ok) succeeded++;
+                sleepQuiet(450);
                 continue;
             }
             if ("type".equals(op)) {
@@ -190,14 +230,16 @@ public class A3melyScreenAgentService extends AccessibilityService {
         }
 
         DeviceExecutor.ExecResult finalSnap = readScreenSnapshot();
-        String combined = "STEPS_EXECUTED (" + succeeded + "/" + maxSteps + "):\n"
+        String afterText = finalSnap.ok ? finalSnap.message : "";
+        boolean changed = !beforeText.equals(afterText);
+        String combined = "STEPS_EXECUTED (" + succeeded + "/" + maxSteps + ") | SCREEN_CHANGED: " + changed + "\n"
                 + log.toString().trim()
                 + "\n\nCURRENT_SCREEN:\n"
-                + (finalSnap.ok ? finalSnap.message : finalSnap.message);
+                + finalSnap.message;
         return new DeviceExecutor.ExecResult(succeeded > 0, combined);
     }
 
-    private static boolean clickMatchingNode(A3melyScreenAgentService svc, String query) {
+    private static boolean clickMatchingNode(A3melyScreenAgentService svc, String query, boolean longClick) {
         AccessibilityNodeInfo root = svc.getRootInActiveWindow();
         if (root == null) return false;
         List<NodeEntry> entries = new ArrayList<>();
@@ -207,7 +249,39 @@ public class A3melyScreenAgentService extends AccessibilityService {
         if (match == null) return false;
         AccessibilityNodeInfo target = findClickableAncestor(match.node);
         if (target == null) target = match.node;
-        return target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        int act = longClick ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK;
+        boolean ok = target.performAction(act);
+        if (!ok && (match.cx > 0 || match.cy > 0)) {
+            ok = dispatchTapGesture(svc, match.cx, match.cy, longClick ? 650 : 80);
+        }
+        return ok;
+    }
+
+    private static boolean dispatchTapGesture(A3melyScreenAgentService svc, int x, int y, long durationMs) {
+        try {
+            Path p = new Path();
+            p.moveTo((float) x, (float) y);
+            GestureDescription.StrokeDescription stroke =
+                    new GestureDescription.StrokeDescription(p, 0L, Math.max(50L, durationMs));
+            GestureDescription gd = new GestureDescription.Builder().addStroke(stroke).build();
+            return svc.dispatchGesture(gd, null, null);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean dispatchSwipeGesture(A3melyScreenAgentService svc, int x1, int y1, int x2, int y2, long durationMs) {
+        try {
+            Path p = new Path();
+            p.moveTo((float) x1, (float) y1);
+            p.lineTo((float) x2, (float) y2);
+            GestureDescription.StrokeDescription stroke =
+                    new GestureDescription.StrokeDescription(p, 0L, Math.max(100L, durationMs));
+            GestureDescription gd = new GestureDescription.Builder().addStroke(stroke).build();
+            return svc.dispatchGesture(gd, null, null);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static boolean typeIntoMatchingNode(A3melyScreenAgentService svc, String targetQuery, String textToType, boolean submit) {
@@ -371,7 +445,11 @@ public class A3melyScreenAgentService extends AccessibilityService {
             String tag = editable ? "EDIT" : (clickable ? "BTN" : "TXT");
             String finalLabel = label.isEmpty() ? shortId : label;
             if (!finalLabel.isEmpty()) {
-                out.add(new NodeEntry(out.size() + 1, node, tag, finalLabel, shortId, editable, clickable));
+                Rect r = new Rect();
+                node.getBoundsInScreen(r);
+                int cx = r.isEmpty() ? 0 : r.centerX();
+                int cy = r.isEmpty() ? 0 : r.centerY();
+                out.add(new NodeEntry(out.size() + 1, node, tag, finalLabel, shortId, editable, clickable, cx, cy));
             }
         }
 
