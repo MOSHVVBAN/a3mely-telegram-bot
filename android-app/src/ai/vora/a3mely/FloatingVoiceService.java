@@ -71,9 +71,9 @@ public class FloatingVoiceService extends Service {
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setPadding(Math.round(8 * d), Math.round(5 * d), Math.round(6 * d), Math.round(5 * d));
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(Color.parseColor("#EB18181B"));
+        bg.setColor(Color.parseColor("#F2F8F8FA"));
         bg.setCornerRadius(999 * d);
-        bg.setStroke(Math.round(1 * d), Color.parseColor("#33FFFFFF"));
+        bg.setStroke(Math.round(1 * d), Color.parseColor("#1F0F172A"));
         pill.setBackground(bg);
         pill.setElevation(10f * d);
 
@@ -84,7 +84,7 @@ public class FloatingVoiceService extends Service {
 
         android.widget.TextView lbl = new android.widget.TextView(this);
         lbl.setText("بيسمعك...");
-        lbl.setTextColor(Color.parseColor("#F4F4F5"));
+        lbl.setTextColor(Color.parseColor("#18181B"));
         lbl.setTextSize(12f);
         lbl.setPadding(Math.round(8 * d), 0, Math.round(8 * d), 0);
         pill.addView(lbl);
@@ -92,10 +92,10 @@ public class FloatingVoiceService extends Service {
         android.widget.TextView stopBtn = new android.widget.TextView(this);
         stopBtn.setText("■");
         stopBtn.setTextColor(Color.WHITE);
-        stopBtn.setTextSize(11f);
+        stopBtn.setTextSize(10f);
         stopBtn.setGravity(Gravity.CENTER);
         android.graphics.drawable.GradientDrawable stopBg = new android.graphics.drawable.GradientDrawable();
-        stopBg.setColor(Color.parseColor("#DC2626"));
+        stopBg.setColor(Color.parseColor("#18181B"));
         stopBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         stopBtn.setBackground(stopBg);
         int stopPx = Math.round(26 * d);

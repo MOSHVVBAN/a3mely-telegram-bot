@@ -53,7 +53,7 @@ public class A3melyWebAppActivity extends Activity {
 
     private static final String APP_URL = "https://a3mely-ai.vercel.app/";
     private static final String TRUSTED_HOST = "a3mely-ai.vercel.app";
-    private static final int APP_VERSION_CODE = 67;
+    private static final int APP_VERSION_CODE = 68;
     private static final int REQ_MEDIA_PERMS = 4091;
     private static final String KEY_OVERLAY_ENABLED = FloatingVoiceService.KEY_BUBBLE_ENABLED;
     private volatile boolean callActive = false;
@@ -467,6 +467,28 @@ public class A3melyWebAppActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // Never show a duplicate native overlay while A3MELY itself is in the foreground!
+        if (callActive) {
+            try { stopService(new Intent(this, FloatingVoiceService.class)); } catch (Exception ignored) {}
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // Show the matching floating Call Capsule ONLY when leaving A3MELY onto other apps!
+        if (callActive && Settings.canDrawOverlays(this)) {
+            try {
+                Intent i = new Intent(this, FloatingVoiceService.class);
+                i.putExtra("call_mode", true);
+                startService(i);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @Override
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
@@ -577,12 +599,10 @@ public class A3melyWebAppActivity extends Activity {
                 return;
             }
             host.callActive = active;
+            // Inside A3MELY foreground, only show our single Web Orb+Capsule (zero duplicate!).
+            // Native overlay appears ONLY onPause() when switching to other apps.
             host.mainHandler.post(() -> {
-                if (active && Settings.canDrawOverlays(host)) {
-                    Intent i = new Intent(host, FloatingVoiceService.class);
-                    i.putExtra("call_mode", true);
-                    host.startService(i);
-                } else if (!active) {
+                if (!active) {
                     SharedPreferences sp = host.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
                     if (sp.getBoolean(KEY_OVERLAY_ENABLED, false) && Settings.canDrawOverlays(host)) {
                         Intent i = new Intent(host, FloatingVoiceService.class);
@@ -591,6 +611,8 @@ public class A3melyWebAppActivity extends Activity {
                     } else {
                         host.stopService(new Intent(host, FloatingVoiceService.class));
                     }
+                } else {
+                    host.stopService(new Intent(host, FloatingVoiceService.class));
                 }
             });
         }
