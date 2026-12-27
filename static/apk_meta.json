@@ -1,8 +1,8 @@
 {
-  "version_code": 65,
-  "version_name": "65.0",
+  "version_code": 66,
+  "version_name": "66.0",
   "size_bytes": 226251,
-  "sha256": "c014bbea96e159d60b5fafdc4fc3471c60d238aa0cc5316127db4559c6452044",
+  "sha256": "4e65cb39b029d8b1d157c5dbe096b42a5db3287a27ea4d6223147b9d8eb9d79f",
   "cert_sha256": "2be1089ef8bcccce2a2d75cb859e3f7ff0829252261058decc7054deed0158a9",
-  "built_at": 1798377031
+  "built_at": 1798377263
 }
