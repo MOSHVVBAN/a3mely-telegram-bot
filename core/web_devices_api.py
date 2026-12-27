@@ -22,6 +22,7 @@ APK_DOWNLOAD_PATH = "/download/a3mely-companion.apk"
 
 class PairDeviceRequest(BaseModel):
     device: str = "pc"
+    device_type: str = ""
     force_new: bool = False
     auto_ticket: bool = False
 
@@ -59,7 +60,7 @@ def build_web_devices_router() -> APIRouter:
     async def create_device_pair_code(req: PairDeviceRequest, request: Request) -> dict[str, Any]:
         auth_uid = require_authenticated_user(request)
         enforce_rate_limit(f"web_pair:{client_ip(request)}:{auth_uid}", max_hits=15, window_sec=60)
-        dev = (req.device or "pc").strip().lower()
+        dev = (req.device_type or req.device or "pc").strip().lower()
         if dev not in ("pc", "phone"):
             raise HTTPException(status_code=400, detail="Unsupported device type")
 

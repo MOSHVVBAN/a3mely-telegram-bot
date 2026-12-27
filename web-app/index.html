@@ -222,7 +222,13 @@
             <button type="button" class="small-btn" data-nav="chat">العودة للمحادثة</button>
           </div>
 
-          <div class="card settings-card">
+          <div class="prio-segmented" id="settings-tabs" role="tablist" style="display:flex;width:100%;margin:2px 0 6px;">
+            <button type="button" class="active" data-settings-tab="general" role="tab" style="flex:1;">عام والحساب</button>
+            <button type="button" data-settings-tab="devices" role="tab" style="flex:1;">الأجهزة</button>
+            <button type="button" data-settings-tab="admin" data-admin-only="1" role="tab" style="flex:1;display:none;">لوحة المالك</button>
+          </div>
+
+          <div class="card settings-card" data-settings-panel="general">
             <div class="settings-card-head">
               <h3>الحساب والمزامنة</h3>
               <span class="settings-sub">سجّل دخولك بالبريد الإلكتروني لمزامنة محادثاتك وأجهزتك تلقائياً — بدون الحاجة لتيليجرام</span>
@@ -269,7 +275,7 @@
             </div>
           </div>
 
-          <div class="card settings-card">
+          <div class="card settings-card" data-settings-panel="devices" style="display:none;">
             <div class="settings-card-head">
               <h3>أجهزتك المتصلة</h3>
               <span class="settings-sub">بمجرد تسجيل دخولك على تطبيق اللاب أو الموبايل، جهازك بيتربط تلقائياً بدون أي أكواد</span>
@@ -294,18 +300,9 @@
                 <a class="small-btn" id="dev-phone-download" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">تحميل للأندرويد</a>
               </div>
             </div>
-            <details style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-size:12.5px;color:var(--text-muted);">
-              <summary style="cursor:pointer;user-select:none;">خيارات الربط اليدوي (اختياري)</summary>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-                <button type="button" class="small-btn" id="dev-pc-pair-btn">كود للكمبيوتر</button>
-                <button type="button" class="small-btn" id="dev-phone-pair-btn">كود للموبايل</button>
-              </div>
-              <div id="dev-pc-code-box" style="display:none;align-items:center;gap:10px;margin-top:8px;padding:8px 12px;border-radius:8px;background:var(--bg-subtle);font-size:13px;"></div>
-              <div id="dev-phone-code-box" style="display:none;align-items:center;gap:10px;margin-top:8px;padding:8px 12px;border-radius:8px;background:var(--bg-subtle);font-size:13px;"></div>
-            </details>
           </div>
 
-          <div class="card settings-card" id="desktop-app-settings-card" style="display:none;">
+          <div class="card settings-card" id="desktop-app-settings-card" data-settings-panel="devices" style="display:none;">
             <div class="settings-card-head">
               <h3>إعدادات تطبيق الكمبيوتر</h3>
               <span class="settings-sub" id="desktop-app-version-label">تطبيق A3MELY لنظام Windows</span>
@@ -343,7 +340,7 @@
             </div>
           </div>
 
-          <div class="card settings-card" id="android-app-settings-card" style="display:none;">
+          <div class="card settings-card" id="android-app-settings-card" data-settings-panel="devices" style="display:none;">
             <div class="settings-card-head">
               <h3>إعدادات وصلاحيات تطبيق الموبايل</h3>
               <span class="settings-sub" id="android-app-version-label">تطبيق A3MELY لنظام Android</span>
@@ -374,7 +371,7 @@
             </div>
           </div>
 
-          <div class="card settings-card">
+          <div class="card settings-card" data-settings-panel="general">
             <div class="settings-card-head">
               <h3>ملخص حسابك</h3>
               <span class="settings-sub">المعلومات الأساسية المحفوظة لحسابك</span>
@@ -382,7 +379,7 @@
             <div class="dossier-list" id="dossier-list"></div>
           </div>
 
-          <div class="card settings-card" id="admin-telemetry-card" style="display:none;">
+          <div class="card settings-card" id="admin-telemetry-card" data-settings-panel="admin" style="display:none;">
             <div class="admin-head-row">
               <div class="settings-card-head" style="margin-bottom:0;">
                 <h3>إدارة الميزات والتتبع</h3>
@@ -398,7 +395,7 @@
             <div class="admin-stats-grid" id="admin-stats-grid"></div>
           </div>
 
-          <div class="card settings-card" data-feature="proactive_alerts">
+          <div class="card settings-card" data-feature="proactive_alerts" data-settings-panel="general">
             <div class="settings-card-head">
               <h3>المبادرة والإشعارات</h3>
               <span class="settings-sub">تنبيهات ذكية ومتابعة تلقائية لمهامك ومواعيدك</span>
@@ -429,7 +426,7 @@
             </div>
           </div>
 
-          <div class="card settings-card">
+          <div class="card settings-card" data-settings-panel="general">
             <div class="settings-card-head">
               <h3>المظهر والتوقيت</h3>
             </div>

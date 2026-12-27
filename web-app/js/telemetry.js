@@ -196,7 +196,8 @@ function renderAdminPanelData(data, tok, { card, kpiHost, flagsHost, statsHost, 
   isAdminUser = true;
   applyAdminVisibilityToDom();
   bindAdminActions();
-  card.style.display = '';
+  const activeTab = document.querySelector('#settings-tabs .active')?.dataset.settingsTab;
+  card.style.display = activeTab === 'admin' ? '' : 'none';
   if (emailBadge) {
     const idTag = data.admin_uid ? `ID: ${data.admin_uid}` : '';
     emailBadge.textContent = [data.admin_email, idTag].filter(Boolean).join(' · ');

@@ -23,7 +23,15 @@ export function buildVoiceCallHtml() {
         </svg>
       </button>
       <div class="vc-capsule">
-        <span class="vc-capsule-text" id="vc-status">جاري الاتصال...</span>
+        <form class="vc-capsule-form" id="vc-text-form">
+          <input
+            type="text"
+            class="vc-capsule-input"
+            id="vc-text-input"
+            placeholder="بيسمعك..."
+            autocomplete="off"
+          />
+        </form>
         <button type="button" class="vc-stop-btn" id="vc-hangup-btn" title="إيقاف المكالمة" aria-label="إيقاف">
           <span class="vc-stop-sq"></span>
         </button>
@@ -38,10 +46,10 @@ export function buildVoiceCallHtml() {
 }
 
 export function setCallStatus(overlay, text, isErr = false) {
-  const el = overlay?.querySelector('#vc-status');
-  if (!el) return;
-  el.textContent = text || 'بيسمعك...';
-  el.classList.toggle('is-err', !!isErr);
+  const input = overlay?.querySelector('#vc-text-input');
+  if (!input) return;
+  input.placeholder = text || 'بيسمعك...';
+  input.classList.toggle('is-err', !!isErr);
 }
 
 export function updateWaveBars(overlay, rms) {

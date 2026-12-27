@@ -63,49 +63,49 @@
   --orb-scale: 1;
   position: relative;
   z-index: 2;
-  width: 44px;
-  height: 44px;
-  margin-bottom: -10px;
+  width: 40px;
+  height: 40px;
+  margin-bottom: -9px;
   border-radius: 50%;
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.22);
   padding: 0;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 32% 28%, #5eead4 0%, #38bdf8 42%, #2563eb 78%, #1d4ed8 100%);
-  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.42), 0 0 0 3px rgba(56, 189, 248, 0.22);
+  background: radial-gradient(circle at 32% 28%, #52525b 0%, #27272a 48%, #09090b 100%);
+  box-shadow: 0 6px 18px rgba(9, 9, 11, 0.34), 0 0 0 2.5px rgba(24, 24, 27, 0.10);
   transform: scale(var(--orb-scale));
   transition: transform 0.09s ease-out, box-shadow 0.2s ease, filter 0.2s ease;
 }
 
 .vc-ai-orb:hover {
-  filter: brightness(1.07);
+  filter: brightness(1.12);
 }
 
 .vc-ai-orb.is-muted {
-  background: radial-gradient(circle at 35% 30%, #9ca3af 0%, #52525b 70%, #27272a 100%);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  background: radial-gradient(circle at 35% 30%, #a1a1aa 0%, #71717a 70%, #3f3f46 100%);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.20);
 }
 
 .vc-orb-glow {
   position: absolute;
   inset: -4px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(56, 189, 248, 0.35), transparent 70%);
+  background: radial-gradient(circle, rgba(161, 161, 170, 0.22), transparent 70%);
   pointer-events: none;
 }
 
 .vc-orb-mark {
-  width: 18px;
-  height: 18px;
-  color: rgba(15, 23, 42, 0.65);
+  width: 16px;
+  height: 16px;
+  color: rgba(255, 255, 255, 0.92);
   transform: rotate(-18deg);
   pointer-events: none;
 }
 
 .vc-ai-orb.is-muted .vc-orb-mark {
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .vc-orb-stack.is-running .vc-ai-orb {
@@ -113,12 +113,12 @@
 }
 
 .vc-orb-stack.is-speaking .vc-ai-orb {
-  box-shadow: 0 6px 24px rgba(56, 189, 248, 0.58), 0 0 0 4px rgba(56, 189, 248, 0.28);
+  box-shadow: 0 6px 22px rgba(24, 24, 27, 0.45), 0 0 0 3.5px rgba(113, 113, 122, 0.24);
 }
 
 @keyframes vcOrbPulse {
-  0%, 100% { box-shadow: 0 6px 18px rgba(37, 99, 235, 0.38), 0 0 0 2px rgba(56, 189, 248, 0.24); }
-  50% { box-shadow: 0 8px 26px rgba(16, 185, 129, 0.52), 0 0 0 6px rgba(16, 185, 129, 0.18); }
+  0%, 100% { box-shadow: 0 6px 16px rgba(9, 9, 11, 0.32), 0 0 0 2px rgba(16, 185, 129, 0.22); }
+  50% { box-shadow: 0 8px 22px rgba(16, 185, 129, 0.36), 0 0 0 5px rgba(16, 185, 129, 0.14); }
 }
 
 .vc-capsule {
@@ -126,38 +126,56 @@
   z-index: 1;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  min-width: 154px;
-  max-width: min(270px, calc(100vw - 28px));
+  gap: 8px;
+  width: 196px;
+  max-width: calc(100vw - 28px);
   height: 36px;
-  padding: 4px 5px 4px 14px;
+  padding: 4px 5px 4px 13px;
   border-radius: 999px;
-  background: rgba(244, 244, 247, 0.86);
-  backdrop-filter: blur(22px) saturate(1.5);
-  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  background: rgba(248, 248, 250, 0.92);
+  backdrop-filter: blur(22px) saturate(1.4);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
   border: 1px solid rgba(15, 23, 42, 0.12);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.05);
+  transition: width 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease;
+}
+
+.vc-capsule:focus-within {
+  width: 268px;
+  border-color: rgba(24, 24, 27, 0.28);
 }
 
 [data-theme="dark"] .vc-capsule {
-  background: rgba(34, 34, 38, 0.86);
+  background: rgba(28, 28, 32, 0.90);
   border-color: rgba(255, 255, 255, 0.14);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
-.vc-capsule-text {
+.vc-capsule-form {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
+}
+
+.vc-capsule-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-family: inherit;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text-primary, #111827);
-  letter-spacing: -0.01em;
+  padding: 2px 0;
 }
 
-.vc-capsule-text.is-err {
+.vc-capsule-input::placeholder {
+  color: var(--text-muted, #52525b);
+  font-weight: 500;
+}
+
+.vc-capsule-input.is-err::placeholder {
   color: var(--brand-danger, #dc2626);
 }
 

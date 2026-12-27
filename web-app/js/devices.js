@@ -274,7 +274,7 @@ export async function triggerAndroidAutoPair(silent = false) {
     const res = await fetch(`${getApiBase()}/api/web/devices/pair`, {
       method: 'POST',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ device_type: 'phone' }),
+      body: JSON.stringify({ device: 'phone', force_new: true }),
     });
     const data = await res.json();
     if (data?.ok && data?.code) {
@@ -343,17 +343,41 @@ export function initAndroidNativeFeel() {
   } catch (_) {}
 }
 
+let _activeSettingsTab = 'general';
+
+export function applySettingsTab(tabName) {
+  _activeSettingsTab = tabName || 'general';
+  document.querySelectorAll('#settings-tabs [data-settings-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.settingsTab === _activeSettingsTab);
+  });
+  document.querySelectorAll('[data-settings-panel]').forEach((panel) => {
+    const target = panel.dataset.settingsPanel;
+    if (panel.id === 'desktop-app-settings-card') {
+      panel.style.display = target === _activeSettingsTab && Boolean(window.pywebview?.api?.get_desktop_settings) ? 'block' : 'none';
+      return;
+    }
+    if (panel.id === 'android-app-settings-card') {
+      panel.style.display = target === _activeSettingsTab && hasAndroidAppBridge() ? 'block' : 'none';
+      return;
+    }
+    if (panel.id === 'admin-telemetry-card') {
+      const isAdminTabVisible = document.querySelector('#settings-tabs [data-settings-tab="admin"]')?.style.display !== 'none';
+      panel.style.display = target === _activeSettingsTab && isAdminTabVisible ? 'block' : 'none';
+      return;
+    }
+    panel.style.display = target === _activeSettingsTab ? '' : 'none';
+  });
+}
+
 export function initWebDevicesSettings() {
-  const pcBtn = document.getElementById('dev-pc-pair-btn');
-  const phBtn = document.getElementById('dev-phone-pair-btn');
-  if (pcBtn && pcBtn.dataset.bound !== '1') {
-    pcBtn.dataset.bound = '1';
-    pcBtn.addEventListener('click', () => generatePairCode('pc', 'dev-pc-code-box'));
+  const tabsEl = document.getElementById('settings-tabs');
+  if (tabsEl && tabsEl.dataset.bound !== '1') {
+    tabsEl.dataset.bound = '1';
+    tabsEl.querySelectorAll('[data-settings-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => applySettingsTab(btn.dataset.settingsTab));
+    });
   }
-  if (phBtn && phBtn.dataset.bound !== '1') {
-    phBtn.dataset.bound = '1';
-    phBtn.addEventListener('click', () => generatePairCode('phone', 'dev-phone-code-box'));
-  }
+  applySettingsTab(_activeSettingsTab);
   refreshWebDevicesStatus();
   initDesktopNativeFeel();
   initAndroidNativeFeel();
@@ -362,15 +386,18 @@ export function initWebDevicesSettings() {
     initDesktopNativeFeel();
     refreshWebDevicesStatus();
     syncDesktopAppAutoPair();
+    applySettingsTab(_activeSettingsTab);
   });
   window.addEventListener('a3melyandroidready', () => {
     initAndroidNativeFeel();
     refreshWebDevicesStatus();
+    applySettingsTab(_activeSettingsTab);
   });
   setTimeout(() => {
     initDesktopNativeFeel();
     initAndroidNativeFeel();
     refreshWebDevicesStatus();
     syncDesktopAppAutoPair();
+    applySettingsTab(_activeSettingsTab);
   }, 2500);
 }
