@@ -36,14 +36,59 @@ public class FloatingVoiceService extends Service {
     private boolean dismissVisible = false;
     private boolean callCapsuleMode = false;
     private boolean callMuted = false;
+    private boolean callCollapsed = false;
+    private static volatile FloatingVoiceService liveInstance;
+    private android.widget.EditText liveInputView;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+
+    public static void updateLiveStatus(final String text, final boolean isErr) {
+        final FloatingVoiceService svc = liveInstance;
+        if (svc == null) return;
+        svc.uiHandler.post(() -> {
+            if (svc.liveInputView != null && svc.liveInputView.getText().length() == 0) {
+                svc.liveInputView.setHint((text == null || text.trim().isEmpty()) ? "بيسمعك..." : text.trim());
+                svc.liveInputView.setHintTextColor(Color.parseColor(isErr ? "#DC2626" : "#52525B"));
+            }
+        });
+    }
+
+    private void startCallForegroundIfNeeded() {
+        try {
+            String chId = "a3mely_call_live_ch";
+            android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null && android.os.Build.VERSION.SDK_INT >= 26) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        chId, "مكالمة اعملي المباشرة", android.app.NotificationManager.IMPORTANCE_LOW
+                );
+                nm.createNotificationChannel(ch);
+            }
+            android.app.Notification notif = (android.os.Build.VERSION.SDK_INT >= 26
+                    ? new android.app.Notification.Builder(this, chId)
+                    : new android.app.Notification.Builder(this))
+                    .setContentTitle("A3MELY — المكالمة المباشرة نشطة")
+                    .setContentText("المايك والتحكم الصوتي شغالين فوق التطبيقات")
+                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .setOngoing(true)
+                    .build();
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                startForeground(7702, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            } else {
+                startForeground(7702, notif);
+            }
+        } catch (Exception ignored) {}
+    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        liveInstance = this;
         if (!Settings.canDrawOverlays(this)) {
             stopSelf();
             return START_NOT_STICKY;
         }
         boolean wantCallMode = intent != null && intent.getBooleanExtra("call_mode", false);
+        if (wantCallMode) {
+            startCallForegroundIfNeeded();
+        }
         if (bubbleView != null && wantCallMode != callCapsuleMode) {
             try {
                 if (wm != null) wm.removeView(bubbleView);
@@ -69,7 +114,7 @@ public class FloatingVoiceService extends Service {
         android.widget.LinearLayout pill = new android.widget.LinearLayout(this);
         pill.setOrientation(android.widget.LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(Math.round(8 * d), Math.round(5 * d), Math.round(6 * d), Math.round(5 * d));
+        pill.setPadding(Math.round(6 * d), Math.round(5 * d), Math.round(6 * d), Math.round(5 * d));
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
         bg.setColor(Color.parseColor("#F2F8F8FA"));
         bg.setCornerRadius(999 * d);
@@ -77,17 +122,31 @@ public class FloatingVoiceService extends Service {
         pill.setBackground(bg);
         pill.setElevation(10f * d);
 
-        int orbPx = Math.round(28 * d);
+        int orbPx = Math.round(30 * d);
         MicBubbleView orb = new MicBubbleView(this);
-        android.widget.LinearLayout.LayoutParams orbLp = new android.widget.LinearLayout.LayoutParams(orbPx, orbPx);
-        pill.addView(orb, orbLp);
+        pill.addView(orb, new android.widget.LinearLayout.LayoutParams(orbPx, orbPx));
 
-        android.widget.TextView lbl = new android.widget.TextView(this);
-        lbl.setText("بيسمعك...");
-        lbl.setTextColor(Color.parseColor("#18181B"));
-        lbl.setTextSize(12f);
-        lbl.setPadding(Math.round(8 * d), 0, Math.round(8 * d), 0);
-        pill.addView(lbl);
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setHint("بيسمعك...");
+        input.setHintTextColor(Color.parseColor("#52525B"));
+        input.setTextColor(Color.parseColor("#111827"));
+        input.setTextSize(12.5f);
+        input.setSingleLine(true);
+        input.setBackground(null);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+        input.setPadding(Math.round(8 * d), 0, Math.round(6 * d), 0);
+        input.setMinWidth(Math.round(108 * d));
+        input.setMaxWidth(Math.round(170 * d));
+        liveInputView = input;
+        pill.addView(input);
+
+        android.widget.TextView miniBtn = new android.widget.TextView(this);
+        miniBtn.setText("–");
+        miniBtn.setTextColor(Color.parseColor("#52525B"));
+        miniBtn.setTextSize(15f);
+        miniBtn.setGravity(Gravity.CENTER);
+        int miniPx = Math.round(24 * d);
+        pill.addView(miniBtn, new android.widget.LinearLayout.LayoutParams(miniPx, miniPx));
 
         android.widget.TextView stopBtn = new android.widget.TextView(this);
         stopBtn.setText("■");
@@ -101,7 +160,7 @@ public class FloatingVoiceService extends Service {
         int stopPx = Math.round(26 * d);
         pill.addView(stopBtn, new android.widget.LinearLayout.LayoutParams(stopPx, stopPx));
 
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+        final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -111,9 +170,44 @@ public class FloatingVoiceService extends Service {
         lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         lp.y = Math.round(28 * d);
 
+        input.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+                try { wm.updateViewLayout(pill, lp); } catch (Exception ignored) {}
+                input.requestFocus();
+            }
+            return false;
+        });
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            String txt = input.getText().toString().trim();
+            if (!txt.isEmpty()) {
+                A3melyWebAppActivity.triggerCallText(txt);
+                input.setText("");
+            }
+            lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+            try { wm.updateViewLayout(pill, lp); } catch (Exception ignored) {}
+            return true;
+        });
+
+        miniBtn.setOnClickListener(v -> {
+            callCollapsed = true;
+            input.setVisibility(View.GONE);
+            miniBtn.setVisibility(View.GONE);
+            stopBtn.setVisibility(View.GONE);
+            lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+            try { wm.updateViewLayout(pill, lp); } catch (Exception ignored) {}
+        });
+
         orb.setOnClickListener(v -> {
+            if (callCollapsed) {
+                callCollapsed = false;
+                input.setVisibility(View.VISIBLE);
+                miniBtn.setVisibility(View.VISIBLE);
+                stopBtn.setVisibility(View.VISIBLE);
+                return;
+            }
             callMuted = !callMuted;
-            lbl.setText(callMuted ? "مكتوم" : "بيسمعك...");
+            input.setHint(callMuted ? "المايك مكتوم" : "بيسمعك...");
             A3melyWebAppActivity.triggerCallToggleMute();
         });
         stopBtn.setOnClickListener(v -> {

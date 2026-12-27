@@ -53,7 +53,7 @@ public class A3melyWebAppActivity extends Activity {
 
     private static final String APP_URL = "https://a3mely-ai.vercel.app/";
     private static final String TRUSTED_HOST = "a3mely-ai.vercel.app";
-    private static final int APP_VERSION_CODE = 68;
+    private static final int APP_VERSION_CODE = 69;
     private static final int REQ_MEDIA_PERMS = 4091;
     private static final String KEY_OVERLAY_ENABLED = FloatingVoiceService.KEY_BUBBLE_ENABLED;
     private volatile boolean callActive = false;
@@ -478,13 +478,30 @@ public class A3melyWebAppActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        // Show the matching floating Call Capsule ONLY when leaving A3MELY onto other apps!
+        // Start Foreground MICROPHONE Call Capsule ONLY when leaving A3MELY onto other apps
+        // so the live Voice Call mic + WebSocket stay 100% active in background!
         if (callActive && Settings.canDrawOverlays(this)) {
             try {
                 Intent i = new Intent(this, FloatingVoiceService.class);
                 i.putExtra("call_mode", true);
-                startService(i);
+                if (Build.VERSION.SDK_INT >= 26) {
+                    startForegroundService(i);
+                } else {
+                    startService(i);
+                }
             } catch (Exception ignored) {}
+        }
+    }
+
+    public static void triggerCallText(String text) {
+        A3melyWebAppActivity inst = activeInstance;
+        if (inst != null && text != null && !text.trim().isEmpty()) {
+            final String safe = JSONObject.quote(text.trim());
+            inst.mainHandler.post(() -> {
+                if (inst.webView != null) {
+                    inst.webView.evaluateJavascript("if(window.__a3melyCallText){window.__a3melyCallText(" + safe + ");}", null);
+                }
+            });
         }
     }
 
@@ -590,6 +607,13 @@ public class A3melyWebAppActivity extends Activity {
         public void toggleFloatingOverlay(boolean enabled) {
             if (isTrustedAppUrl(host.currentLoadedUrl)) {
                 host.handleToggleFloatingOverlay(enabled);
+            }
+        }
+
+        @JavascriptInterface
+        public void updateCallStatus(String text, boolean isErr) {
+            if (isTrustedAppUrl(host.currentLoadedUrl)) {
+                FloatingVoiceService.updateLiveStatus(text, isErr);
             }
         }
 

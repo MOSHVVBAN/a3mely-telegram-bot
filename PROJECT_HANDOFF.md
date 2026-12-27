@@ -1,7 +1,7 @@
 # A3MELY | اعملي — Master Project Handoff & AI Architecture Guide
 
 > **AI QUICKSTART & TOKEN-SAVER RULES:**
-> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v68.0`**, **Windows Desktop App `v5.12` (`ver=45`, Tauri v2 Rust `~6.4 MB`)**, **138 automated tests**).
+> 1. **Single Source of Truth:** Every path, version, table, Android/PC action, and invariant below reflects the exact live codebase (**APK `v69.0`**, **Windows Desktop App `v5.12` (`ver=45`, Tauri v2 Rust `~6.4 MB`)**, **138 automated tests**).
 > 2. **Zero Wasteful Reading:** Use the Directory Map below to jump directly to the exact file, and use `grep -n` for exact line numbers — NEVER read unrelated files.
 > 3. **Strict Modularity Rule:** Keep every new or modified module small and focused (~150–350 lines; **strictly `< 500` lines for ALL production `.py` files**, `< 400` enforced by test for `pc/` & `pc-agent/`). NEVER build monoliths! When splitting an existing module, keep a thin backward-compatible facade at the original path so imports and tests never break.
 

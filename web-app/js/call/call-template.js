@@ -51,16 +51,21 @@ export function buildVoiceCallHtml() {
 
 export function setCallStatus(overlay, text, isErr = false) {
   const input = overlay?.querySelector('#vc-text-input');
-  if (!input) return;
-  input.placeholder = text || 'بيسمعك...';
-  input.classList.toggle('is-err', !!isErr);
+  if (input) {
+    input.placeholder = text || 'بيسمعك...';
+    input.classList.toggle('is-err', !!isErr);
+  }
+  try { window.A3melyAndroid?.updateCallStatus?.(text || 'بيسمعك...', !!isErr); } catch (_) {}
 }
 
 let _feedbackTimer = null;
 export function showCallFeedback(overlay, text, isErr = false) {
   const el = overlay?.querySelector('#vc-feedback-toast');
-  if (!el) return;
   const clean = String(text || '').trim();
+  try {
+    if (clean) window.A3melyAndroid?.updateCallStatus?.(clean.slice(0, 48), !!isErr);
+  } catch (_) {}
+  if (!el) return;
   if (!clean) {
     el.classList.remove('is-visible', 'is-err');
     el.textContent = '';
