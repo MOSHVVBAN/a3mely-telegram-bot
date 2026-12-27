@@ -389,3 +389,17 @@ pub fn window_control(action: &str, query: &str) -> (bool, String, Value) {
     let _ = query;
     (false, format!("أمر نوافذ غير معروف: {}", act), json!({}))
 }
+
+pub fn list_open_windows() -> (bool, String, Value) {
+    let wins: Vec<String> = enumerate_visible_windows()
+        .into_iter()
+        .map(|w| w.title.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .take(35)
+        .collect();
+    (
+        true,
+        format!("يوجد {} نافذة مفتوحة حالياً على الكمبيوتر.", wins.len()),
+        json!({ "windows": wins }),
+    )
+}

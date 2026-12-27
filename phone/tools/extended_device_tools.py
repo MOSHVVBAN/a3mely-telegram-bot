@@ -206,8 +206,62 @@ def build_extended_device_tools(user_id: int, _mark, bot=None, chat_id: int = 0)
         _, msg = await send_command_to_phone(user_id, "bg_task_run", params, timeout_sec=16.0)
         return msg
 
+    async def control_phone_media_brightness_and_calendar(
+        category: str,
+        action: str = "",
+        level: int = -1,
+        title: str = "",
+        description: str = "",
+        location: str = "",
+        start_ms: int = 0,
+        end_ms: int = 0,
+    ) -> str:
+        """Control Android phone media/volume, screen brightness, calendar events, and live device stats.
+        - category='media': action='play_pause'|'next'|'prev'|'mute'|'unmute'|'volume_up'|'volume_down'|'set_volume'|'get_volume', optional `level` (0-100).
+        - category='brightness': action='get'|'set'|'up'|'down', optional `level` (0-100).
+        - category='calendar': action='add' (with `title`, optional `description`, `location`, `start_ms`, `end_ms`) or 'open'.
+        - category='stats': get live phone battery, charging state, Wi-Fi, RAM, free storage, and volume."""
+        cat = (category or "").strip().lower()
+        act = (action or "").strip().lower()
+        _mark("control_phone_media_brightness_and_calendar", category=cat, action=act)
+
+        if cat == "media":
+            params: dict = {"media_action": act or "play_pause"}
+            if int(level) >= 0:
+                params["level"] = max(0, min(100, int(level)))
+            _, msg = await send_command_to_phone(user_id, "media_control", params, timeout_sec=14.0)
+            return msg
+
+        if cat == "brightness":
+            params = {"brightness_action": act or "get"}
+            if int(level) >= 0:
+                params["level"] = max(0, min(100, int(level)))
+            _, msg = await send_command_to_phone(user_id, "brightness_control", params, timeout_sec=14.0)
+            return msg
+
+        if cat == "calendar":
+            if act in ("open", "list", "show", ""):
+                _, msg = await send_command_to_phone(user_id, "calendar_open", {}, timeout_sec=14.0)
+                return msg
+            params = {
+                "title": (title or "").strip()[:120],
+                "description": (description or "").strip()[:400],
+                "location": (location or "").strip()[:120],
+                "start_ms": max(0, int(start_ms or 0)),
+                "end_ms": max(0, int(end_ms or 0)),
+            }
+            _, msg = await send_command_to_phone(user_id, "calendar_add", params, timeout_sec=14.0)
+            return msg
+
+        if cat == "stats":
+            _, msg = await send_command_to_phone(user_id, "device_stats", {}, timeout_sec=14.0)
+            return msg
+
+        return f"⚠️ فئة غير معروفة للهاتف: {cat}"
+
     return [
         manage_phone_local_files,
         manage_phone_sms_and_contacts,
         manage_phone_background_tasks,
+        control_phone_media_brightness_and_calendar,
     ]

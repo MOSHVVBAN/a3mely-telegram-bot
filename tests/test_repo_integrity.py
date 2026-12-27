@@ -163,6 +163,71 @@ class TestRepoIntegrity(unittest.TestCase):
         self.assertEqual(ver_rs, ver_py, "PC_AGENT_VERSION (Rust) != LATEST_PC_AGENT_VERSION (Python)")
         self.assertEqual(ver_rs, ver_wf, "PC_AGENT_VERSION (Rust) != version_code (build_desktop_tauri.yml)")
 
+        # Phase 1 parity & security invariants: all server PC actions wired + SSRF/traversal/secret guards
+        win_actions_rs = (tauri_src / "win_actions.rs").read_text(encoding="utf-8")
+        for req_action in (
+            '"apps_list"', '"windows_list"', '"files_list"', '"files_search"',
+            '"files_read"', '"files_fetch"', '"clipboard_get"', '"clipboard_set"',
+            '"copilot_popup"', '"notes_action"', '"sleep"', '"shutdown"',
+            '"restart"', '"cancel_power"', '"focus_mode"', '"alarm_set"',
+            '"timer_set"', '"alarm_list"', '"alarm_cancel"', '"study_session"',
+            '"web_read"', '"web_hitl_handoff"', '"self_update"',
+        ):
+            self.assertIn(req_action, win_actions_rs, f"Missing PC action {req_action} in win_actions.rs")
+
+        ws_rs = (tauri_src / "win_workspace.rs").read_text(encoding="utf-8")
+        self.assertIn("starts_with(root_canon)", ws_rs, "win_workspace.rs must enforce canonical root containment")
+        edge_rs = (tauri_src / "win_web_edge.rs").read_text(encoding="utf-8")
+        self.assertIn("is_private_or_local_ip", edge_rs, "win_web_edge.rs must enforce SSRF private-IP guard")
+        clip_rs = (tauri_src / "win_notes_clip.rs").read_text(encoding="utf-8")
+        self.assertIn("contains_sensitive_secret", clip_rs, "win_notes_clip.rs must filter clipboard secrets")
+
+    def test_android_apk_security_version_sync_and_java_hygiene(self) -> None:
+        import re
+
+        android_dir = _ROOT / "android-app"
+        manifest = (android_dir / "AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertNotIn("BIND_NOTIFICATION_LISTENER_SERVICE", manifest)
+        self.assertNotIn("BIND_ACCESSIBILITY_SERVICE", manifest)
+        self.assertIn('android:allowBackup="false"', manifest)
+        self.assertIn("A3melyWebAppActivity", manifest)
+
+        java_dir = android_dir / "src" / "ai" / "vora" / "a3mely"
+        for jf in sorted(java_dir.glob("*.java")):
+            txt = jf.read_text(encoding="utf-8")
+            self.assertNotIn("import androidx.", txt, f"Banned AndroidX import in {jf.name}")
+            # Single-pass strip of strings/chars/comments so "https://..." isn't treated as a // comment
+            cleaned = re.sub(
+                r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*.*?\*/',
+                "",
+                txt,
+                flags=re.DOTALL,
+            )
+            self.assertEqual(cleaned.count("{"), cleaned.count("}"), f"Unbalanced braces in {jf.name}")
+            self.assertEqual(cleaned.count("("), cleaned.count(")"), f"Unbalanced parens in {jf.name}")
+
+        ver_manifest = int(re.search(r'android:versionCode="(\d+)"', manifest).group(1))
+        bridge_java = (java_dir / "BridgeService.java").read_text(encoding="utf-8")
+        main_java = (java_dir / "MainActivity.java").read_text(encoding="utf-8")
+        web_java = (java_dir / "A3melyWebAppActivity.java").read_text(encoding="utf-8")
+        bridge_py = (_ROOT / "phone" / "android_bridge.py").read_text(encoding="utf-8")
+
+        ver_bridge = int(re.search(r"APP_VERSION_CODE\s*=\s*(\d+)", bridge_java).group(1))
+        ver_main = int(re.search(r'info\.put\("ver",\s*(\d+)\)', main_java).group(1))
+        ver_web = int(re.search(r"APP_VERSION_CODE\s*=\s*(\d+)", web_java).group(1))
+        ver_py = int(re.search(r"LATEST_APK_VERSION\s*=\s*(\d+)", bridge_py).group(1))
+
+        self.assertEqual(ver_manifest, ver_bridge, "AndroidManifest versionCode != BridgeService APP_VERSION_CODE")
+        self.assertEqual(ver_manifest, ver_main, "AndroidManifest versionCode != MainActivity ver")
+        self.assertEqual(ver_manifest, ver_web, "AndroidManifest versionCode != A3melyWebAppActivity APP_VERSION_CODE")
+        self.assertEqual(ver_manifest, ver_py, "AndroidManifest versionCode != phone/android_bridge.py LATEST_APK_VERSION")
+
+        # Hardened WebView origin-lock checks
+        self.assertIn("isTrustedAppUrl", web_java)
+        self.assertIn("setAllowFileAccess(false)", web_java)
+        self.assertIn("MIXED_CONTENT_NEVER_ALLOW", web_java)
+        self.assertIn("ALLOWED_LOCAL_ACTIONS", web_java)
+
 
 if __name__ == "__main__":
     unittest.main()

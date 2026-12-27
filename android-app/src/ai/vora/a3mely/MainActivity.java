@@ -155,6 +155,12 @@ public class MainActivity extends Activity {
         pairInputBox.addView(pairBtn);
         pairCard.addView(pairInputBox);
 
+        Button openWebAppBtn = makePrimaryBtn("💬 فتح شات ومكالمة اعملي");
+        LinearLayout.LayoutParams webLp = new LinearLayout.LayoutParams(-1, -2);
+        webLp.setMargins(0, dp(10), 0, dp(8));
+        openWebAppBtn.setOnClickListener(v -> startActivity(new Intent(this, A3melyWebAppActivity.class)));
+        pairCard.addView(openWebAppBtn, webLp);
+
         repairToggleBtn = makeOutlineBtn("");
         repairToggleBtn.setTextColor(Color.parseColor("#4B5563"));
         repairToggleBtn.setOnClickListener(v -> {
@@ -547,7 +553,7 @@ public class MainActivity extends Activity {
                     JSONObject info = new JSONObject();
                     info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
                     info.put("last_seen", System.currentTimeMillis() / 1000L);
-                    info.put("ver", 56);
+                    info.put("ver", 57);
                     info.put("paired", true);
                     URL infoUrl = new URL(SERVER_URL + "/devices/" + token + "/info.json");
                     HttpURLConnection ic = (HttpURLConnection) infoUrl.openConnection();

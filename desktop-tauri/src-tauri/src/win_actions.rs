@@ -2,12 +2,23 @@
 //! Delegates cleanly to modular sub-engines (`win_apps`, `win_files`, `win_media`, `win_input`, `win_capture`, `win_shell`).
 
 use crate::config::{AgentConfig, PC_AGENT_VERSION};
-use crate::win_apps::{resolve_app_target, AppTarget};
+use crate::updater::check_and_apply_update;
+use crate::win_alarms::{alarm_cancel, alarm_list, alarm_set, study_session, timer_set};
+use crate::win_apps::{list_installed_apps, resolve_app_target, AppTarget};
 use crate::win_capture::capture_screen_b64;
 use crate::win_files::file_open;
-use crate::win_input::{app_close, mouse_action, press_key_combo, type_unicode_text, window_control};
+use crate::win_input::{
+    active_window_title_for_telemetry, app_close, list_open_windows, mouse_action, press_key_combo,
+    type_unicode_text, window_control,
+};
 use crate::win_media::{brightness_control, media_control};
+use crate::win_notes_clip::{
+    clipboard_get, clipboard_set, copilot_popup, focus_mode, is_focus_mode_active, notes_action,
+    power_action,
+};
 use crate::win_shell::{has_control_chars, shell_open};
+use crate::win_web_edge::{web_hitl_handoff, web_read};
+use crate::win_workspace::{files_fetch, files_list, files_read, files_search};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::Command;
@@ -235,9 +246,118 @@ pub fn execute_action(cfg: &AgentConfig, action: &str, params: &Value) -> (bool,
                 "device_name": cfg.device_name,
                 "ver": PC_AGENT_VERSION,
                 "workspace_dir": cfg.workspace_dir,
-                "privacy_mode": cfg.privacy_mode
+                "privacy_mode": cfg.privacy_mode,
+                "active_window": active_window_title_for_telemetry(),
+                "focus_active": is_focus_mode_active()
             }),
         ),
+        "apps_list" | "apps_search" => {
+            let q = get_str("query");
+            let force = params
+                .get("force_refresh")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let lim = params.get("limit").and_then(|v| v.as_u64()).unwrap_or(35) as usize;
+            list_installed_apps(&q, force, lim)
+        }
+        "windows_list" => list_open_windows(),
+        "files_list" => files_list(&cfg.workspace_dir, &get_str("subpath")),
+        "files_search" => {
+            let extract = params
+                .get("extract_text")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let inc_top = params
+                .get("include_top_file")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            files_search(&cfg.workspace_dir, &get_str("query"), extract, inc_top)
+        }
+        "files_read" => files_read(&cfg.workspace_dir, &get_str("rel_path"), &get_str("query")),
+        "files_fetch" => files_fetch(&cfg.workspace_dir, &get_str("rel_path"), &get_str("query")),
+        "clipboard_get" => clipboard_get(cfg.privacy_mode),
+        "clipboard_set" => clipboard_set(&get_str("text").if_empty_then(|| get_str("copy_text"))),
+        "clipboard_watch" => {
+            let enabled = params
+                .get("enabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            (
+                true,
+                if enabled {
+                    "📋 تم تفعيل مراقبة الحافظة الذكية.".to_string()
+                } else {
+                    "📋 تم إيقاف مراقبة الحافظة الذكية.".to_string()
+                },
+                json!({ "clipboard_watch": enabled }),
+            )
+        }
+        "copilot_popup" => copilot_popup(
+            &get_str("title"),
+            &get_str("summary"),
+            &get_str("copy_text"),
+            params
+                .get("auto_copy")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        ),
+        "notes_action" => notes_action(
+            &get_str("notes_action").if_empty_then(|| get_str("sub_action")),
+            &get_str("title"),
+            &get_str("content"),
+        ),
+        "sleep" | "shutdown" | "restart" | "cancel_power" => {
+            let delay = params
+                .get("delay_minutes")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            power_action(&act, delay)
+        }
+        "focus_mode" => {
+            let mode = get_str("mode");
+            let mins = params.get("minutes").and_then(|v| v.as_i64()).unwrap_or(30);
+            focus_mode(&mode, mins)
+        }
+        "alarm_set" => alarm_set(
+            params.get("hour").and_then(|v| v.as_i64()).unwrap_or(-1),
+            params.get("minute").and_then(|v| v.as_i64()).unwrap_or(0),
+            &get_str("label"),
+            params
+                .get("repeat_daily")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        ),
+        "timer_set" => timer_set(
+            params.get("seconds").and_then(|v| v.as_i64()).unwrap_or(60),
+            &get_str("label"),
+            "timer",
+        ),
+        "alarm_list" => alarm_list(),
+        "alarm_cancel" => alarm_cancel(
+            &get_str("query").if_empty_then(|| get_str("label")),
+            params
+                .get("cancel_all")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        ),
+        "study_session" => study_session(
+            &get_str("mode"),
+            params.get("minutes").and_then(|v| v.as_i64()).unwrap_or(30),
+            &get_str("label"),
+            &get_str("url"),
+        ),
+        "web_read" => web_read(&get_str("url")),
+        "web_hitl_handoff" => web_hitl_handoff(&get_str("url"), &get_str("message")),
+        "self_update" => {
+            let res = check_and_apply_update(true);
+            let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            let msg = res
+                .get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("تم التحقق من التحديثات.")
+                .to_string();
+            (ok, msg, res)
+        }
         "app_launch" => app_launch(
             &get_str("query").if_empty_then(|| get_str("app_name")),
             &cfg.workspace_dir,

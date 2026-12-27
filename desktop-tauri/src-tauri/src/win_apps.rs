@@ -403,6 +403,48 @@ pub fn resolve_app_target(query: &str) -> Option<(String, AppTarget)> {
     where_exe_lookup(&no_art)
 }
 
+/// Lists or searches installed Windows apps from the cached Start Menu / UWP index.
+pub fn list_installed_apps(query: &str, force_refresh: bool, limit: usize) -> (bool, String, serde_json::Value) {
+    let entries = if force_refresh {
+        get_or_refresh_index(Some(Duration::from_secs(0)))
+    } else {
+        get_or_refresh_index(None)
+    };
+    let q_norm = normalize_text(query);
+    let q_comp = compact_alnum(&q_norm);
+    let cap = limit.clamp(1, 80);
+
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (name, target) in entries {
+        let name_norm = normalize_text(&name);
+        if !seen.insert(name_norm.clone()) {
+            continue;
+        }
+        if !q_norm.is_empty() {
+            let name_comp = compact_alnum(&name_norm);
+            if !name_norm.contains(&q_norm) && !name_comp.contains(&q_comp) {
+                continue;
+            }
+        }
+        let src = match target {
+            AppTarget::ShellAppId(_) => "uwp",
+            AppTarget::Direct(_) => "desktop",
+            AppTarget::StartCmd(_) => "system",
+        };
+        out.push(serde_json::json!({ "name": name, "source": src }));
+        if out.len() >= cap {
+            break;
+        }
+    }
+    let msg = if q_norm.is_empty() {
+        format!("تم العثور على {} تطبيق مثبت على الكمبيوتر.", out.len())
+    } else {
+        format!("تم العثور على {} تطبيق مطابق لـ «{}».", out.len(), query.trim())
+    };
+    (true, msg, serde_json::json!({ "apps": out }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

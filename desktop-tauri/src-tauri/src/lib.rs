@@ -6,6 +6,7 @@ mod native_mic;
 mod relay;
 mod updater;
 mod win_actions;
+mod win_alarms;
 mod win_app_catalog;
 mod win_apps;
 mod win_capture;
@@ -13,7 +14,10 @@ mod win_files;
 mod win_hid;
 mod win_input;
 mod win_media;
+mod win_notes_clip;
 mod win_shell;
+mod win_web_edge;
+mod win_workspace;
 
 use commands::{dispatch_toast_notification, is_trusted_url, AppState, TRUSTED_HOST};
 use config::{load_config, PC_AGENT_VERSION, PC_AGENT_VERSION_NAME};
@@ -261,6 +265,7 @@ pub fn run() {
 
             log_info(&format!("Starting A3MELY Desktop v{} (ver={})", PC_AGENT_VERSION_NAME, PC_AGENT_VERSION));
             spawn_relay_loop(cfg.clone());
+            win_alarms::spawn_alarm_loop();
             win_apps::warmup_app_index();
 
             let open_item = MenuItem::with_id(app, "open", "فتح A3MELY (Ctrl+Shift+A)", true, None::<&str>)?;

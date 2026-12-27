@@ -217,6 +217,46 @@ async function initDesktopSettingsCard() {
   } catch (_) {}
 }
 
+const _androidPending = new Map();
+let _androidSeq = 0;
+
+if (typeof window !== 'undefined') {
+  window.__a3melyAndroidResult = (reqId, payload) => {
+    const entry = _androidPending.get(reqId);
+    if (!entry) return;
+    _androidPending.delete(reqId);
+    clearTimeout(entry.timer);
+    entry.resolve(payload || { ok: false, message: 'No response' });
+  };
+}
+
+export function hasAndroidAppBridge() {
+  return !!(window.A3melyAndroid && typeof window.A3melyAndroid.executeLocalAction === 'function');
+}
+
+export function runLocalAndroidAction(action, params = {}) {
+  if (!hasAndroidAppBridge()) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const reqId = `andr_${Date.now()}_${++_androidSeq}`;
+    const timer = setTimeout(() => {
+      _androidPending.delete(reqId);
+      resolve({ ok: false, message: 'انتهى وقت التنفيذ المحلي على الهاتف.' });
+    }, 6000);
+    _androidPending.set(reqId, { resolve, timer });
+    try {
+      window.A3melyAndroid.executeLocalAction(reqId, String(action || ''), JSON.stringify(params || {}));
+    } catch (_) {
+      clearTimeout(timer);
+      _androidPending.delete(reqId);
+      resolve(null);
+    }
+  });
+}
+
+if (typeof window !== 'undefined') {
+  window.runLocalAndroidAction = runLocalAndroidAction;
+}
+
 export function initWebDevicesSettings() {
   const pcBtn = document.getElementById('dev-pc-pair-btn');
   const phBtn = document.getElementById('dev-phone-pair-btn');
@@ -235,6 +275,9 @@ export function initWebDevicesSettings() {
     initDesktopNativeFeel();
     refreshWebDevicesStatus();
     syncDesktopAppAutoPair();
+  });
+  window.addEventListener('a3melyandroidready', () => {
+    refreshWebDevicesStatus();
   });
   setTimeout(() => {
     initDesktopNativeFeel();

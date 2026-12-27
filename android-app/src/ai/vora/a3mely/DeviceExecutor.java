@@ -297,6 +297,17 @@ public class DeviceExecutor {
                     return BackgroundTaskRunner.listTasks(ctx);
                 case "bg_task_cancel":
                     return BackgroundTaskRunner.cancelTask(ctx, params.optString("task_id", ""));
+                case "media_control":
+                    return DeviceMediaCalendarHelper.mediaControl(ctx, params);
+                case "brightness_control":
+                    return DeviceMediaCalendarHelper.brightnessControl(ctx, params);
+                case "calendar_add":
+                    return DeviceMediaCalendarHelper.calendarAdd(ctx, params);
+                case "calendar_open":
+                case "calendar_list":
+                    return DeviceMediaCalendarHelper.calendarOpen(ctx);
+                case "device_stats":
+                    return DeviceMediaCalendarHelper.deviceStats(ctx);
                 default:
                     return new ExecResult(false, "أمر غير معروف: " + action);
             }
