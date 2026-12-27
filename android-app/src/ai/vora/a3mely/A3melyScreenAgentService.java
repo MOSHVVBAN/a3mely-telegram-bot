@@ -92,6 +92,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
             List<AccessibilityWindowInfo> windows = svc.getWindows();
             if (windows != null) {
                 AccessibilityNodeInfo bestNonSelf = null;
+                int bestLayer = Integer.MIN_VALUE;
                 AccessibilityNodeInfo fallbackApp = null;
                 for (AccessibilityWindowInfo w : windows) {
                     if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
@@ -99,10 +100,9 @@ public class A3melyScreenAgentService extends AccessibilityService {
                     if (r == null) continue;
                     String pkg = r.getPackageName() != null ? r.getPackageName().toString() : "";
                     if (!"ai.vora.a3mely".equals(pkg)) {
-                        if (w.isFocused() || w.isActive()) {
-                            return r;
-                        }
-                        if (bestNonSelf == null) {
+                        int layer = w.getLayer() + (w.isFocused() ? 1000 : 0) + (w.isActive() ? 500 : 0);
+                        if (layer > bestLayer) {
+                            bestLayer = layer;
                             bestNonSelf = r;
                         }
                     } else if (fallbackApp == null) {

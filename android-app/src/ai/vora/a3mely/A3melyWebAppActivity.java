@@ -53,10 +53,11 @@ public class A3melyWebAppActivity extends Activity {
 
     private static final String APP_URL = "https://a3mely-ai.vercel.app/";
     private static final String TRUSTED_HOST = "a3mely-ai.vercel.app";
-    private static final int APP_VERSION_CODE = 66;
+    private static final int APP_VERSION_CODE = 67;
     private static final int REQ_MEDIA_PERMS = 4091;
     private static final String KEY_OVERLAY_ENABLED = FloatingVoiceService.KEY_BUBBLE_ENABLED;
     private volatile boolean callActive = false;
+    public static volatile A3melyWebAppActivity activeInstance;
 
     private static final Set<String> ALLOWED_LOCAL_ACTIONS = new HashSet<>(Arrays.asList(
             "status", "device_stats", "open_app", "find_apps", "media_control",
@@ -76,6 +77,7 @@ public class A3melyWebAppActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        activeInstance = this;
         configureLightStatusBar();
         ensureBackgroundServicesRunning();
 
@@ -441,30 +443,27 @@ public class A3melyWebAppActivity extends Activity {
         }
     }
 
-    @Override
-    protected void onUserLeaveHint() {
-        super.onUserLeaveHint();
-        if (callActive && Build.VERSION.SDK_INT >= 26) {
-            try {
-                PictureInPictureParams params = new PictureInPictureParams.Builder()
-                        .setAspectRatio(new Rational(16, 9))
-                        .build();
-                enterPictureInPictureMode(params);
-            } catch (Exception ignored) {}
+    public static void triggerCallToggleMute() {
+        A3melyWebAppActivity inst = activeInstance;
+        if (inst != null) {
+            inst.mainHandler.post(() -> {
+                if (inst.webView != null) {
+                    inst.webView.evaluateJavascript("if(window.__a3melyCallToggleMute){window.__a3melyCallToggleMute();}", null);
+                }
+            });
         }
     }
 
-    @Override
-    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
-        final String js = "document.documentElement.classList.toggle('android-pip-mode', "
-                + isInPictureInPictureMode + "); document.body.classList.toggle('android-pip-mode', "
-                + isInPictureInPictureMode + ");";
-        mainHandler.post(() -> {
-            if (webView != null) {
-                webView.evaluateJavascript(js, null);
-            }
-        });
+    public static void triggerCallStop() {
+        A3melyWebAppActivity inst = activeInstance;
+        if (inst != null) {
+            inst.callActive = false;
+            inst.mainHandler.post(() -> {
+                if (inst.webView != null) {
+                    inst.webView.evaluateJavascript("if(window.__a3melyCallStop){window.__a3melyCallStop();}", null);
+                }
+            });
+        }
     }
 
     @Override
@@ -578,11 +577,22 @@ public class A3melyWebAppActivity extends Activity {
                 return;
             }
             host.callActive = active;
-            // Use native Android Picture-in-Picture (PiP) so the EXACT SAME live Call UI
-            // floats over all apps — never spawn a separate floating mic bubble!
-            if (active) {
-                host.mainHandler.post(() -> host.stopService(new Intent(host, FloatingVoiceService.class)));
-            }
+            host.mainHandler.post(() -> {
+                if (active && Settings.canDrawOverlays(host)) {
+                    Intent i = new Intent(host, FloatingVoiceService.class);
+                    i.putExtra("call_mode", true);
+                    host.startService(i);
+                } else if (!active) {
+                    SharedPreferences sp = host.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+                    if (sp.getBoolean(KEY_OVERLAY_ENABLED, false) && Settings.canDrawOverlays(host)) {
+                        Intent i = new Intent(host, FloatingVoiceService.class);
+                        i.putExtra("call_mode", false);
+                        host.startService(i);
+                    } else {
+                        host.stopService(new Intent(host, FloatingVoiceService.class));
+                    }
+                }
+            });
         }
 
         @JavascriptInterface

@@ -34,6 +34,8 @@ public class FloatingVoiceService extends Service {
     private View bubbleView;
     private DismissTargetView dismissView;
     private boolean dismissVisible = false;
+    private boolean callCapsuleMode = false;
+    private boolean callMuted = false;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -41,10 +43,90 @@ public class FloatingVoiceService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        boolean wantCallMode = intent != null && intent.getBooleanExtra("call_mode", false);
+        if (bubbleView != null && wantCallMode != callCapsuleMode) {
+            try {
+                if (wm != null) wm.removeView(bubbleView);
+            } catch (Exception ignored) {}
+            bubbleView = null;
+        }
+        callCapsuleMode = wantCallMode;
         if (bubbleView == null) {
-            createBubble();
+            if (callCapsuleMode) {
+                createCallCapsule();
+            } else {
+                createBubble();
+            }
         }
         return START_STICKY;
+    }
+
+    private void createCallCapsule() {
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        if (wm == null) return;
+        float d = getResources().getDisplayMetrics().density;
+
+        android.widget.LinearLayout pill = new android.widget.LinearLayout(this);
+        pill.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(Math.round(8 * d), Math.round(5 * d), Math.round(6 * d), Math.round(5 * d));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Color.parseColor("#EB18181B"));
+        bg.setCornerRadius(999 * d);
+        bg.setStroke(Math.round(1 * d), Color.parseColor("#33FFFFFF"));
+        pill.setBackground(bg);
+        pill.setElevation(10f * d);
+
+        int orbPx = Math.round(28 * d);
+        MicBubbleView orb = new MicBubbleView(this);
+        android.widget.LinearLayout.LayoutParams orbLp = new android.widget.LinearLayout.LayoutParams(orbPx, orbPx);
+        pill.addView(orb, orbLp);
+
+        android.widget.TextView lbl = new android.widget.TextView(this);
+        lbl.setText("بيسمعك...");
+        lbl.setTextColor(Color.parseColor("#F4F4F5"));
+        lbl.setTextSize(12f);
+        lbl.setPadding(Math.round(8 * d), 0, Math.round(8 * d), 0);
+        pill.addView(lbl);
+
+        android.widget.TextView stopBtn = new android.widget.TextView(this);
+        stopBtn.setText("■");
+        stopBtn.setTextColor(Color.WHITE);
+        stopBtn.setTextSize(11f);
+        stopBtn.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable stopBg = new android.graphics.drawable.GradientDrawable();
+        stopBg.setColor(Color.parseColor("#DC2626"));
+        stopBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        stopBtn.setBackground(stopBg);
+        int stopPx = Math.round(26 * d);
+        pill.addView(stopBtn, new android.widget.LinearLayout.LayoutParams(stopPx, stopPx));
+
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT
+        );
+        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        lp.y = Math.round(28 * d);
+
+        orb.setOnClickListener(v -> {
+            callMuted = !callMuted;
+            lbl.setText(callMuted ? "مكتوم" : "بيسمعك...");
+            A3melyWebAppActivity.triggerCallToggleMute();
+        });
+        stopBtn.setOnClickListener(v -> {
+            A3melyWebAppActivity.triggerCallStop();
+            stopSelf();
+        });
+        pill.setOnTouchListener(new BubbleTouchListener(this, wm, lp, Math.round(44 * d), d));
+        bubbleView = pill;
+        try {
+            wm.addView(pill, lp);
+        } catch (Exception ignored) {
+            bubbleView = null;
+        }
     }
 
     private void createBubble() {

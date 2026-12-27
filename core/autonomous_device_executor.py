@@ -43,7 +43,8 @@ _PLANNER_SYSTEM = (
     "2. BATCH SMARTLY: Combine 1-2 consecutive steps when obvious (e.g. click Search icon -> wait 400ms, OR type query with submit:true).\n"
     "3. ADAPT & RECOVER: Prefer `#N` from CURRENT_SCREEN. If a previous step had NOT_FOUND or SCREEN_CHANGED:false, "
     "NEVER repeat it — use tap_xy @(x,y), scroll_down, long_click, or back to find an alternate path.\n"
-    "4. HONESTY: Return status='done' ONLY when CURRENT_SCREEN confirms the user's goal is truly completed.\n"
+    "4. SINGLE-SHOT GUARD: Once a toggle/final action (like, love, react, send, add friend, follow, submit, save) "
+    "returns `OK` in HISTORY, NEVER click it a second time! Immediately return `status: \"done\"`.\n"
     "5. Output raw JSON ONLY — zero markdown, zero prose."
 )
 
@@ -209,6 +210,7 @@ async def run_autonomous_mobile_task(
 
     current_screen = _extract_current_screen(screen_text)
     stagnant_count = 0
+    succeeded_step_sigs: set[str] = set()
 
     for step_idx in range(1, max(1, min(max_steps, 10)) + 1):
         if time.monotonic() >= deadline:
@@ -248,12 +250,21 @@ async def run_autonomous_mobile_task(
         if not isinstance(steps, list) or not steps:
             return False, reason or "لم أتمكن من تحديد الخطوة التالية على الشاشة الحالية."
 
+        # Hard anti-repeat guard: never re-click the exact same toggle/action that already succeeded
+        step_sig = json.dumps(steps[:4], sort_keys=True, ensure_ascii=False)
+        first_op = str((steps[0] or {}).get("op") or "").lower() if isinstance(steps[0], dict) else ""
+        if step_sig in succeeded_step_sigs and first_op in ("click", "long_click", "tap_xy"):
+            return True, reason or f"تم تنفيذ المطلوب ({clean_goal[:60]}) بنجاح ✅"
+
         safe_steps = json.dumps(steps[:4], ensure_ascii=False)
         ok_act, act_res = await send_command_to_phone(
             user_id, "screen_automate", {"steps_json": safe_steps}, timeout_sec=16.0
         )
         if "ACCESSIBILITY_REQUIRED" in act_res:
             return False, act_res
+
+        if ok_act and ": OK" in act_res:
+            succeeded_step_sigs.add(step_sig)
 
         changed = "SCREEN_CHANGED: true" in act_res
         if not ok_act or not changed:
