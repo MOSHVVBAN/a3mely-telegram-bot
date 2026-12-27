@@ -50,7 +50,7 @@ public class A3melyWebAppActivity extends Activity {
 
     private static final String APP_URL = "https://a3mely-ai.vercel.app/";
     private static final String TRUSTED_HOST = "a3mely-ai.vercel.app";
-    private static final int APP_VERSION_CODE = 60;
+    private static final int APP_VERSION_CODE = 61;
     private static final int REQ_MEDIA_PERMS = 4091;
     private static final String KEY_OVERLAY_ENABLED = FloatingVoiceService.KEY_BUBBLE_ENABLED;
 

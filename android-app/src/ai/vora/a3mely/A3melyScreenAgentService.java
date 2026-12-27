@@ -85,6 +85,10 @@ public class A3melyScreenAgentService extends AccessibilityService {
         }
         AccessibilityNodeInfo root = svc.getRootInActiveWindow();
         if (root == null) {
+            sleepQuiet(450);
+            root = svc.getRootInActiveWindow();
+        }
+        if (root == null) {
             return new DeviceExecutor.ExecResult(false, "FAILED: الشاشة مقفولة أو لا توجد نافذة تطبيق مفتوحة حالياً.");
         }
         String pkg = root.getPackageName() != null ? root.getPackageName().toString() : "unknown";
@@ -165,11 +169,19 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 continue;
             }
             if ("type".equals(op)) {
-                boolean ok = typeIntoMatchingNode(svc, target, text);
+                boolean submit = st.optBoolean("submit", st.optBoolean("press_enter", false));
+                boolean ok = typeIntoMatchingNode(svc, target, text, submit);
                 log.append("• type(").append(target.isEmpty() ? "active_input" : target).append("): ")
                         .append(ok ? "OK" : "NO_EDIT_FIELD").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(350);
+                sleepQuiet(submit ? 650 : 350);
+                continue;
+            }
+            if ("enter".equals(op) || "submit".equals(op)) {
+                boolean ok = pressImeEnterOnFocused(svc);
+                log.append("• enter: ").append(ok ? "OK" : "FAIL").append("\n");
+                if (ok) succeeded++;
+                sleepQuiet(600);
                 continue;
             }
             if ("read".equals(op)) {
@@ -198,8 +210,12 @@ public class A3melyScreenAgentService extends AccessibilityService {
         return target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
     }
 
-    private static boolean typeIntoMatchingNode(A3melyScreenAgentService svc, String targetQuery, String textToType) {
+    private static boolean typeIntoMatchingNode(A3melyScreenAgentService svc, String targetQuery, String textToType, boolean submit) {
         AccessibilityNodeInfo root = svc.getRootInActiveWindow();
+        if (root == null) {
+            sleepQuiet(400);
+            root = svc.getRootInActiveWindow();
+        }
         if (root == null) return false;
         List<NodeEntry> entries = new ArrayList<>();
         collectVisibleNodes(root, entries, 0);
@@ -237,7 +253,21 @@ public class A3melyScreenAgentService extends AccessibilityService {
 
         Bundle args = new Bundle();
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, textToType);
-        return input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        boolean ok = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        if (ok && submit && android.os.Build.VERSION.SDK_INT >= 30) {
+            sleepQuiet(150);
+            input.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+        }
+        return ok;
+    }
+
+    private static boolean pressImeEnterOnFocused(A3melyScreenAgentService svc) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return false;
+        AccessibilityNodeInfo root = svc.getRootInActiveWindow();
+        if (root == null) return false;
+        AccessibilityNodeInfo focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        if (focused == null) return false;
+        return focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
     }
 
     private static boolean performScroll(A3melyScreenAgentService svc, boolean forward) {

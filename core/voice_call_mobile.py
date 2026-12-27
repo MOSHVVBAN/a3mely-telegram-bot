@@ -48,13 +48,16 @@ async def exec_phone_screen_action(
     *,
     is_android: bool = False,
 ) -> tuple[dict[str, Any] | None, str]:
-    """Read visible UI elements or run Accessibility UI steps inside ANY Android app."""
-    act = str(args.get("action") or "read").strip().lower()
-    if act == "read":
-        if is_android:
-            return local_android_event("screen_read", {}, "قراءة شاشة الموبايل"), "جاري قراءة شاشة الموبايل."
-        from phone.android_bridge import send_command_to_phone
+    """Read visible UI elements or run Accessibility UI steps inside ANY Android app.
 
+    Always dispatches via `BridgeService` (Foreground Service) rather than WebView JS
+    because opening another app backgrounds the WebView and pauses its JS runtime.
+    """
+    _ = is_android
+    act = str(args.get("action") or "read").strip().lower()
+    from phone.android_bridge import send_command_to_phone
+
+    if act == "read":
         ok, msg = await send_command_to_phone(user_id, "screen_read", {}, timeout_sec=_MOBILE_TIMEOUT_SEC)
         return ({"type": "call_action", "action": "badge", "label": "قراءة شاشة الموبايل"} if ok else None), msg
 
@@ -62,17 +65,13 @@ async def exec_phone_screen_action(
     try:
         parsed = json.loads(raw_steps or "[]")
         if not isinstance(parsed, list) or not parsed:
-            return None, "حدد خطوة واحدة على الأقل (click/type/scroll_down/back/home) للتنفيذ على شاشة الموبايل."
+            return None, "حدد خطوة واحدة على الأقل (click/type/scroll_down/enter/back/home) للتنفيذ على شاشة الموبايل."
         safe_steps = json.dumps(parsed[:15], ensure_ascii=False)
     except Exception:
         return None, "صيغة خطوات التحكم في شاشة الموبايل غير صالحة."
 
-    if is_android:
-        return local_android_event("screen_automate", {"steps_json": safe_steps}, "تحكم في شاشة الموبايل"), "جاري تنفيذ الخطوات على الموبايل."
-    from phone.android_bridge import send_command_to_phone
-
     ok, msg = await send_command_to_phone(
-        user_id, "screen_automate", {"steps_json": safe_steps}, timeout_sec=22.0
+        user_id, "screen_automate", {"steps_json": safe_steps}, timeout_sec=24.0
     )
     return ({"type": "call_action", "action": "badge", "label": "تنفيذ على شاشة الموبايل"} if ok else None), msg
 

@@ -417,15 +417,31 @@ async def execute_voice_call_tools_parallel(
         return [], None
     valid = _merge_browser_app_into_web_calls(valid)
 
-    results = await asyncio.gather(
-        *(
-            _run_single_tool(
-                user_id, fc, recent_turns=recent_turns, is_desktop=is_desktop, is_android=is_android
-            )
-            for fc in valid
-        ),
-        return_exceptions=False,
-    )
+    has_open = any(str(fc.get("name") or "") == "open_app" for fc in valid)
+    has_mob_ui = any(str(fc.get("name") or "") == "phone_screen_action" for fc in valid)
+    if has_open and has_mob_ui:
+        stage1 = [fc for fc in valid if str(fc.get("name") or "") != "phone_screen_action"]
+        stage2 = [fc for fc in valid if str(fc.get("name") or "") == "phone_screen_action"]
+        res1 = await asyncio.gather(
+            *(_run_single_tool(user_id, fc, recent_turns=recent_turns, is_desktop=is_desktop, is_android=is_android) for fc in stage1),
+            return_exceptions=False,
+        )
+        await asyncio.sleep(1.8)
+        res2 = await asyncio.gather(
+            *(_run_single_tool(user_id, fc, recent_turns=recent_turns, is_desktop=is_desktop, is_android=is_android) for fc in stage2),
+            return_exceptions=False,
+        )
+        results = list(res1) + list(res2)
+    else:
+        results = await asyncio.gather(
+            *(
+                _run_single_tool(
+                    user_id, fc, recent_turns=recent_turns, is_desktop=is_desktop, is_android=is_android
+                )
+                for fc in valid
+            ),
+            return_exceptions=False,
+        )
     client_events: list[dict[str, Any]] = []
     fn_responses: list[dict[str, Any]] = []
     for ev, resp in results:
