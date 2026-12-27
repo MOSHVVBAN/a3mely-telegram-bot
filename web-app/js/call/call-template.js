@@ -21,7 +21,7 @@ export function buildVoiceCallHtml() {
           type="text"
           class="vc-pill-input"
           id="vc-text-input"
-          placeholder="اتكلم أو اكتب أمرك..."
+          placeholder="اتكلم أو اكتب..."
           autocomplete="off"
         />
       </form>

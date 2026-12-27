@@ -31,15 +31,15 @@
 /* Non-blocking floating HUD container pinned at top-center (user keeps using the app!) */
 .vc-overlay {
   position: fixed;
-  top: 16px;
+  top: 12px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 9500;
-  width: min(460px, calc(100vw - 24px));
+  width: min(350px, calc(100vw - 24px));
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   pointer-events: none;
   animation: vcDropIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -49,48 +49,60 @@
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 
-/* Main ultra-sleek "Talk or type | |||| | ■" Pill */
+/* Main ultra-sleek Dynamic-Island "Talk or type | |||| | ■" Pill */
 .vc-pill-bar {
   pointer-events: auto;
-  width: 100%;
-  height: 46px;
+  width: min(244px, 100%);
+  height: 40px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 6px 5px 16px;
+  gap: 5px;
+  padding: 4px 5px 4px 13px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1.5px solid rgba(114, 98, 134, 0.34);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12), 0 1px 4px rgba(15, 23, 42, 0.06);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(22px) saturate(1.4);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  border: 1px solid rgba(15, 23, 42, 0.11);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(15, 23, 42, 0.05);
+  transition: width 0.24s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+
+.vc-pill-bar:focus-within {
+  width: min(336px, 100%);
+  background: rgba(255, 255, 255, 0.97);
+  border-color: rgba(24, 24, 27, 0.28);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14), 0 0 0 2px rgba(24, 24, 27, 0.06);
 }
 
 [data-theme="dark"] .vc-pill-bar {
-  background: rgba(24, 24, 27, 0.94);
-  border-color: rgba(255, 255, 255, 0.18);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  background: rgba(20, 20, 23, 0.88);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+[data-theme="dark"] .vc-pill-bar:focus-within {
+  background: rgba(24, 24, 27, 0.96);
+  border-color: rgba(255, 255, 255, 0.28);
 }
 
 .vc-pill-bar.is-speaking {
-  border-color: rgba(94, 78, 122, 0.65);
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16), 0 0 0 2.5px rgba(114, 98, 134, 0.16);
+  border-color: rgba(24, 24, 27, 0.38);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14), 0 0 0 2px rgba(24, 24, 27, 0.09);
 }
 
 [data-theme="dark"] .vc-pill-bar.is-speaking {
-  border-color: rgba(244, 244, 245, 0.55);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.52), 0 0 0 2.5px rgba(244, 244, 245, 0.12);
+  border-color: rgba(244, 244, 245, 0.45);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.50), 0 0 0 2px rgba(244, 244, 245, 0.10);
 }
 
 .vc-pill-bar.is-running {
-  border-color: rgba(74, 85, 104, 0.58);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.15), 0 0 0 2px rgba(114, 98, 134, 0.14);
+  border-color: rgba(16, 185, 129, 0.48);
+  box-shadow: 0 6px 20px rgba(16, 185, 129, 0.14), 0 0 0 2px rgba(16, 185, 129, 0.10);
 }
 
 .vc-pill-avatar {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   object-fit: cover;
   flex-shrink: 0;
@@ -109,10 +121,10 @@
   background: transparent;
   color: var(--text-primary, #111827);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 500;
   outline: none;
-  padding: 6px 4px;
+  padding: 4px 2px;
 }
 
 .vc-pill-input::placeholder {
@@ -156,8 +168,8 @@
 
 /* Stop / Hangup black circle with white rounded square (matches reference) */
 .vc-stop-btn {
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   border: none;
   background: var(--brand-blue, #18181b);
@@ -176,9 +188,9 @@
 }
 
 .vc-stop-sq {
-  width: 11px;
-  height: 11px;
-  border-radius: 2.5px;
+  width: 9.5px;
+  height: 9.5px;
+  border-radius: 2px;
   background: currentColor;
 }
 
@@ -392,18 +404,22 @@ body.desktop-pill-mode .vc-overlay {
   top: 6px;
   left: 50%;
   transform: translateX(-50%);
-  width: min(400px, calc(100vw - 24px));
+  width: min(344px, calc(100vw - 16px));
   height: auto;
   padding: 0;
-  gap: 8px;
+  gap: 6px;
   animation: none;
 }
 
 body.desktop-pill-mode .vc-pill-bar {
-  width: 100%;
-  height: 46px !important;
+  width: min(244px, 100%);
+  height: 40px !important;
   border-radius: 999px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16), 0 1px 4px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+body.desktop-pill-mode .vc-pill-bar:focus-within {
+  width: min(336px, 100%);
 }
 
 @media (max-width: 640px) {
