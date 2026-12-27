@@ -66,6 +66,8 @@ TOOL_DOMAINS: dict[str, set[str]] = {
         "manage_phone_local_files",
         "manage_phone_sms_and_contacts",
         "manage_phone_background_tasks",
+        "control_phone_media_brightness_and_calendar",
+        "control_phone_screen_ui",
         "manage_autonomous_goal",
         "find_installed_pc_apps",
         "launch_or_close_pc_app",

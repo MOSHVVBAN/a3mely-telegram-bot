@@ -1,0 +1,96 @@
+"""Android-aware & cross-device fallback helpers for A3MELY Normal Voice Call.
+
+Keeps `voice_call_executors.py` and `voice_call_ws.py` compact (<500 lines) while
+providing <20ms local Android execution, Accessibility UI control, and graceful
+Firebase relay fallback when an older Desktop client rejects a local action.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+_MOBILE_TIMEOUT_SEC = 18.0
+
+
+def local_android_event(android_action: str, params: dict[str, Any], label: str) -> dict[str, Any]:
+    """Dispatch a <20ms local Android action through window.A3melyAndroid."""
+    return {
+        "type": "call_action",
+        "action": "android_local_exec",
+        "android_action": android_action,
+        "params": params,
+        "label": label,
+    }
+
+
+async def exec_phone_media_brightness_stats(
+    user_id: int,
+    android_action: str,
+    params: dict[str, Any],
+    label: str,
+    *,
+    is_android: bool = False,
+) -> tuple[dict[str, Any] | None, str]:
+    """Execute media_control, brightness_control, or device_stats on Android."""
+    if is_android:
+        return local_android_event(android_action, params, label), f"تم تنفيذ {label} على الموبايل."
+    from phone.android_bridge import send_command_to_phone
+
+    ok, msg = await send_command_to_phone(user_id, android_action, params, timeout_sec=_MOBILE_TIMEOUT_SEC)
+    return ({"type": "call_action", "action": "badge", "label": f"{label} (الموبايل)"} if ok else None), (
+        msg or f"تم تنفيذ {label} على الموبايل."
+    )
+
+
+async def exec_phone_screen_action(
+    user_id: int,
+    args: dict[str, Any],
+    *,
+    is_android: bool = False,
+) -> tuple[dict[str, Any] | None, str]:
+    """Read visible UI elements or run Accessibility UI steps inside ANY Android app."""
+    act = str(args.get("action") or "read").strip().lower()
+    if act == "read":
+        if is_android:
+            return local_android_event("screen_read", {}, "قراءة شاشة الموبايل"), "جاري قراءة شاشة الموبايل."
+        from phone.android_bridge import send_command_to_phone
+
+        ok, msg = await send_command_to_phone(user_id, "screen_read", {}, timeout_sec=_MOBILE_TIMEOUT_SEC)
+        return ({"type": "call_action", "action": "badge", "label": "قراءة شاشة الموبايل"} if ok else None), msg
+
+    raw_steps = str(args.get("steps_json") or "").strip()
+    try:
+        parsed = json.loads(raw_steps or "[]")
+        if not isinstance(parsed, list) or not parsed:
+            return None, "حدد خطوة واحدة على الأقل (click/type/scroll_down/back/home) للتنفيذ على شاشة الموبايل."
+        safe_steps = json.dumps(parsed[:15], ensure_ascii=False)
+    except Exception:
+        return None, "صيغة خطوات التحكم في شاشة الموبايل غير صالحة."
+
+    if is_android:
+        return local_android_event("screen_automate", {"steps_json": safe_steps}, "تحكم في شاشة الموبايل"), "جاري تنفيذ الخطوات على الموبايل."
+    from phone.android_bridge import send_command_to_phone
+
+    ok, msg = await send_command_to_phone(
+        user_id, "screen_automate", {"steps_json": safe_steps}, timeout_sec=22.0
+    )
+    return ({"type": "call_action", "action": "badge", "label": "تنفيذ على شاشة الموبايل"} if ok else None), msg
+
+
+async def fallback_local_pc_to_relay(
+    user_id: int,
+    pc_act: str,
+    params: dict[str, Any],
+    loc_ok: bool,
+    loc_msg: str,
+) -> tuple[bool, str]:
+    """If an older Desktop client rejects a local action (`Action not allowed`), try encrypted Firebase relay."""
+    if loc_ok or "action not allowed" not in (loc_msg or "").lower():
+        return loc_ok, loc_msg
+    try:
+        from pc.pc_bridge import send_command_to_pc
+
+        ok, msg, _ = await send_command_to_pc(user_id, pc_act, params, timeout_sec=16.0)
+        return ok, msg
+    except Exception:
+        return loc_ok, loc_msg

@@ -109,6 +109,7 @@ def build_voice_call_router() -> APIRouter:
 
         user_name = (websocket.query_params.get("name") or "")[:40]
         is_desktop = str(websocket.query_params.get("desktop") or "").strip() in ("1", "true", "yes")
+        is_android = str(websocket.query_params.get("android") or "").strip() in ("1", "true", "yes")
         await websocket.accept()
 
         try:
@@ -261,7 +262,7 @@ def build_voice_call_router() -> APIRouter:
                                     "names": [str(fc.get("name") or "") for fc in fn_calls],
                                 })
                                 client_actions, tool_resp = await execute_voice_call_tools_parallel(
-                                    fn_calls, user_id=uid, recent_turns=recent_turns, is_desktop=is_desktop
+                                    fn_calls, user_id=uid, recent_turns=recent_turns, is_desktop=is_desktop, is_android=is_android
                                 )
                                 loop = asyncio.get_running_loop()
                                 fn_resps = (
@@ -342,26 +343,27 @@ def build_voice_call_router() -> APIRouter:
                                                     "label": f"ضغط على {loc.get('label') or tgt_label}",
                                                 }
 
-                                        if act.get("action") == "pc_local_exec":
+                                        if act.get("action") in ("pc_local_exec", "android_local_exec"):
                                             exec_seq += 1
                                             eid = f"loc_{exec_seq}_{int(time.monotonic() * 1000)}"
                                             act["exec_id"] = eid
                                             fut = loop.create_future()
                                             pending_local_exec[eid] = fut
-                                            awaited.append((
-                                                eid,
-                                                str(act.get("call_id") or ""),
-                                                str(act.get("tool") or ""),
-                                                fut,
-                                            ))
+                                            awaited.append((eid, str(act.get("call_id") or ""), str(act.get("tool") or ""), act, fut))
                                         await websocket.send_json(act)
-                                    for eid, cid, tool_name, fut in awaited:
-                                        wait_sec = 6.5 if tool_name == "see_screen" else 4.0
+                                    for eid, cid, tool_name, orig_act, fut in awaited:
+                                        wait_sec = 6.5 if tool_name in ("see_screen", "phone_screen_action") else 4.0
                                         try:
                                             loc_ok, loc_msg, loc_data = await asyncio.wait_for(fut, timeout=wait_sec)
                                         except Exception:
                                             pending_local_exec.pop(eid, None)
                                             continue
+                                        if not loc_ok and orig_act.get("action") == "pc_local_exec":
+                                            from core.voice_call_mobile import fallback_local_pc_to_relay
+
+                                            loc_ok, loc_msg = await fallback_local_pc_to_relay(
+                                                uid, str(orig_act.get("pc_action") or ""), dict(orig_act.get("params") or {}), loc_ok, loc_msg
+                                            )
                                         if loc_ok and isinstance(loc_data, dict) and loc_data.get("image_b64"):
                                             await _safe_gemini_send({
                                                 "realtimeInput": {

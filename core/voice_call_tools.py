@@ -146,11 +146,29 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
                         "brightness_up", "brightness_down", "set_brightness",
                         "minimize_all", "minimize", "maximize", "snap_left", "snap_right",
                         "focus_window", "pin_window", "unpin_window", "system_stats",
-                        "flashlight", "ringer", "find_phone", "lock", "sleep", "focus_mode", "toggle_theme",
+                        "flashlight", "ringer", "find_phone", "lock", "sleep", "shutdown", "restart", "cancel_power", "focus_mode", "toggle_theme",
                     ],
                 },
                 "value": {"type": "STRING", "description": "Percentage 0-100 for set_volume/set_brightness, window/app name for focus_window, or 'on'/'off'/'silent' for flashlight/ringer."},
                 "target": {"type": "STRING", "enum": ["auto", "pc", "phone", "both"]},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "phone_screen_action",
+        "description": (
+            "Read visible UI elements on the user's Android phone screen or execute multi-step Accessibility "
+            "UI actions (click, type, scroll_down, scroll_up, back, home, wait) inside ANY mobile app."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {"type": "STRING", "enum": ["read", "automate"]},
+                "steps_json": {
+                    "type": "STRING",
+                    "description": "JSON array of steps when action='automate', e.g. [{\"op\":\"click\",\"target\":\"Search\"},{\"op\":\"type\",\"target\":\"Search\",\"text\":\"...\"}]",
+                },
             },
             "required": ["action"],
         },
@@ -227,6 +245,7 @@ async def _run_single_tool(
     fc: dict[str, Any],
     recent_turns: list[str] | None = None,
     is_desktop: bool = False,
+    is_android: bool = False,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     """Run a single Gemini Live functionCall and return `(client_event, functionResponse_item)`."""
     name = str(fc.get("name") or "").strip()
@@ -272,15 +291,17 @@ async def _run_single_tool(
                 else await exec_play_media(user_id, args)
             )
         elif name == "manage_alarm_or_timer":
-            client_ev, result_text = await exec_alarm_or_timer(user_id, args)
+            client_ev, result_text = await exec_alarm_or_timer(user_id, args, is_desktop=is_desktop, is_android=is_android)
         elif name == "manage_tasks_and_notes":
             client_ev, result_text = await exec_tasks_and_notes(user_id, args)
         elif name == "device_quick_control":
-            client_ev, result_text = (
-                await exec_device_quick_control(user_id, args, is_desktop=True)
-                if is_desktop
-                else await exec_device_quick_control(user_id, args)
+            client_ev, result_text = await exec_device_quick_control(
+                user_id, args, is_desktop=is_desktop, is_android=is_android
             )
+        elif name == "phone_screen_action":
+            from core.voice_call_mobile import exec_phone_screen_action
+
+            client_ev, result_text = await exec_phone_screen_action(user_id, args, is_android=is_android)
         elif name == "computer_action":
             act = str(args.get("action") or "type_text").strip().lower()
             if act == "type_text":
@@ -385,6 +406,7 @@ async def execute_voice_call_tools_parallel(
     user_id: int,
     recent_turns: list[str] | None = None,
     is_desktop: bool = False,
+    is_android: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """Execute ALL functionCalls concurrently via `asyncio.gather`.
 
@@ -396,7 +418,12 @@ async def execute_voice_call_tools_parallel(
     valid = _merge_browser_app_into_web_calls(valid)
 
     results = await asyncio.gather(
-        *(_run_single_tool(user_id, fc, recent_turns=recent_turns, is_desktop=is_desktop) for fc in valid),
+        *(
+            _run_single_tool(
+                user_id, fc, recent_turns=recent_turns, is_desktop=is_desktop, is_android=is_android
+            )
+            for fc in valid
+        ),
         return_exceptions=False,
     )
     client_events: list[dict[str, Any]] = []

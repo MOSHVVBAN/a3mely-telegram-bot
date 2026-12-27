@@ -46,31 +46,16 @@ function pushActionChip(overlay, { label, tag = '', url = '', ms = 0, blocked = 
   }
 }
 
-function buildDeviceSetupRow(title, downloadUrl, code) {
+function buildDeviceSetupRow(title, downloadUrl) {
   const row = document.createElement('div');
   row.className = 'vc-setup-row';
   const dl = document.createElement('a');
   dl.className = 'vc-setup-dl';
-  dl.href = downloadUrl;
+  dl.href = `${downloadUrl}?t=${Date.now()}`;
   dl.target = '_blank';
   dl.rel = 'noopener noreferrer';
   dl.textContent = title;
   row.appendChild(dl);
-
-  if (code) {
-    const codeBtn = document.createElement('button');
-    codeBtn.type = 'button';
-    codeBtn.className = 'vc-setup-code';
-    codeBtn.title = 'اضغط لنسخ كود الربط';
-    codeBtn.innerHTML = `<span>الكود:</span> <strong dir="ltr">${code}</strong>`;
-    codeBtn.onclick = async () => {
-      try {
-        await navigator.clipboard?.writeText(code);
-        showToast(`تم نسخ كود الربط: ${code}`);
-      } catch (_) {}
-    };
-    row.appendChild(codeBtn);
-  }
   return row;
 }
 
@@ -84,13 +69,13 @@ function pushDeviceSetupCard(overlay, msg) {
 
   const head = document.createElement('div');
   head.className = 'vc-setup-title';
-  head.textContent = 'ربط جهازك لفتح التطبيقات مباشرة (بدون تيليجرام)';
+  head.textContent = 'حمّل التطبيق وسجّل دخولك للربط التلقائي (بدون أكواد)';
   card.appendChild(head);
 
   const pcPath = String(msg.pc_download || '/download/a3mely-pc-agent.exe');
   const phPath = String(msg.phone_download || '/download/a3mely-companion.apk');
-  card.appendChild(buildDeviceSetupRow('تحميل للكمبيوتر (.exe)', pcPath, String(msg.pc_code || '')));
-  card.appendChild(buildDeviceSetupRow('تحميل للأندرويد (.apk)', phPath, String(msg.phone_code || '')));
+  card.appendChild(buildDeviceSetupRow('تحميل للكمبيوتر (Windows)', pcPath));
+  card.appendChild(buildDeviceSetupRow('تحميل للأندرويد (Android)', phPath));
 
   feed.prepend(card);
 }
@@ -102,6 +87,24 @@ export function executeVoiceCallAction(overlay, msg, onLocalExecResult = null) {
 
   if (action === 'device_setup') {
     pushDeviceSetupCard(overlay, msg);
+    return;
+  }
+
+  if (action === 'android_local_exec' && msg.android_action && typeof window.runLocalAndroidAction === 'function') {
+    const execId = String(msg.exec_id || '');
+    window.runLocalAndroidAction(String(msg.android_action), msg.params || {}).then((res) => {
+      const ok = Boolean(res?.ok);
+      const outMsg = String(res?.message || label);
+      if (execId && typeof onLocalExecResult === 'function') {
+        onLocalExecResult(execId, ok, outMsg, {});
+      }
+      pushActionChip(overlay, { label: outMsg, tag: ok ? 'تم التنفيذ' : 'تعذر', ok });
+    }).catch((err) => {
+      if (execId && typeof onLocalExecResult === 'function') {
+        onLocalExecResult(execId, false, String(err || 'تعذر التنفيذ على الهاتف'), {});
+      }
+      pushActionChip(overlay, { label: 'تعذر التنفيذ على الهاتف', tag: 'خطأ', ok: false });
+    });
     return;
   }
 

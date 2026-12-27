@@ -226,7 +226,9 @@ def _parse_duration_minutes(raw: str) -> int:
     return max(1, int(m_num.group(1))) if m_num else 5
 
 
-async def exec_alarm_or_timer(user_id: int, args: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+async def exec_alarm_or_timer(
+    user_id: int, args: dict[str, Any], *, is_desktop: bool = False, is_android: bool = False
+) -> tuple[dict[str, Any] | None, str]:
     kind = str(args.get("kind") or "reminder").strip().lower()
     action = str(args.get("action") or "set").strip().lower()
     raw_time = str(args.get("time_or_duration") or "").strip()
@@ -250,18 +252,22 @@ async def exec_alarm_or_timer(user_id: int, args: dict[str, Any]) -> tuple[dict[
     if kind == "timer":
         mins = _parse_duration_minutes(raw_time)
         secs = mins * 60
-        if chosen in ("pc", "both"):
-            from pc.pc_bridge import send_command_to_pc
-
-            await send_command_to_pc(user_id, "timer_set", {"minutes": mins, "label": label}, timeout_sec=_ACTION_TIMEOUT_SEC)
-        if chosen in ("phone", "both"):
-            from phone.android_bridge import send_command_to_phone
-
-            await send_command_to_phone(user_id, "set_timer", {"seconds": secs, "label": label}, timeout_sec=_ACTION_TIMEOUT_SEC)
         fire_at = (datetime.now(_CAIRO_TZ) + timedelta(minutes=mins)).isoformat()
         from core.db import add_reminder
 
         await add_reminder(user_id, user_id, f"⏱️ {label}", fire_at)
+        if is_desktop and target in ("auto", "pc"):
+            return _local_pc_event("timer_set", {"seconds": secs, "label": label}, f"تايمر {mins} دقيقة"), f"تم ضبط تايمر {mins} دقيقة ({label})."
+        if is_android and target in ("auto", "phone"):
+            from core.voice_call_mobile import local_android_event
+
+            return local_android_event("set_timer", {"seconds": secs, "label": label}, f"تايمر {mins} دقيقة"), f"تم ضبط تايمر {mins} دقيقة ({label})."
+        if chosen in ("pc", "both"):
+            from pc.pc_bridge import send_command_to_pc
+            await send_command_to_pc(user_id, "timer_set", {"seconds": secs, "label": label}, timeout_sec=_ACTION_TIMEOUT_SEC)
+        if chosen in ("phone", "both"):
+            from phone.android_bridge import send_command_to_phone
+            await send_command_to_phone(user_id, "set_timer", {"seconds": secs, "label": label}, timeout_sec=_ACTION_TIMEOUT_SEC)
         return {"type": "call_action", "action": "badge", "label": f"تايمر {mins} دقيقة — {label}"}, f"تم ضبط تايمر لمدة {mins} دقيقة ({label})."
 
     if kind == "alarm":
@@ -270,21 +276,23 @@ async def exec_alarm_or_timer(user_id: int, args: dict[str, Any]) -> tuple[dict[
             return None, "محتاج الساعة بالظبط لضبط المنبه (مثلاً 7:30)."
         hh, mm = parsed
         hhmm = f"{hh:02d}:{mm:02d}"
-        if chosen in ("pc", "both"):
-            from pc.pc_bridge import send_command_to_pc
-
-            await send_command_to_pc(user_id, "alarm_set", {"time": hhmm, "label": label}, timeout_sec=_ACTION_TIMEOUT_SEC)
-        if chosen in ("phone", "both"):
-            from phone.android_bridge import send_command_to_phone
-
-            await send_command_to_phone(user_id, "set_alarm", {"hour": hh, "minute": mm, "label": label}, timeout_sec=_ACTION_TIMEOUT_SEC)
         now = datetime.now(_CAIRO_TZ)
         target_dt = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
         if target_dt <= now:
             target_dt += timedelta(days=1)
         from core.db import add_reminder
-
         await add_reminder(user_id, user_id, f"⏰ {label}", target_dt.isoformat())
+        if is_desktop and target in ("auto", "pc"):
+            return _local_pc_event("alarm_set", {"hour": hh, "minute": mm, "label": label}, f"منبه {hhmm}"), f"تم ضبط المنبه الساعة {hhmm} ({label})."
+        if is_android and target in ("auto", "phone"):
+            from core.voice_call_mobile import local_android_event
+            return local_android_event("set_alarm", {"hour": hh, "minute": mm, "message": label}, f"منبه {hhmm}"), f"تم ضبط المنبه الساعة {hhmm} ({label})."
+        if chosen in ("pc", "both"):
+            from pc.pc_bridge import send_command_to_pc
+            await send_command_to_pc(user_id, "alarm_set", {"hour": hh, "minute": mm, "label": label}, timeout_sec=_ACTION_TIMEOUT_SEC)
+        if chosen in ("phone", "both"):
+            from phone.android_bridge import send_command_to_phone
+            await send_command_to_phone(user_id, "set_alarm", {"hour": hh, "minute": mm, "label": label}, timeout_sec=_ACTION_TIMEOUT_SEC)
         return {"type": "call_action", "action": "badge", "label": f"منبه {hhmm} — {label}"}, f"تم ضبط المنبه الساعة {hhmm} ({label})."
 
     # Default: reminder (minutes from now or HH:MM)
@@ -337,93 +345,87 @@ async def exec_tasks_and_notes(user_id: int, args: dict[str, Any]) -> tuple[dict
 
 
 async def exec_device_quick_control(
-    user_id: int, args: dict[str, Any], *, is_desktop: bool = False
+    user_id: int, args: dict[str, Any], *, is_desktop: bool = False, is_android: bool = False
 ) -> tuple[dict[str, Any] | None, str]:
     action = str(args.get("action") or "").strip().lower()
     value = str(args.get("value") or "").strip().lower()
     target = str(args.get("target") or "auto").strip().lower()
+    from core.voice_call_mobile import exec_phone_media_brightness_stats, local_android_event
 
     if action == "toggle_theme":
         return {"type": "call_action", "action": "toggle_theme", "label": "تم تبديل المظهر"}, "تم تبديل مظهر التطبيق."
 
-    if action in ("play_pause", "next", "prev", "vol_up", "vol_down", "volume_up", "volume_down", "mute", "set_volume"):
+    if action in ("play_pause", "next", "prev", "vol_up", "vol_down", "volume_up", "volume_down", "mute", "unmute", "set_volume"):
         params: dict[str, Any] = {"media_action": action, "steps": 6}
         if action == "set_volume":
             m_num = re.search(r"\d+", value)
-            lvl = int(m_num.group(0)) if m_num else 50
-            params["level"] = max(0, min(100, lvl))
+            params["level"] = max(0, min(100, int(m_num.group(0)) if m_num else 50))
         lbl = f"الصوت: {params['level']}%" if action == "set_volume" else f"تحكم ميديا: {action}"
         if is_desktop and target in ("auto", "pc"):
             return _local_pc_event("media_control", params, lbl), f"تم تنفيذ {lbl}."
+        if (is_android and target in ("auto", "phone")) or target == "phone":
+            return await exec_phone_media_brightness_stats(user_id, "media_control", params, lbl, is_android=is_android)
         from pc.device_orchestrator import choose_best_device
-
-        choice = await choose_best_device(user_id, "media", preferred=target)
-        if choice.get("chosen") in ("pc", "both"):
+        chosen = (await choose_best_device(user_id, "media", preferred=target)).get("chosen", "none")
+        if chosen in ("pc", "both"):
             from pc.pc_bridge import send_command_to_pc
-
             ok, msg, _ = await send_command_to_pc(user_id, "media_control", params, timeout_sec=_ACTION_TIMEOUT_SEC)
             return ({"type": "call_action", "action": "badge", "label": lbl} if ok else None), (msg or "تم تنفيذ أمر الصوت.")
-        return None, "محتاج الكمبيوتر يكون متصل لتنفيذ أمر الصوت."
+        if chosen == "phone":
+            return await exec_phone_media_brightness_stats(user_id, "media_control", params, lbl, is_android=is_android)
+        return None, "مفيش جهاز متصل لتنفيذ أمر الصوت."
 
     if action in ("brightness_up", "brightness_down", "set_brightness"):
-        b_params: dict[str, Any] = {"brightness_action": action}
-        if action == "set_brightness":
-            m_num = re.search(r"\d+", value)
-            b_params["level"] = max(0, min(100, int(m_num.group(0)) if m_num else 60))
+        b_map = {"brightness_up": "up", "brightness_down": "down", "set_brightness": "set"}
+        lvl_kw = {"level": max(0, min(100, int((re.search(r"\d+", value) or [60])[0])))} if action == "set_brightness" else {}
+        pc_b = {"brightness_action": action, **lvl_kw}
         if is_desktop and target in ("auto", "pc"):
-            return _local_pc_event("brightness_control", b_params, "سطوع الشاشة"), "تم تعديل سطوع الشاشة."
+            return _local_pc_event("brightness_control", pc_b, "سطوع الشاشة"), "تم تعديل سطوع الشاشة."
+        if (is_android and target in ("auto", "phone")) or target == "phone":
+            return await exec_phone_media_brightness_stats(user_id, "brightness_control", {"brightness_action": b_map[action], **lvl_kw}, "سطوع الشاشة", is_android=is_android)
         from pc.pc_bridge import send_command_to_pc
-
-        ok, msg, _ = await send_command_to_pc(user_id, "brightness_control", b_params, timeout_sec=_ACTION_TIMEOUT_SEC)
+        ok, msg, _ = await send_command_to_pc(user_id, "brightness_control", pc_b, timeout_sec=_ACTION_TIMEOUT_SEC)
         return ({"type": "call_action", "action": "badge", "label": msg[:42]} if ok else None), (msg or "تم تعديل السطوع.")
 
     if action in ("minimize_all", "minimize", "maximize", "snap_left", "snap_right", "focus_window", "pin_window", "unpin_window"):
-        w_map = {"focus_window": "focus", "pin_window": "pin", "unpin_window": "unpin"}
-        w_params = {"window_action": w_map.get(action, action), "query": value}
+        w_params = {"window_action": {"focus_window": "focus", "pin_window": "pin", "unpin_window": "unpin"}.get(action, action), "query": value}
         if is_desktop and target in ("auto", "pc"):
             return _local_pc_event("window_control", w_params, "إدارة النوافذ"), "تم تنفيذ أمر النافذة."
         from pc.pc_bridge import send_command_to_pc
-
         ok, msg, _ = await send_command_to_pc(user_id, "window_control", w_params, timeout_sec=_ACTION_TIMEOUT_SEC)
         return ({"type": "call_action", "action": "badge", "label": msg[:42]} if ok else None), (msg or "تم تنفيذ أمر النافذة.")
 
     if action == "system_stats":
         if is_desktop and target in ("auto", "pc"):
             return _local_pc_event("system_stats", {}, "حالة الكمبيوتر"), "جاري قراءة حالة الكمبيوتر."
+        if (is_android and target in ("auto", "phone")) or target == "phone":
+            return await exec_phone_media_brightness_stats(user_id, "device_stats", {}, "حالة الموبايل", is_android=is_android)
         from pc.pc_bridge import send_command_to_pc
-
         ok, msg, _ = await send_command_to_pc(user_id, "system_stats", {}, timeout_sec=_ACTION_TIMEOUT_SEC)
         return ({"type": "call_action", "action": "badge", "label": "حالة الكمبيوتر"} if ok else None), (msg or "تعذر قراءة حالة الكمبيوتر.")
 
     if action in ("flashlight", "ringer", "find_phone"):
-        from phone.android_bridge import send_command_to_phone
-
         params = {"state": value or "on"} if action == "flashlight" else ({"mode": value or "silent"} if action == "ringer" else {})
+        if is_android and action in ("flashlight", "ringer"):
+            return local_android_event(action, params, f"تنفيذ {action}"), f"تم تنفيذ {action} على الموبايل."
+        from phone.android_bridge import send_command_to_phone
         ok, msg = await send_command_to_phone(user_id, action, params, timeout_sec=_ACTION_TIMEOUT_SEC)
         return ({"type": "call_action", "action": "badge", "label": f"تم تنفيذ {action} (الموبايل)"} if ok else None), (msg or f"تم تنفيذ {action}.")
 
-    if action in ("lock", "sleep", "focus_mode"):
-        if is_desktop and target in ("auto", "pc") and action in ("lock", "sleep"):
-            lbl = "وضع السكون" if action == "sleep" else "قفل الشاشة"
-            msg = "جاري وضع الكمبيوتر في وضع السكون." if action == "sleep" else "تم قفل شاشة الكمبيوتر."
-            return _local_pc_event(action, {"delay_minutes": 0}, lbl), msg
-        if is_desktop and target in ("auto", "pc") and action == "focus_mode":
-            return _local_pc_event("window_control", {"window_action": "minimize_all"}, "وضع التركيز"), "تم تفعيل وضع التركيز وتصغير النوافذ المشتتة."
+    if action in ("lock", "sleep", "shutdown", "restart", "cancel_power", "focus_mode"):
+        p = {"mode": "on", "minutes": 25} if action == "focus_mode" else {"delay_minutes": 0}
+        if is_desktop and target in ("auto", "pc") and action in ("lock", "sleep", "focus_mode"):
+            lbl = {"sleep": "وضع السكون", "focus_mode": "وضع التركيز"}.get(action, "قفل الشاشة")
+            return _local_pc_event(action, p, lbl), f"تم تنفيذ {lbl} على الكمبيوتر."
         from pc.device_orchestrator import choose_best_device
-
-        choice = await choose_best_device(user_id, "focus", preferred=target)
-        chosen = choice.get("chosen", "none")
+        chosen = (await choose_best_device(user_id, "focus", preferred=target)).get("chosen", "none")
         if chosen in ("pc", "both"):
             from pc.pc_bridge import send_command_to_pc
-
-            pc_act = "focus_mode" if action == "focus_mode" else action
-            ok, msg, _ = await send_command_to_pc(user_id, pc_act, {"minutes": 25}, timeout_sec=_ACTION_TIMEOUT_SEC)
+            ok, msg, _ = await send_command_to_pc(user_id, action, p, timeout_sec=_ACTION_TIMEOUT_SEC)
             return ({"type": "call_action", "action": "badge", "label": f"تم تنفيذ {action}"} if ok else None), (msg or f"تم تنفيذ {action}.")
         if chosen == "phone" and action in ("lock", "focus_mode"):
             from phone.android_bridge import send_command_to_phone
-
-            ph_act = "focus_lock" if action == "focus_mode" else "lock_phone"
-            ok, msg = await send_command_to_phone(user_id, ph_act, {"minutes": 25}, timeout_sec=_ACTION_TIMEOUT_SEC)
+            ok, msg = await send_command_to_phone(user_id, "focus_lock" if action == "focus_mode" else "lock_phone", {"minutes": 25}, timeout_sec=_ACTION_TIMEOUT_SEC)
             return ({"type": "call_action", "action": "badge", "label": f"تم تنفيذ {action}"} if ok else None), (msg or f"تم تنفيذ {action}.")
         return None, "مفيش جهاز متصل لتنفيذ الأمر ده."
 
