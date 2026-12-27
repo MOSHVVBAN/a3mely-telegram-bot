@@ -12,6 +12,7 @@ except Exception:
     spaces = None
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 import signal
@@ -341,10 +342,24 @@ def health() -> JSONResponse:
 @api.get("/download/a3mely-companion.apk")
 def download_apk():
     if APK_PATH.exists():
+        ver_tag = ""
+        try:
+            meta_p = Path(__file__).resolve().parent / "static" / "apk_meta.json"
+            if meta_p.exists():
+                vn = str(json.loads(meta_p.read_text(encoding="utf-8")).get("version_name") or "").strip()
+                if vn:
+                    ver_tag = f"-v{vn}"
+        except Exception:
+            pass
         return FileResponse(
             APK_PATH,
             media_type="application/vnd.android.package-archive",
-            filename="A3MELY-Companion.apk",
+            filename=f"A3MELY-Companion{ver_tag}.apk",
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
         )
     return HTMLResponse("APK is currently building — try again in a moment.", status_code=404)
 
@@ -352,10 +367,23 @@ def download_apk():
 @api.get("/download/a3mely-pc-agent.exe")
 def download_pc_agent():
     if PC_EXE_PATH.exists():
+        ver_tag = ""
+        try:
+            if PC_META_PATH.exists():
+                vn = str(json.loads(PC_META_PATH.read_text(encoding="utf-8")).get("version_name") or "").strip()
+                if vn:
+                    ver_tag = f"-v{vn}"
+        except Exception:
+            pass
         return FileResponse(
             PC_EXE_PATH,
             media_type="application/octet-stream",
-            filename="A3MELY-PC-Agent.exe",
+            filename=f"A3MELY-PC-Agent{ver_tag}.exe",
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
         )
     return HTMLResponse("Windows PC Agent is currently building — try again in a moment.", status_code=404)
 
@@ -366,7 +394,11 @@ def download_pc_agent_meta():
         return FileResponse(
             PC_META_PATH,
             media_type="application/json",
-            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
         )
     return JSONResponse({"error": "metadata_unavailable"}, status_code=404)
 

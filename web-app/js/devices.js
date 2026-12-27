@@ -65,8 +65,21 @@ export async function refreshWebDevicesStatus(opts = {}) {
   const hasDesktopBridge = Boolean(window.pywebview?.api?.execute_local_command);
   const pcDl = document.getElementById('dev-pc-download');
   const phDl = document.getElementById('dev-phone-download');
-  if (pcDl) pcDl.href = '/download/a3mely-pc-agent.exe';
-  if (phDl) phDl.href = '/download/a3mely-companion.apk';
+  const bust = Date.now();
+  if (pcDl) {
+    pcDl.href = `/download/a3mely-pc-agent.exe?t=${bust}`;
+    if (pcDl.dataset.bustBound !== '1') {
+      pcDl.dataset.bustBound = '1';
+      pcDl.addEventListener('click', () => { pcDl.href = `/download/a3mely-pc-agent.exe?t=${Date.now()}`; });
+    }
+  }
+  if (phDl) {
+    phDl.href = `/download/a3mely-companion.apk?t=${bust}`;
+    if (phDl.dataset.bustBound !== '1') {
+      phDl.dataset.bustBound = '1';
+      phDl.addEventListener('click', () => { phDl.href = `/download/a3mely-companion.apk?t=${Date.now()}`; });
+    }
+  }
 
   if (!getSessionToken()) {
     if (hasDesktopBridge) {
