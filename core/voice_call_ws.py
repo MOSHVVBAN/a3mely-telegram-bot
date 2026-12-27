@@ -29,7 +29,7 @@ from core.web_security import verify_web_session_token
 
 logger = logging.getLogger("a3mely.voice_call")
 
-_INFO_SPEAKING_TOOLS = frozenset({"see_screen", "quick_web_search", "deep_action"})
+_INFO_SPEAKING_TOOLS = frozenset({"see_screen", "quick_web_search", "deep_action", "phone_screen_action", "open_app"})
 _VOICE_REPLY_CUES = (
     "رد بصوت", "رد عليا بصوت", "اتكلم", "كلمني", "قولي", "قلي", "احكي",
     "اشرح", "اقرا", "اقرأ", "إيه", "ايه", "كام", "ليه", "إزاي", "ازاي",
@@ -418,6 +418,10 @@ def build_voice_call_router() -> APIRouter:
                                                 resp_obj["result"] = f"{resp_obj['result']} [SILENT_OK: لا تتكلم، اكتفِ بـ 'تم']"
                                     else:
                                         session_state["suppress_audio"] = False
+                                        for fr in fn_resps:
+                                            resp_obj = fr.get("response")
+                                            if fr.get("name") == "phone_screen_action" and isinstance(resp_obj, dict) and "ELEMENTS:" in str(resp_obj.get("result") or ""):
+                                                resp_obj["result"] = f"{resp_obj['result']}\n[NEXT: نفّذ الخطوة التالية فوراً عبر phone_screen_action(action='automate')]"
                                     await _safe_gemini_send(tool_resp)
                             finally:
                                 session_state["tool_busy"] = False

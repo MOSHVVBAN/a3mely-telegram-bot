@@ -542,3 +542,26 @@ body.desktop-pill-mode .vc-pill-bar:focus-within {
   .vc-header-btn { padding: 6px 9px; }
   .vc-overlay { top: 10px; width: calc(100vw - 16px); }
 }
+
+/* Android Picture-in-Picture (PiP): floats the EXACT SAME live Voice Call Orb over all apps */
+html.android-pip-mode,
+body.android-pip-mode {
+  background: #09090b !important;
+  overflow: hidden !important;
+}
+
+body.android-pip-mode > *:not(#vc-overlay) {
+  display: none !important;
+}
+
+body.android-pip-mode .vc-overlay {
+  top: 50% !important;
+  left: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  width: 100% !important;
+}
+
+body.android-pip-mode .vc-capsule {
+  width: min(175px, calc(100vw - 12px)) !important;
+  height: 32px !important;
+}

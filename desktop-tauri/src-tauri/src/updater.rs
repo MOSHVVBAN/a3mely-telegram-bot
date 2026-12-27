@@ -51,7 +51,7 @@ pub fn check_and_apply_update(apply_now: bool) -> Value {
     let _reset = BusyReset(busy, apply_now);
 
     let client = match reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(45))
+        .timeout(Duration::from_secs(120))
         .build()
     {
         Ok(c) => c,
@@ -61,6 +61,8 @@ pub fn check_and_apply_update(apply_now: bool) -> Value {
     let meta_url = format!("{}?t={}", META_URL, unix_ts());
     let meta: Value = match client
         .get(&meta_url)
+        .header("Cache-Control", "no-cache, no-store")
+        .header("Pragma", "no-cache")
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.json())
@@ -114,6 +116,8 @@ pub fn check_and_apply_update(apply_now: bool) -> Value {
     let exe_url = format!("{}?t={}", EXE_URL, unix_ts());
     let bytes = match client
         .get(&exe_url)
+        .header("Cache-Control", "no-cache, no-store")
+        .header("Pragma", "no-cache")
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.bytes())
@@ -149,15 +153,20 @@ pub fn check_and_apply_update(apply_now: bool) -> Value {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let src_ps = staged.to_string_lossy().replace('\'', "''");
         let dst_ps = cur_exe.to_string_lossy().replace('\'', "''");
+        let dir_ps = parent.to_string_lossy().replace('\'', "''");
+        let my_pid = std::process::id();
         let ps_cmd = format!(
-            "$src='{src}';$dst='{dst}';\
-             for($i=0;$i -lt 16;$i++){{\
+            "$src='{src}';$dst='{dst}';$dir='{dir}';\
+             Wait-Process -Id {pid} -Timeout 12 -ErrorAction SilentlyContinue;\
+             for($i=0;$i -lt 24;$i++){{\
                Start-Sleep -Milliseconds 350;\
                try{{ Move-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop; break }}catch{{}}\
              }}\
-             if(Test-Path -LiteralPath $dst){{ Start-Process -FilePath $dst }}",
+             if(Test-Path -LiteralPath $dst){{ Start-Process -FilePath $dst -WorkingDirectory $dir }}",
             src = src_ps,
-            dst = dst_ps
+            dst = dst_ps,
+            dir = dir_ps,
+            pid = my_pid
         );
         let spawn_res = std::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_cmd])

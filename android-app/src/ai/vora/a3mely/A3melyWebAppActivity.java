@@ -2,10 +2,12 @@ package ai.vora.a3mely;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.PictureInPictureParams;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -14,6 +16,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.util.Rational;
 import android.view.View;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
@@ -50,9 +53,10 @@ public class A3melyWebAppActivity extends Activity {
 
     private static final String APP_URL = "https://a3mely-ai.vercel.app/";
     private static final String TRUSTED_HOST = "a3mely-ai.vercel.app";
-    private static final int APP_VERSION_CODE = 62;
+    private static final int APP_VERSION_CODE = 63;
     private static final int REQ_MEDIA_PERMS = 4091;
     private static final String KEY_OVERLAY_ENABLED = FloatingVoiceService.KEY_BUBBLE_ENABLED;
+    private volatile boolean callActive = false;
 
     private static final Set<String> ALLOWED_LOCAL_ACTIONS = new HashSet<>(Arrays.asList(
             "status", "device_stats", "open_app", "find_apps", "media_control",
@@ -438,6 +442,32 @@ public class A3melyWebAppActivity extends Activity {
     }
 
     @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (callActive && Build.VERSION.SDK_INT >= 26) {
+            try {
+                PictureInPictureParams params = new PictureInPictureParams.Builder()
+                        .setAspectRatio(new Rational(16, 9))
+                        .build();
+                enterPictureInPictureMode(params);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        final String js = "document.documentElement.classList.toggle('android-pip-mode', "
+                + isInPictureInPictureMode + "); document.body.classList.toggle('android-pip-mode', "
+                + isInPictureInPictureMode + ");";
+        mainHandler.post(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    @Override
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
@@ -547,16 +577,12 @@ public class A3melyWebAppActivity extends Activity {
             if (!isTrustedAppUrl(host.currentLoadedUrl)) {
                 return;
             }
-            host.mainHandler.post(() -> {
-                if (active && Settings.canDrawOverlays(host)) {
-                    host.startService(new Intent(host, FloatingVoiceService.class));
-                } else if (!active) {
-                    SharedPreferences sp = host.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
-                    if (!sp.getBoolean(KEY_OVERLAY_ENABLED, false)) {
-                        host.stopService(new Intent(host, FloatingVoiceService.class));
-                    }
-                }
-            });
+            host.callActive = active;
+            // Use native Android Picture-in-Picture (PiP) so the EXACT SAME live Call UI
+            // floats over all apps — never spawn a separate floating mic bubble!
+            if (active) {
+                host.mainHandler.post(() -> host.stopService(new Intent(host, FloatingVoiceService.class)));
+            }
         }
 
         @JavascriptInterface
