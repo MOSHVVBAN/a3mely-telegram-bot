@@ -308,6 +308,18 @@ public class DeviceExecutor {
                     return DeviceMediaCalendarHelper.calendarOpen(ctx);
                 case "device_stats":
                     return DeviceMediaCalendarHelper.deviceStats(ctx);
+                case "screen_read":
+                    return A3melyScreenAgentService.readScreenSnapshot();
+                case "screen_automate": {
+                    JSONArray steps = params.optJSONArray("steps");
+                    if (steps == null) {
+                        String rawSteps = params.optString("steps_json", "").trim();
+                        if (!rawSteps.isEmpty()) {
+                            steps = new JSONArray(rawSteps);
+                        }
+                    }
+                    return A3melyScreenAgentService.runAutomationSteps(steps);
+                }
                 default:
                     return new ExecResult(false, "أمر غير معروف: " + action);
             }

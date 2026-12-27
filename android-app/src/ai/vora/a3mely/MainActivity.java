@@ -189,6 +189,16 @@ public class MainActivity extends Activity {
         permSubHeader.setPadding(0, 0, 0, dp(10));
         permCard.addView(permSubHeader);
 
+        Button accessBtn = makePrimaryBtn("🤖 تفعيل التحكم الكامل بالشاشة (Accessibility)");
+        LinearLayout.LayoutParams accLp = new LinearLayout.LayoutParams(-1, -2);
+        accLp.setMargins(0, 0, 0, dp(8));
+        accessBtn.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            } catch (Exception ignored) {}
+        });
+        permCard.addView(accessBtn, accLp);
+
         overlayBtn = makeOutlineBtn("");
         overlayBtn.setOnClickListener(v -> {
             startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -553,7 +563,7 @@ public class MainActivity extends Activity {
                     JSONObject info = new JSONObject();
                     info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
                     info.put("last_seen", System.currentTimeMillis() / 1000L);
-                    info.put("ver", 59);
+                    info.put("ver", 60);
                     info.put("paired", true);
                     URL infoUrl = new URL(SERVER_URL + "/devices/" + token + "/info.json");
                     HttpURLConnection ic = (HttpURLConnection) infoUrl.openConnection();

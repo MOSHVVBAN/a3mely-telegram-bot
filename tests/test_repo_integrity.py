@@ -188,7 +188,7 @@ class TestRepoIntegrity(unittest.TestCase):
         android_dir = _ROOT / "android-app"
         manifest = (android_dir / "AndroidManifest.xml").read_text(encoding="utf-8")
         self.assertNotIn("BIND_NOTIFICATION_LISTENER_SERVICE", manifest)
-        self.assertNotIn("BIND_ACCESSIBILITY_SERVICE", manifest)
+        self.assertIn("A3melyScreenAgentService", manifest)
         self.assertIn('android:allowBackup="false"', manifest)
         self.assertIn("A3melyWebAppActivity", manifest)
 

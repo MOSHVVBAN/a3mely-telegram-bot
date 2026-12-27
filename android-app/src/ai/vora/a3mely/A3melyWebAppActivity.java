@@ -50,7 +50,7 @@ public class A3melyWebAppActivity extends Activity {
 
     private static final String APP_URL = "https://a3mely-ai.vercel.app/";
     private static final String TRUSTED_HOST = "a3mely-ai.vercel.app";
-    private static final int APP_VERSION_CODE = 59;
+    private static final int APP_VERSION_CODE = 60;
     private static final int REQ_MEDIA_PERMS = 4091;
     private static final String KEY_OVERLAY_ENABLED = FloatingVoiceService.KEY_BUBBLE_ENABLED;
 
@@ -58,7 +58,8 @@ public class A3melyWebAppActivity extends Activity {
             "status", "device_stats", "open_app", "find_apps", "media_control",
             "brightness_control", "set_alarm", "dismiss_alarm", "set_timer",
             "flashlight", "ringer", "calendar_add", "calendar_open", "calendar_list",
-            "save_note", "list_notes", "clipboard", "open_url"
+            "save_note", "list_notes", "clipboard", "open_url",
+            "screen_read", "screen_automate"
     ));
 
     private WebView webView;
@@ -409,6 +410,7 @@ public class A3melyWebAppActivity extends Activity {
             obj.put("paired", token != null && !token.trim().isEmpty());
             obj.put("overlay_granted", overlayGranted);
             obj.put("overlay_enabled", overlayEnabled);
+            obj.put("accessibility_enabled", A3melyScreenAgentService.isConnected());
             obj.put("battery_unrestricted", batOk);
             return obj.toString();
         } catch (Exception e) {
@@ -569,6 +571,20 @@ public class A3melyWebAppActivity extends Activity {
             if (isTrustedAppUrl(host.currentLoadedUrl)) {
                 host.openCompanionDashboard();
             }
+        }
+
+        @JavascriptInterface
+        public void openAccessibilitySettings() {
+            if (!isTrustedAppUrl(host.currentLoadedUrl)) {
+                return;
+            }
+            host.mainHandler.post(() -> {
+                try {
+                    Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                    host.startActivity(i);
+                    Toast.makeText(host, "اختر A3MELY وفعّل التحكم الكامل بالشاشة ✅", Toast.LENGTH_LONG).show();
+                } catch (Exception ignored) {}
+            });
         }
     }
 }

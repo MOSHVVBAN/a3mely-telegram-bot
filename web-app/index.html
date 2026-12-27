@@ -271,33 +271,38 @@
 
           <div class="card settings-card">
             <div class="settings-card-head">
-              <h3>ربط أجهزتك (الكمبيوتر والموبايل)</h3>
-              <span class="settings-sub">افتح التطبيقات وتحكم في جهازك مباشرة من الويب والمكالمات — بدون الحاجة لتيليجرام</span>
+              <h3>أجهزتك المتصلة</h3>
+              <span class="settings-sub">بمجرد تسجيل دخولك على تطبيق اللاب أو الموبايل، جهازك بيتربط تلقائياً بدون أي أكواد</span>
             </div>
             <div class="pref-row" style="flex-wrap:wrap;gap:10px;">
               <div>
                 <strong class="pref-title">الكمبيوتر (Windows)</strong>
-                <p class="pref-desc">تشغيل البرامج، فتح المواقع، والتحكم في الميديا والملفات</p>
+                <p class="pref-desc">تحكم كامل في البرامج والملفات والشاشة والصوت والويب</p>
               </div>
               <div class="auth-row-actions">
-                <span class="status-badge" id="dev-pc-badge">غير مربوط</span>
-                <a class="small-btn" id="dev-pc-download" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">تحميل (.exe)</a>
-                <button type="button" class="small-btn" id="dev-pc-pair-btn">كود الربط</button>
+                <span class="status-badge" id="dev-pc-badge">غير متصل</span>
+                <a class="small-btn" id="dev-pc-download" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">تحميل للويندوز</a>
               </div>
             </div>
-            <div id="dev-pc-code-box" style="display:none;align-items:center;gap:10px;margin-top:8px;padding:8px 12px;border-radius:8px;background:var(--bg-subtle);font-size:13px;"></div>
             <div class="pref-row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap;gap:10px;">
               <div>
                 <strong class="pref-title">الموبايل (Android)</strong>
-                <p class="pref-desc">فتح التطبيقات، المنبهات، الكشاف، والرسائل</p>
+                <p class="pref-desc">تحكم كامل في التطبيقات والشاشة والمنبهات والرسائل والملفات</p>
               </div>
               <div class="auth-row-actions">
-                <span class="status-badge" id="dev-phone-badge">غير مربوط</span>
-                <a class="small-btn" id="dev-phone-download" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">تحميل (.apk)</a>
-                <button type="button" class="small-btn" id="dev-phone-pair-btn">كود الربط</button>
+                <span class="status-badge" id="dev-phone-badge">غير متصل</span>
+                <a class="small-btn" id="dev-phone-download" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">تحميل للأندرويد</a>
               </div>
             </div>
-            <div id="dev-phone-code-box" style="display:none;align-items:center;gap:10px;margin-top:8px;padding:8px 12px;border-radius:8px;background:var(--bg-subtle);font-size:13px;"></div>
+            <details style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-size:12.5px;color:var(--text-muted);">
+              <summary style="cursor:pointer;user-select:none;">خيارات الربط اليدوي (اختياري)</summary>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                <button type="button" class="small-btn" id="dev-pc-pair-btn">كود للكمبيوتر</button>
+                <button type="button" class="small-btn" id="dev-phone-pair-btn">كود للموبايل</button>
+              </div>
+              <div id="dev-pc-code-box" style="display:none;align-items:center;gap:10px;margin-top:8px;padding:8px 12px;border-radius:8px;background:var(--bg-subtle);font-size:13px;"></div>
+              <div id="dev-phone-code-box" style="display:none;align-items:center;gap:10px;margin-top:8px;padding:8px 12px;border-radius:8px;background:var(--bg-subtle);font-size:13px;"></div>
+            </details>
           </div>
 
           <div class="card settings-card" id="desktop-app-settings-card" style="display:none;">
@@ -344,6 +349,13 @@
               <span class="settings-sub" id="android-app-version-label">تطبيق A3MELY لنظام Android</span>
             </div>
             <div class="pref-row">
+              <div>
+                <strong class="pref-title">التحكم الكامل في شاشة الهاتف</strong>
+                <p class="pref-desc" id="android-accessibility-status">يسمح لـ A3MELY بالبحث والضغط والكتابة داخل أي تطبيق</p>
+              </div>
+              <button type="button" class="small-btn" id="android-accessibility-btn">تفعيل</button>
+            </div>
+            <div class="pref-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
               <div>
                 <strong class="pref-title">الزرار العائم للتحكم فوق التطبيقات</strong>
                 <p class="pref-desc">يظهر فوق أي تطبيق عشان تتحكم في الموبايل وتبعت أوامر صوتية في ثانية</p>

@@ -203,14 +203,14 @@ public class FloatingVoiceService extends Service {
             if (w > 0 && h > 0) {
                 bgPaint.setShader(new LinearGradient(
                         0f, 0f, w, h,
-                        Color.parseColor("#F00F172A"),
-                        Color.parseColor("#F01E293B"),
+                        Color.parseColor("#FF5EEAD4"),
+                        Color.parseColor("#FF2563EB"),
                         Shader.TileMode.CLAMP
                 ));
                 ringPaint.setShader(new LinearGradient(
                         0f, 0f, w, h,
-                        Color.parseColor("#38BDF8"),
-                        Color.parseColor("#1CC8A0"),
+                        Color.parseColor("#99BAE6FD"),
+                        Color.parseColor("#9938BDF8"),
                         Shader.TileMode.CLAMP
                 ));
             }

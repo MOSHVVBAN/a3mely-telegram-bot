@@ -259,9 +259,37 @@ def build_extended_device_tools(user_id: int, _mark, bot=None, chat_id: int = 0)
 
         return f"⚠️ فئة غير معروفة للهاتف: {cat}"
 
+    async def control_phone_screen_ui(
+        action: str = "read",
+        steps_json: str = "",
+    ) -> str:
+        """Read visible UI elements on the active Android screen or execute multi-step Accessibility UI actions inside ANY mobile app.
+        - action='read': returns the active app package and all visible clickable/editable elements on the phone screen.
+        - action='automate': runs a JSON array `steps_json` of up to 15 steps, each with `op` in
+          ('click', 'type', 'scroll_down', 'scroll_up', 'back', 'home', 'wait'), plus `target` (element label/hint) and `text` (for 'type')."""
+        act = (action or "read").strip().lower()
+        _mark("control_phone_screen_ui", action=act)
+        if act == "read":
+            _, msg = await send_command_to_phone(user_id, "screen_read", {}, timeout_sec=14.0)
+            return msg
+        if act == "automate":
+            try:
+                parsed = json.loads(steps_json or "[]")
+                if not isinstance(parsed, list) or not parsed:
+                    return "⚠️ مرر `steps_json` كقائمة JSON فيها خطوة واحدة على الأقل (مثل click أو type)."
+                safe_steps = json.dumps(parsed[:15], ensure_ascii=False)
+            except Exception:
+                return "⚠️ صيغة `steps_json` غير صالحة."
+            _, msg = await send_command_to_phone(
+                user_id, "screen_automate", {"steps_json": safe_steps}, timeout_sec=24.0
+            )
+            return msg
+        return f"⚠️ أمر شاشة غير معروف: {act}"
+
     return [
         manage_phone_local_files,
         manage_phone_sms_and_contacts,
         manage_phone_background_tasks,
         control_phone_media_brightness_and_calendar,
+        control_phone_screen_ui,
     ]
