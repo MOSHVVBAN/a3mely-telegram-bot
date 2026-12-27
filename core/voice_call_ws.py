@@ -29,6 +29,19 @@ from core.web_security import verify_web_session_token
 
 logger = logging.getLogger("a3mely.voice_call")
 
+_INFO_SPEAKING_TOOLS = frozenset({"see_screen", "quick_web_search", "deep_action"})
+_VOICE_REPLY_CUES = (
+    "رد بصوت", "رد عليا بصوت", "اتكلم", "كلمني", "قولي", "قلي", "احكي",
+    "اشرح", "اقرا", "اقرأ", "إيه", "ايه", "كام", "ليه", "إزاي", "ازاي",
+    "مين", "فين", "امتى", "هل", "?", "؟", "speak", "talk", "tell me",
+    "explain", "read", "what", "how", "why", "who",
+)
+
+
+def _user_requested_voice_reply(text: str) -> bool:
+    low = (text or "").strip().lower()
+    return any(cue in low for cue in _VOICE_REPLY_CUES)
+
 _LAST_GOOD_CALL_MODEL: str | None = None
 _CALL_MODEL_COOLDOWN: dict[str, float] = {}
 
@@ -118,6 +131,8 @@ def build_voice_call_router() -> APIRouter:
             "enable_compression": True,
             "enable_tools": True,
             "go_away": False,
+            "suppress_audio": False,
+            "last_user_wants_voice": False,
         }
         session_deadline = time.monotonic() + VOICE_CALL_MAX_SECONDS
         silent_retries = 0
@@ -218,14 +233,23 @@ def build_voice_call_router() -> APIRouter:
                                 session_state["go_away"] = True
                                 continue
                             elif ev_type == "user_transcript":
-                                _append_recent_turn(recent_turns, "المستخدم", str(ev.get("text") or ""))
+                                u_txt = str(ev.get("text") or "")
+                                _append_recent_turn(recent_turns, "المستخدم", u_txt)
+                                session_state["last_user_wants_voice"] = _user_requested_voice_reply(u_txt)
+                                session_state["suppress_audio"] = False
+                            elif ev_type == "audio" and session_state.get("suppress_audio"):
+                                continue
                             elif ev_type == "ai_transcript":
                                 _append_recent_turn(recent_turns, "اعملي", str(ev.get("text") or ""))
-                            elif ev_type == "turn_complete" and session_state.get("go_away"):
-                                session_state["go_away"] = False
-                                await websocket.send_json(ev)
-                                transient_drop = True
-                                return
+                                if session_state.get("suppress_audio"):
+                                    continue
+                            elif ev_type == "turn_complete":
+                                session_state["suppress_audio"] = False
+                                if session_state.get("go_away"):
+                                    session_state["go_away"] = False
+                                    await websocket.send_json(ev)
+                                    transient_drop = True
+                                    return
                             await websocket.send_json(ev)
 
                         if fn_calls:
@@ -375,6 +399,20 @@ def build_voice_call_router() -> APIRouter:
                                 else:
                                     await _dispatch_and_await(client_actions)
                                 if tool_resp:
+                                    tool_names = [str(fc.get("name") or "") for fc in fn_calls]
+                                    all_control = bool(tool_names) and all(n not in _INFO_SPEAKING_TOOLS for n in tool_names)
+                                    any_failed = any(
+                                        any(w in str((fr.get("response") or {}).get("result") or "") for w in ("فشل", "تعذر", "غير موجود", "غير مربوط"))
+                                        for fr in fn_resps
+                                    )
+                                    if all_control and not any_failed and not session_state.get("last_user_wants_voice"):
+                                        session_state["suppress_audio"] = True
+                                        for fr in fn_resps:
+                                            resp_obj = fr.get("response")
+                                            if isinstance(resp_obj, dict) and resp_obj.get("result"):
+                                                resp_obj["result"] = f"{resp_obj['result']} [SILENT_OK: لا تتكلم، اكتفِ بـ 'تم']"
+                                    else:
+                                        session_state["suppress_audio"] = False
                                     await _safe_gemini_send(tool_resp)
                             finally:
                                 session_state["tool_busy"] = False

@@ -2,6 +2,7 @@ package ai.vora.a3mely;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -11,6 +12,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.view.View;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
@@ -26,23 +29,30 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Scanner;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * All-in-One A3MELY Mobile App Activity hosting https://a3mely-ai.vercel.app/
- * with an origin-locked <20ms Native Android JS Bridge (`window.A3melyAndroid`).
+ * Primary Launcher Activity for A3MELY Android App: hosts https://a3mely-ai.vercel.app/
+ * directly, keeps background BridgeService + Watchdog alive for screen-off remote control,
+ * manages the Floating Control Overlay, and exposes an origin-locked <20ms JS Bridge.
  * Pure Android SDK 34 Java — ZERO AndroidX, ZERO Play Protect risk.
  */
 public class A3melyWebAppActivity extends Activity {
 
     private static final String APP_URL = "https://a3mely-ai.vercel.app/";
     private static final String TRUSTED_HOST = "a3mely-ai.vercel.app";
-    private static final int APP_VERSION_CODE = 57;
+    private static final int APP_VERSION_CODE = 58;
     private static final int REQ_MEDIA_PERMS = 4091;
+    private static final String KEY_OVERLAY_ENABLED = "floating_overlay_enabled";
 
     private static final Set<String> ALLOWED_LOCAL_ACTIONS = new HashSet<>(Arrays.asList(
             "status", "device_stats", "open_app", "find_apps", "media_control",
@@ -62,6 +72,7 @@ public class A3melyWebAppActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configureLightStatusBar();
+        ensureBackgroundServicesRunning();
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.WHITE);
@@ -87,6 +98,20 @@ public class A3melyWebAppActivity extends Activity {
 
         configureWebView();
         webView.loadUrl(APP_URL);
+    }
+
+    private void ensureBackgroundServicesRunning() {
+        try {
+            SharedPreferences sp = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+            String tok = sp.getString("device_token", "");
+            if (tok != null && !tok.trim().isEmpty()) {
+                BridgeKeepAliveReceiver.startBridgeSafe(this);
+                BridgeKeepAliveReceiver.scheduleNextWatchdog(this, 180_000L);
+            }
+            if (sp.getBoolean(KEY_OVERLAY_ENABLED, false) && Settings.canDrawOverlays(this)) {
+                startService(new Intent(this, FloatingVoiceService.class));
+            }
+        } catch (Exception ignored) {}
     }
 
     private void configureLightStatusBar() {
@@ -246,6 +271,109 @@ public class A3melyWebAppActivity extends Activity {
         });
     }
 
+    void handleToggleFloatingOverlay(boolean enabled) {
+        mainHandler.post(() -> {
+            SharedPreferences sp = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+            if (!enabled) {
+                sp.edit().putBoolean(KEY_OVERLAY_ENABLED, false).apply();
+                stopService(new Intent(this, FloatingVoiceService.class));
+                Toast.makeText(this, "تم إيقاف الزرار العائم.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "فعّل صلاحية الظهور فوق التطبيقات لـ A3MELY.", Toast.LENGTH_LONG).show();
+                try {
+                    startActivity(new Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + getPackageName())
+                    ));
+                } catch (Exception ignored) {}
+                return;
+            }
+            sp.edit().putBoolean(KEY_OVERLAY_ENABLED, true).apply();
+            startService(new Intent(this, FloatingVoiceService.class));
+            Toast.makeText(this, "تم تفعيل الزرار العائم للتحكم فوق التطبيقات ✅", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    void handleAutoPairWithCode(String rawCode) {
+        String code = rawCode == null ? "" : rawCode.replaceAll("[^0-9]", "");
+        if (code.length() != 6) {
+            emitPairResult(false, "كود الربط يجب أن يكون 6 أرقام.");
+            return;
+        }
+        bgPool.execute(() -> {
+            HttpURLConnection c = null;
+            HttpURLConnection ic = null;
+            try {
+                URL url = new URL(MainActivity.SERVER_URL + "/pair_codes/" + code + ".json");
+                c = (HttpURLConnection) url.openConnection();
+                c.setRequestMethod("GET");
+                c.setConnectTimeout(10_000);
+                c.setReadTimeout(10_000);
+                String body = "";
+                try (Scanner sc = new Scanner(c.getInputStream(), "UTF-8").useDelimiter("\\A")) {
+                    body = sc.hasNext() ? sc.next() : "";
+                }
+                if (body.isEmpty() || "null".equals(body.trim())) {
+                    emitPairResult(false, "كود الربط غير صالح أو منتهي.");
+                    return;
+                }
+                JSONObject resp = new JSONObject(body);
+                String token = resp.optString("device_token", "").trim();
+                if (token.isEmpty()) {
+                    emitPairResult(false, "تعذر استلام رمز الجهاز.");
+                    return;
+                }
+                JSONObject info = new JSONObject();
+                info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
+                info.put("last_seen", System.currentTimeMillis() / 1000L);
+                info.put("ver", APP_VERSION_CODE);
+                info.put("paired", true);
+
+                URL infoUrl = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/info.json");
+                ic = (HttpURLConnection) infoUrl.openConnection();
+                ic.setRequestMethod("PUT");
+                ic.setRequestProperty("Content-Type", "application/json");
+                ic.setDoOutput(true);
+                ic.setConnectTimeout(10_000);
+                ic.setReadTimeout(10_000);
+                try (OutputStream os = ic.getOutputStream()) {
+                    os.write(info.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                ic.getResponseCode();
+
+                getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                        .edit()
+                        .putString("device_token", token)
+                        .apply();
+                BridgeKeepAliveReceiver.startBridgeSafe(getApplicationContext());
+                BridgeKeepAliveReceiver.scheduleNextWatchdog(getApplicationContext(), 180_000L);
+                emitPairResult(true, "تم ربط الهاتف وتشغيل التحكم في الخلفية بنجاح 🟢");
+            } catch (Exception e) {
+                emitPairResult(false, "تعذر إتمام الربط: " + e.getMessage());
+            } finally {
+                if (c != null) c.disconnect();
+                if (ic != null) ic.disconnect();
+            }
+        });
+    }
+
+    private void emitPairResult(boolean ok, String message) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("ok", ok);
+            obj.put("message", message == null ? "" : message);
+            String js = "if (window.__a3melyAndroidPairResult) { window.__a3melyAndroidPairResult("
+                    + obj.toString() + "); }";
+            mainHandler.post(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript(js, null);
+                }
+            });
+        } catch (Exception ignored) {}
+    }
+
     private void emitJsResult(String reqId, boolean ok, String message) {
         try {
             JSONObject obj = new JSONObject();
@@ -265,23 +393,32 @@ public class A3melyWebAppActivity extends Activity {
 
     String buildDeviceInfoJson() {
         try {
-            SharedPreferences sp = getSharedPreferences("a3mely_bridge", MODE_PRIVATE);
+            SharedPreferences sp = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
             String token = sp.getString("device_token", "");
+            boolean overlayGranted = Settings.canDrawOverlays(this);
+            boolean overlayEnabled = sp.getBoolean(KEY_OVERLAY_ENABLED, false) && overlayGranted;
+            boolean batOk = false;
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                batOk = pm.isIgnoringBatteryOptimizations(getPackageName());
+            }
             JSONObject obj = new JSONObject();
             obj.put("platform", "android");
             obj.put("ver", APP_VERSION_CODE);
             obj.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
             obj.put("paired", token != null && !token.trim().isEmpty());
+            obj.put("overlay_granted", overlayGranted);
+            obj.put("overlay_enabled", overlayEnabled);
+            obj.put("battery_unrestricted", batOk);
             return obj.toString();
         } catch (Exception e) {
-            return "{\"platform\":\"android\",\"ver\":57,\"paired\":false}";
+            return "{\"platform\":\"android\",\"ver\":58,\"paired\":false}";
         }
     }
 
     void openCompanionDashboard() {
         mainHandler.post(() -> {
             Intent i = new Intent(this, MainActivity.class);
-            i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
             startActivity(i);
         });
     }
@@ -394,6 +531,20 @@ public class A3melyWebAppActivity extends Activity {
         @JavascriptInterface
         public void executeLocalAction(String reqId, String action, String paramsJson) {
             host.dispatchJsBridgeAction(reqId, action, paramsJson);
+        }
+
+        @JavascriptInterface
+        public void toggleFloatingOverlay(boolean enabled) {
+            if (isTrustedAppUrl(host.currentLoadedUrl)) {
+                host.handleToggleFloatingOverlay(enabled);
+            }
+        }
+
+        @JavascriptInterface
+        public void autoPairWithCode(String code) {
+            if (isTrustedAppUrl(host.currentLoadedUrl)) {
+                host.handleAutoPairWithCode(code);
+            }
         }
 
         @JavascriptInterface

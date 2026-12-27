@@ -255,6 +255,71 @@ export function runLocalAndroidAction(action, params = {}) {
 
 if (typeof window !== 'undefined') {
   window.runLocalAndroidAction = runLocalAndroidAction;
+  window.__a3melyAndroidPairResult = (res) => {
+    if (res?.message) showToast(res.message);
+    if (res?.ok) {
+      refreshWebDevicesStatus();
+      initAndroidNativeFeel();
+    }
+  };
+}
+
+export async function triggerAndroidAutoPair() {
+  if (!hasAndroidAppBridge() || typeof window.A3melyAndroid.autoPairWithCode !== 'function') return;
+  try {
+    const res = await fetch(`${getApiBase()}/api/web/devices/pair`, {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device_type: 'phone' }),
+    });
+    const data = await res.json();
+    if (data?.ok && data?.code) {
+      window.A3melyAndroid.autoPairWithCode(String(data.code));
+    } else {
+      showToast(data?.message || 'سجّل الدخول أولاً لتفعيل الربط التلقائي.');
+    }
+  } catch (_) {
+    showToast('تعذر الاتصال بالسيرفر حالياً.');
+  }
+}
+
+export function initAndroidNativeFeel() {
+  const card = document.getElementById('android-app-settings-card');
+  if (!card) return;
+  if (!hasAndroidAppBridge()) {
+    card.style.display = 'none';
+    return;
+  }
+  card.style.display = 'block';
+  try {
+    const info = JSON.parse(window.A3melyAndroid.getDeviceInfo?.() || '{}');
+    const verEl = document.getElementById('android-app-version-label');
+    if (verEl && info.ver) verEl.textContent = `تطبيق A3MELY للأندرويد v${info.ver}.0`;
+    const ovToggle = document.getElementById('android-overlay-toggle');
+    if (ovToggle) ovToggle.checked = !!info.overlay_enabled;
+    const bgEl = document.getElementById('android-bg-status');
+    if (bgEl) {
+      bgEl.textContent = info.paired
+        ? (info.battery_unrestricted
+            ? '🟢 التحكم في الخلفية مفعّل (يعمل حتى والشاشة مقفولة)'
+            : '🟡 مربوط — افتح الصلاحيات واستثنِ التطبيق من توفير البطارية للعمل والشاشة مقفولة')
+        : 'اضغط «تفعيل الربط التلقائي» لتشغيل التحكم في الخلفية بدون فتح التطبيق';
+    }
+    const pairBtn = document.getElementById('android-autopair-btn');
+    if (pairBtn) pairBtn.textContent = info.paired ? 'إعادة مزامنة الربط' : 'تفعيل الربط التلقائي';
+
+    if (card.dataset.bound !== '1') {
+      card.dataset.bound = '1';
+      ovToggle?.addEventListener('change', () => {
+        window.A3melyAndroid.toggleFloatingOverlay?.(!!ovToggle.checked);
+        setTimeout(initAndroidNativeFeel, 800);
+      });
+      pairBtn?.addEventListener('click', () => triggerAndroidAutoPair());
+      document.getElementById('android-permissions-btn')?.addEventListener('click', () => {
+        window.A3melyAndroid.openCompanionSettings?.();
+      });
+    }
+  } catch (_) {}
 }
 
 export function initWebDevicesSettings() {
@@ -270,6 +335,7 @@ export function initWebDevicesSettings() {
   }
   refreshWebDevicesStatus();
   initDesktopNativeFeel();
+  initAndroidNativeFeel();
   syncDesktopAppAutoPair();
   window.addEventListener('pywebviewready', () => {
     initDesktopNativeFeel();
@@ -277,10 +343,12 @@ export function initWebDevicesSettings() {
     syncDesktopAppAutoPair();
   });
   window.addEventListener('a3melyandroidready', () => {
+    initAndroidNativeFeel();
     refreshWebDevicesStatus();
   });
   setTimeout(() => {
     initDesktopNativeFeel();
+    initAndroidNativeFeel();
     refreshWebDevicesStatus();
     syncDesktopAppAutoPair();
   }, 2500);
