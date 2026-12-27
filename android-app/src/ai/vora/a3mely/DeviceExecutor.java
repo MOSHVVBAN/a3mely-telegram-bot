@@ -131,6 +131,7 @@ public class DeviceExecutor {
                 case "dismiss_alarm":
                     return dismissNativeAlarm(params);
                 case "get_alarms":
+                case "list_alarms":
                     return getPhoneAlarms(params.optBoolean("open_ui", false));
                 case "web_login":
                     return openWebPortal(params.optString("url", ""), "login");
@@ -170,7 +171,8 @@ public class DeviceExecutor {
                     return ringFindPhone();
                 case "status":
                     return getPhoneStatus();
-                case "open_app": {
+                case "open_app":
+                case "launch_app": {
                     String lbl = params.optString("label", "");
                     if (lbl.trim().isEmpty()) lbl = params.optString("app_name", "");
                     if (lbl.trim().isEmpty()) lbl = params.optString("query", "");
@@ -313,8 +315,10 @@ public class DeviceExecutor {
                 case "device_stats":
                     return DeviceMediaCalendarHelper.deviceStats(ctx);
                 case "screen_read":
+                case "ui_read":
                     return A3melyScreenAgentService.readScreenSnapshot();
-                case "screen_automate": {
+                case "screen_automate":
+                case "ui_run_steps": {
                     JSONArray steps = params.optJSONArray("steps");
                     if (steps == null) {
                         String rawSteps = params.optString("steps_json", "").trim();
@@ -323,6 +327,13 @@ public class DeviceExecutor {
                         }
                     }
                     return A3melyScreenAgentService.runAutomationSteps(steps);
+                }
+                case "ui_open_and_read": {
+                    String lbl = params.optString("label", params.optString("app_name", params.optString("query", "")));
+                    ExecResult opened = openApp(params.optString("package", ""), lbl);
+                    if (!opened.ok) return opened;
+                    try { Thread.sleep(1400); } catch (InterruptedException ignored) {}
+                    return A3melyScreenAgentService.readScreenSnapshot();
                 }
                 default:
                     return new ExecResult(false, "أمر غير معروف: " + action);

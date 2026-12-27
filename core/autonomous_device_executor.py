@@ -134,7 +134,7 @@ async def _open_app_smart(user_id: int, app_name: str) -> tuple[bool, str]:
     try:
         from phone.tools.apps_and_sites import resolve_app_package
 
-        pkg_hint = (resolve_app_package(app_name) or "").strip()
+        pkg_hint = (await resolve_app_package(app_name) or "").strip()
     except Exception:
         pass
 
@@ -201,6 +201,11 @@ async def run_autonomous_mobile_task(
         return False, screen_text or "تعذر قراءة شاشة الموبايل."
     if "ACCESSIBILITY_REQUIRED" in screen_text:
         return False, screen_text
+    if (app_name or "").strip() and "APP: ai.vora.a3mely" in screen_text:
+        await asyncio.sleep(1.0)
+        ok_r2, st2 = await send_command_to_phone(user_id, "screen_read", {}, timeout_sec=12.0)
+        if ok_r2 and st2:
+            screen_text = st2
 
     current_screen = _extract_current_screen(screen_text)
     stagnant_count = 0

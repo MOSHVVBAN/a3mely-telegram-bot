@@ -7,6 +7,7 @@ import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -82,6 +83,39 @@ public class A3melyScreenAgentService extends AccessibilityService {
         return instance != null;
     }
 
+    /**
+     * Picks the real foreground target application window, skipping our own PiP overlay
+     * (`ai.vora.a3mely`), the soft keyboard (IME), and system bars.
+     */
+    private static AccessibilityNodeInfo getTargetAppRoot(A3melyScreenAgentService svc) {
+        try {
+            List<AccessibilityWindowInfo> windows = svc.getWindows();
+            if (windows != null) {
+                AccessibilityNodeInfo bestNonSelf = null;
+                AccessibilityNodeInfo fallbackApp = null;
+                for (AccessibilityWindowInfo w : windows) {
+                    if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                    AccessibilityNodeInfo r = w.getRoot();
+                    if (r == null) continue;
+                    String pkg = r.getPackageName() != null ? r.getPackageName().toString() : "";
+                    if (!"ai.vora.a3mely".equals(pkg)) {
+                        if (w.isFocused() || w.isActive()) {
+                            return r;
+                        }
+                        if (bestNonSelf == null) {
+                            bestNonSelf = r;
+                        }
+                    } else if (fallbackApp == null) {
+                        fallbackApp = r;
+                    }
+                }
+                if (bestNonSelf != null) return bestNonSelf;
+                if (fallbackApp != null) return fallbackApp;
+            }
+        } catch (Exception ignored) {}
+        return svc.getRootInActiveWindow();
+    }
+
     public static DeviceExecutor.ExecResult readScreenSnapshot() {
         A3melyScreenAgentService svc = instance;
         if (svc == null) {
@@ -90,10 +124,10 @@ public class A3melyScreenAgentService extends AccessibilityService {
                     "ACCESSIBILITY_REQUIRED: لتفعيل قراءة الشاشة وتنفيذ الأوامر بالكامل داخل التطبيقات، افتح تطبيق اعملي واضغط على «تفعيل التحكم الذكي في التطبيقات» مرة واحدة."
             );
         }
-        AccessibilityNodeInfo root = svc.getRootInActiveWindow();
+        AccessibilityNodeInfo root = getTargetAppRoot(svc);
         if (root == null) {
             sleepQuiet(450);
-            root = svc.getRootInActiveWindow();
+            root = getTargetAppRoot(svc);
         }
         if (root == null) {
             return new DeviceExecutor.ExecResult(false, "FAILED: الشاشة مقفولة أو لا توجد نافذة تطبيق مفتوحة حالياً.");
@@ -240,7 +274,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
     }
 
     private static boolean clickMatchingNode(A3melyScreenAgentService svc, String query, boolean longClick) {
-        AccessibilityNodeInfo root = svc.getRootInActiveWindow();
+        AccessibilityNodeInfo root = getTargetAppRoot(svc);
         if (root == null) return false;
         List<NodeEntry> entries = new ArrayList<>();
         collectVisibleNodes(root, entries, 0);
@@ -285,10 +319,10 @@ public class A3melyScreenAgentService extends AccessibilityService {
     }
 
     private static boolean typeIntoMatchingNode(A3melyScreenAgentService svc, String targetQuery, String textToType, boolean submit) {
-        AccessibilityNodeInfo root = svc.getRootInActiveWindow();
+        AccessibilityNodeInfo root = getTargetAppRoot(svc);
         if (root == null) {
             sleepQuiet(400);
-            root = svc.getRootInActiveWindow();
+            root = getTargetAppRoot(svc);
         }
         if (root == null) return false;
         List<NodeEntry> entries = new ArrayList<>();
@@ -302,7 +336,6 @@ public class A3melyScreenAgentService extends AccessibilityService {
             }
         }
         if (match == null) {
-            // Prefer currently focused editable node, otherwise first editable node on screen
             for (NodeEntry e : entries) {
                 if (e.editable && e.node.isFocused()) {
                     match = e;
@@ -321,15 +354,42 @@ public class A3melyScreenAgentService extends AccessibilityService {
         if (match == null) return false;
 
         AccessibilityNodeInfo input = match.node;
-        input.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-        input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
-        sleepQuiet(150);
+        if (!match.editable) {
+            // Clicking a search bar/button (e.g. WhatsApp/Facebook) often spawns a NEW EditText!
+            AccessibilityNodeInfo clickTgt = findClickableAncestor(input);
+            if (clickTgt == null) clickTgt = input;
+            boolean clicked = clickTgt.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            if (!clicked && (match.cx > 0 || match.cy > 0)) {
+                dispatchTapGesture(svc, match.cx, match.cy, 80);
+            }
+            sleepQuiet(320);
+            AccessibilityNodeInfo freshRoot = getTargetAppRoot(svc);
+            if (freshRoot != null) {
+                AccessibilityNodeInfo focused = freshRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                if (focused != null && focused.isEditable()) {
+                    input = focused;
+                } else {
+                    List<NodeEntry> freshEntries = new ArrayList<>();
+                    collectVisibleNodes(freshRoot, freshEntries, 0);
+                    for (NodeEntry fe : freshEntries) {
+                        if (fe.editable) {
+                            input = fe.node;
+                            break;
+                        }
+                    }
+                }
+            }
+        } else {
+            input.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            sleepQuiet(150);
+        }
 
         Bundle args = new Bundle();
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, textToType);
         boolean ok = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
         if (ok && submit && android.os.Build.VERSION.SDK_INT >= 30) {
-            sleepQuiet(150);
+            sleepQuiet(180);
             input.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
         }
         return ok;
@@ -337,7 +397,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
 
     private static boolean pressImeEnterOnFocused(A3melyScreenAgentService svc) {
         if (android.os.Build.VERSION.SDK_INT < 30) return false;
-        AccessibilityNodeInfo root = svc.getRootInActiveWindow();
+        AccessibilityNodeInfo root = getTargetAppRoot(svc);
         if (root == null) return false;
         AccessibilityNodeInfo focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         if (focused == null) return false;
@@ -345,7 +405,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
     }
 
     private static boolean performScroll(A3melyScreenAgentService svc, boolean forward) {
-        AccessibilityNodeInfo root = svc.getRootInActiveWindow();
+        AccessibilityNodeInfo root = getTargetAppRoot(svc);
         if (root == null) return false;
         AccessibilityNodeInfo scroller = findFirstScrollable(root, 0);
         if (scroller == null) return false;

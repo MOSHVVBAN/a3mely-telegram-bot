@@ -170,8 +170,8 @@ async def exec_open_app(
                 "phone_code": phone_code,
             },
             (
-                f"عشان أفتحلك تطبيق {app_name} مباشرة على جهازك، ظهرتلك دلوقتي لينكات تحميل برنامج الكمبيوتر وتطبيق الأندرويد "
-                f"ومعاهم كود الربط — نزّل البرنامج واكتب الكود ومش محتاج تيليجرام خالص."
+                f"عشان أفتحلك تطبيق {app_name} مباشرة على جهازك، ظهرتلك دلوقتي لينكات تحميل تطبيق الكمبيوتر والأندرويد "
+                f"— نزّل التطبيق وسجّل دخولك وهيتربط تلقائياً بدون أكواد."
             ),
         )
 
@@ -192,7 +192,7 @@ async def exec_open_app(
     from phone.tools.apps_and_sites import resolve_app_package
 
     pkg = await resolve_app_package(app_name)
-    params: dict[str, Any] = {"app_name": app_name}
+    params: dict[str, Any] = {"label": app_name, "app_name": app_name}
     if pkg:
         params["package"] = pkg
     ok, msg = await send_command_to_phone(user_id, "open_app", params, timeout_sec=_ACTION_TIMEOUT_SEC)
