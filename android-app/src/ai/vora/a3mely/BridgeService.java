@@ -30,7 +30,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 61;
+    private static final int APP_VERSION_CODE = 62;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
@@ -164,14 +164,16 @@ public class BridgeService extends Service {
 
     private long computeAdaptivePollIntervalMs() {
         long now = System.currentTimeMillis();
+        long sinceActivity = now - lastActivityMs;
+        if (sinceActivity < 45_000L) {
+            return 350L;
+        }
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         boolean screenOn = (pm == null || pm.isInteractive());
-        boolean recentlyActive = (now - lastActivityMs) < 90_000L;
-        if (screenOn || recentlyActive || isFocusLockActive(this)) {
-            return 2200L;
+        if (screenOn || sinceActivity < 120_000L || isFocusLockActive(this)) {
+            return 1600L;
         }
-        long idleMs = now - lastActivityMs;
-        if (idleMs < 600_000L) {
+        if (sinceActivity < 600_000L) {
             return 10_000L;
         }
         return 20_000L;

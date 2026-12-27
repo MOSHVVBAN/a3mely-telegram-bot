@@ -83,7 +83,7 @@ async def send_command_via_firebase(
                 if ok:
                     return True, msg or "تم التنفيذ على الموبايل ✅"
                 return False, msg or "تعذر التنفيذ على الموبايل ⚠️"
-            await asyncio.sleep(0.35)
+            await asyncio.sleep(0.18)
         return False, "📴 موبايلك مش متصل حالياً — افتح تطبيق A3MELY | اعملي على الموبايل وجرب تاني."
     finally:
         asyncio.create_task(asyncio.to_thread(_fb_delete, cmd_path))

@@ -52,7 +52,7 @@ public class FloatingVoiceService extends Service {
         if (wm == null) return;
 
         float density = getResources().getDisplayMetrics().density;
-        int sizePx = Math.round(48 * density);
+        int sizePx = Math.round(42 * density);
 
         MicBubbleView view = new MicBubbleView(this);
         view.setAlpha(0.86f);
@@ -203,14 +203,14 @@ public class FloatingVoiceService extends Service {
             if (w > 0 && h > 0) {
                 bgPaint.setShader(new LinearGradient(
                         0f, 0f, w, h,
-                        Color.parseColor("#FF5EEAD4"),
-                        Color.parseColor("#FF2563EB"),
+                        Color.parseColor("#F53F3F46"),
+                        Color.parseColor("#F509090B"),
                         Shader.TileMode.CLAMP
                 ));
                 ringPaint.setShader(new LinearGradient(
                         0f, 0f, w, h,
-                        Color.parseColor("#99BAE6FD"),
-                        Color.parseColor("#9938BDF8"),
+                        Color.parseColor("#66FFFFFF"),
+                        Color.parseColor("#26FFFFFF"),
                         Shader.TileMode.CLAMP
                 ));
             }
@@ -222,7 +222,7 @@ public class FloatingVoiceService extends Service {
             float h = getHeight();
             float cx = w * 0.5f;
             float cy = h * 0.5f;
-            float strokeW = Math.max(2f, w * 0.042f);
+            float strokeW = Math.max(1.5f, w * 0.032f);
             float radius = Math.min(cx, cy) - strokeW;
 
             canvas.drawCircle(cx, cy, radius, bgPaint);
@@ -230,25 +230,14 @@ public class FloatingVoiceService extends Service {
             ringPaint.setStrokeWidth(pressedState ? strokeW * 1.4f : strokeW);
             canvas.drawCircle(cx, cy, radius, ringPaint);
 
-            float capW = w * 0.17f;
-            float capH = h * 0.27f;
-            float capTop = cy - h * 0.21f;
-            capsuleRect.set(cx - capW * 0.5f, capTop, cx + capW * 0.5f, capTop + capH);
-            canvas.drawRoundRect(capsuleRect, capW * 0.5f, capW * 0.5f, micFillPaint);
-
-            float arcW = w * 0.31f;
-            float arcH = h * 0.27f;
-            float arcTop = cy - h * 0.13f;
-            arcRect.set(cx - arcW * 0.5f, arcTop, cx + arcW * 0.5f, arcTop + arcH);
-            micStrokePaint.setStrokeWidth(Math.max(2.2f, w * 0.048f));
-            canvas.drawArc(arcRect, 15f, 150f, false, micStrokePaint);
-
-            float stemTop = arcRect.bottom;
-            float stemBottom = stemTop + h * 0.095f;
-            canvas.drawLine(cx, stemTop, cx, stemBottom, micStrokePaint);
-
-            float footHalf = w * 0.105f;
-            canvas.drawLine(cx - footHalf, stemBottom, cx + footHalf, stemBottom, micStrokePaint);
+            // Minimalist A3MELY white pointer mark (matches Web & Desktop Obsidian Orb)
+            android.graphics.Path p = new android.graphics.Path();
+            p.moveTo(cx - w * 0.14f, cy - h * 0.16f);
+            p.lineTo(cx + w * 0.19f, cy - h * 0.02f);
+            p.lineTo(cx + w * 0.02f, cy + h * 0.04f);
+            p.lineTo(cx - w * 0.03f, cy + h * 0.19f);
+            p.close();
+            canvas.drawPath(p, micFillPaint);
         }
     }
 
