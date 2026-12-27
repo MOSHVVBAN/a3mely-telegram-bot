@@ -44,6 +44,7 @@ const ALLOWED_LOCAL_ACTIONS: &[&str] = &[
     "system_stats",
     "status",
     "lock",
+    "sleep",
     "type_text",
     "press_keys",
     "mouse_action",

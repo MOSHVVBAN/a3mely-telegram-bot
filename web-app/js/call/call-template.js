@@ -22,7 +22,7 @@ export function buildVoiceCallHtml() {
           <path d="M5.5 3.8L19.6 11.2c.8.4.8 1.5 0 1.9l-6.1 2.7-2.7 6.1c-.4.8-1.5.8-1.9 0L3.8 5.5c-.4-.9.7-2.1 1.7-1.7z"/>
         </svg>
       </button>
-      <div class="vc-capsule">
+      <div class="vc-capsule" data-tauri-drag-region>
         <form class="vc-capsule-form" id="vc-text-form">
           <input
             type="text"
@@ -32,10 +32,12 @@ export function buildVoiceCallHtml() {
             autocomplete="off"
           />
         </form>
+        <button type="button" class="vc-mini-btn" id="vc-size-btn" title="تصغير / تكبير" aria-label="تصغير">–</button>
         <button type="button" class="vc-stop-btn" id="vc-hangup-btn" title="إيقاف المكالمة" aria-label="إيقاف">
           <span class="vc-stop-sq"></span>
         </button>
       </div>
+      <div class="vc-feedback-toast" id="vc-feedback-toast" aria-live="assertive"></div>
     </div>
 
     <div class="vc-float-meta">
@@ -50,6 +52,25 @@ export function setCallStatus(overlay, text, isErr = false) {
   if (!input) return;
   input.placeholder = text || 'بيسمعك...';
   input.classList.toggle('is-err', !!isErr);
+}
+
+let _feedbackTimer = null;
+export function showCallFeedback(overlay, text, isErr = false) {
+  const el = overlay?.querySelector('#vc-feedback-toast');
+  if (!el) return;
+  const clean = String(text || '').trim();
+  if (!clean) {
+    el.classList.remove('is-visible', 'is-err');
+    el.textContent = '';
+    return;
+  }
+  el.textContent = clean.slice(0, 140);
+  el.classList.toggle('is-err', !!isErr);
+  el.classList.add('is-visible');
+  clearTimeout(_feedbackTimer);
+  _feedbackTimer = setTimeout(() => {
+    el.classList.remove('is-visible');
+  }, isErr ? 6500 : 3500);
 }
 
 export function updateWaveBars(overlay, rms) {

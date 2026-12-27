@@ -401,11 +401,14 @@ def build_voice_call_router() -> APIRouter:
                                 if tool_resp:
                                     tool_names = [str(fc.get("name") or "") for fc in fn_calls]
                                     all_control = bool(tool_names) and all(n not in _INFO_SPEAKING_TOOLS for n in tool_names)
-                                    any_failed = any(
-                                        any(w in str((fr.get("response") or {}).get("result") or "") for w in ("فشل", "تعذر", "غير موجود", "غير مربوط"))
+                                    failed_msgs = [
+                                        str((fr.get("response") or {}).get("result") or "")
                                         for fr in fn_resps
-                                    )
-                                    if all_control and not any_failed and not session_state.get("last_user_wants_voice"):
+                                        if any(w in str((fr.get("response") or {}).get("result") or "") for w in ("فشل", "تعذر", "غير موجود", "غير مربوط", "غير معروف", "not allowed"))
+                                    ]
+                                    if failed_msgs:
+                                        await websocket.send_json({"type": "call_feedback", "ok": False, "message": failed_msgs[0][:160]})
+                                    if all_control and not failed_msgs and not session_state.get("last_user_wants_voice"):
                                         session_state["suppress_audio"] = True
                                         for fr in fn_resps:
                                             resp_obj = fr.get("response")

@@ -10,6 +10,7 @@ import {
   buildVoiceCallWsUrl,
   finishCallCaptionTurn,
   setCallStatus,
+  showCallFeedback,
   updateWaveBars,
 } from './call-template.js';
 
@@ -130,10 +131,17 @@ function connectSocket() {
       bar?.classList.remove('is-running');
       if (msg.label) setCallStatus(overlay, String(msg.label).slice(0, 34));
       executeVoiceCallAction(overlay, msg, (execId, ok, message, data) => {
+        if (!ok && message) showCallFeedback(overlay, message, true);
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'local_exec_result', exec_id: execId, ok, message, data: data || {} }));
         }
       });
+      syncDesktopPillHeight();
+      return;
+    }
+    if (msg.type === 'call_feedback' && msg.message) {
+      showCallFeedback(overlay, msg.message, !msg.ok);
+      if (!msg.ok) setCallStatus(overlay, msg.message.slice(0, 32), true);
       syncDesktopPillHeight();
       return;
     }
@@ -319,7 +327,52 @@ async function openVoiceCall() {
   };
   tryStartMic();
 
+  const pillStack = overlay.querySelector('#vc-pill-bar');
+  let didDrag = false;
+  if (pillStack && !window.pywebview?.api?.set_call_mode) {
+    let dragging = false;
+    let sx = 0, sy = 0, ox = 0, oy = 0;
+    pillStack.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('input, #vc-hangup-btn, #vc-size-btn')) return;
+      dragging = true;
+      didDrag = false;
+      sx = e.clientX;
+      sy = e.clientY;
+      const rect = overlay.getBoundingClientRect();
+      ox = rect.left;
+      oy = rect.top;
+      pillStack.setPointerCapture?.(e.pointerId);
+    });
+    pillStack.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - sx;
+      const dy = e.clientY - sy;
+      if (Math.hypot(dx, dy) > 6) didDrag = true;
+      if (!didDrag) return;
+      const nx = Math.max(8, Math.min(window.innerWidth - 60, ox + dx));
+      const ny = Math.max(8, Math.min(window.innerHeight - 60, oy + dy));
+      overlay.style.left = `${nx}px`;
+      overlay.style.top = `${ny}px`;
+      overlay.style.transform = 'none';
+    });
+    const endDrag = () => { dragging = false; };
+    pillStack.addEventListener('pointerup', endDrag);
+    pillStack.addEventListener('pointercancel', endDrag);
+  }
+
+  overlay.querySelector('#vc-size-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pillStack?.classList.toggle('is-mini');
+    syncDesktopPillHeight();
+  });
+
   overlay.querySelector('#vc-mic-btn')?.addEventListener('click', () => {
+    if (didDrag) { didDrag = false; return; }
+    if (pillStack?.classList.contains('is-mini')) {
+      pillStack.classList.remove('is-mini');
+      syncDesktopPillHeight();
+      return;
+    }
     if (!micReady) {
       tryStartMic();
       return;
