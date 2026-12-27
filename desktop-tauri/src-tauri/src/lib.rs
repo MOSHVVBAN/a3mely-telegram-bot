@@ -38,6 +38,12 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 static GLOBAL_APP: OnceLock<AppHandle> = OnceLock::new();
 const TRAY_ID: &str = "a3mely-main-tray";
 
+pub fn notify_toast(title: &str, body: &str) {
+    if let Some(app) = GLOBAL_APP.get() {
+        let _ = dispatch_toast_notification(app, title, body);
+    }
+}
+
 const BRIDGE_INIT_JS: &str = r#"
 (function() {
   if (location.protocol !== 'https:' || location.hostname.toLowerCase() !== 'a3mely-ai.vercel.app') return;

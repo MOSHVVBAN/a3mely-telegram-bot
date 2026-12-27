@@ -1,4 +1,3 @@
-use crate::commands::dispatch_toast_notification;
 use crate::config::config_dir;
 use crate::win_input::window_control;
 use serde_json::{json, Value};
@@ -177,7 +176,7 @@ pub fn copilot_popup(title: &str, summary: &str, copy_text: &str, auto_copy: boo
     } else {
         copy_text.trim()
     };
-    dispatch_toast_notification(t, &body.chars().take(240).collect::<String>());
+    crate::notify_toast(t, &body.chars().take(240).collect::<String>());
     (true, "تم عرض إشعار المساعد بنجاح.".to_string(), json!({ "copied": auto_copy }))
 }
 
@@ -366,7 +365,7 @@ pub fn focus_mode(mode: &str, minutes: i64) -> (bool, String, Value) {
     if turn_on {
         let _ = window_control("minimize_all", "");
         let mins = minutes.clamp(5, 360);
-        dispatch_toast_notification(
+        crate::notify_toast(
             "وضع التركيز مفعّل 🎯",
             &format!("تم تفعيل وضع التركيز لمدة {} دقيقة — بالتوفيق!", mins),
         );
@@ -376,7 +375,7 @@ pub fn focus_mode(mode: &str, minutes: i64) -> (bool, String, Value) {
             json!({ "focus_active": true, "minutes": mins }),
         )
     } else {
-        dispatch_toast_notification("انتهى وضع التركيز ✅", "تم إيقاف وضع التركيز على الكمبيوتر.");
+        crate::notify_toast("انتهى وضع التركيز ✅", "تم إيقاف وضع التركيز على الكمبيوتر.");
         (
             true,
             "✅ تم إيقاف وضع التركيز على الكمبيوتر.".to_string(),

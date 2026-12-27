@@ -1,4 +1,3 @@
-use crate::commands::dispatch_toast_notification;
 use crate::win_shell::{has_control_chars, shell_open};
 use serde_json::{json, Value};
 use std::io::Read;
@@ -265,7 +264,7 @@ pub fn web_hitl_handoff(raw_url: &str, message: &str) -> (bool, String, Value) {
     } else {
         message.trim()
     };
-    dispatch_toast_notification("مطلوب خطوة سريعة في المتصفح 🌐", body);
+    crate::notify_toast("مطلوب خطوة سريعة في المتصفح 🌐", body);
     (
         true,
         "🌐 فتحت الصفحة في متصفح الكمبيوتر — أكمل التحقق وأخبرني عشان أكمل تلقائياً.".to_string(),

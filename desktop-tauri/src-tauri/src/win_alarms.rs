@@ -1,4 +1,3 @@
-use crate::commands::dispatch_toast_notification;
 use crate::config::config_dir;
 use crate::win_notes_clip::focus_mode;
 use crate::win_shell::shell_open;
@@ -129,7 +128,7 @@ pub fn spawn_alarm_loop() {
                 "study" => "انتهت جلسة المذاكرة 🎓",
                 _ => "تنبيه المنبه ⏰",
             };
-            dispatch_toast_notification(title, &a.label);
+            crate::notify_toast(title, &a.label);
         }
     });
 }
