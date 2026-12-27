@@ -15,27 +15,23 @@ export function buildVoiceCallWsUrl(apiBase, token, userName = '') {
 
 export function buildVoiceCallHtml() {
   return `
-    <div class="vc-pill-bar pywebview-drag-region" id="vc-pill-bar" data-tauri-drag-region>
-      <form class="vc-pill-form" id="vc-text-form">
-        <input
-          type="text"
-          class="vc-pill-input"
-          id="vc-text-input"
-          placeholder="اتكلم أو اكتب..."
-          autocomplete="off"
-        />
-      </form>
-      <button type="button" class="vc-wave-btn" id="vc-mic-btn" title="كتم / تشغيل المايك" aria-label="المايك">
-        <span></span><span></span><span></span><span></span>
+    <div class="vc-orb-stack pywebview-drag-region" id="vc-pill-bar" data-tauri-drag-region>
+      <button type="button" class="vc-ai-orb" id="vc-mic-btn" title="كتم / تشغيل المايك" aria-label="المايك">
+        <span class="vc-orb-glow"></span>
+        <svg class="vc-orb-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M5.5 3.8L19.6 11.2c.8.4.8 1.5 0 1.9l-6.1 2.7-2.7 6.1c-.4.8-1.5.8-1.9 0L3.8 5.5c-.4-.9.7-2.1 1.7-1.7z"/>
+        </svg>
       </button>
-      <button type="button" class="vc-stop-btn" id="vc-hangup-btn" title="إيقاف المكالمة" aria-label="إيقاف">
-        <span class="vc-stop-sq"></span>
-      </button>
+      <div class="vc-capsule">
+        <span class="vc-capsule-text" id="vc-status">جاري الاتصال...</span>
+        <button type="button" class="vc-stop-btn" id="vc-hangup-btn" title="إيقاف المكالمة" aria-label="إيقاف">
+          <span class="vc-stop-sq"></span>
+        </button>
+      </div>
     </div>
 
     <div class="vc-float-meta">
       <div class="vc-actions-feed" id="vc-actions-feed" aria-live="polite"></div>
-      <div class="vc-status-pill" id="vc-status"></div>
       <div class="vc-captions" id="vc-captions" aria-live="polite"></div>
     </div>
   `;
@@ -44,19 +40,16 @@ export function buildVoiceCallHtml() {
 export function setCallStatus(overlay, text, isErr = false) {
   const el = overlay?.querySelector('#vc-status');
   if (!el) return;
-  el.textContent = text;
+  el.textContent = text || 'بيسمعك...';
   el.classList.toggle('is-err', !!isErr);
 }
 
 export function updateWaveBars(overlay, rms) {
-  const bars = overlay?.querySelectorAll('#vc-mic-btn span');
-  if (!bars || !bars.length) return;
-  const level = Math.min(1, (rms || 0) * 14);
-  const mults = [0.65, 1.0, 0.85, 0.55];
-  bars.forEach((bar, i) => {
-    const h = Math.round(6 + level * 14 * mults[i % mults.length]);
-    bar.style.height = `${h}px`;
-  });
+  const orb = overlay?.querySelector('#vc-mic-btn');
+  if (!orb) return;
+  const level = Math.min(1, (rms || 0) * 12);
+  const scale = (1 + level * 0.16).toFixed(3);
+  orb.style.setProperty('--orb-scale', scale);
 }
 
 export function finishCallCaptionTurn(overlay) {

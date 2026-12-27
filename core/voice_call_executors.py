@@ -479,7 +479,7 @@ async def exec_full_assistant_task(
                 user_message=req_text,
                 history_override=history_override or None,
             ),
-            timeout=55.0,
+            timeout=16.0,
         )
         reply = res[0] if isinstance(res, tuple) else str(res or "")
         clean = (reply or "تم تنفيذ الطلب.").strip()[:1200]

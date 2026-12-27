@@ -122,12 +122,13 @@ function connectSocket() {
     }
     if (msg.type === 'tools_running') {
       bar?.classList.add('is-running');
+      setCallStatus(overlay, 'جاري التنفيذ...');
       syncDesktopPillHeight();
       return;
     }
     if (msg.type === 'call_action') {
       bar?.classList.remove('is-running');
-      setCallStatus(overlay, '');
+      if (msg.label) setCallStatus(overlay, String(msg.label).slice(0, 34));
       executeVoiceCallAction(overlay, msg, (execId, ok, message, data) => {
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'local_exec_result', exec_id: execId, ok, message, data: data || {} }));
@@ -201,6 +202,7 @@ function closeVoiceCall() {
   document.body.classList.remove('desktop-pill-mode');
   try {
     window.pywebview?.api?.set_call_mode?.(false);
+    window.A3melyAndroid?.setCallMode?.(false);
   } catch (_) {}
 }
 
@@ -239,6 +241,8 @@ async function openVoiceCall() {
       pillResizeObserver.observe(overlay);
     }
     syncDesktopPillHeight();
+  } else if (window.A3melyAndroid?.setCallMode) {
+    try { window.A3melyAndroid.setCallMode(true); } catch (_) {}
   }
 
   audioEngine = new StudyAudioEngine({

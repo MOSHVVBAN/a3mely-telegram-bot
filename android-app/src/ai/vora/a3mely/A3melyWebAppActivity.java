@@ -50,9 +50,9 @@ public class A3melyWebAppActivity extends Activity {
 
     private static final String APP_URL = "https://a3mely-ai.vercel.app/";
     private static final String TRUSTED_HOST = "a3mely-ai.vercel.app";
-    private static final int APP_VERSION_CODE = 58;
+    private static final int APP_VERSION_CODE = 59;
     private static final int REQ_MEDIA_PERMS = 4091;
-    private static final String KEY_OVERLAY_ENABLED = "floating_overlay_enabled";
+    private static final String KEY_OVERLAY_ENABLED = FloatingVoiceService.KEY_BUBBLE_ENABLED;
 
     private static final Set<String> ALLOWED_LOCAL_ACTIONS = new HashSet<>(Arrays.asList(
             "status", "device_stats", "open_app", "find_apps", "media_control",
@@ -538,6 +538,23 @@ public class A3melyWebAppActivity extends Activity {
             if (isTrustedAppUrl(host.currentLoadedUrl)) {
                 host.handleToggleFloatingOverlay(enabled);
             }
+        }
+
+        @JavascriptInterface
+        public void setCallMode(boolean active) {
+            if (!isTrustedAppUrl(host.currentLoadedUrl)) {
+                return;
+            }
+            host.mainHandler.post(() -> {
+                if (active && Settings.canDrawOverlays(host)) {
+                    host.startService(new Intent(host, FloatingVoiceService.class));
+                } else if (!active) {
+                    SharedPreferences sp = host.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+                    if (!sp.getBoolean(KEY_OVERLAY_ENABLED, false)) {
+                        host.stopService(new Intent(host, FloatingVoiceService.class));
+                    }
+                }
+            });
         }
 
         @JavascriptInterface
