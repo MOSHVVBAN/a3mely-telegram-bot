@@ -15,8 +15,6 @@ import time
 from typing import Any, Awaitable, Callable
 
 logger = logging.getLogger("a3mely.autonomous_exec")
-
-_PLANNER_MODELS = ("gemini-2.5-flash", "gemini-2.5-flash-lite")
 _ABORT_EVENTS: dict[int, asyncio.Event] = {}
 
 
@@ -66,7 +64,8 @@ _PLANNER_SYSTEM = (
     '- {"op":"long_click","target":"#N or exact label"} (for reactions/secondary menus)\n'
     '- {"op":"type","target":"#N or hint","text":"...","submit":true|false}\n'
     '- {"op":"enter"}\n'
-    '- {"op":"tap_xy","x":123,"y":456} (when element is icon-only or click failed)\n'
+    '- {"op":"tap_xy","x":123,"y":456} (using exact @(x,y) from CURRENT_SCREEN)\n'
+    '- {"op":"vision_tap","nx":500,"ny":320} (ONLY when a live screenshot image is attached: normalized 0..1000 center of ANY visual button/icon/canvas element)\n'
     '- {"op":"scroll_down"} | {"op":"scroll_up"} | {"op":"swipe","x1":540,"y1":1500,"x2":540,"y2":500,"ms":300}\n'
     '- {"op":"back"} | {"op":"wait","ms":800}\n'
     "CRITICAL INTELLIGENCE RULES:\n"
@@ -83,33 +82,9 @@ _PLANNER_SYSTEM = (
 )
 
 
-def _extract_json_obj(raw: str) -> dict[str, Any]:
-    txt = (raw or "").strip()
-    txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.I | re.S).strip()
-    start = txt.find("{")
-    end = txt.rfind("}")
-    if start >= 0 and end > start:
-        txt = txt[start : end + 1]
-    try:
-        obj = json.loads(txt)
-        return obj if isinstance(obj, dict) else {}
-    except Exception:
-        return {}
-
-
-def _get_planner_models() -> list[str]:
-    try:
-        from core.agent_runtime.helpers import get_agent_model_chain
-
-        chain = get_agent_model_chain(os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite"))
-        if chain:
-            return list(chain[:4])
-    except Exception:
-        pass
-    return list(_PLANNER_MODELS)
-
-
 def _plan_next_step_sync(prompt: str) -> dict[str, Any]:
+    from core.voice_call_vision import _extract_json_dict, get_vision_model_chain
+
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if api_key:
         try:
@@ -117,7 +92,7 @@ def _plan_next_step_sync(prompt: str) -> dict[str, Any]:
             from google.genai import types
 
             client = genai.Client(api_key=api_key)
-            for model_name in _get_planner_models():
+            for model_name in get_vision_model_chain():
                 try:
                     resp = client.models.generate_content(
                         model=model_name,
@@ -129,7 +104,7 @@ def _plan_next_step_sync(prompt: str) -> dict[str, Any]:
                             response_mime_type="application/json",
                         ),
                     )
-                    parsed = _extract_json_obj(getattr(resp, "text", "") or "")
+                    parsed = _extract_json_dict(getattr(resp, "text", "") or "")
                     if parsed.get("status"):
                         return parsed
                 except Exception as exc:
@@ -147,7 +122,7 @@ def _plan_next_step_sync(prompt: str) -> dict[str, Any]:
             max_tokens=360,
             temperature=0.1,
         )
-        parsed = _extract_json_obj(raw or "")
+        parsed = _extract_json_dict(raw or "")
         if parsed.get("status"):
             return parsed
     except Exception as exc:
@@ -206,6 +181,54 @@ async def _open_app_smart(user_id: int, app_name: str) -> tuple[bool, str]:
     return False, msg
 
 
+def _is_ui_tree_sparse(screen_text: str) -> bool:
+    """True when Accessibility/UIA tree has <3 indexed elements (games, Canvas, Electron, icon-only)."""
+    if not screen_text:
+        return True
+    return len(re.findall(r"\[#\d+\]", screen_text)) < 3
+
+
+def _translate_vision_steps(
+    steps: list[Any],
+    platform: str,
+    screen_dims: tuple[int, int],
+) -> list[Any]:
+    """Convert normalized 0..1000 `vision_tap` into platform-native `tap_xy` coordinates."""
+    is_android = "android" in platform.lower()
+    w, h = screen_dims
+    out: list[Any] = []
+    for st in steps:
+        if isinstance(st, dict) and str(st.get("op") or "").lower() == "vision_tap":
+            nx = max(0, min(1000, int(round(float(st.get("nx", st.get("x", 500)))))))
+            ny = max(0, min(1000, int(round(float(st.get("ny", st.get("y", 500)))))))
+            if is_android and w > 0 and h > 0:
+                tx, ty = int(round(nx * w / 1000.0)), int(round(ny * h / 1000.0))
+            else:
+                tx, ty = nx, ny
+            out.append({"op": "tap_xy", "x": tx, "y": ty})
+        else:
+            out.append(st)
+    return out
+
+
+def _parse_mobile_screenshot(raw_msg: str) -> tuple[bool, str, str, tuple[int, int]]:
+    prefix = "SCREENSHOT_B64:"
+    if not raw_msg or not raw_msg.startswith(prefix):
+        return False, "", "image/jpeg", (0, 0)
+    rest = raw_msg[len(prefix) :]
+    parts = rest.split(":", 1)
+    if len(parts) != 2 or not parts[1]:
+        return False, "", "image/jpeg", (0, 0)
+    dims = (0, 0)
+    if "x" in parts[0]:
+        try:
+            ws, hs = parts[0].split("x", 1)
+            dims = (int(ws), int(hs))
+        except Exception:
+            dims = (0, 0)
+    return True, parts[1].strip(), "image/jpeg", dims
+
+
 async def _run_unified_ui_loop(
     *,
     user_id: int,
@@ -213,6 +236,7 @@ async def _run_unified_ui_loop(
     goal: str,
     read_fn: Callable[[], Awaitable[tuple[bool, str]]],
     automate_fn: Callable[[str], Awaitable[tuple[bool, str]]],
+    capture_fn: Callable[[], Awaitable[tuple[bool, str, str, tuple[int, int]]]] | None,
     initial_screen: str,
     history: list[str],
     abort_ev: asyncio.Event,
@@ -230,8 +254,25 @@ async def _run_unified_ui_loop(
         if time.monotonic() >= deadline:
             break
 
+        # Hybrid UI Tree + Automatic Vision Fallback:
+        # Fast text-only UI tree by default; auto-capture live screenshot when tree is sparse OR step stagnated!
+        img_b64, img_mime, screen_dims = "", "image/jpeg", (0, 0)
+        want_vision = capture_fn is not None and (_is_ui_tree_sparse(current_screen) or stagnant_count >= 1)
+        if want_vision:
+            try:
+                cap_ok, cap_b64, cap_mime, cap_dims = await capture_fn()
+                if cap_ok and cap_b64:
+                    img_b64, img_mime, screen_dims = cap_b64, cap_mime or "image/jpeg", cap_dims
+            except Exception as exc:
+                logger.debug("hybrid vision capture failed: %s", exc)
+
         recovery_note = ""
-        if stagnant_count >= 1:
+        if img_b64:
+            recovery_note = (
+                "\nHYBRID VISION ACTIVE: A live screenshot is attached! Visually inspect the image AND CURRENT_SCREEN. "
+                'If the target is an icon, canvas, or missing/unresponsive in CURRENT_SCREEN, use {"op":"vision_tap","nx":<0..1000>,"ny":<0..1000>}!'
+            )
+        elif stagnant_count >= 1:
             recovery_note = (
                 "\nWARNING: The previous action did not change the screen or missed the target. "
                 "Try an alternative (tap_xy using @(x,y), scroll_down, long_click, or back)."
@@ -246,10 +287,26 @@ async def _run_unified_ui_loop(
             f"CURRENT_SCREEN:\n{current_screen[:4500]}"
         )
         try:
-            plan = await asyncio.wait_for(
-                asyncio.to_thread(_plan_next_step_sync, planner_prompt),
-                timeout=7.5,
-            )
+            if img_b64:
+                from core.voice_call_vision import plan_multimodal_ui_step_sync
+
+                plan = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        plan_multimodal_ui_step_sync,
+                        planner_prompt,
+                        img_b64,
+                        system_instruction=_PLANNER_SYSTEM,
+                        mime=img_mime,
+                    ),
+                    timeout=9.0,
+                )
+            else:
+                plan = {}
+            if not plan:
+                plan = await asyncio.wait_for(
+                    asyncio.to_thread(_plan_next_step_sync, planner_prompt),
+                    timeout=7.5,
+                )
         except Exception:
             plan = {}
 
@@ -268,12 +325,13 @@ async def _run_unified_ui_loop(
         if not isinstance(steps, list) or not steps:
             return False, reason or "لم أتمكن من تحديد الخطوة التالية على الشاشة الحالية."
 
-        step_sig = json.dumps(steps[:4], sort_keys=True, ensure_ascii=False)
-        first_op = str((steps[0] or {}).get("op") or "").lower() if isinstance(steps[0], dict) else ""
+        translated_steps = _translate_vision_steps(steps[:4], platform, screen_dims)
+        step_sig = json.dumps(translated_steps, sort_keys=True, ensure_ascii=False)
+        first_op = str((translated_steps[0] or {}).get("op") or "").lower() if isinstance(translated_steps[0], dict) else ""
         if step_sig in succeeded_step_sigs and first_op in ("click", "long_click", "tap_xy"):
             return True, reason or f"تم تنفيذ المطلوب ({goal[:60]}) بنجاح ✅"
 
-        safe_steps = json.dumps(steps[:4], ensure_ascii=False)
+        safe_steps = json.dumps(translated_steps, ensure_ascii=False)
         ok_act, act_res = await automate_fn(safe_steps)
         if "ACCESSIBILITY_REQUIRED" in act_res:
             return False, act_res
@@ -284,8 +342,9 @@ async def _run_unified_ui_loop(
         changed = "SCREEN_CHANGED: true" in act_res
         stagnant_count = 0 if (ok_act and changed) else (stagnant_count + 1)
 
+        vis_tag = " [VISION]" if img_b64 else ""
         summary_line = act_res.split("CURRENT_SCREEN:", 1)[0].strip().replace("\n", " | ")[:220]
-        history.append(f"Step {step_idx}: {summary_line}")
+        history.append(f"Step {step_idx}{vis_tag}: {summary_line}")
         current_screen = _extract_current_screen(act_res)
 
         if stagnant_count >= 3:
@@ -326,6 +385,12 @@ async def run_autonomous_mobile_task(
             user_id, "screen_automate", {"steps_json": steps_json}, timeout_sec=16.0
         )
 
+    async def _cap_mobile() -> tuple[bool, str, str, tuple[int, int]]:
+        ok_c, msg_c = await send_command_to_phone(user_id, "screen_capture", {}, timeout_sec=8.0)
+        if not ok_c:
+            return False, "", "image/jpeg", (0, 0)
+        return _parse_mobile_screenshot(msg_c)
+
     ok_read, screen_text = await _wait_until_settled(
         _read_mobile,
         "APP: ai.vora.a3mely" if (app_name or "").strip() else "",
@@ -343,6 +408,7 @@ async def run_autonomous_mobile_task(
         goal=clean_goal,
         read_fn=_read_mobile,
         automate_fn=_auto_mobile,
+        capture_fn=_cap_mobile,
         initial_screen=screen_text,
         history=history,
         abort_ev=abort_ev,
@@ -385,6 +451,16 @@ async def run_autonomous_pc_task(
         ok, msg, _ = await send_command_to_pc(user_id, "ui_automate", {"steps_json": steps_json}, timeout_sec=18.0)
         return ok, msg
 
+    async def _cap_pc() -> tuple[bool, str, str, tuple[int, int]]:
+        ok_c, _, payload = await send_command_to_pc(
+            user_id, "capture_screen", {"quality": 65, "max_width": 1280}, timeout_sec=8.0
+        )
+        if not ok_c or not isinstance(payload, dict):
+            return False, "", "image/jpeg", (0, 0)
+        b64 = str(payload.get("image_b64") or "").strip()
+        mime = str(payload.get("mime") or "image/jpeg")
+        return bool(b64), b64, mime, (1000, 1000)
+
     ok_read, screen_text = await _wait_until_settled(_read_pc, "", abort_ev, max_wait_sec=2.0)
     if not ok_read:
         return False, screen_text or "تعذر قراءة عناصر النافذة على الكمبيوتر."
@@ -395,6 +471,7 @@ async def run_autonomous_pc_task(
         goal=clean_goal,
         read_fn=_read_pc,
         automate_fn=_auto_pc,
+        capture_fn=_cap_pc,
         initial_screen=screen_text,
         history=history,
         abort_ev=abort_ev,

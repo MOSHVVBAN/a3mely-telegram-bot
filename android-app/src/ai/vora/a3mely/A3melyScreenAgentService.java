@@ -2,9 +2,14 @@ package ai.vora.a3mely;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.graphics.Bitmap;
 import android.graphics.Path;
 import android.graphics.Rect;
+import android.hardware.HardwareBuffer;
+import android.os.Build;
 import android.os.Bundle;
+import android.util.Base64;
+import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -12,9 +17,13 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * On-demand Universal Screen Reader & App Automator for A3MELY Companion (v40.0).
@@ -535,6 +544,81 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 .replace('ة', 'ه')
                 .replace('ى', 'ي')
                 .replaceAll("\\s+", " ");
+    }
+
+    public static DeviceExecutor.ExecResult captureScreenSnapshot() {
+        A3melyScreenAgentService svc = instance;
+        if (svc == null) {
+            return new DeviceExecutor.ExecResult(
+                    false,
+                    "ACCESSIBILITY_REQUIRED: خدمة قراءة الشاشة غير مفعلة حالياً."
+            );
+        }
+        if (Build.VERSION.SDK_INT < 30) {
+            return new DeviceExecutor.ExecResult(false, "SCREENSHOT_UNSUPPORTED: يتطلب Android 11 أو أحدث.");
+        }
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicReference<String> outRef = new AtomicReference<>("");
+        final AtomicReference<String> errRef = new AtomicReference<>("");
+        try {
+            svc.takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    svc.getMainExecutor(),
+                    new AccessibilityService.TakeScreenshotCallback() {
+                        @Override
+                        public void onSuccess(AccessibilityService.ScreenshotResult result) {
+                            Bitmap hwBmp = null;
+                            Bitmap swBmp = null;
+                            Bitmap scaled = null;
+                            HardwareBuffer hb = null;
+                            try {
+                                hb = result.getHardwareBuffer();
+                                hwBmp = Bitmap.wrapHardwareBuffer(hb, result.getColorSpace());
+                                if (hwBmp != null) {
+                                    int origW = hwBmp.getWidth();
+                                    int origH = hwBmp.getHeight();
+                                    swBmp = hwBmp.copy(Bitmap.Config.ARGB_8888, false);
+                                    Bitmap src = swBmp != null ? swBmp : hwBmp;
+                                    int maxW = 720;
+                                    if (origW > maxW && origW > 0) {
+                                        int targetH = Math.max(1, (int) Math.round(origH * (maxW / (double) origW)));
+                                        scaled = Bitmap.createScaledBitmap(src, maxW, targetH, true);
+                                        src = scaled;
+                                    }
+                                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                                    src.compress(Bitmap.CompressFormat.JPEG, 62, baos);
+                                    String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                                    outRef.set("SCREENSHOT_B64:" + origW + "x" + origH + ":" + b64);
+                                } else {
+                                    errRef.set("تعذر قراءة صورة الشاشة.");
+                                }
+                            } catch (Throwable t) {
+                                errRef.set(String.valueOf(t.getMessage()));
+                            } finally {
+                                if (scaled != null && scaled != swBmp) scaled.recycle();
+                                if (swBmp != null) swBmp.recycle();
+                                if (hwBmp != null) hwBmp.recycle();
+                                if (hb != null) hb.close();
+                                latch.countDown();
+                            }
+                        }
+
+                        @Override
+                        public void onFailure(int errorCode) {
+                            errRef.set("errorCode=" + errorCode);
+                            latch.countDown();
+                        }
+                    }
+            );
+            latch.await(3500, TimeUnit.MILLISECONDS);
+        } catch (Throwable t) {
+            return new DeviceExecutor.ExecResult(false, "تعذر التقاط الشاشة: " + t.getMessage());
+        }
+        String payload = outRef.get();
+        if (payload != null && !payload.isEmpty()) {
+            return new DeviceExecutor.ExecResult(true, payload);
+        }
+        return new DeviceExecutor.ExecResult(false, "تعذر التقاط لقطة الشاشة: " + errRef.get());
     }
 
     private static void sleepQuiet(long ms) {

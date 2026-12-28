@@ -53,7 +53,7 @@ public class A3melyWebAppActivity extends Activity {
 
     private static final String APP_URL = "https://a3mely-ai.vercel.app/";
     private static final String TRUSTED_HOST = "a3mely-ai.vercel.app";
-    private static final int APP_VERSION_CODE = 69;
+    private static final int APP_VERSION_CODE = 70;
     private static final int REQ_MEDIA_PERMS = 4091;
     private static final String KEY_OVERLAY_ENABLED = FloatingVoiceService.KEY_BUBBLE_ENABLED;
     private volatile boolean callActive = false;
@@ -64,7 +64,7 @@ public class A3melyWebAppActivity extends Activity {
             "brightness_control", "set_alarm", "dismiss_alarm", "set_timer",
             "flashlight", "ringer", "calendar_add", "calendar_open", "calendar_list",
             "save_note", "list_notes", "clipboard", "open_url",
-            "screen_read", "screen_automate"
+            "screen_read", "screen_automate", "screen_capture"
     ));
 
     private WebView webView;

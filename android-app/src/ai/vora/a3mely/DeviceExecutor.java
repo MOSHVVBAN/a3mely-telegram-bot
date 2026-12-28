@@ -317,6 +317,8 @@ public class DeviceExecutor {
                 case "screen_read":
                 case "ui_read":
                     return A3melyScreenAgentService.readScreenSnapshot();
+                case "screen_capture":
+                    return A3melyScreenAgentService.captureScreenSnapshot();
                 case "screen_automate":
                 case "ui_run_steps": {
                     JSONArray steps = params.optJSONArray("steps");

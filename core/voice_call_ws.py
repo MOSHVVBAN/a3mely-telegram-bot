@@ -406,10 +406,6 @@ def build_voice_call_router() -> APIRouter:
                                                 resp_obj["result"] = f"{resp_obj['result']} [SILENT_OK: لا تتكلم، اكتفِ بـ 'تم']"
                                     else:
                                         session_state["suppress_audio"] = False
-                                        for fr in fn_resps:
-                                            resp_obj = fr.get("response")
-                                            if fr.get("name") == "phone_screen_action" and isinstance(resp_obj, dict) and "ELEMENTS:" in str(resp_obj.get("result") or ""):
-                                                resp_obj["result"] = f"{resp_obj['result']}\n[NEXT: نفّذ الخطوة التالية فوراً عبر phone_screen_action(action='automate')]"
                                     await _safe_gemini_send(tool_resp)
                             finally:
                                 session_state["tool_busy"] = False

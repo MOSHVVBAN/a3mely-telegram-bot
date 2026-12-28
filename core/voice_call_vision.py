@@ -16,10 +16,75 @@ from typing import Any
 
 logger = logging.getLogger("a3mely.voice_call_vision")
 
-_VISION_MODELS = (
-    os.getenv("GEMINI_VISION_GROUNDING_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash",
-    "gemini-2.0-flash",
-)
+_DEFAULT_VISION_MODELS = ("gemini-2.5-flash", "gemini-2.5-flash-lite")
+
+
+def get_vision_model_chain() -> list[str]:
+    """Single source of truth for Vision grounding & Hybrid UI multimodal planning."""
+    try:
+        from core.agent_runtime.helpers import get_agent_model_chain
+
+        pref = os.getenv("GEMINI_VISION_GROUNDING_MODEL", "").strip() or os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
+        chain = get_agent_model_chain(pref)
+        if chain:
+            return list(chain[:4])
+    except Exception:
+        pass
+    return list(_DEFAULT_VISION_MODELS)
+
+
+def _extract_json_dict(raw: str) -> dict[str, Any]:
+    txt = (raw or "").strip()
+    txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.I | re.S).strip()
+    m = re.search(r"\{.*\}", txt, re.S)
+    try:
+        obj = json.loads(m.group(0) if m else txt)
+        return obj if isinstance(obj, dict) else {}
+    except Exception:
+        return {}
+
+
+def plan_multimodal_ui_step_sync(
+    prompt: str,
+    image_b64: str,
+    *,
+    system_instruction: str,
+    mime: str = "image/jpeg",
+    max_output_tokens: int = 380,
+) -> dict[str, Any]:
+    """Unified Hybrid UI+Vision planner step using live screenshot + UI tree."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key or not image_b64:
+        return {}
+    try:
+        from google import genai
+        from google.genai import types
+
+        raw_bytes = base64.b64decode(image_b64)
+        client = genai.Client(api_key=api_key)
+        for model in get_vision_model_chain():
+            try:
+                resp = client.models.generate_content(
+                    model=model,
+                    contents=[
+                        types.Part.from_bytes(data=raw_bytes, mime_type=mime or "image/jpeg"),
+                        prompt,
+                    ],
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        temperature=0.1,
+                        max_output_tokens=max_output_tokens,
+                        response_mime_type="application/json",
+                    ),
+                )
+                parsed = _extract_json_dict(getattr(resp, "text", "") or "")
+                if parsed.get("status"):
+                    return parsed
+            except Exception as exc:
+                logger.debug("hybrid vision planner %s failed: %s", model, exc)
+    except Exception as exc:
+        logger.debug("hybrid vision planner init failed: %s", exc)
+    return {}
 
 
 def _locate_sync(image_b64: str, target_desc: str, mime: str = "image/jpeg") -> dict[str, Any]:
@@ -44,7 +109,7 @@ def _locate_sync(image_b64: str, target_desc: str, mime: str = "image/jpeg") -> 
     )
 
     client = genai.Client(api_key=api_key)
-    for model in _VISION_MODELS:
+    for model in get_vision_model_chain():
         try:
             resp = client.models.generate_content(
                 model=model,
@@ -58,12 +123,8 @@ def _locate_sync(image_b64: str, target_desc: str, mime: str = "image/jpeg") -> 
                     response_mime_type="application/json",
                 ),
             )
-            txt = (getattr(resp, "text", None) or "").strip()
-            if not txt:
-                continue
-            m = re.search(r"\{.*\}", txt, re.S)
-            data = json.loads(m.group(0) if m else txt)
-            if isinstance(data, dict) and data.get("found"):
+            data = _extract_json_dict(getattr(resp, "text", "") or "")
+            if data.get("found"):
                 x = int(round(float(data.get("x", -1))))
                 y = int(round(float(data.get("y", -1))))
                 if 0 <= x <= 1000 and 0 <= y <= 1000:
@@ -73,7 +134,7 @@ def _locate_sync(image_b64: str, target_desc: str, mime: str = "image/jpeg") -> 
                         "y": y,
                         "label": str(data.get("label") or target_desc).strip()[:60],
                     }
-            if isinstance(data, dict) and data.get("found") is False:
+            if data.get("found") is False:
                 return {"found": False}
         except Exception as exc:
             logger.debug("voice_call_vision model %s failed: %s", model, exc)
