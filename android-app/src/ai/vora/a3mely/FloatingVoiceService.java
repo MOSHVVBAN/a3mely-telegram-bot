@@ -211,6 +211,7 @@ public class FloatingVoiceService extends Service {
             A3melyWebAppActivity.triggerCallToggleMute();
         });
         stopBtn.setOnClickListener(v -> {
+            A3melyScreenAgentService.requestEmergencyStop();
             A3melyWebAppActivity.triggerCallStop();
             stopSelf();
         });

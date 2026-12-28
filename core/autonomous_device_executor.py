@@ -311,6 +311,9 @@ async def _run_unified_ui_loop(
 
         safe_steps = json.dumps(translated_steps, ensure_ascii=False)
         ok_act, act_res = await automate_fn(safe_steps)
+        if "USER_ABORTED" in act_res or "USER_YIELDED" in act_res:
+            abort_ev.set()
+            return False, act_res
         if "ACCESSIBILITY_REQUIRED" in act_res:
             return False, act_res
 

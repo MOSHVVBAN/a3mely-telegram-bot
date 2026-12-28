@@ -6,9 +6,11 @@
 use crate::win_hid::{mouse_action, press_key_combo, type_unicode_text};
 use serde_json::{json, Value};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_UIA_ELEMENTS: usize = 110;
+const USER_MOUSE_YIELD_PX: i32 = 48;
+const DOUBLE_ESC_WINDOW_MS: u128 = 1000;
 
 #[derive(Debug, Clone)]
 pub struct UiaElement {
@@ -195,6 +197,86 @@ fn find_uia_element<'a>(elements: &'a [UiaElement], query: &str) -> Option<&'a U
         .or_else(|| elements.iter().find(|e| e.label.to_lowercase().contains(&q_low)))
 }
 
+#[cfg(windows)]
+fn read_cursor_pos() -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT { x: 0, y: 0 };
+    unsafe {
+        if GetCursorPos(&mut pt) != 0 {
+            return Some((pt.x, pt.y));
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn read_cursor_pos() -> Option<(i32, i32)> {
+    None
+}
+
+#[cfg(windows)]
+fn is_escape_down() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    unsafe { (GetAsyncKeyState(0x1B) as u16 & 0x8000) != 0 }
+}
+
+#[cfg(not(windows))]
+fn is_escape_down() -> bool {
+    false
+}
+
+fn mouse_moved_by_user(expected: Option<(i32, i32)>, current: Option<(i32, i32)>) -> bool {
+    if let (Some((ex, ey)), Some((cx, cy))) = (expected, current) {
+        return (cx - ex).abs() + (cy - ey).abs() > USER_MOUSE_YIELD_PX;
+    }
+    false
+}
+
+#[derive(Default)]
+struct InputGuard {
+    expected_cursor: Option<(i32, i32)>,
+    esc_was_down: bool,
+    last_esc_press: Option<Instant>,
+}
+
+impl InputGuard {
+    fn snapshot_cursor(&mut self) {
+        self.expected_cursor = read_cursor_pos();
+    }
+
+    fn poll_interrupt(&mut self) -> Option<&'static str> {
+        let esc_down = is_escape_down();
+        if esc_down && !self.esc_was_down {
+            let now = Instant::now();
+            if let Some(prev) = self.last_esc_press {
+                if now.duration_since(prev).as_millis() <= DOUBLE_ESC_WINDOW_MS {
+                    return Some("USER_ABORTED: تم إيقاف التحكم فوراً (Double-Esc Kill Switch).");
+                }
+            }
+            self.last_esc_press = Some(now);
+        }
+        self.esc_was_down = esc_down;
+
+        if mouse_moved_by_user(self.expected_cursor, read_cursor_pos()) {
+            return Some("USER_YIELDED: تم تسليم التحكم لك فوراً لأنك حرّكت الماوس يدوياً.");
+        }
+        None
+    }
+
+    fn sleep_checked(&mut self, total_ms: u64) -> Option<&'static str> {
+        let end = Instant::now() + Duration::from_millis(total_ms);
+        while Instant::now() < end {
+            if let Some(msg) = self.poll_interrupt() {
+                return Some(msg);
+            }
+            let rem = end.saturating_duration_since(Instant::now());
+            thread::sleep(rem.min(Duration::from_millis(40)));
+        }
+        None
+    }
+}
+
 pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
     let steps = if let Some(arr) = steps_val.as_array() {
         arr.clone()
@@ -213,9 +295,14 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
     let mut cur_elems = before_elems;
     let mut log_lines = Vec::new();
     let mut succeeded = 0usize;
+    let mut guard = InputGuard::default();
+    guard.snapshot_cursor();
     let max_steps = steps.len().min(12);
 
     for st in steps.iter().take(max_steps) {
+        if let Some(abort_msg) = guard.poll_interrupt() {
+            return (false, abort_msg.to_string(), json!({ "aborted": true, "succeeded": succeeded }));
+        }
         let op = st.get("op").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
         let target = st.get("target").and_then(|v| v.as_str()).unwrap_or("").trim();
         let text = st.get("text").and_then(|v| v.as_str()).unwrap_or("");
@@ -226,6 +313,7 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
                 let mode = if op == "click" { "click" } else { op.as_str() };
                 if let Some(el) = find_uia_element(&cur_elems, target) {
                     let (ok_m, _, _) = mouse_action(mode, el.x_norm, el.y_norm, 0);
+                    guard.snapshot_cursor();
                     ok_m
                 } else {
                     false
@@ -235,7 +323,9 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
                 let x = st.get("x").and_then(|v| v.as_i64()).unwrap_or(-1);
                 let y = st.get("y").and_then(|v| v.as_i64()).unwrap_or(-1);
                 if (0..=1000).contains(&x) && (0..=1000).contains(&y) {
-                    mouse_action("click", x, y, 0).0
+                    let ok_m = mouse_action("click", x, y, 0).0;
+                    guard.snapshot_cursor();
+                    ok_m
                 } else {
                     false
                 }
@@ -244,19 +334,32 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
                 if !target.is_empty() {
                     if let Some(el) = find_uia_element(&cur_elems, target) {
                         let _ = mouse_action("click", el.x_norm, el.y_norm, 0);
-                        thread::sleep(Duration::from_millis(160));
+                        guard.snapshot_cursor();
+                        if let Some(abort_msg) = guard.sleep_checked(160) {
+                            return (false, abort_msg.to_string(), json!({ "aborted": true, "succeeded": succeeded }));
+                        }
                     }
                 }
                 type_unicode_text(text, submit).0
             }
             "enter" => press_key_combo("enter").0,
             "press_keys" => press_key_combo(st.get("keys").and_then(|v| v.as_str()).unwrap_or("enter")).0,
-            "scroll_down" => mouse_action("scroll", 500, 500, -4).0,
-            "scroll_up" => mouse_action("scroll", 500, 500, 4).0,
+            "scroll_down" => {
+                let r = mouse_action("scroll", 500, 500, -4).0;
+                guard.snapshot_cursor();
+                r
+            }
+            "scroll_up" => {
+                let r = mouse_action("scroll", 500, 500, 4).0;
+                guard.snapshot_cursor();
+                r
+            }
             "back" => press_key_combo("alt+left").0,
             "wait" => {
                 let ms = st.get("ms").and_then(|v| v.as_u64()).unwrap_or(500).clamp(100, 3000);
-                thread::sleep(Duration::from_millis(ms));
+                if let Some(abort_msg) = guard.sleep_checked(ms) {
+                    return (false, abort_msg.to_string(), json!({ "aborted": true, "succeeded": succeeded }));
+                }
                 true
             }
             _ => false,
@@ -265,7 +368,9 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
             succeeded += 1;
         }
         log_lines.push(format!("• {}({}): {}", op, target, if ok { "OK" } else { "NOT_FOUND" }));
-        thread::sleep(Duration::from_millis(260));
+        if let Some(abort_msg) = guard.sleep_checked(260) {
+            return (false, abort_msg.to_string(), json!({ "aborted": true, "succeeded": succeeded }));
+        }
         if let Ok((_, fresh)) = query_uia_snapshot_raw() {
             cur_elems = fresh;
         }
@@ -298,5 +403,7 @@ mod tests {
         assert_eq!(clamp_norm_coord(960.0, 0.0, 1920.0), 500);
         assert_eq!(clamp_norm_coord(-50.0, 0.0, 1920.0), 0);
         assert_eq!(clamp_norm_coord(2500.0, 0.0, 1920.0), 1000);
+        assert!(!mouse_moved_by_user(Some((500, 500)), Some((510, 515))));
+        assert!(mouse_moved_by_user(Some((500, 500)), Some((560, 520))));
     }
 }

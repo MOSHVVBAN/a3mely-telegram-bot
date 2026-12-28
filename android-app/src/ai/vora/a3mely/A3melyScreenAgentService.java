@@ -35,6 +35,13 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class A3melyScreenAgentService extends AccessibilityService {
     private static volatile A3melyScreenAgentService instance;
+    private static volatile boolean automationRunning = false;
+    private static volatile boolean userAborted = false;
+    private static volatile long lastAgentActionMs = 0L;
+
+    public static void requestEmergencyStop() {
+        userAborted = true;
+    }
 
     private static final class NodeEntry {
         final int index;
@@ -68,7 +75,15 @@ public class A3melyScreenAgentService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        // On-demand only: no passive background capture or battery drain.
+        // Yield immediately if the user physically touches the screen while automation is running
+        // (ignore events within 420ms of our own injected action).
+        if (automationRunning && event != null) {
+            int et = event.getEventType();
+            if (et == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START
+                    && (System.currentTimeMillis() - lastAgentActionMs) > 420L) {
+                userAborted = true;
+            }
+        }
     }
 
     @Override
@@ -181,9 +196,19 @@ public class A3melyScreenAgentService extends AccessibilityService {
         int maxSteps = Math.min(steps.length(), 15);
         int succeeded = 0;
 
+        userAborted = false;
+        automationRunning = true;
+        try {
         for (int i = 0; i < maxSteps; i++) {
+            if (userAborted) {
+                return new DeviceExecutor.ExecResult(
+                        false,
+                        "USER_ABORTED: تم إيقاف التحكم فوراً وتسليم الشاشة لك."
+                );
+            }
             JSONObject st = steps.optJSONObject(i);
             if (st == null) continue;
+            lastAgentActionMs = System.currentTimeMillis();
             String op = st.optString("op", "").trim().toLowerCase(Locale.ROOT);
             String target = st.optString("target", "").trim();
             String text = st.optString("text", "");
@@ -270,6 +295,15 @@ public class A3melyScreenAgentService extends AccessibilityService {
             if ("read".equals(op)) {
                 succeeded++;
             }
+        }
+        } finally {
+            automationRunning = false;
+        }
+        if (userAborted) {
+            return new DeviceExecutor.ExecResult(
+                    false,
+                    "USER_ABORTED: تم إيقاف التحكم فوراً وتسليم الشاشة لك."
+            );
         }
 
         DeviceExecutor.ExecResult finalSnap = readScreenSnapshot();
