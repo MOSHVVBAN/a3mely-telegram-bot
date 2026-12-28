@@ -22,7 +22,11 @@ from core.autonomous_brain import (
     plan_task_roadmap_sync,
 )
 from core.freefall_commands import OPEN_AGAIN_COOLDOWN_S, STILL_VERBS
-from core.freefall_instant import match_instant_command
+from core.freefall_instant import (
+    match_instant_command,
+    open_android_app_smart as _open_app_smart,
+    resolve_site_fallback_url as _resolve_site_fallback_url,
+)
 
 logger = logging.getLogger("a3mely.autonomous_exec")
 _ABORT_EVENTS: dict[int, asyncio.Event] = {}
@@ -62,40 +66,6 @@ async def _wait_until_settled(
 
 def _extract_current_screen(raw_result: str) -> str:
     return raw_result.split("CURRENT_SCREEN:", 1)[1].strip() if "CURRENT_SCREEN:" in raw_result else raw_result.strip()
-
-
-async def _open_app_smart(user_id: int, app_name: str) -> tuple[bool, str]:
-    from phone.android_bridge import send_command_to_phone
-
-    pkg_hint = ""
-    try:
-        from phone.tools.apps_and_sites import resolve_app_package
-        pkg_hint = (await resolve_app_package(app_name) or "").strip()
-    except Exception:
-        pass
-
-    params = {"label": app_name, "app_name": app_name, "query": app_name}
-    if pkg_hint:
-        params["package"] = pkg_hint
-    ok, msg = await send_command_to_phone(user_id, "open_app", params, timeout_sec=12.0)
-    if ok:
-        return True, msg
-    ok_f, found = await send_command_to_phone(user_id, "find_apps", {"query": app_name}, timeout_sec=12.0)
-    if ok_f and found:
-        q_low, best_pkg = app_name.strip().lower(), ""
-        for line in found.splitlines():
-            m = re.search(r"\b([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,})\b", line)
-            if not m:
-                continue
-            best_pkg = best_pkg or m.group(1)
-            if q_low and q_low in line.lower() and "business" not in line.lower():
-                best_pkg = m.group(1)
-                break
-        if best_pkg:
-            ok2, msg2 = await send_command_to_phone(user_id, "open_app", {"package": best_pkg, "label": app_name}, timeout_sec=12.0)
-            if ok2:
-                return True, msg2
-    return False, msg
 
 
 async def _run_replan(platform: str, goal: str, screen: str, history: list[str]) -> str:
@@ -350,11 +320,22 @@ async def run_autonomous_mobile_task(
                 return False, res_i
 
     if (app_name or "").strip():
-        await _emit_progress(user_id, f"بفتح {app_name.strip()}...")
-        ok_open, open_msg = await _open_app_smart(user_id, app_name.strip())
+        target_app = app_name.strip()
+        await _emit_progress(user_id, f"بفتح {target_app}...")
+        ok_open, open_msg = await _open_app_smart(user_id, target_app)
         if not ok_open:
-            return False, open_msg or f"تعذر فتح تطبيق {app_name} على الموبايل."
-        history.append(f"Opened mobile app: {app_name.strip()}")
+            # Website fallback (e.g. Gemini, ChatGPT, YouTube, Gmail -> open in browser!)
+            fallback_url = _resolve_site_fallback_url(target_app)
+            if fallback_url:
+                ok_u, msg_u = await send_command_to_phone(user_id, "open_url", {"url": fallback_url}, timeout_sec=10.0)
+                if ok_u:
+                    ok_open, open_msg = True, msg_u
+                    history.append(f"Opened website on mobile: {fallback_url}")
+                    await asyncio.sleep(1.2)
+            if not ok_open:
+                return False, open_msg or f"تعذر فتح {target_app} على الموبايل."
+        else:
+            history.append(f"Opened mobile app: {target_app}")
 
     async def _read_mobile() -> tuple[bool, str]:
         return await send_command_to_phone(user_id, "screen_read", {}, timeout_sec=12.0)
@@ -437,11 +418,22 @@ async def run_autonomous_pc_task(
                 return True, f"{instant[1]} ✅"
 
     if (app_name or "").strip():
-        await _emit_progress(user_id, f"بفتح {app_name.strip()}...")
-        ok_open, open_msg, _ = await _pc_exec("app_launch", {"query": app_name.strip(), "app_name": app_name.strip()}, 10.0)
+        target_app = app_name.strip()
+        await _emit_progress(user_id, f"بفتح {target_app}...")
+        ok_open, open_msg, _ = await _pc_exec("app_launch", {"query": target_app, "app_name": target_app}, 10.0)
         if not ok_open:
-            return False, open_msg or f"تعذر فتح برنامج {app_name} على الكمبيوتر."
-        history.append(f"Opened Windows app: {app_name.strip()}")
+            # Universal Website Fallback: Gemini, ChatGPT, Claude, YouTube, Gmail, GitHub, etc.
+            fallback_url = _resolve_site_fallback_url(target_app)
+            if fallback_url:
+                ok_u, msg_u, _ = await _pc_exec("web_open", {"url": fallback_url}, 10.0)
+                if ok_u:
+                    ok_open, open_msg = True, msg_u
+                    history.append(f"Opened website in browser: {fallback_url}")
+                    await asyncio.sleep(1.3)
+            if not ok_open:
+                return False, open_msg or f"تعذر فتح {target_app} على الكمبيوتر."
+        else:
+            history.append(f"Opened Windows app: {target_app}")
 
     def _stash_inline(pay: dict[str, Any]) -> None:
         b64 = str((pay or {}).get("image_b64") or "").strip()
@@ -472,6 +464,11 @@ async def run_autonomous_pc_task(
             ok_u, msg_u, _ = await _pc_exec("web_open", {"url": target}, 10.0)
             return ok_u, msg_u
         ok_a, msg_a, _ = await _pc_exec("app_launch", {"query": target, "app_name": target}, 10.0)
+        if not ok_a:
+            fb_url = _resolve_site_fallback_url(target)
+            if fb_url:
+                ok_u, msg_u, _ = await _pc_exec("web_open", {"url": fb_url}, 10.0)
+                return ok_u, msg_u
         return ok_a, msg_a
 
     ok_read, screen_text = await _wait_until_settled(_read_pc, "", abort_ev, max_wait_sec=1.8, poll_interval_sec=0.18)

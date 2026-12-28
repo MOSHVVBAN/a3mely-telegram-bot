@@ -134,8 +134,6 @@ function connectSocket() {
       return;
     }
     if (msg.type === 'call_action') {
-      bar?.classList.remove('is-running');
-      if (msg.label) setCallStatus(overlay, String(msg.label).slice(0, 34));
       executeVoiceCallAction(overlay, msg, (execId, ok, message, data) => {
         if (!ok && message) showCallFeedback(overlay, message, true);
         if (ws && ws.readyState === WebSocket.OPEN) {
@@ -409,8 +407,11 @@ async function openVoiceCall() {
     const clean = String(txt || '').trim();
     if (!clean || !ws || ws.readyState !== WebSocket.OPEN) return;
     audioEngine?.interruptPlayback();
+    overlay?.querySelector('#vc-pill-bar')?.classList.add('is-running');
+    setCallStatus(overlay, 'جاري التنفيذ...');
     ws.send(JSON.stringify({ type: 'text', text: clean }));
     appendCallCaption(overlay, 'user', clean);
+    syncDesktopPillHeight();
   };
 
   window.__a3melyCallText = (txt) => sendCallText(txt);

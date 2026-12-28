@@ -172,3 +172,106 @@ def match_instant_command(goal: str, platform: str) -> tuple[list[dict[str, Any]
                 return list(chosen), label_ar
             return None
     return None
+
+
+_WEB_APP_URLS: dict[str, str] = {
+    "gemini": "https://gemini.google.com",
+    "جيميناي": "https://gemini.google.com",
+    "جيميني": "https://gemini.google.com",
+    "جيمي ناي": "https://gemini.google.com",
+    "google gemini": "https://gemini.google.com",
+    "chatgpt": "https://chatgpt.com",
+    "شات جي بي تي": "https://chatgpt.com",
+    "تشات جي بي تي": "https://chatgpt.com",
+    "claude": "https://claude.ai",
+    "كلود": "https://claude.ai",
+    "perplexity": "https://www.perplexity.ai",
+    "youtube": "https://www.youtube.com",
+    "يوتيوب": "https://www.youtube.com",
+    "gmail": "https://mail.google.com",
+    "جيميل": "https://mail.google.com",
+    "google drive": "https://drive.google.com",
+    "درايف": "https://drive.google.com",
+    "github": "https://github.com",
+    "جيت هاب": "https://github.com",
+    "جيتهب": "https://github.com",
+    "facebook": "https://www.facebook.com",
+    "فيسبوك": "https://www.facebook.com",
+    "فيس بوك": "https://www.facebook.com",
+    "instagram": "https://www.instagram.com",
+    "انستجرام": "https://www.instagram.com",
+    "انستا": "https://www.instagram.com",
+    "whatsapp web": "https://web.whatsapp.com",
+    "واتساب ويب": "https://web.whatsapp.com",
+    "notion": "https://www.notion.so",
+    "نوشن": "https://www.notion.so",
+    "canva": "https://www.canva.com",
+    "كانفا": "https://www.canva.com",
+    "linkedin": "https://www.linkedin.com",
+    "لينكد ان": "https://www.linkedin.com",
+    "twitter": "https://x.com",
+    "تويتر": "https://x.com",
+    "google": "https://www.google.com",
+    "جوجل": "https://www.google.com",
+}
+
+
+def resolve_site_fallback_url(target_name: str) -> str:
+    """Resolve a web app / website name (Arabic or English) to its URL when not installed as a native app."""
+    raw = (target_name or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith(("http://", "https://")):
+        return raw
+    low = raw.lower()
+    if low in _WEB_APP_URLS:
+        return _WEB_APP_URLS[low]
+    for k, url in _WEB_APP_URLS.items():
+        if k in low:
+            return url
+    try:
+        from core.voice_call_executors import resolve_call_url
+
+        url, _ = resolve_call_url(raw)
+        if url and url.startswith(("http://", "https://")):
+            return url
+    except Exception:
+        pass
+    return ""
+
+
+async def open_android_app_smart(user_id: int, app_name: str) -> tuple[bool, str]:
+    """Open an Android app by package hint or InstalledAppsHelper fuzzy discovery."""
+    from phone.android_bridge import send_command_to_phone
+
+    pkg_hint = ""
+    try:
+        from phone.tools.apps_and_sites import resolve_app_package
+        pkg_hint = (await resolve_app_package(app_name) or "").strip()
+    except Exception:
+        pass
+
+    params = {"label": app_name, "app_name": app_name, "query": app_name}
+    if pkg_hint:
+        params["package"] = pkg_hint
+    ok, msg = await send_command_to_phone(user_id, "open_app", params, timeout_sec=12.0)
+    if ok:
+        return True, msg
+    ok_f, found = await send_command_to_phone(user_id, "find_apps", {"query": app_name}, timeout_sec=12.0)
+    if ok_f and found:
+        q_low, best_pkg = app_name.strip().lower(), ""
+        for line in found.splitlines():
+            m = re.search(r"\b([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,})\b", line)
+            if not m:
+                continue
+            best_pkg = best_pkg or m.group(1)
+            if q_low and q_low in line.lower() and "business" not in line.lower():
+                best_pkg = m.group(1)
+                break
+        if best_pkg:
+            ok2, msg2 = await send_command_to_phone(user_id, "open_app", {"package": best_pkg, "label": app_name}, timeout_sec=12.0)
+            if ok2:
+                return True, msg2
+    return False, msg
+
+

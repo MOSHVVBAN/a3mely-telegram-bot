@@ -1,4 +1,4 @@
-// Compact Floating "Talk or type" Pill HUD template & caption helpers for A3MELY Voice Call.
+// Sleek Freefall-style Floating Control Pill HUD template & caption helpers for A3MELY Voice Call.
 
 export function buildVoiceCallWsUrl(apiBase, token, userName = '', mode = 'drive') {
   const base = (apiBase || window.location.origin).replace(/\/+$/, '');
@@ -18,32 +18,34 @@ export function buildVoiceCallWsUrl(apiBase, token, userName = '', mode = 'drive
 
 export function buildVoiceCallHtml() {
   return `
-    <div class="vc-orb-stack pywebview-drag-region" id="vc-pill-bar" data-tauri-drag-region>
-      <button type="button" class="vc-ai-orb" id="vc-mic-btn" title="كتم / تشغيل المايك" aria-label="المايك">
-        <span class="vc-orb-glow"></span>
-        <svg class="vc-orb-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M5.5 3.8L19.6 11.2c.8.4.8 1.5 0 1.9l-6.1 2.7-2.7 6.1c-.4.8-1.5.8-1.9 0L3.8 5.5c-.4-.9.7-2.1 1.7-1.7z"/>
+    <div class="vc-pill-bar pywebview-drag-region" id="vc-pill-bar" data-tauri-drag-region>
+      <div class="vc-drag-grip" data-tauri-drag-region title="اسحب لتحريك الشريط" aria-hidden="true">⋮⋮</div>
+      <button type="button" class="vc-mic-btn" id="vc-mic-btn" title="كتم / تشغيل المايك" aria-label="المايك">
+        <svg class="vc-mic-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="2" width="6" height="12" rx="3"/>
+          <path d="M5 10a7 7 0 0 0 14 0"/>
+          <line x1="12" y1="17" x2="12" y2="21"/>
         </svg>
       </button>
-      <div class="vc-capsule" data-tauri-drag-region>
-        <form class="vc-capsule-form" id="vc-text-form">
-          <input
-            type="text"
-            class="vc-capsule-input"
-            id="vc-text-input"
-            placeholder="بيسمعك..."
-            autocomplete="off"
-          />
-        </form>
-        <button type="button" class="vc-mode-btn" id="vc-mode-btn" title="تبديل بين وضع نفّذ (تحكم تلقائي) ووضع وجّهني (إرشاد فقط)">نفّذ</button>
-        <button type="button" class="vc-mini-btn" id="vc-size-btn" title="تصغير / تكبير" aria-label="تصغير">–</button>
-        <button type="button" class="vc-stop-btn" id="vc-hangup-btn" title="إيقاف المكالمة" aria-label="إيقاف">
-          <span class="vc-stop-sq"></span>
-        </button>
-      </div>
-      <div class="vc-feedback-toast" id="vc-feedback-toast" aria-live="assertive"></div>
+      <form class="vc-capsule-form" id="vc-text-form">
+        <input
+          type="text"
+          class="vc-capsule-input"
+          id="vc-text-input"
+          placeholder="اتكلم أو اكتب أمر..."
+          autocomplete="off"
+        />
+      </form>
+      <button type="button" class="vc-mode-btn" id="vc-mode-btn" title="تبديل بين وضع نفّذ (تحكم تلقائي) ووضع وجّهني (إرشاد فقط)">نفّذ</button>
+      <button type="button" class="vc-stop-btn" id="vc-hangup-btn" title="إنهاء المكالمة" aria-label="إنهاء">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"/>
+          <line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </button>
     </div>
 
+    <div class="vc-feedback-toast" id="vc-feedback-toast" aria-live="assertive"></div>
     <div class="vc-float-meta">
       <div class="vc-actions-feed" id="vc-actions-feed" aria-live="polite"></div>
       <div class="vc-captions" id="vc-captions" aria-live="polite"></div>
@@ -54,7 +56,7 @@ export function buildVoiceCallHtml() {
 export function setCallStatus(overlay, text, isErr = false) {
   const input = overlay?.querySelector('#vc-text-input');
   if (input) {
-    input.placeholder = text || 'بيسمعك...';
+    input.placeholder = text || 'اتكلم أو اكتب أمر...';
     input.classList.toggle('is-err', !!isErr);
   }
   try { window.A3melyAndroid?.updateCallStatus?.(text || 'بيسمعك...', !!isErr); } catch (_) {}
@@ -64,30 +66,27 @@ let _feedbackTimer = null;
 export function showCallFeedback(overlay, text, isErr = false) {
   const el = overlay?.querySelector('#vc-feedback-toast');
   const clean = String(text || '').trim();
-  try {
-    if (clean) window.A3melyAndroid?.updateCallStatus?.(clean.slice(0, 48), !!isErr);
-  } catch (_) {}
-  if (!el) return;
-  if (!clean) {
-    el.classList.remove('is-visible', 'is-err');
-    el.textContent = '';
+  if (!clean || clean.startsWith('APP:') || clean.includes('ELEMENTS:') || clean.startsWith('STEPS_EXECUTED')) {
     return;
   }
+  try {
+    window.A3melyAndroid?.updateCallStatus?.(clean.slice(0, 48), !!isErr);
+  } catch (_) {}
+  if (!el) return;
   el.textContent = clean.slice(0, 140);
   el.classList.toggle('is-err', !!isErr);
   el.classList.add('is-visible');
   clearTimeout(_feedbackTimer);
   _feedbackTimer = setTimeout(() => {
     el.classList.remove('is-visible');
-  }, isErr ? 6500 : 3500);
+  }, isErr ? 5500 : 3000);
 }
 
 export function updateWaveBars(overlay, rms) {
-  const orb = overlay?.querySelector('#vc-mic-btn');
-  if (!orb) return;
+  const btn = overlay?.querySelector('#vc-mic-btn');
+  if (!btn) return;
   const level = Math.min(1, (rms || 0) * 12);
-  const scale = (1 + level * 0.16).toFixed(3);
-  orb.style.setProperty('--orb-scale', scale);
+  btn.style.setProperty('--orb-scale', (1 + level * 0.14).toFixed(3));
 }
 
 export function finishCallCaptionTurn(overlay) {
@@ -111,7 +110,7 @@ export function appendCallCaption(overlay, speaker, text) {
     line.dataset.speaker = speaker;
     line.textContent = text.trimStart();
     box.appendChild(line);
-    while (box.children.length > 6) box.firstElementChild?.remove();
+    while (box.children.length > 3) box.firstElementChild?.remove();
   }
   box.scrollTop = box.scrollHeight;
 }

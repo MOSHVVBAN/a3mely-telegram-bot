@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 
 from core.freefall_commands import parse_freefall_lines
-from core.freefall_instant import match_instant_command
+from core.freefall_instant import match_instant_command, resolve_site_fallback_url
 from core.autonomous_brain import (
     build_freefall_system_prompt,
     _parse_decider_reply,
@@ -68,6 +68,9 @@ class TestFreefallControl(unittest.TestCase):
         self.assertEqual(match_instant_command("انزل تحت", "Windows")[0], [{"op": "scroll_down"}])
         self.assertEqual(match_instant_command("تاب جديد", "Windows")[0], [{"op": "press_keys", "keys": "ctrl+t"}])
         self.assertEqual(match_instant_command("ارجع ورا", "Android")[0], [{"op": "back"}])
+        self.assertEqual(resolve_site_fallback_url("جيميناي"), "https://gemini.google.com")
+        self.assertEqual(resolve_site_fallback_url("Gemini"), "https://gemini.google.com")
+        self.assertEqual(resolve_site_fallback_url("ChatGPT"), "https://chatgpt.com")
         # Multi-step tasky goals must NOT match instant commands
         self.assertIsNone(match_instant_command("انزل تحت وافتح أول فيديو", "Windows"))
         self.assertIsNone(match_instant_command("scroll down and click send", "Windows"))

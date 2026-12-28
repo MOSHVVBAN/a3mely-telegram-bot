@@ -224,16 +224,7 @@ pub fn set_call_mode(win: WebviewWindow, state: State<'_, AppState>, active: boo
 
         let _ = win.set_size(PhysicalSize::new(phys_pw, phys_ph));
         let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
-
-        #[cfg(windows)]
-        if let Some(hwnd) = crate::win_input::find_own_main_hwnd() {
-            crate::win_shell::set_window_capture_excluded(hwnd, true);
-        }
     } else {
-        #[cfg(windows)]
-        if let Some(hwnd) = crate::win_input::find_own_main_hwnd() {
-            crate::win_shell::set_window_capture_excluded(hwnd, false);
-        }
         let _ = win.set_always_on_top(false);
         let _ = win.set_decorations(true);
         let _ = win.set_shadow(true);
