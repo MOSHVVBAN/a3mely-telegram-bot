@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "a3mely-desktop"
-version = "5.14.0"
+version = "5.15.0"
 dependencies = [
  "base64 0.22.1",
  "cpal",
@@ -22,6 +22,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
  "url",
+ "windows 0.62.2",
  "windows-sys 0.59.0",
 ]
 
