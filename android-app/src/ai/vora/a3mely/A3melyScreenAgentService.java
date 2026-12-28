@@ -164,6 +164,12 @@ public class A3melyScreenAgentService extends AccessibilityService {
         sb.append("APP: ").append(pkg).append("\nELEMENTS:\n");
         for (NodeEntry e : entries) {
             sb.append("[#").append(e.index).append("] [").append(e.tag).append("] ").append(e.label);
+            if (e.node != null && e.node.isFocused()) {
+                sb.append(" [focused]");
+            }
+            if (e.node != null && e.node.isCheckable() && e.node.isChecked()) {
+                sb.append(" [checked]");
+            }
             if (!e.resId.isEmpty()) {
                 sb.append(" (id:").append(e.resId).append(")");
             }
@@ -215,7 +221,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
             int waitMs = st.optInt("ms", 550);
 
             if ("wait".equals(op)) {
-                sleepQuiet(Math.max(150, Math.min(waitMs, 4000)));
+                sleepQuiet(Math.max(100, Math.min(waitMs, 4000)));
                 log.append("• wait ").append(waitMs).append("ms OK\n");
                 succeeded++;
                 continue;
@@ -224,56 +230,76 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 boolean ok = svc.performGlobalAction(GLOBAL_ACTION_BACK);
                 log.append("• back: ").append(ok ? "OK" : "FAIL").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(500);
+                sleepQuiet(280);
                 continue;
             }
             if ("home".equals(op)) {
                 boolean ok = svc.performGlobalAction(GLOBAL_ACTION_HOME);
                 log.append("• home: ").append(ok ? "OK" : "FAIL").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(400);
+                sleepQuiet(260);
                 continue;
             }
             if ("scroll_down".equals(op) || "scroll_up".equals(op)) {
                 boolean ok = performScroll(svc, "scroll_down".equals(op));
                 log.append("• ").append(op).append(": ").append(ok ? "OK" : "FAIL").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(450);
+                sleepQuiet(260);
                 continue;
             }
-            if ("click".equals(op)) {
-                boolean ok = clickMatchingNode(svc, target, false);
-                log.append("• click(").append(target).append("): ").append(ok ? "OK" : "NOT_FOUND").append("\n");
+            if ("scroll_xy".equals(op)) {
+                int sx = st.optInt("x", 540);
+                int sy = st.optInt("y", 1000);
+                int dy = st.optInt("dy", 400);
+                int y2 = Math.max(80, sy - (dy > 0 ? 600 : -600));
+                boolean ok = dispatchSwipeGesture(svc, sx, sy, sx, y2, 260);
+                log.append("• scroll_xy: ").append(ok ? "OK" : "FAIL").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(Math.max(350, Math.min(waitMs, 2000)));
+                sleepQuiet(260);
+                continue;
+            }
+            if ("click".equals(op) || "double_click".equals(op)) {
+                boolean ok = clickMatchingNode(svc, target, false);
+                if (ok && "double_click".equals(op)) {
+                    sleepQuiet(70);
+                    clickMatchingNode(svc, target, false);
+                }
+                log.append("• ").append(op).append("(").append(target).append("): ").append(ok ? "OK" : "NOT_FOUND").append("\n");
+                if (ok) succeeded++;
+                sleepQuiet(Math.max(180, Math.min(waitMs, 1500)));
                 continue;
             }
             if ("long_click".equals(op) || "long_press".equals(op)) {
                 boolean ok = clickMatchingNode(svc, target, true);
                 log.append("• long_click(").append(target).append("): ").append(ok ? "OK" : "NOT_FOUND").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(Math.max(450, Math.min(waitMs, 2000)));
+                sleepQuiet(Math.max(260, Math.min(waitMs, 1500)));
                 continue;
             }
-            if ("tap_xy".equals(op)) {
+            if ("tap_xy".equals(op) || "double_xy".equals(op) || "long_xy".equals(op)) {
                 int x = st.optInt("x", -1);
                 int y = st.optInt("y", -1);
-                boolean ok = x >= 0 && y >= 0 && dispatchTapGesture(svc, x, y, 80);
-                log.append("• tap_xy(").append(x).append(",").append(y).append("): ").append(ok ? "OK" : "FAIL").append("\n");
+                long dur = "long_xy".equals(op) ? 620L : 70L;
+                boolean ok = x >= 0 && y >= 0 && dispatchTapGesture(svc, x, y, dur);
+                if (ok && "double_xy".equals(op)) {
+                    sleepQuiet(70);
+                    dispatchTapGesture(svc, x, y, 70L);
+                }
+                log.append("• ").append(op).append("(").append(x).append(",").append(y).append("): ").append(ok ? "OK" : "FAIL").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(Math.max(350, Math.min(waitMs, 2000)));
+                sleepQuiet(Math.max(180, Math.min(waitMs, 1500)));
                 continue;
             }
-            if ("swipe".equals(op)) {
+            if ("swipe".equals(op) || "drag".equals(op)) {
                 int x1 = st.optInt("x1", 540);
                 int y1 = st.optInt("y1", 1500);
                 int x2 = st.optInt("x2", 540);
                 int y2 = st.optInt("y2", 500);
-                int dur = Math.max(120, Math.min(st.optInt("ms", 320), 1200));
+                int dur = Math.max(120, Math.min(st.optInt("ms", 280), 1200));
                 boolean ok = dispatchSwipeGesture(svc, x1, y1, x2, y2, dur);
-                log.append("• swipe: ").append(ok ? "OK" : "FAIL").append("\n");
+                log.append("• ").append(op).append(": ").append(ok ? "OK" : "FAIL").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(450);
+                sleepQuiet(260);
                 continue;
             }
             if ("type".equals(op)) {
@@ -282,14 +308,14 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 log.append("• type(").append(target.isEmpty() ? "active_input" : target).append("): ")
                         .append(ok ? "OK" : "NO_EDIT_FIELD").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(submit ? 650 : 350);
+                sleepQuiet(submit ? 340 : 180);
                 continue;
             }
             if ("enter".equals(op) || "submit".equals(op)) {
                 boolean ok = pressImeEnterOnFocused(svc);
                 log.append("• enter: ").append(ok ? "OK" : "FAIL").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(600);
+                sleepQuiet(320);
                 continue;
             }
             if ("read".equals(op)) {

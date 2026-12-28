@@ -1,6 +1,6 @@
 [package]
 name = "a3mely-desktop"
-version = "5.14.0"
+version = "5.15.0"
 description = "A3MELY | اعملي Native Windows Desktop App"
 authors = ["VORA"]
 edition = "2021"
@@ -30,6 +30,12 @@ cpal = "0.15"
 jpeg-encoder = "0.6"
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_System_SystemInformation",

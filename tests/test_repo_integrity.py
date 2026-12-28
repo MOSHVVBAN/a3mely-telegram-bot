@@ -176,8 +176,10 @@ class TestRepoIntegrity(unittest.TestCase):
             self.assertIn(req_action, win_actions_rs, f"Missing PC action {req_action} in win_actions.rs")
 
         uia_rs = (tauri_src / "win_uia.rs").read_text(encoding="utf-8")
-        self.assertIn("UIAutomationClient", uia_rs, "win_uia.rs must use native Windows UI Automation")
-        self.assertIn("IsPassword", uia_rs, "win_uia.rs must redact password fields")
+        uia_com_rs = (tauri_src / "win_uia_com.rs").read_text(encoding="utf-8")
+        self.assertNotIn("powershell.exe", uia_rs, "win_uia.rs must use native COM UIA, not PowerShell")
+        self.assertIn("IUIAutomation", uia_com_rs, "win_uia_com.rs must use native COM Windows UI Automation")
+        self.assertIn("UIA_IsPasswordPropertyId", uia_com_rs, "win_uia_com.rs must redact password fields")
 
         ws_rs = (tauri_src / "win_workspace.rs").read_text(encoding="utf-8")
         self.assertIn("starts_with(root_canon)", ws_rs, "win_workspace.rs must enforce canonical root containment")

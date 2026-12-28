@@ -20,8 +20,8 @@ from core.autonomous_brain import (
     decide_next_ui_action_sync,
     extract_send_signature,
     plan_task_roadmap_sync,
-    should_run_strategic_planner,
 )
+from core.freefall_commands import OPEN_AGAIN_COOLDOWN_S, STILL_VERBS
 
 logger = logging.getLogger("a3mely.autonomous_exec")
 _ABORT_EVENTS: dict[int, asyncio.Event] = {}
@@ -72,6 +72,7 @@ async def _wait_until_settled(
     avoid_marker: str,
     abort_ev: asyncio.Event,
     max_wait_sec: float = 2.4,
+    poll_interval_sec: float = 0.22,
 ) -> tuple[bool, str]:
     """Freefall-inspired Adaptive Screen Settle: poll until target app renders instead of fixed sleep."""
     deadline = time.monotonic() + max_wait_sec
@@ -83,7 +84,7 @@ async def _wait_until_settled(
         last_ok, last_txt = ok, txt
         if ok and txt and (not avoid_marker or avoid_marker not in txt):
             return True, txt
-        await asyncio.sleep(0.32)
+        await asyncio.sleep(poll_interval_sec)
     return last_ok, last_txt
 
 def _extract_current_screen(raw_result: str) -> str:
@@ -99,7 +100,6 @@ async def _open_app_smart(user_id: int, app_name: str) -> tuple[bool, str]:
     pkg_hint = ""
     try:
         from phone.tools.apps_and_sites import resolve_app_package
-
         pkg_hint = (await resolve_app_package(app_name) or "").strip()
     except Exception:
         pass
@@ -110,31 +110,39 @@ async def _open_app_smart(user_id: int, app_name: str) -> tuple[bool, str]:
     ok, msg = await send_command_to_phone(user_id, "open_app", params, timeout_sec=12.0)
     if ok:
         return True, msg
-    # Auto-discover obscure/unknown installed apps via InstalledAppsHelper
-    ok_f, found = await send_command_to_phone(
-        user_id, "find_apps", {"query": app_name}, timeout_sec=12.0
-    )
+    ok_f, found = await send_command_to_phone(user_id, "find_apps", {"query": app_name}, timeout_sec=12.0)
     if ok_f and found:
-        # Pick the first line whose app name best matches rather than a random first package
-        q_low = app_name.strip().lower()
-        best_pkg = ""
+        q_low, best_pkg = app_name.strip().lower(), ""
         for line in found.splitlines():
             m = re.search(r"\b([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,})\b", line)
             if not m:
                 continue
-            cand_pkg = m.group(1)
-            if not best_pkg:
-                best_pkg = cand_pkg
+            best_pkg = best_pkg or m.group(1)
             if q_low and q_low in line.lower() and "business" not in line.lower():
-                best_pkg = cand_pkg
+                best_pkg = m.group(1)
                 break
         if best_pkg:
-            ok2, msg2 = await send_command_to_phone(
-                user_id, "open_app", {"package": best_pkg, "label": app_name}, timeout_sec=12.0
-            )
+            ok2, msg2 = await send_command_to_phone(user_id, "open_app", {"package": best_pkg, "label": app_name}, timeout_sec=12.0)
             if ok2:
                 return True, msg2
     return False, msg
+
+
+async def _run_replan(platform: str, goal: str, screen: str, history: list[str]) -> str:
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(
+                plan_task_roadmap_sync,
+                platform=platform,
+                goal=goal,
+                screen_text=screen,
+                history=history,
+                is_replan=True,
+            ),
+            timeout=6.0,
+        )
+    except Exception:
+        return ""
 
 
 async def _run_unified_ui_loop(
@@ -145,74 +153,45 @@ async def _run_unified_ui_loop(
     read_fn: Callable[[], Awaitable[tuple[bool, str]]],
     automate_fn: Callable[[str], Awaitable[tuple[bool, str]]],
     capture_fn: Callable[[], Awaitable[tuple[bool, str, str, tuple[int, int]]]] | None,
+    open_fn: Callable[[str], Awaitable[tuple[bool, str]]] | None = None,
     initial_screen: str,
     history: list[str],
     abort_ev: asyncio.Event,
-    max_steps: int = 7,
-    budget_sec: float = 34.0,
+    max_steps: int = 8,
+    budget_sec: float = 38.0,
 ) -> tuple[bool, str]:
-    deadline = time.monotonic() + max(12.0, min(budget_sec, 48.0))
+    deadline = time.monotonic() + max(12.0, min(budget_sec, 52.0))
     current_screen = _extract_current_screen(initial_screen)
     stagnant_count = 0
     replan_used = False
     succeeded_step_sigs: set[str] = set()
     submitted_texts: set[str] = set()
+    recent_opens: dict[str, float] = {}
     last_typed_text = ""
     send_completed = False
+    is_windows = "windows" in platform.lower()
 
-    # Tier A — Strategic Planner (runs ONCE upfront for multi-step/ambiguous goals; skipped for trivial 1-step goals)
     roadmap = ""
-    if should_run_strategic_planner(goal, current_screen) and not abort_ev.is_set():
-        await _emit_progress(user_id, "بخطّط الخطوات...")
-        try:
-            roadmap = await asyncio.wait_for(
-                asyncio.to_thread(
-                    plan_task_roadmap_sync,
-                    platform=platform,
-                    goal=goal,
-                    screen_text=current_screen,
-                    history=history,
-                    is_replan=False,
-                ),
-                timeout=6.0,
-            )
-        except Exception:
-            roadmap = ""
-
     for step_idx in range(1, max(1, min(max_steps, 10)) + 1):
         if abort_ev.is_set():
             return False, "تم إيقاف المهمة فوراً بناءً على طلبك."
         if time.monotonic() >= deadline:
             break
 
-        # Automatic Strategic Re-Plan if stuck twice (once per task)
         if stagnant_count == 2 and not replan_used:
             replan_used = True
             await _emit_progress(user_id, "بغيّر المسار...")
-            try:
-                fresh_map = await asyncio.wait_for(
-                    asyncio.to_thread(
-                        plan_task_roadmap_sync,
-                        platform=platform,
-                        goal=goal,
-                        screen_text=current_screen,
-                        history=history,
-                        is_replan=True,
-                    ),
-                    timeout=6.0,
-                )
-                if fresh_map:
-                    roadmap = fresh_map
-                    history.append("Re-planned strategy after stuck screen.")
-            except Exception:
-                pass
+            fresh_map = await _run_replan(platform, goal, current_screen, history)
+            if fresh_map:
+                roadmap = fresh_map
+                history.append("Re-planned strategy after stuck screen.")
 
-        # Hybrid UI Tree + Automatic Vision Fallback:
-        # Fast text-only UI tree by default; auto-capture live screenshot when tree is sparse OR step stagnated!
-        img_b64, img_mime, screen_dims = "", "image/jpeg", (0, 0)
-        want_vision = capture_fn is not None and (_is_ui_tree_sparse(current_screen) or stagnant_count >= 1)
+        # Freefall Visual Grounding:
+        # On Windows, GDI BitBlt takes <25ms -> ALWAYS attach live screenshot + UIA elements!
+        # On Android, attach screenshot when tree is sparse OR step stagnated (saves Firebase bandwidth).
+        img_b64, img_mime, screen_dims = "", "image/jpeg", (1000, 1000) if is_windows else (0, 0)
+        want_vision = capture_fn is not None and (is_windows or _is_ui_tree_sparse(current_screen) or stagnant_count >= 1)
         if want_vision:
-            await _emit_progress(user_id, "بفحص الشاشة بصرياً...")
             try:
                 cap_ok, cap_b64, cap_mime, cap_dims = await capture_fn()
                 if cap_ok and cap_b64:
@@ -221,15 +200,10 @@ async def _run_unified_ui_loop(
                 logger.debug("hybrid vision capture failed: %s", exc)
 
         recovery_note = ""
-        if img_b64:
-            recovery_note = (
-                "\nHYBRID VISION ACTIVE: A live screenshot is attached! Visually inspect the image AND CURRENT_SCREEN. "
-                'If the target is an icon, canvas, or missing/unresponsive in CURRENT_SCREEN, use {"op":"vision_tap","nx":<0..1000>,"ny":<0..1000>}!'
-            )
-        elif stagnant_count >= 1:
+        if stagnant_count >= 1:
             recovery_note = (
                 "\nWARNING: The previous action did not change the screen or missed the target. "
-                "Try an alternative (tap_xy using @(x,y), scroll_down, long_click, or back)."
+                "Try a DIFFERENT approach (shortcut, click X Y on screenshot, scroll down, back, or open app)."
             )
 
         roadmap_block = f"ROADMAP:\n{roadmap}\n" if roadmap else ""
@@ -237,12 +211,12 @@ async def _run_unified_ui_loop(
             f"PLATFORM: {platform}\n"
             f"GOAL: {goal}\n"
             f"{roadmap_block}"
-            f"ITERATION: {step_idx}/{max_steps}\n"
+            f"TURN: {step_idx}/{max_steps}\n"
             f"HISTORY:\n" + ("\n".join(history[-6:]) if history else "(none)") + "\n"
             f"{recovery_note}\n"
             f"CURRENT_SCREEN:\n{current_screen[:4500]}"
         )
-        # Tier B — Ultra-Fast Decider (executes each UI step in <600ms, or Hybrid Vision when attached)
+        # Tier B — Freefall Ultra-Fast Line-Command Decider
         try:
             plan = await asyncio.wait_for(
                 asyncio.to_thread(
@@ -250,8 +224,10 @@ async def _run_unified_ui_loop(
                     decider_prompt,
                     image_b64=img_b64,
                     mime=img_mime,
+                    platform=platform,
+                    screen_dims=screen_dims,
                 ),
-                timeout=9.0 if img_b64 else 6.0,
+                timeout=8.5 if img_b64 else 5.5,
             )
         except Exception:
             plan = {}
@@ -261,27 +237,17 @@ async def _run_unified_ui_loop(
 
         status = str(plan.get("status") or "").strip().lower()
         reason = str(plan.get("reason") or "").strip()
+        finish_after = bool(plan.get("finish_after"))
 
         if status == "replan" and not replan_used:
             replan_used = True
-            try:
-                fresh_map = await asyncio.wait_for(
-                    asyncio.to_thread(
-                        plan_task_roadmap_sync,
-                        platform=platform,
-                        goal=goal,
-                        screen_text=current_screen,
-                        history=history + ([f"Decider requested replan: {reason}"] if reason else []),
-                        is_replan=True,
-                    ),
-                    timeout=6.0,
-                )
-                if fresh_map:
-                    roadmap = fresh_map
-                    history.append("Re-planned strategy on Decider request.")
-                    continue
-            except Exception:
-                pass
+            fresh_map = await _run_replan(
+                platform, goal, current_screen, history + ([f"Decider requested replan: {reason}"] if reason else [])
+            )
+            if fresh_map:
+                roadmap = fresh_map
+                history.append("Re-planned strategy on Decider request.")
+                continue
 
         if status == "done":
             await _emit_progress(user_id, "تم التنفيذ ✅")
@@ -293,7 +259,45 @@ async def _run_unified_ui_loop(
         if not isinstance(steps, list) or not steps:
             return False, reason or "لم أتمكن من تحديد الخطوة التالية على الشاشة الحالية."
 
-        translated_steps = _translate_vision_steps(steps[:4], platform, screen_dims)
+        translated_steps = _translate_vision_steps(steps[:5], platform, screen_dims)
+
+        # Freefall inline `open "AppName"` handling + 30s anti-reopen cooldown
+        if (
+            open_fn is not None
+            and len(translated_steps) >= 1
+            and isinstance(translated_steps[0], dict)
+            and str(translated_steps[0].get("op") or "").lower() == "open"
+        ):
+            open_target = str(translated_steps[0].get("target") or "").strip()
+            open_key = open_target.lower()
+            now_t = time.monotonic()
+            if open_key and (now_t - recent_opens.get(open_key, 0.0)) < OPEN_AGAIN_COOLDOWN_S:
+                history.append(f"Skipped duplicate open({open_target}) — already opened recently.")
+                translated_steps = translated_steps[1:]
+                if not translated_steps:
+                    continue
+            elif open_target:
+                recent_opens[open_key] = now_t
+                await _emit_progress(user_id, f"بفتح {open_target[:26]}...")
+                ok_op, msg_op = await open_fn(open_target)
+                history.append(f"Step {step_idx}: open({open_target}) -> {'OK' if ok_op else 'FAILED'}: {msg_op[:80]}")
+                ok_s, fresh_s = await _wait_until_settled(
+                    read_fn,
+                    "APP: ai.vora.a3mely" if not is_windows else "",
+                    abort_ev,
+                    max_wait_sec=2.0,
+                    poll_interval_sec=0.18 if is_windows else 0.25,
+                )
+                if ok_s and fresh_s:
+                    current_screen = _extract_current_screen(fresh_s)
+                    stagnant_count = 0
+                if finish_after and ok_op and len(translated_steps) == 1:
+                    await _emit_progress(user_id, "تم التنفيذ ✅")
+                    return True, reason or f"تم فتح {open_target} بنجاح ✅"
+                translated_steps = translated_steps[1:]
+                if not translated_steps:
+                    continue
+
         step_sig = json.dumps(translated_steps, sort_keys=True, ensure_ascii=False)
         first_op = str((translated_steps[0] or {}).get("op") or "").lower() if isinstance(translated_steps[0], dict) else ""
         typed_now, is_send_now = extract_send_signature(translated_steps)
@@ -324,9 +328,16 @@ async def _run_unified_ui_loop(
                 elif last_typed_text:
                     submitted_texts.add(last_typed_text)
                 send_completed = True
+            if finish_after:
+                await _emit_progress(user_id, "تم التنفيذ ✅")
+                return True, reason or f"تم تنفيذ المطلوب ({goal[:60]}) بنجاح ✅"
 
         changed = "SCREEN_CHANGED: true" in act_res
-        stagnant_count = 0 if (ok_act and changed) else (stagnant_count + 1)
+        acted_pointer = any(
+            isinstance(st, dict) and str(st.get("op") or "").lower() in STILL_VERBS
+            for st in translated_steps
+        )
+        stagnant_count = 0 if (ok_act and (changed or not acted_pointer)) else (stagnant_count + 1)
 
         vis_tag = " [VISION]" if img_b64 else ""
         summary_line = act_res.split("CURRENT_SCREEN:", 1)[0].strip().replace("\n", " | ")[:220]
@@ -389,6 +400,11 @@ async def run_autonomous_mobile_task(
     if "ACCESSIBILITY_REQUIRED" in screen_text:
         return False, screen_text
 
+    async def _open_mobile(target: str) -> tuple[bool, str]:
+        if target.startswith(("http://", "https://")):
+            return await send_command_to_phone(user_id, "open_url", {"url": target}, timeout_sec=10.0)
+        return await _open_app_smart(user_id, target)
+
     return await _run_unified_ui_loop(
         user_id=user_id,
         platform="Android",
@@ -396,6 +412,7 @@ async def run_autonomous_mobile_task(
         read_fn=_read_mobile,
         automate_fn=_auto_mobile,
         capture_fn=_cap_mobile,
+        open_fn=_open_mobile,
         initial_screen=screen_text,
         history=history,
         abort_ev=abort_ev,
@@ -450,7 +467,14 @@ async def run_autonomous_pc_task(
         b64 = str((payload or {}).get("image_b64") or "").strip()
         return bool(ok_c and b64), b64, str((payload or {}).get("mime") or "image/jpeg"), (1000, 1000)
 
-    ok_read, screen_text = await _wait_until_settled(_read_pc, "", abort_ev, max_wait_sec=2.0)
+    async def _open_pc(target: str) -> tuple[bool, str]:
+        if target.startswith(("http://", "https://")):
+            ok_u, msg_u, _ = await _pc_exec("web_open", {"url": target}, 10.0)
+            return ok_u, msg_u
+        ok_a, msg_a, _ = await _pc_exec("app_launch", {"query": target, "app_name": target}, 10.0)
+        return ok_a, msg_a
+
+    ok_read, screen_text = await _wait_until_settled(_read_pc, "", abort_ev, max_wait_sec=1.8, poll_interval_sec=0.18)
     if not ok_read:
         return False, screen_text or "تعذر قراءة عناصر النافذة على الكمبيوتر."
 
@@ -461,6 +485,7 @@ async def run_autonomous_pc_task(
         read_fn=_read_pc,
         automate_fn=_auto_pc,
         capture_fn=_cap_pc,
+        open_fn=_open_pc,
         initial_screen=screen_text,
         history=history,
         abort_ev=abort_ev,

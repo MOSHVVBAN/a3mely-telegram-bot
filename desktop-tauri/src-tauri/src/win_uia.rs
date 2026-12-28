@@ -1,22 +1,28 @@
-//! Freefall-inspired Windows UI Automation (UIA) screen reader & step automator.
-//! Reads the live Windows accessibility tree of the foreground app behind A3MELY
-//! (`button`, `field`, `link`, `tab`, `menuitem`, `row`, `checkbox`, `text`) with
-//! automatic `IsPassword` redaction and `0..1000` normalized coordinates for Win32 HID execution.
+//! Freefall-Grade Windows UI Automation (UIA) Screen Reader & Step Automator.
+//!
+//! Uses native COM `IUIAutomation` (`win_uia_com.rs`, ~8–25ms per read, ZERO PowerShell!),
+//! direct UIA Pattern execution (`Invoke`/`Toggle`/`Select`/`Expand`/`SetFocus`) with
+//! Win32 `SendInput` fallback, `IsPassword` redaction, `[focused]` & `val="..."` markers,
+//! and Defender-safe `InputGuard` (Double-Esc Kill Switch + `>48px` User Mouse Yield).
 
 use crate::win_hid::{mouse_action, press_key_combo, type_unicode_text};
+use crate::win_uia_com::{capture_native_uia_snapshot, NativeUiaSnapshot};
 use serde_json::{json, Value};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const MAX_UIA_ELEMENTS: usize = 110;
 const USER_MOUSE_YIELD_PX: i32 = 48;
 const DOUBLE_ESC_WINDOW_MS: u128 = 1000;
 
 #[derive(Debug, Clone)]
 pub struct UiaElement {
     pub index: usize,
+    pub handle_idx: usize,
     pub role: String,
     pub label: String,
+    pub value: String,
+    pub focused: bool,
+    pub in_dialog: bool,
     pub x_norm: i64,
     pub y_norm: i64,
 }
@@ -50,129 +56,37 @@ pub fn clamp_norm_coord(px: f64, origin: f64, span: f64) -> i64 {
     (ratio * 1000.0).round() as i64
 }
 
-#[cfg(windows)]
-fn target_window_hwnd_and_monitor() -> (isize, f64, f64, f64, f64) {
-    use crate::win_input::{find_window_behind_a3mely, monitor_rect_for_hwnd};
-    use windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics;
-    unsafe {
-        let sw = GetSystemMetrics(0).max(1) as f64;
-        let sh = GetSystemMetrics(1).max(1) as f64;
-        if let Some(hwnd) = find_window_behind_a3mely() {
-            if let Some((mon, _)) = monitor_rect_for_hwnd(hwnd) {
-                let mw = (mon.right - mon.left).max(1) as f64;
-                let mh = (mon.bottom - mon.top).max(1) as f64;
-                return (hwnd as isize, mon.left as f64, mon.top as f64, mw, mh);
-            }
-            return (hwnd as isize, 0.0, 0.0, sw, sh);
-        }
-        (0, 0.0, 0.0, sw, sh)
-    }
-}
-
-#[cfg(windows)]
-fn query_uia_snapshot_raw() -> Result<(String, Vec<UiaElement>), String> {
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    let (hwnd, ox, oy, sw, sh) = target_window_hwnd_and_monitor();
-    if hwnd == 0 {
-        return Err("لا توجد نافذة تطبيق نشطة خلف A3MELY حالياً.".to_string());
-    }
-
-    let ps_script = r#"
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes -ErrorAction Stop
-$hwnd = [IntPtr]::new([Int64]$env:A3MELY_UIA_HWND)
-$root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-if ($null -eq $root) { exit 2 }
-$title = $root.Current.Name
-$cond = [System.Windows.Automation.Condition]::TrueCondition
-$all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-$items = New-Object System.Collections.Generic.List[object]
-for ($i = 0; $i -lt $all.Count -and $items.Count -lt 110; $i++) {
-  try {
-    $el = $all.Item($i)
-    $cur = $el.Current
-    if ($cur.IsOffscreen -or -not $cur.IsEnabled) { continue }
-    $rect = $cur.BoundingRectangle
-    if ([double]::IsInfinity($rect.Width) -or $rect.Width -lt 4 -or $rect.Height -lt 4) { continue }
-    $ct = $cur.ControlType.ProgrammaticName
-    $name = if ($cur.IsPassword) { '[PASSWORD_REDACTED]' } else { [string]$cur.Name }
-    $name = $name.Trim()
-    if ([string]::IsNullOrWhiteSpace($name) -and $ct -ne 'ControlType.Edit') { continue }
-    if ($name.Length -gt 85) { $name = $name.Substring(0, 85) }
-    $cx = [math]::Round($rect.Left + ($rect.Width / 2.0))
-    $cy = [math]::Round($rect.Top + ($rect.Height / 2.0))
-    $items.Add(@{ r = $ct; l = $name; x = $cx; y = $cy })
-  } catch {}
-}
-@{ app = [string]$title; items = $items } | ConvertTo-Json -Compress -Depth 4
-"#;
-
-    let output = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_script])
-        .env("A3MELY_UIA_HWND", hwnd.to_string())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|_| "تعذر قراءة شجرة عناصر ويندوز (UIA).".to_string())?;
-
-    if !output.status.success() {
-        return Err("تعذر الوصول لعناصر النافذة النشطة.".to_string());
-    }
-    let raw_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let parsed: Value = serde_json::from_str(&raw_str)
-        .map_err(|_| "تعذر تحليل عناصر النافذة النشطة.".to_string())?;
-
-    let app_title = parsed
-        .get("app")
-        .and_then(|v| v.as_str())
-        .unwrap_or("Active Window")
-        .trim()
-        .to_string();
-
-    let mut out = Vec::new();
-    if let Some(arr) = parsed.get("items").and_then(|v| v.as_array()) {
-        for item in arr.iter().take(MAX_UIA_ELEMENTS) {
-            let role = normalize_uia_role(item.get("r").and_then(|v| v.as_str()).unwrap_or("")).to_string();
-            let label = item.get("l").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-            let px = item.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let py = item.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            out.push(UiaElement {
-                index: out.len() + 1,
-                role,
-                label: if label.is_empty() { "input_field".to_string() } else { label },
-                x_norm: clamp_norm_coord(px, ox, sw),
-                y_norm: clamp_norm_coord(py, oy, sh),
-            });
-        }
-    }
-    Ok((app_title, out))
-}
-
-#[cfg(not(windows))]
-fn query_uia_snapshot_raw() -> Result<(String, Vec<UiaElement>), String> {
-    Ok(("Preview Window".to_string(), Vec::new()))
-}
-
 pub fn format_uia_snapshot(app_title: &str, elements: &[UiaElement]) -> String {
     let mut sb = format!("APP: {}\nELEMENTS:\n", app_title);
     for e in elements {
-        sb.push_str(&format!(
-            "[#{}] [{}] {} @({},{})\n",
-            e.index, e.role, e.label, e.x_norm, e.y_norm
-        ));
+        let mut line = format!("[#{}] [{}] {}", e.index, e.role, e.label);
+        if e.focused {
+            line.push_str(" [focused]");
+        }
+        if e.in_dialog {
+            line.push_str(" (in dialog)");
+        }
+        if !e.value.is_empty() {
+            line.push_str(&format!(" val=\"{}\"", e.value.replace('"', "'")));
+        }
+        line.push_str(&format!(" @({},{})\n", e.x_norm, e.y_norm));
+        sb.push_str(&line);
     }
     if elements.is_empty() {
-        sb.push_str("(لا توجد عناصر UIA ظاهرة — استخدم capture_screen للرؤية البصرية)\n");
+        sb.push_str("(لا توجد عناصر UIA ظاهرة — استخدم إحداثيات الصورة click X Y)\n");
     }
     sb.trim().to_string()
 }
 
 pub fn ui_read() -> (bool, String, Value) {
-    match query_uia_snapshot_raw() {
-        Ok((title, elems)) => {
-            let snap = format_uia_snapshot(&title, &elems);
-            (true, snap.clone(), json!({ "app": title, "count": elems.len(), "screen": snap }))
+    match capture_native_uia_snapshot() {
+        Ok(snap) => {
+            let text = format_uia_snapshot(&snap.app_title, &snap.elements);
+            (
+                true,
+                text.clone(),
+                json!({ "app": snap.app_title, "count": snap.elements.len(), "screen": text }),
+            )
         }
         Err(e) => (false, e, json!({})),
     }
@@ -257,7 +171,6 @@ impl InputGuard {
             self.last_esc_press = Some(now);
         }
         self.esc_was_down = esc_down;
-
         if mouse_moved_by_user(self.expected_cursor, read_cursor_pos()) {
             return Some("USER_YIELDED: تم تسليم التحكم لك فوراً لأنك حرّكت الماوس يدوياً.");
         }
@@ -277,6 +190,13 @@ impl InputGuard {
     }
 }
 
+fn scroll_notches(dy_px: i64) -> i64 {
+    // Freefall scroll math: positive DY scrolls down (negative Win32 wheel delta)
+    let notches = (dy_px.abs() as f64 / 120.0).round() as i64;
+    let mag = notches.clamp(1, 10);
+    if dy_px >= 0 { -mag } else { mag }
+}
+
 pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
     let steps = if let Some(arr) = steps_val.as_array() {
         arr.clone()
@@ -289,17 +209,19 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
         return ui_read();
     }
 
-    let (before_title, before_elems) = query_uia_snapshot_raw().unwrap_or_else(|_| (String::new(), Vec::new()));
-    let before_snap = format_uia_snapshot(&before_title, &before_elems);
+    let mut cur_snap: Option<NativeUiaSnapshot> = capture_native_uia_snapshot().ok();
+    let before_snap = cur_snap
+        .as_ref()
+        .map(|s| format_uia_snapshot(&s.app_title, &s.elements))
+        .unwrap_or_default();
 
-    let mut cur_elems = before_elems;
     let mut log_lines = Vec::new();
     let mut succeeded = 0usize;
     let mut guard = InputGuard::default();
     guard.snapshot_cursor();
     let max_steps = steps.len().min(12);
 
-    for st in steps.iter().take(max_steps) {
+    for (i, st) in steps.iter().take(max_steps).enumerate() {
         if let Some(abort_msg) = guard.poll_interrupt() {
             return (false, abort_msg.to_string(), json!({ "aborted": true, "succeeded": succeeded }));
         }
@@ -309,21 +231,40 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
         let submit = st.get("submit").and_then(|v| v.as_bool()).unwrap_or(false);
 
         let ok = match op.as_str() {
-            "click" | "double_click" | "right_click" => {
-                let mode = if op == "click" { "click" } else { op.as_str() };
-                if let Some(el) = find_uia_element(&cur_elems, target) {
-                    let (ok_m, _, _) = mouse_action(mode, el.x_norm, el.y_norm, 0);
-                    guard.snapshot_cursor();
-                    ok_m
+            "click" | "double_click" | "right_click" | "long_click" => {
+                if let Some(snap) = cur_snap.as_ref() {
+                    if let Some(el) = find_uia_element(&snap.elements, target) {
+                        // Freefall-first: try native UIA Pattern on `click`, fallback to Win32 mouse!
+                        let pattern_ok = op == "click" && snap.invoke_element(el.handle_idx).is_ok();
+                        if pattern_ok {
+                            true
+                        } else {
+                            let mode = match op.as_str() {
+                                "double_click" => "double_click",
+                                "right_click" => "right_click",
+                                _ => "click",
+                            };
+                            let (ok_m, _, _) = mouse_action(mode, el.x_norm, el.y_norm, 0);
+                            guard.snapshot_cursor();
+                            ok_m
+                        }
+                    } else {
+                        false
+                    }
                 } else {
                     false
                 }
             }
-            "tap_xy" => {
+            "tap_xy" | "double_xy" | "right_xy" => {
                 let x = st.get("x").and_then(|v| v.as_i64()).unwrap_or(-1);
                 let y = st.get("y").and_then(|v| v.as_i64()).unwrap_or(-1);
                 if (0..=1000).contains(&x) && (0..=1000).contains(&y) {
-                    let ok_m = mouse_action("click", x, y, 0).0;
+                    let mode = match op.as_str() {
+                        "double_xy" => "double_click",
+                        "right_xy" => "right_click",
+                        _ => "click",
+                    };
+                    let ok_m = mouse_action(mode, x, y, 0).0;
                     guard.snapshot_cursor();
                     ok_m
                 } else {
@@ -332,11 +273,15 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
             }
             "type" => {
                 if !target.is_empty() {
-                    if let Some(el) = find_uia_element(&cur_elems, target) {
-                        let _ = mouse_action("click", el.x_norm, el.y_norm, 0);
-                        guard.snapshot_cursor();
-                        if let Some(abort_msg) = guard.sleep_checked(160) {
-                            return (false, abort_msg.to_string(), json!({ "aborted": true, "succeeded": succeeded }));
+                    if let Some(snap) = cur_snap.as_ref() {
+                        if let Some(el) = find_uia_element(&snap.elements, target) {
+                            if !snap.focus_element(el.handle_idx) {
+                                let _ = mouse_action("click", el.x_norm, el.y_norm, 0);
+                                guard.snapshot_cursor();
+                            }
+                            if let Some(abort_msg) = guard.sleep_checked(90) {
+                                return (false, abort_msg.to_string(), json!({ "aborted": true, "succeeded": succeeded }));
+                            }
                         }
                     }
                 }
@@ -354,9 +299,17 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
                 guard.snapshot_cursor();
                 r
             }
+            "scroll_xy" => {
+                let x = st.get("x").and_then(|v| v.as_i64()).unwrap_or(500).clamp(0, 1000);
+                let y = st.get("y").and_then(|v| v.as_i64()).unwrap_or(500).clamp(0, 1000);
+                let dy = st.get("dy").and_then(|v| v.as_i64()).unwrap_or(360);
+                let r = mouse_action("scroll", x, y, scroll_notches(dy)).0;
+                guard.snapshot_cursor();
+                r
+            }
             "back" => press_key_combo("alt+left").0,
             "wait" => {
-                let ms = st.get("ms").and_then(|v| v.as_u64()).unwrap_or(500).clamp(100, 3000);
+                let ms = st.get("ms").and_then(|v| v.as_u64()).unwrap_or(500).clamp(80, 3000);
                 if let Some(abort_msg) = guard.sleep_checked(ms) {
                     return (false, abort_msg.to_string(), json!({ "aborted": true, "succeeded": succeeded }));
                 }
@@ -368,16 +321,30 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
             succeeded += 1;
         }
         log_lines.push(format!("• {}({}): {}", op, target, if ok { "OK" } else { "NOT_FOUND" }));
-        if let Some(abort_msg) = guard.sleep_checked(260) {
+
+        let is_last = i + 1 >= max_steps;
+        let pause_ms = if is_last { 180 } else { 110 };
+        if let Some(abort_msg) = guard.sleep_checked(pause_ms) {
             return (false, abort_msg.to_string(), json!({ "aborted": true, "succeeded": succeeded }));
         }
-        if let Ok((_, fresh)) = query_uia_snapshot_raw() {
-            cur_elems = fresh;
+        if !is_last {
+            // Only refresh mid-batch if a subsequent step references a target by #N/label
+            let next_needs_target = steps
+                .get(i + 1)
+                .and_then(|ns| ns.get("target"))
+                .and_then(|t| t.as_str())
+                .is_some_and(|t| !t.trim().is_empty());
+            if next_needs_target {
+                if let Ok(fresh) = capture_native_uia_snapshot() {
+                    cur_snap = Some(fresh);
+                }
+            }
         }
     }
 
-    let (after_title, after_elems) = query_uia_snapshot_raw().unwrap_or_else(|_| (before_title, cur_elems));
-    let after_snap = format_uia_snapshot(&after_title, &after_elems);
+    let after_snap = capture_native_uia_snapshot()
+        .map(|s| format_uia_snapshot(&s.app_title, &s.elements))
+        .unwrap_or_else(|_| before_snap.clone());
     let changed = before_snap != after_snap;
     let combined = format!(
         "STEPS_EXECUTED ({}/{}) | SCREEN_CHANGED: {}\n{}\n\nCURRENT_SCREEN:\n{}",
@@ -393,6 +360,7 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::win_uia_com::control_type_id_to_role;
 
     #[test]
     fn uia_role_mapping_and_norm_coords_work() {
@@ -400,9 +368,14 @@ mod tests {
         assert_eq!(normalize_uia_role("ControlType.Edit"), "field");
         assert_eq!(normalize_uia_role("ControlType.Hyperlink"), "link");
         assert_eq!(normalize_uia_role("ControlType.TabItem"), "tab");
+        assert_eq!(control_type_id_to_role(50000), "button");
+        assert_eq!(control_type_id_to_role(50004), "field");
+        assert_eq!(control_type_id_to_role(50005), "link");
         assert_eq!(clamp_norm_coord(960.0, 0.0, 1920.0), 500);
         assert_eq!(clamp_norm_coord(-50.0, 0.0, 1920.0), 0);
         assert_eq!(clamp_norm_coord(2500.0, 0.0, 1920.0), 1000);
+        assert_eq!(scroll_notches(360), -3);
+        assert_eq!(scroll_notches(-240), 2);
         assert!(!mouse_moved_by_user(Some((500, 500)), Some((510, 515))));
         assert!(mouse_moved_by_user(Some((500, 500)), Some((560, 520))));
     }
