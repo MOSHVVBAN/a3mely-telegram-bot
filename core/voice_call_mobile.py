@@ -66,6 +66,11 @@ async def exec_phone_screen_action(
 
     from phone.android_bridge import send_command_to_phone
 
+    if act == "unlock":
+        pin = str(args.get("pin") or args.get("password") or "").strip()
+        ok, msg = await send_command_to_phone(user_id, "unlock_phone", {"pin": pin}, timeout_sec=16.0)
+        return ({"type": "call_action", "action": "badge", "label": "فتح قفل الموبايل"} if ok else None), msg
+
     if act == "read":
         ok, msg = await send_command_to_phone(user_id, "screen_read", {}, timeout_sec=_MOBILE_TIMEOUT_SEC)
         return ({"type": "call_action", "action": "badge", "label": "قراءة شاشة الموبايل"} if ok else None), msg

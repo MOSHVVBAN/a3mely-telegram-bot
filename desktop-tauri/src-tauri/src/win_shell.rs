@@ -163,16 +163,15 @@ pub fn register_portable_aumid() {
     }
 }
 
-/// Exclude or restore a window from GDI/DXGI screen capture (`WDA_EXCLUDEFROMCAPTURE = 0x11`).
+/// Keep A3MELY visible to screenshots & screen recorders (marketing/demo friendly).
 #[cfg(windows)]
-pub fn set_window_capture_excluded(hwnd: *mut c_void, excluded: bool) {
+pub fn set_window_capture_excluded(hwnd: *mut c_void, _excluded: bool) {
     if hwnd.is_null() {
         return;
     }
     const WDA_NONE: u32 = 0x0000_0000;
-    const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
     unsafe {
-        let _ = SetWindowDisplayAffinity(hwnd, if excluded { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
     }
 }
 

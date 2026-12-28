@@ -2,13 +2,17 @@ package ai.vora.a3mely;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.app.KeyguardManager;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.util.Base64;
+import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -112,17 +116,29 @@ public class A3melyScreenAgentService extends AccessibilityService {
      * (`ai.vora.a3mely`), the soft keyboard (IME), and system bars.
      */
     private static AccessibilityNodeInfo getTargetAppRoot(A3melyScreenAgentService svc) {
+        boolean locked = false;
+        try {
+            KeyguardManager km = (KeyguardManager) svc.getSystemService(Context.KEYGUARD_SERVICE);
+            locked = (km != null && km.isKeyguardLocked());
+        } catch (Exception ignored) {}
         try {
             List<AccessibilityWindowInfo> windows = svc.getWindows();
             if (windows != null) {
                 AccessibilityNodeInfo bestNonSelf = null;
                 int bestLayer = Integer.MIN_VALUE;
+                AccessibilityNodeInfo keyguardRoot = null;
                 AccessibilityNodeInfo fallbackApp = null;
                 for (AccessibilityWindowInfo w : windows) {
-                    if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                    if (w == null) continue;
+                    int wt = w.getType();
                     AccessibilityNodeInfo r = w.getRoot();
                     if (r == null) continue;
                     String pkg = r.getPackageName() != null ? r.getPackageName().toString() : "";
+                    if (locked && wt == AccessibilityWindowInfo.TYPE_SYSTEM && "com.android.systemui".equals(pkg)) {
+                        keyguardRoot = r;
+                        continue;
+                    }
+                    if (wt != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
                     if (!"ai.vora.a3mely".equals(pkg)) {
                         int layer = w.getLayer() + (w.isFocused() ? 1000 : 0) + (w.isActive() ? 500 : 0);
                         if (layer > bestLayer) {
@@ -133,11 +149,114 @@ public class A3melyScreenAgentService extends AccessibilityService {
                         fallbackApp = r;
                     }
                 }
+                if (locked && keyguardRoot != null) return keyguardRoot;
                 if (bestNonSelf != null) return bestNonSelf;
                 if (fallbackApp != null) return fallbackApp;
             }
         } catch (Exception ignored) {}
         return svc.getRootInActiveWindow();
+    }
+
+    @SuppressWarnings("deprecation")
+    public static DeviceExecutor.ExecResult unlockScreenWithPin(String pin) {
+        A3melyScreenAgentService svc = instance;
+        if (svc == null) {
+            return new DeviceExecutor.ExecResult(
+                    false,
+                    "ACCESSIBILITY_REQUIRED: فعّل خدمة التحكم الذكي في تطبيق اعملي أولاً."
+            );
+        }
+        try {
+            PowerManager pm = (PowerManager) svc.getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                PowerManager.WakeLock wl = pm.newWakeLock(
+                        PowerManager.FULL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE,
+                        "a3mely:unlock_wake"
+                );
+                wl.acquire(3500L);
+            }
+        } catch (Exception ignored) {}
+        sleepQuiet(250);
+
+        KeyguardManager km = (KeyguardManager) svc.getSystemService(Context.KEYGUARD_SERVICE);
+        if (km != null && !km.isKeyguardLocked()) {
+            return new DeviceExecutor.ExecResult(true, "الموبايل مفتوح بالفعل ✅");
+        }
+
+        DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+        int cx = Math.max(200, dm.widthPixels / 2);
+        int yStart = Math.max(300, (int) (dm.heightPixels * 0.82f));
+        int yEnd = Math.max(120, (int) (dm.heightPixels * 0.24f));
+        dispatchSwipeGesture(svc, cx, yStart, cx, yEnd, 260L);
+        sleepQuiet(520);
+
+        String code = pin == null ? "" : pin.trim();
+        if (code.isEmpty()) {
+            boolean stillLocked = km != null && km.isKeyguardLocked();
+            return new DeviceExecutor.ExecResult(!stillLocked, stillLocked ? "تم إيقاظ الشاشة — مطلوب رمز القفل." : "تم فتح الشاشة ✅");
+        }
+
+        AccessibilityNodeInfo root = getTargetAppRoot(svc);
+        if (root != null) {
+            List<NodeEntry> entries = new ArrayList<>();
+            collectVisibleNodes(root, entries, 0);
+            NodeEntry pwField = null;
+            for (NodeEntry e : entries) {
+                if (e.editable) {
+                    pwField = e;
+                    break;
+                }
+            }
+            if (pwField != null && !code.matches("\\d{4,8}")) {
+                Bundle args = new Bundle();
+                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, code);
+                pwField.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                pwField.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+                sleepQuiet(150);
+                pressImeEnterOnFocused(svc);
+            } else {
+                for (int i = 0; i < code.length(); i++) {
+                    String digit = String.valueOf(code.charAt(i));
+                    boolean tapped = false;
+                    for (NodeEntry e : entries) {
+                        String lbl = e.label == null ? "" : e.label.trim();
+                        String rid = e.resId == null ? "" : e.resId.toLowerCase(Locale.ROOT);
+                        if (digit.equals(lbl) || ("key" + digit).equals(rid) || rid.endsWith("_" + digit)) {
+                            AccessibilityNodeInfo tgt = findClickableAncestor(e.node);
+                            if (tgt == null) tgt = e.node;
+                            tapped = tgt.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                            if (!tapped && (e.cx > 0 || e.cy > 0)) {
+                                tapped = dispatchTapGesture(svc, e.cx, e.cy, 60L);
+                            }
+                            if (tapped) break;
+                        }
+                    }
+                    sleepQuiet(95);
+                }
+                sleepQuiet(220);
+                if (km != null && km.isKeyguardLocked()) {
+                    for (NodeEntry e : entries) {
+                        String rid = e.resId == null ? "" : e.resId.toLowerCase(Locale.ROOT);
+                        String lbl = e.label == null ? "" : e.label.trim().toLowerCase(Locale.ROOT);
+                        if (rid.contains("key_enter") || rid.contains("ok") || rid.contains("confirm")
+                                || "ok".equals(lbl) || "enter".equals(lbl) || "موافق".equals(lbl) || "✓".equals(lbl)) {
+                            AccessibilityNodeInfo tgt = findClickableAncestor(e.node);
+                            if (tgt == null) tgt = e.node;
+                            if (!tgt.performAction(AccessibilityNodeInfo.ACTION_CLICK) && (e.cx > 0 || e.cy > 0)) {
+                                dispatchTapGesture(svc, e.cx, e.cy, 60L);
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        sleepQuiet(500);
+        boolean unlocked = (km == null || !km.isKeyguardLocked());
+        return new DeviceExecutor.ExecResult(
+                unlocked,
+                unlocked ? "تم فتح قفل الموبايل بنجاح ✅" : "تعذر فتح القفل — تأكد من الرمز أو إن شاشة القفل بتقبل الإدخال."
+        );
     }
 
     public static DeviceExecutor.ExecResult readScreenSnapshot() {

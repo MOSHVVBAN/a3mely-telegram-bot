@@ -319,6 +319,11 @@ public class DeviceExecutor {
                     return A3melyScreenAgentService.readScreenSnapshot();
                 case "screen_capture":
                     return A3melyScreenAgentService.captureScreenSnapshot();
+                case "unlock_phone":
+                case "wake_and_unlock":
+                    return A3melyScreenAgentService.unlockScreenWithPin(
+                            params.optString("pin", params.optString("password", ""))
+                    );
                 case "screen_automate":
                 case "ui_run_steps": {
                     JSONArray steps = params.optJSONArray("steps");

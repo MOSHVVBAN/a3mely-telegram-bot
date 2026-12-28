@@ -114,15 +114,15 @@ public class FloatingVoiceService extends Service {
         android.widget.LinearLayout pill = new android.widget.LinearLayout(this);
         pill.setOrientation(android.widget.LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(Math.round(6 * d), Math.round(5 * d), Math.round(6 * d), Math.round(5 * d));
+        pill.setPadding(Math.round(5 * d), Math.round(4 * d), Math.round(5 * d), Math.round(4 * d));
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
         bg.setColor(Color.parseColor("#F2F8F8FA"));
         bg.setCornerRadius(999 * d);
         bg.setStroke(Math.round(1 * d), Color.parseColor("#1F0F172A"));
         pill.setBackground(bg);
-        pill.setElevation(10f * d);
+        pill.setElevation(8f * d);
 
-        int orbPx = Math.round(30 * d);
+        int orbPx = Math.round(24 * d);
         MicBubbleView orb = new MicBubbleView(this);
         pill.addView(orb, new android.widget.LinearLayout.LayoutParams(orbPx, orbPx));
 
@@ -130,34 +130,34 @@ public class FloatingVoiceService extends Service {
         input.setHint("بيسمعك...");
         input.setHintTextColor(Color.parseColor("#52525B"));
         input.setTextColor(Color.parseColor("#111827"));
-        input.setTextSize(12.5f);
+        input.setTextSize(11.5f);
         input.setSingleLine(true);
         input.setBackground(null);
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
-        input.setPadding(Math.round(8 * d), 0, Math.round(6 * d), 0);
-        input.setMinWidth(Math.round(108 * d));
-        input.setMaxWidth(Math.round(170 * d));
+        input.setPadding(Math.round(6 * d), 0, Math.round(4 * d), 0);
+        input.setMinWidth(Math.round(74 * d));
+        input.setMaxWidth(Math.round(115 * d));
         liveInputView = input;
         pill.addView(input);
 
         android.widget.TextView miniBtn = new android.widget.TextView(this);
         miniBtn.setText("–");
         miniBtn.setTextColor(Color.parseColor("#52525B"));
-        miniBtn.setTextSize(15f);
+        miniBtn.setTextSize(13f);
         miniBtn.setGravity(Gravity.CENTER);
-        int miniPx = Math.round(24 * d);
+        int miniPx = Math.round(20 * d);
         pill.addView(miniBtn, new android.widget.LinearLayout.LayoutParams(miniPx, miniPx));
 
         android.widget.TextView stopBtn = new android.widget.TextView(this);
-        stopBtn.setText("■");
+        stopBtn.setText("×");
         stopBtn.setTextColor(Color.WHITE);
-        stopBtn.setTextSize(10f);
+        stopBtn.setTextSize(12f);
         stopBtn.setGravity(Gravity.CENTER);
         android.graphics.drawable.GradientDrawable stopBg = new android.graphics.drawable.GradientDrawable();
-        stopBg.setColor(Color.parseColor("#18181B"));
+        stopBg.setColor(Color.parseColor("#DC2626"));
         stopBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         stopBtn.setBackground(stopBg);
-        int stopPx = Math.round(26 * d);
+        int stopPx = Math.round(22 * d);
         pill.addView(stopBtn, new android.widget.LinearLayout.LayoutParams(stopPx, stopPx));
 
         final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
