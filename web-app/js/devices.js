@@ -96,16 +96,29 @@ export async function refreshWebDevicesStatus(opts = {}) {
     if (!resp.ok) return;
     const data = await resp.json();
     const d = data?.devices || {};
+    const pcOnlineFinal = Boolean(hasDesktopBridge || d.pc_online);
+    const phoneOnlineFinal = Boolean(window.A3melyAndroid?.executeLocalAction || d.phone_online);
+    const pcNameFinal = d.pc_name && d.pc_name !== 'الكمبيوتر' ? d.pc_name : (hasDesktopBridge ? 'تطبيق الكمبيوتر' : 'الكمبيوتر');
+    const phoneNameFinal = d.phone_name || 'الموبايل';
     if (hasDesktopBridge && !d.pc_online) {
-      const pcLabel = d.pc_name && d.pc_name !== 'الكمبيوتر' ? d.pc_name : 'تطبيق الكمبيوتر';
-      setBadge('dev-pc-badge', true, true, pcLabel);
+      setBadge('dev-pc-badge', true, true, pcNameFinal);
       if (!skipAutoPair) {
         syncDesktopAppAutoPair({ force: true });
       }
     } else {
-      setBadge('dev-pc-badge', d.pc_paired, d.pc_online, d.pc_name || 'الكمبيوتر');
+      setBadge('dev-pc-badge', d.pc_paired, d.pc_online, pcNameFinal);
     }
-    setBadge('dev-phone-badge', d.phone_paired, d.phone_online, d.phone_name || 'الموبايل');
+    setBadge('dev-phone-badge', d.phone_paired, phoneOnlineFinal, phoneNameFinal);
+    window.dispatchEvent(new CustomEvent('a3mely:devices-status', {
+      detail: {
+        pcOnline: pcOnlineFinal,
+        phoneOnline: phoneOnlineFinal,
+        pcName: pcNameFinal,
+        phoneName: phoneNameFinal,
+        pcPaired: Boolean(d.pc_paired || hasDesktopBridge),
+        phonePaired: Boolean(d.phone_paired || window.A3melyAndroid?.executeLocalAction),
+      },
+    }));
   } catch (_) {}
 }
 

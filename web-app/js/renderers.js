@@ -1,5 +1,6 @@
 // Single-source-of-truth renderers for BiDi Arabic/English text, files, media, previews, sources & polls
 import { openPreviewModal } from './preview-modal.js';
+import { openArtifactDrawer } from './artifacts-drawer.js';
 
 const INLINE_TOKEN_RE =
   /(\$(?!\s)([^$\n]+?)(?<!\s)\$|\\\((.+?)\\\)|https?:\/\/[^\s]+|\b\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\s*[-–]\s*\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?\b|\b\d{1,4}[\/.-]\d{1,2}(?:[\/.-]\d{1,4})?\b|[A-Za-z][A-Za-z0-9_./:@#+\-,;?!'"()\[\]|=^*% ]*[A-Za-z0-9)_\/?!.\]'"])/g;
@@ -190,20 +191,64 @@ function renderLinesAndMathBlocks(container, chunk) {
 export function renderFormattedText(container, text) {
   container.innerHTML = '';
   const raw = String(text || '');
-  const fenceRe = /```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g;
+  const fenceRe = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
   let lastIdx = 0;
   let match;
   while ((match = fenceRe.exec(raw)) !== null) {
     if (match.index > lastIdx) {
       renderLinesAndMathBlocks(container, raw.slice(lastIdx, match.index));
     }
+    const lang = (match[1] || 'code').trim() || 'code';
+    const codeText = match[2].replace(/\n$/, '');
+    const lineCount = codeText.split('\n').length;
+    const isPreviewable = /^(html|htm|svg)$/i.test(lang) || /^<!doctype html|^<html|^<svg[\s>]/i.test(codeText.trim());
+
+    const wrap = document.createElement('div');
+    wrap.className = 'msg-code-wrap';
+
+    const bar = document.createElement('div');
+    bar.className = 'msg-code-bar';
+    bar.setAttribute('dir', 'ltr');
+
+    const langSpan = document.createElement('span');
+    langSpan.className = 'msg-code-lang';
+    langSpan.textContent = lang.toUpperCase();
+
+    const acts = document.createElement('div');
+    acts.className = 'msg-code-acts';
+
+    if (isPreviewable || lineCount >= 6) {
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.className = 'msg-code-btn is-accent';
+      prevBtn.textContent = isPreviewable ? 'معاينة ↗' : 'عرض جانبي ↗';
+      prevBtn.onclick = () => openArtifactDrawer({ code: codeText, lang });
+      acts.appendChild(prevBtn);
+    }
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'msg-code-btn';
+    copyBtn.textContent = 'نسخ';
+    copyBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(codeText);
+        copyBtn.textContent = 'تم ✓';
+        setTimeout(() => { copyBtn.textContent = 'نسخ'; }, 1400);
+      } catch (_) {}
+    };
+    acts.appendChild(copyBtn);
+    bar.append(langSpan, acts);
+
     const pre = document.createElement('pre');
     pre.className = 'msg-code';
     pre.setAttribute('dir', 'ltr');
     const code = document.createElement('code');
-    code.textContent = match[1].replace(/\n$/, '');
+    code.textContent = codeText;
     pre.appendChild(code);
-    container.appendChild(pre);
+
+    wrap.append(bar, pre);
+    container.appendChild(wrap);
     lastIdx = match.index + match[0].length;
   }
   if (lastIdx < raw.length) {

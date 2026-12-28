@@ -33,6 +33,41 @@ const SEND_ICON_HTML =
   '<svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
 const STOP_ICON_HTML = '<svg class="ico" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>';
 
+const PERSONA_MODES = [
+  { id: 'general', label: 'عام', prefix: '' },
+  { id: 'coder', label: 'مبرمج', prefix: '[أسلوب مبرمج محترف: اكتب كوداً نظيفاً ومباشراً بدون إطالة] ' },
+  { id: 'study', label: 'مذاكرة', prefix: '[أسلوب مذاكرة وشرح مبسّط: اشرح خطوة بخطوة بمثال عملي] ' },
+  { id: 'brief', label: 'مختصر', prefix: '[أسلوب مختصر جداً: أجب في أقل عدد ممكن من السطور المباشرة] ' },
+];
+let activePersonaIdx = 0;
+try {
+  const savedP = localStorage.getItem('a3mely_persona_mode') || 'general';
+  const foundIdx = PERSONA_MODES.findIndex((p) => p.id === savedP);
+  if (foundIdx >= 0) activePersonaIdx = foundIdx;
+} catch (_) {}
+
+function syncPersonaChip() {
+  const btn = document.getElementById('persona-mode-btn');
+  if (!btn) return;
+  const cur = PERSONA_MODES[activePersonaIdx] || PERSONA_MODES[0];
+  btn.textContent = cur.label;
+  btn.classList.toggle('is-active', cur.id !== 'general');
+}
+
+function bindPersonaChip() {
+  const btn = document.getElementById('persona-mode-btn');
+  if (!btn || btn.dataset.bound === '1') return;
+  btn.dataset.bound = '1';
+  syncPersonaChip();
+  btn.addEventListener('click', () => {
+    activePersonaIdx = (activePersonaIdx + 1) % PERSONA_MODES.length;
+    const cur = PERSONA_MODES[activePersonaIdx];
+    try { localStorage.setItem('a3mely_persona_mode', cur.id); } catch (_) {}
+    syncPersonaChip();
+    showToast(`أسلوب الرد: ${cur.label}`);
+  });
+}
+
 let sending = false;
 let activeAbort = null;
 let activeSuggestions = [...QUICK_PROMPTS];
@@ -41,6 +76,7 @@ export function setDynamicSuggestions(list) {
   if (Array.isArray(list) && list.length) {
     activeSuggestions = list.slice(0, 4);
     renderSuggestionsBar();
+  bindPersonaChip();
   }
 }
 
@@ -85,6 +121,7 @@ export function renderWelcomeAndHistory(messages = []) {
   wrap.innerHTML = '';
 
   renderSuggestionsBar();
+  bindPersonaChip();
 
   if (!messages.length) {
     body.classList.add('is-empty');
@@ -466,6 +503,8 @@ async function runStreamingTurn({ payload, thinkingBubble, thinkingCtx, userBubb
     if (ev.type === 'reaction' && ev.reaction) {
       applyReactionToBubble(userBubble, ev.reaction);
       setMessageReactionAt(msgIndex, ev.reaction);
+    } else if (ev.type === 'status' && ev.text) {
+      stopThinking?.pushStep?.(ev.text);
     } else if (ev.type === 'delta' && ev.text) {
       if (!streamBox) {
         endThinking();
@@ -547,10 +586,13 @@ async function sendTextWithAttachment(rawText, filesList = []) {
   appendMessageToActiveThread('user', rawText || `[مرفق: ${fallbackLabel}]`, { images: userImages, files: userFiles });
   const thinkingBubble = appendBubble('model', '');
 
+  const curPersona = PERSONA_MODES[activePersonaIdx] || PERSONA_MODES[0];
+  const outgoingMessage = rawText && curPersona.prefix ? `${curPersona.prefix}${rawText}` : rawText;
+
   try {
     await runStreamingTurn({
       payload: {
-        message: rawText,
+        message: outgoingMessage,
         threadId: getActiveThread()?.id || null,
         fileId: uploadedIds.length === 1 ? uploadedIds[0] : null,
         fileIds: uploadedIds.length ? uploadedIds : null,

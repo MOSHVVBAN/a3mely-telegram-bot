@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="/css/study-room.css" />
   <link rel="stylesheet" href="/css/voice-call.css" />
   <link rel="stylesheet" href="/css/settings.css" />
+  <link rel="stylesheet" href="/css/ui-upgrades.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" media="print" onload="this.media='all'" crossorigin="anonymous" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
 </head>
@@ -89,6 +90,16 @@
           <span class="topbar-title" id="topbar-title">A3MELY | اعملي</span>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
+          <div class="header-devices" id="header-devices">
+            <button type="button" class="hdr-dev-pill" id="hdr-pc-pill" title="الكمبيوتر" aria-label="حالة الكمبيوتر">
+              <span class="hdr-dev-dot"></span>
+              <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            </button>
+            <button type="button" class="hdr-dev-pill" id="hdr-phone-pill" title="الموبايل" aria-label="حالة الموبايل">
+              <span class="hdr-dev-dot"></span>
+              <svg class="ico" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+            </button>
+          </div>
           <button type="button" class="vc-header-btn" id="open-voice-call-btn" data-feature="voice_live_call" title="مكالمة صوتية سريعة">
             <svg class="vc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
@@ -162,6 +173,7 @@
                       </button>
                     </div>
                   </div>
+                  <button type="button" class="persona-chip-btn" id="persona-mode-btn" title="تغيير أسلوب الرد (عام / مبرمج / مذاكرة / مختصر)">عام</button>
                 </div>
                 <div class="toolbar-group">
                   <button type="button" class="ghost-icon-btn" id="voice-btn" data-feature="voice_input" title="إدخال صوتي">

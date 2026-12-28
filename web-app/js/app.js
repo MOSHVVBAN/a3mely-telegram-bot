@@ -16,6 +16,7 @@ import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailL
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
 import { initWebDevicesSettings, syncDesktopAppAutoPair } from './devices.js';
 import { initSearchModal } from './search-modal.js';
+import { initLiveDevicePills } from './device-pills.js';
 import { getActiveThread, initThreads, mergeCloudThreads, renderThreadsSidebar, setThreadSelectHandler, toggleShowArchived } from './threads.js';
 import { initProactiveFeatures, checkProactiveAlerts } from './proactive.js';
 import { initTelemetryAndFlags, loadAdminTelemetryPanel } from './telemetry.js';
@@ -359,6 +360,7 @@ document.addEventListener('DOMContentLoaded', () => {
     renderWelcomeAndHistory(chosen?.messages || []);
     closeDrawer();
   });
+  initLiveDevicePills();
   document.getElementById('toggle-archived-btn')?.addEventListener('click', () => {
     toggleShowArchived();
   });
