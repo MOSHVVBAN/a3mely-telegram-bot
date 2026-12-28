@@ -89,17 +89,11 @@
           </button>
           <span class="topbar-title" id="topbar-title">A3MELY | اعملي</span>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <div class="header-devices" id="header-devices">
-            <button type="button" class="hdr-dev-pill" id="hdr-pc-pill" title="الكمبيوتر" aria-label="حالة الكمبيوتر">
-              <span class="hdr-dev-dot"></span>
-              <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-            </button>
-            <button type="button" class="hdr-dev-pill" id="hdr-phone-pill" title="الموبايل" aria-label="حالة الموبايل">
-              <span class="hdr-dev-dot"></span>
-              <svg class="ico" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-            </button>
-          </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button type="button" class="hdr-dev-pill" id="hdr-devices-pill" title="الأجهزة المتصلة والتحكم السريع" aria-label="الأجهزة">
+            <span class="hdr-dev-dot"></span>
+            <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="4" width="14" height="10" rx="2"/><line x1="6" y1="18" x2="12" y2="18"/><rect x="16" y="9" width="6" height="11" rx="1.5"/></svg>
+          </button>
           <button type="button" class="vc-header-btn" id="open-voice-call-btn" data-feature="voice_live_call" title="مكالمة صوتية سريعة">
             <svg class="vc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
@@ -112,10 +106,11 @@
             <svg class="sr-call-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>
             </svg>
-            <span>ميتنج مذاكرة</span>
+            <span>مذاكرة</span>
           </button>
-          <button type="button" class="small-btn" id="share-chat-btn" data-feature="share_chat" title="مشاركة المحادثة برابط">مشاركة</button>
-          <a class="vora-pill" href="https://vora-portfolio.vercel.app" target="_blank" rel="noopener noreferrer">VORA</a>
+          <button type="button" class="ghost-icon-btn" id="share-chat-btn" data-feature="share_chat" title="مشاركة المحادثة برابط" aria-label="مشاركة">
+            <svg class="ico" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          </button>
         </div>
       </header>
 

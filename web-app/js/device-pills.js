@@ -1,4 +1,4 @@
-// Live Header Device Status Pills (PC + Phone) & 1-Tap Quick Control Popover
+// Single Unified Header Device Status Button + 1-Tap Quick Control Popover
 import { runLocalPcAction, runLocalAndroidAction } from './devices.js';
 import { setDynamicSuggestions, triggerSend } from './chat.js';
 import { switchView, showToast } from './ui.js';
@@ -30,36 +30,28 @@ function updateHeroForDevices() {
   if (deviceState.phoneOnline) {
     list.push('افتح الواتساب على الموبايل وشوف آخر الرسايل');
   }
-  if (list.length < 4) {
-    const defaults = [
-      'لخّصلي ملف أو محاضرة في نقاط واضحة',
-      'ابحث عن أحدث أخبار الذكاء الاصطناعي اليوم',
-      'اعملّي خطة مذاكرة منظمة ليومي',
-      'اكتب صفحة HTML تفاعلية حديثة',
-    ];
-    for (const d of defaults) {
-      if (list.length >= 4) break;
-      list.push(d);
-    }
+  const defaults = [
+    'لخّصلي ملف أو محاضرة في نقاط واضحة',
+    'ابحث عن أحدث أخبار الذكاء الاصطناعي اليوم',
+    'اعملّي خطة مذاكرة منظمة ليومي',
+    'اكتب صفحة HTML تفاعلية حديثة',
+  ];
+  for (const d of defaults) {
+    if (list.length >= 4) break;
+    list.push(d);
   }
   setDynamicSuggestions(list);
 }
 
-function paintPills() {
-  const pcPill = document.getElementById('hdr-pc-pill');
-  const phPill = document.getElementById('hdr-phone-pill');
-  if (pcPill) {
-    pcPill.classList.toggle('is-online', Boolean(deviceState.pcOnline));
-    pcPill.title = deviceState.pcOnline
-      ? `${deviceState.pcName} — متصل (اضغط للتحكم السريع)`
-      : 'الكمبيوتر — غير متصل (اضغط للإعدادات)';
-  }
-  if (phPill) {
-    phPill.classList.toggle('is-online', Boolean(deviceState.phoneOnline));
-    phPill.title = deviceState.phoneOnline
-      ? `${deviceState.phoneName} — متصل (اضغط للتحكم السريع)`
-      : 'الموبايل — غير متصل (اضغط للإعدادات)';
-  }
+function paintPill() {
+  const pill = document.getElementById('hdr-devices-pill');
+  if (!pill) return;
+  const anyOnline = Boolean(deviceState.pcOnline || deviceState.phoneOnline);
+  pill.classList.toggle('is-online', anyOnline);
+  const parts = [];
+  if (deviceState.pcOnline) parts.push(`${deviceState.pcName} متصل`);
+  if (deviceState.phoneOnline) parts.push(`${deviceState.phoneName} متصل`);
+  pill.title = parts.length ? `${parts.join(' • ')} (اضغط للتحكم السريع)` : 'الأجهزة — اضغط للإعدادات';
 }
 
 async function runPcQuick(action, params, fallbackChatText) {
@@ -88,50 +80,43 @@ async function runPhoneQuick(action, params, fallbackChatText) {
   }
 }
 
-function openQuickPopover(kind, anchorEl) {
-  if (activePopover && activePopover.dataset.kind === kind) {
+function openUnifiedPopover(anchorEl) {
+  if (activePopover) {
     closePopover();
     return;
   }
-  closePopover();
-
   const pop = document.createElement('div');
   pop.className = 'dev-quick-popover';
-  pop.dataset.kind = kind;
 
-  const isPc = kind === 'pc';
-  const online = isPc ? deviceState.pcOnline : deviceState.phoneOnline;
-  const title = isPc ? deviceState.pcName : deviceState.phoneName;
+  const appendSection = (name, online, actions) => {
+    const head = document.createElement('div');
+    head.className = 'dev-qp-head';
+    head.innerHTML = `<span class="dev-qp-dot ${online ? 'on' : ''}"></span><strong>${name}</strong><span class="dev-qp-state">${online ? 'متصل' : 'غير متصل'}</span>`;
+    pop.appendChild(head);
+    const list = document.createElement('div');
+    list.className = 'dev-qp-list';
+    for (const act of actions) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'dev-qp-btn';
+      b.textContent = act.label;
+      b.disabled = !online;
+      b.onclick = act.run;
+      list.appendChild(b);
+    }
+    pop.appendChild(list);
+  };
 
-  const head = document.createElement('div');
-  head.className = 'dev-qp-head';
-  head.innerHTML = `<span class="dev-qp-dot ${online ? 'on' : ''}"></span><strong>${title}</strong><span class="dev-qp-state">${online ? 'متصل' : 'غير متصل'}</span>`;
-  pop.appendChild(head);
+  appendSection(deviceState.pcName, deviceState.pcOnline, [
+    { label: 'كتم / تشغيل الصوت', run: () => runPcQuick('media_control', { command: 'mute' }, 'اكتم صوت الكمبيوتر') },
+    { label: 'وضع التركيز (25 د)', run: () => runPcQuick('focus_mode', { enable: true, minutes: 25 }, 'شغل وضع التركيز على الكمبيوتر 25 دقيقة') },
+    { label: 'لقطة شاشة للاب', run: () => { closePopover(); switchView('chat'); triggerSend('خد لقطة شاشة للكمبيوتر واشرحلي اللي مفتوح'); } },
+  ]);
 
-  const actions = isPc
-    ? [
-        { label: 'كتم / تشغيل الصوت', run: () => runPcQuick('media_control', { command: 'mute' }, 'اكتم صوت الكمبيوتر') },
-        { label: 'وضع التركيز (25 د)', run: () => runPcQuick('focus_mode', { enable: true, minutes: 25 }, 'شغل وضع التركيز على الكمبيوتر 25 دقيقة') },
-        { label: 'لقطة شاشة للاب', run: () => { closePopover(); switchView('chat'); triggerSend('خد لقطة شاشة للكمبيوتر واشرحلي اللي مفتوح'); } },
-        { label: 'حالة الجهاز (CPU / RAM)', run: () => runPcQuick('system_stats', {}, 'هات حالة الكمبيوتر والبطارية') },
-      ]
-    : [
-        { label: 'وضع صامت / رنين', run: () => runPhoneQuick('ringer', { mode: 'vibrate' }, 'خلّي الموبايل هزاز') },
-        { label: 'كشاف الموبايل', run: () => runPhoneQuick('flashlight', { on: true }, 'شغّل كشاف الموبايل') },
-        { label: 'حالة البطارية والموبايل', run: () => runPhoneQuick('device_stats', {}, 'كام بطارية الموبايل دلوقتي؟') },
-      ];
-
-  const list = document.createElement('div');
-  list.className = 'dev-qp-list';
-  for (const act of actions) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'dev-qp-btn';
-    b.textContent = act.label;
-    b.disabled = !online;
-    b.onclick = act.run;
-    list.appendChild(b);
-  }
+  appendSection(deviceState.phoneName, deviceState.phoneOnline, [
+    { label: 'وضع هزاز / صامت', run: () => runPhoneQuick('ringer', { mode: 'vibrate' }, 'خلّي الموبايل هزاز') },
+    { label: 'حالة البطارية والموبايل', run: () => runPhoneQuick('device_stats', {}, 'كام بطارية الموبايل دلوقتي؟') },
+  ]);
 
   const settingsBtn = document.createElement('button');
   settingsBtn.type = 'button';
@@ -142,8 +127,7 @@ function openQuickPopover(kind, anchorEl) {
     switchView('settings');
     document.querySelector('.settings-tab-btn[data-stab="devices"]')?.click();
   };
-  list.appendChild(settingsBtn);
-  pop.appendChild(list);
+  pop.appendChild(settingsBtn);
 
   document.body.appendChild(pop);
   const rect = anchorEl.getBoundingClientRect();
@@ -153,20 +137,15 @@ function openQuickPopover(kind, anchorEl) {
 }
 
 export function initLiveDevicePills() {
-  const pcPill = document.getElementById('hdr-pc-pill');
-  const phPill = document.getElementById('hdr-phone-pill');
-  if (!pcPill && !phPill) return;
+  const pill = document.getElementById('hdr-devices-pill');
+  if (!pill) return;
 
-  paintPills();
+  paintPill();
   updateHeroForDevices();
 
-  pcPill?.addEventListener('click', (e) => {
+  pill.addEventListener('click', (e) => {
     e.stopPropagation();
-    openQuickPopover('pc', pcPill);
-  });
-  phPill?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    openQuickPopover('phone', phPill);
+    openUnifiedPopover(pill);
   });
 
   document.addEventListener('click', (e) => {
@@ -187,7 +166,7 @@ export function initLiveDevicePills() {
       pcPaired: Boolean(d.pcPaired),
       phonePaired: Boolean(d.phonePaired),
     };
-    paintPills();
+    paintPill();
     updateHeroForDevices();
   });
 }
