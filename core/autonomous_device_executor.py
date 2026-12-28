@@ -21,6 +21,24 @@ from core.autonomous_brain import (
 
 logger = logging.getLogger("a3mely.autonomous_exec")
 _ABORT_EVENTS: dict[int, asyncio.Event] = {}
+_PROGRESS_EMITTERS: dict[int, Callable[[str], Awaitable[None]]] = {}
+
+
+def register_progress_emitter(user_id: int, fn: Callable[[str], Awaitable[None]]) -> None:
+    _PROGRESS_EMITTERS[int(user_id)] = fn
+
+
+def unregister_progress_emitter(user_id: int) -> None:
+    _PROGRESS_EMITTERS.pop(int(user_id), None)
+
+
+async def _emit_progress(user_id: int, text: str) -> None:
+    fn = _PROGRESS_EMITTERS.get(int(user_id))
+    if fn and text:
+        try:
+            await fn(text[:54])
+        except Exception:
+            pass
 
 
 def request_abort_autonomous_task(user_id: int) -> None:
@@ -177,6 +195,7 @@ async def _run_unified_ui_loop(
     # Tier A — Strategic Planner (runs ONCE upfront for multi-step/ambiguous goals; skipped for trivial 1-step goals)
     roadmap = ""
     if should_run_strategic_planner(goal, current_screen) and not abort_ev.is_set():
+        await _emit_progress(user_id, "بخطّط الخطوات...")
         try:
             roadmap = await asyncio.wait_for(
                 asyncio.to_thread(
@@ -201,6 +220,7 @@ async def _run_unified_ui_loop(
         # Automatic Strategic Re-Plan if stuck twice (once per task)
         if stagnant_count == 2 and not replan_used:
             replan_used = True
+            await _emit_progress(user_id, "بغيّر المسار...")
             try:
                 fresh_map = await asyncio.wait_for(
                     asyncio.to_thread(
@@ -224,6 +244,7 @@ async def _run_unified_ui_loop(
         img_b64, img_mime, screen_dims = "", "image/jpeg", (0, 0)
         want_vision = capture_fn is not None and (_is_ui_tree_sparse(current_screen) or stagnant_count >= 1)
         if want_vision:
+            await _emit_progress(user_id, "بفحص الشاشة بصرياً...")
             try:
                 cap_ok, cap_b64, cap_mime, cap_dims = await capture_fn()
                 if cap_ok and cap_b64:
@@ -295,6 +316,7 @@ async def _run_unified_ui_loop(
                 pass
 
         if status == "done":
+            await _emit_progress(user_id, "تم التنفيذ ✅")
             return True, reason or f"تم تنفيذ المطلوب ({goal[:60]}) بنجاح ✅"
         if status == "blocked":
             return False, reason or "تعذر إكمال الخطوة الحالية على الشاشة."
@@ -309,6 +331,7 @@ async def _run_unified_ui_loop(
         if step_sig in succeeded_step_sigs and first_op in ("click", "long_click", "tap_xy"):
             return True, reason or f"تم تنفيذ المطلوب ({goal[:60]}) بنجاح ✅"
 
+        await _emit_progress(user_id, f"بنفّذ خطوة {step_idx}...")
         safe_steps = json.dumps(translated_steps, ensure_ascii=False)
         ok_act, act_res = await automate_fn(safe_steps)
         if "USER_ABORTED" in act_res or "USER_YIELDED" in act_res:
@@ -353,6 +376,7 @@ async def run_autonomous_mobile_task(
     history: list[str] = []
 
     if (app_name or "").strip():
+        await _emit_progress(user_id, f"بفتح {app_name.strip()}...")
         ok_open, open_msg = await _open_app_smart(user_id, app_name.strip())
         if not ok_open:
             return False, open_msg or f"تعذر فتح تطبيق {app_name} على الموبايل."
@@ -417,6 +441,7 @@ async def run_autonomous_pc_task(
     history: list[str] = []
 
     if (app_name or "").strip():
+        await _emit_progress(user_id, f"بفتح {app_name.strip()}...")
         ok_open, open_msg, _ = await send_command_to_pc(
             user_id, "app_launch", {"query": app_name.strip(), "app_name": app_name.strip()}, timeout_sec=12.0
         )

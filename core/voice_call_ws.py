@@ -110,6 +110,7 @@ def build_voice_call_router() -> APIRouter:
         user_name = (websocket.query_params.get("name") or "")[:40]
         is_desktop = str(websocket.query_params.get("desktop") or "").strip() in ("1", "true", "yes")
         is_android = str(websocket.query_params.get("android") or "").strip() in ("1", "true", "yes")
+        init_mode = "guide" if str(websocket.query_params.get("mode") or "").strip().lower() == "guide" else "drive"
         await websocket.accept()
 
         try:
@@ -125,16 +126,14 @@ def build_voice_call_router() -> APIRouter:
         recent_turns: list[str] = []
         pending_local_exec: dict[str, asyncio.Future] = {}
         session_state: dict[str, Any] = {
-            "handle": "",
-            "handle_model": "",
-            "tool_busy": False,
-            "audio_pause_until": 0.0,
-            "enable_compression": True,
-            "enable_tools": True,
-            "go_away": False,
-            "suppress_audio": False,
-            "last_user_wants_voice": False,
+            "handle": "", "handle_model": "", "tool_busy": False, "audio_pause_until": 0.0,
+            "enable_compression": True, "enable_tools": True, "go_away": False,
+            "suppress_audio": False, "last_user_wants_voice": False, "call_mode": init_mode,
         }
+        from core.autonomous_device_executor import register_progress_emitter, unregister_progress_emitter
+        async def _emit_ws_progress(txt: str) -> None:
+            await websocket.send_json({"type": "call_progress", "text": txt})
+        register_progress_emitter(uid, _emit_ws_progress)
         session_deadline = time.monotonic() + VOICE_CALL_MAX_SECONDS
         silent_retries = 0
         max_silent_retries = 6
@@ -188,15 +187,23 @@ def build_voice_call_router() -> APIRouter:
                         if kind == "ping":
                             await websocket.send_json({"type": "pong"})
                             continue
+                        if kind == "set_mode":
+                            m = "guide" if str(msg.get("mode") or "").strip().lower() == "guide" else "drive"
+                            session_state["call_mode"] = m
+                            if m == "guide":
+                                session_state["suppress_audio"] = False
+                            note = (
+                                "[وضع وجّهني مفعّل الآن: ممنوع تضغط أو تكتب مكان المستخدم! اقرأ الشاشة فقط ووجّهه بصوتك خطوة بخطوة فين يدوس]"
+                                if m == "guide"
+                                else "[وضع نفّذ مفعّل الآن: نفّذ الأوامر مباشرة على الجهاز كالمعتاد]"
+                            )
+                            await _safe_gemini_send({"clientContent": {"turns": [{"role": "user", "parts": [{"text": note}]}], "turnComplete": False}})
+                            await websocket.send_json({"type": "call_feedback", "ok": True, "message": "وضع وجّهني: سأشرح لك بدون لمس الجهاز" if m == "guide" else "وضع نفّذ: التحكم التلقائي مفعّل"})
+                            continue
                         if kind == "local_exec_result":
-                            eid = str(msg.get("exec_id") or "")
-                            fut = pending_local_exec.pop(eid, None)
+                            fut = pending_local_exec.pop(str(msg.get("exec_id") or ""), None)
                             if fut is not None and not fut.done():
-                                fut.set_result((
-                                    bool(msg.get("ok")),
-                                    str(msg.get("message") or ""),
-                                    msg.get("data") if isinstance(msg.get("data"), dict) else {},
-                                ))
+                                fut.set_result((bool(msg.get("ok")), str(msg.get("message") or ""), msg.get("data") if isinstance(msg.get("data"), dict) else {}))
                             continue
                         if kind == "audio" and (
                             not ready_ev.is_set()
@@ -259,11 +266,14 @@ def build_voice_call_router() -> APIRouter:
                         if fn_calls:
                             session_state["tool_busy"] = True
                             try:
-                                await websocket.send_json({
-                                    "type": "tools_running",
-                                    "count": len(fn_calls),
-                                    "names": [str(fc.get("name") or "") for fc in fn_calls],
-                                })
+                                if session_state.get("call_mode") == "guide":
+                                    from core.voice_call_tools import filter_guide_mode_calls
+                                    fn_calls, blocked_resps = filter_guide_mode_calls(fn_calls)
+                                    if blocked_resps and not fn_calls:
+                                        session_state["suppress_audio"] = False
+                                        await _safe_gemini_send({"toolResponse": {"functionResponses": blocked_resps}})
+                                        continue
+                                await websocket.send_json({"type": "tools_running", "count": len(fn_calls), "names": [str(fc.get("name") or "") for fc in fn_calls]})
                                 client_actions, tool_resp = await execute_voice_call_tools_parallel(
                                     fn_calls, user_id=uid, recent_turns=recent_turns, is_desktop=is_desktop, is_android=is_android
                                 )
@@ -398,7 +408,7 @@ def build_voice_call_router() -> APIRouter:
                                     ]
                                     if failed_msgs:
                                         await websocket.send_json({"type": "call_feedback", "ok": False, "message": failed_msgs[0][:160]})
-                                    if all_control and not failed_msgs and not session_state.get("last_user_wants_voice"):
+                                    if all_control and not failed_msgs and not session_state.get("last_user_wants_voice") and session_state.get("call_mode") != "guide":
                                         session_state["suppress_audio"] = True
                                         for fr in fn_resps:
                                             resp_obj = fr.get("response")
@@ -446,13 +456,7 @@ def build_voice_call_router() -> APIRouter:
             should_retry = False
             for model_name in _ordered_call_models():
                 try:
-                    async with websockets.connect(
-                        gemini_url,
-                        max_size=8 * 1024 * 1024,
-                        open_timeout=10,
-                        ping_interval=15,
-                        ping_timeout=20,
-                    ) as gemini_ws:
+                    async with websockets.connect(gemini_url, max_size=8 * 1024 * 1024, open_timeout=10, ping_interval=15, ping_timeout=20) as gemini_ws:
                         _LAST_GOOD_CALL_MODEL = model_name
                         connected_this_round = True
                         from core.api_usage_tracker import record_api_call
@@ -479,6 +483,7 @@ def build_voice_call_router() -> APIRouter:
                     pass
             break
 
+        unregister_progress_emitter(uid)
         try:
             await websocket.close()
         except Exception:

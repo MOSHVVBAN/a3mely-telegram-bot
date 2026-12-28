@@ -18,6 +18,7 @@ let overlay = null;
 let ws = null;
 let audioEngine = null;
 let isMuted = false;
+let callMode = 'drive';
 let isClosing = false;
 let isReady = false;
 let reconnectAttempts = 0;
@@ -63,7 +64,7 @@ function connectSocket() {
 
   let socket;
   try {
-    socket = new WebSocket(buildVoiceCallWsUrl(getWsBase(), token, getUserName()));
+    socket = new WebSocket(buildVoiceCallWsUrl(getWsBase(), token, getUserName(), callMode));
     ws = socket;
   } catch (_) {
     setCallStatus(overlay, 'تعذر فتح الاتصال الصوتي', true);
@@ -125,6 +126,11 @@ function connectSocket() {
       bar?.classList.add('is-running');
       setCallStatus(overlay, 'جاري التنفيذ...');
       syncDesktopPillHeight();
+      return;
+    }
+    if (msg.type === 'call_progress' && msg.text) {
+      bar?.classList.add('is-running');
+      setCallStatus(overlay, String(msg.text).slice(0, 42));
       return;
     }
     if (msg.type === 'call_action') {
@@ -333,7 +339,7 @@ async function openVoiceCall() {
     let dragging = false;
     let sx = 0, sy = 0, ox = 0, oy = 0;
     pillStack.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('input, #vc-hangup-btn, #vc-size-btn')) return;
+      if (e.target.closest('input, #vc-hangup-btn, #vc-size-btn, #vc-mode-btn')) return;
       dragging = true;
       didDrag = false;
       sx = e.clientX;
@@ -359,6 +365,18 @@ async function openVoiceCall() {
     pillStack.addEventListener('pointerup', endDrag);
     pillStack.addEventListener('pointercancel', endDrag);
   }
+
+  overlay.querySelector('#vc-mode-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    callMode = callMode === 'drive' ? 'guide' : 'drive';
+    const btn = e.currentTarget;
+    btn.textContent = callMode === 'guide' ? 'وجّهني' : 'نفّذ';
+    btn.classList.toggle('is-guide', callMode === 'guide');
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'set_mode', mode: callMode }));
+    }
+    showCallFeedback(overlay, callMode === 'guide' ? 'وضع وجّهني: سأشرح لك بدون لمس الجهاز' : 'وضع نفّذ: التحكم التلقائي مفعّل', false);
+  });
 
   overlay.querySelector('#vc-size-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();

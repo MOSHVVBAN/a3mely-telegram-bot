@@ -1,12 +1,13 @@
 // Compact Floating "Talk or type" Pill HUD template & caption helpers for A3MELY Voice Call.
 
-export function buildVoiceCallWsUrl(apiBase, token, userName = '') {
+export function buildVoiceCallWsUrl(apiBase, token, userName = '', mode = 'drive') {
   const base = (apiBase || window.location.origin).replace(/\/+$/, '');
   const wsBase = base.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
   const qs = new URLSearchParams({
     token: token || '',
     name: (userName || '').slice(0, 40),
   });
+  if (mode === 'guide') qs.set('mode', 'guide');
   if (window.pywebview?.api?.execute_local_command) {
     qs.set('desktop', '1');
   } else if (window.A3melyAndroid?.executeLocalAction) {
@@ -34,6 +35,7 @@ export function buildVoiceCallHtml() {
             autocomplete="off"
           />
         </form>
+        <button type="button" class="vc-mode-btn" id="vc-mode-btn" title="تبديل بين وضع نفّذ (تحكم تلقائي) ووضع وجّهني (إرشاد فقط)">نفّذ</button>
         <button type="button" class="vc-mini-btn" id="vc-size-btn" title="تصغير / تكبير" aria-label="تصغير">–</button>
         <button type="button" class="vc-stop-btn" id="vc-hangup-btn" title="إيقاف المكالمة" aria-label="إيقاف">
           <span class="vc-stop-sq"></span>

@@ -179,6 +179,34 @@
   color: var(--brand-danger, #dc2626);
 }
 
+.vc-mode-btn {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: rgba(15, 23, 42, 0.05);
+  color: var(--text-primary, #18181b);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.vc-mode-btn:hover {
+  background: rgba(15, 23, 42, 0.1);
+}
+
+.vc-mode-btn.is-guide {
+  background: #18181b;
+  color: #ffffff;
+  border-color: #18181b;
+}
+
 .vc-mini-btn {
   width: 24px;
   height: 24px;

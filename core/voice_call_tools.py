@@ -411,6 +411,25 @@ def _merge_browser_app_into_web_calls(calls: list[dict[str, Any]]) -> list[dict[
     return merged
 
 
+def filter_guide_mode_calls(fn_calls: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """In Guide ('وجّهني') mode, block mutating clicks/typing so A3MELY only inspects screen & instructs."""
+    safe_calls: list[dict[str, Any]] = []
+    blocked_resps: list[dict[str, Any]] = []
+    for fc in fn_calls:
+        fn_n = str(fc.get("name") or "")
+        fa = fc.get("args") if isinstance(fc.get("args"), dict) else {}
+        is_mut = (fn_n == "computer_action") or (fn_n == "phone_screen_action" and str(fa.get("action") or "").lower() != "read")
+        if is_mut:
+            blocked_resps.append({
+                "id": fc.get("id") or fn_n,
+                "name": fn_n,
+                "response": {"result": "GUIDE_MODE: وضع وجّهني مفعّل — ممنوع الضغط أو الكتابة مكان المستخدم. استخدم see_screen أو phone_screen_action(action='read') فقط ووجّه المستخدم بصوتك فين يدوس."},
+            })
+        else:
+            safe_calls.append(fc)
+    return safe_calls, blocked_resps
+
+
 async def execute_voice_call_tools_parallel(
     function_calls: list[dict[str, Any]],
     *,
