@@ -17,6 +17,7 @@ use crate::win_notes_clip::{
     power_action,
 };
 use crate::win_shell::{has_control_chars, shell_open};
+use crate::win_uia::{ui_automate, ui_read};
 use crate::win_web_edge::{web_hitl_handoff, web_read};
 use crate::win_workspace::{files_fetch, files_list, files_read, files_search};
 use serde_json::{json, Value};
@@ -348,6 +349,20 @@ pub fn execute_action(cfg: &AgentConfig, action: &str, params: &Value) -> (bool,
         ),
         "web_read" => web_read(&get_str("url")),
         "web_hitl_handoff" => web_hitl_handoff(&get_str("url"), &get_str("message")),
+        "ui_read" => {
+            if cfg.privacy_mode {
+                (false, "وضع الخصوصية مفعّل — أوقفه لقراءة عناصر الشاشة.".to_string(), json!({}))
+            } else {
+                ui_read()
+            }
+        }
+        "ui_automate" => {
+            if cfg.privacy_mode {
+                (false, "وضع الخصوصية مفعّل — أوقفه للتنفيذ التلقائي على الشاشة.".to_string(), json!({}))
+            } else {
+                ui_automate(params.get("steps").or_else(|| params.get("steps_json")).unwrap_or(&json!([])))
+            }
+        }
         "self_update" => {
             let res = check_and_apply_update(true);
             let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);

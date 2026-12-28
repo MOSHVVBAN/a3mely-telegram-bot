@@ -16,6 +16,7 @@ mod win_input;
 mod win_media;
 mod win_notes_clip;
 mod win_shell;
+mod win_uia;
 mod win_web_edge;
 mod win_workspace;
 

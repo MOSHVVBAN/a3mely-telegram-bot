@@ -178,17 +178,18 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
     {
         "name": "computer_action",
         "description": (
-            "Directly type text (Arabic/English/code) into the currently open app/chat/editor on the user's PC, "
-            "press keyboard keys/shortcuts (enter, ctrl+c, ctrl+v, ctrl+z, space, arrows, alt+tab, etc.), "
-            "or click/scroll on screen. Use whenever the user asks to write/type/send a message, press a key, scroll, or interact with an open app or game."
+            "Autonomously complete ANY multi-step task inside ANY Windows app (action='run_task', pass `goal` + optional `app_name`), "
+            "OR directly type text, press keys/shortcuts, click, or scroll on the user's PC."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
                 "action": {
                     "type": "STRING",
-                    "enum": ["type_text", "press_keys", "click", "double_click", "right_click", "scroll_down", "scroll_up"],
+                    "enum": ["run_task", "type_text", "press_keys", "click", "double_click", "right_click", "scroll_down", "scroll_up"],
                 },
+                "goal": {"type": "STRING", "description": "Full natural-language goal for action='run_task' (what to accomplish inside any Windows app)."},
+                "app_name": {"type": "STRING", "description": "Optional Windows app name to open first before executing `goal`."},
                 "text": {"type": "STRING", "description": "Text to type when action='type_text'."},
                 "press_enter": {"type": "BOOLEAN", "description": "If true, presses Enter right after typing (e.g. to send a message or search)."},
                 "keys": {"type": "STRING", "description": "Key or shortcut when action='press_keys' (e.g. 'enter', 'ctrl+z', 'space', 'up')."},
@@ -306,7 +307,15 @@ async def _run_single_tool(
             client_ev, result_text = await exec_phone_screen_action(user_id, args, is_android=is_android)
         elif name == "computer_action":
             act = str(args.get("action") or "type_text").strip().lower()
-            if act == "type_text":
+            if act == "run_task":
+                from core.autonomous_device_executor import run_autonomous_pc_task
+
+                goal = str(args.get("goal") or args.get("text") or "").strip()
+                app_nm = str(args.get("app_name") or "").strip()
+                ok, msg = await run_autonomous_pc_task(user_id, goal, app_name=app_nm)
+                client_ev = {"type": "call_action", "action": "badge", "label": f"تنفيذ: {goal[:28]}"} if ok else None
+                result_text = msg
+            elif act == "type_text":
                 txt = str(args.get("text") or "").strip()
                 pc_act, params, lbl = "type_text", {"text": txt, "press_enter": bool(args.get("press_enter", False))}, f"كتابة: {txt[:28]}"
             elif act == "press_keys":

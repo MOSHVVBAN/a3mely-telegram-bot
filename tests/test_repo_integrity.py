@@ -171,9 +171,13 @@ class TestRepoIntegrity(unittest.TestCase):
             '"copilot_popup"', '"notes_action"', '"sleep"', '"shutdown"',
             '"restart"', '"cancel_power"', '"focus_mode"', '"alarm_set"',
             '"timer_set"', '"alarm_list"', '"alarm_cancel"', '"study_session"',
-            '"web_read"', '"web_hitl_handoff"', '"self_update"',
+            '"web_read"', '"web_hitl_handoff"', '"self_update"', '"ui_read"', '"ui_automate"',
         ):
             self.assertIn(req_action, win_actions_rs, f"Missing PC action {req_action} in win_actions.rs")
+
+        uia_rs = (tauri_src / "win_uia.rs").read_text(encoding="utf-8")
+        self.assertIn("UIAutomationClient", uia_rs, "win_uia.rs must use native Windows UI Automation")
+        self.assertIn("IsPassword", uia_rs, "win_uia.rs must redact password fields")
 
         ws_rs = (tauri_src / "win_workspace.rs").read_text(encoding="utf-8")
         self.assertIn("starts_with(root_canon)", ws_rs, "win_workspace.rs must enforce canonical root containment")

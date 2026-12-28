@@ -244,6 +244,9 @@ def build_voice_call_router() -> APIRouter:
                                 _append_recent_turn(recent_turns, "اعملي", str(ev.get("text") or ""))
                                 if session_state.get("suppress_audio"):
                                     continue
+                            elif ev_type == "interrupted":
+                                from core.autonomous_device_executor import request_abort_autonomous_task
+                                request_abort_autonomous_task(uid)
                             elif ev_type == "turn_complete":
                                 session_state["suppress_audio"] = False
                                 if session_state.get("go_away"):
@@ -279,14 +282,7 @@ def build_voice_call_router() -> APIRouter:
                                     eid = f"loc_{exec_seq}_{int(time.monotonic() * 1000)}"
                                     fut = loop.create_future()
                                     pending_local_exec[eid] = fut
-                                    await websocket.send_json({
-                                        "type": "call_action",
-                                        "action": "pc_local_exec",
-                                        "pc_action": pc_act,
-                                        "params": params,
-                                        "label": label,
-                                        "exec_id": eid,
-                                    })
+                                    await websocket.send_json({"type": "call_action", "action": "pc_local_exec", "pc_action": pc_act, "params": params, "label": label, "exec_id": eid})
                                     try:
                                         return await asyncio.wait_for(fut, timeout=wait_sec)
                                     except Exception:
@@ -383,16 +379,8 @@ def build_voice_call_router() -> APIRouter:
                                                 loc_msg if loc_ok else f"فشل التنفيذ على الكمبيوتر: {loc_msg}"
                                             )
 
-                                openers = [
-                                    a for a in client_actions
-                                    if a.get("action") == "pc_local_exec"
-                                    and a.get("pc_action") in ("app_launch", "web_open", "file_open")
-                                ]
-                                comp_acts = [
-                                    a for a in client_actions
-                                    if a.get("action") == "pc_local_exec"
-                                    and a.get("pc_action") in ("type_text", "press_keys", "mouse_action")
-                                ]
+                                openers = [a for a in client_actions if a.get("action") == "pc_local_exec" and a.get("pc_action") in ("app_launch", "web_open", "file_open")]
+                                comp_acts = [a for a in client_actions if a.get("action") == "pc_local_exec" and a.get("pc_action") in ("type_text", "press_keys", "mouse_action")]
                                 if openers and comp_acts:
                                     others = [a for a in client_actions if a not in openers and a not in comp_acts]
                                     await _dispatch_and_await(openers + others)
@@ -447,6 +435,9 @@ def build_voice_call_router() -> APIRouter:
                     p.cancel()
                 await asyncio.gather(*pending, return_exceptions=True)
             finally:
+                if client_closed:
+                    from core.autonomous_device_executor import request_abort_autonomous_task
+                    request_abort_autonomous_task(uid)
                 for t in (t1, t2):
                     if not t.done():
                         t.cancel()

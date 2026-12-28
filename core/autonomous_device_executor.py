@@ -12,11 +12,45 @@ import logging
 import os
 import re
 import time
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 logger = logging.getLogger("a3mely.autonomous_exec")
 
 _PLANNER_MODELS = ("gemini-2.5-flash", "gemini-2.5-flash-lite")
+_ABORT_EVENTS: dict[int, asyncio.Event] = {}
+
+
+def request_abort_autonomous_task(user_id: int) -> None:
+    """Immediately abort any running autonomous PC/Mobile loop for this user (<200ms)."""
+    ev = _ABORT_EVENTS.get(int(user_id))
+    if ev is not None:
+        ev.set()
+
+
+def _fresh_abort_event(user_id: int) -> asyncio.Event:
+    ev = asyncio.Event()
+    _ABORT_EVENTS[int(user_id)] = ev
+    return ev
+
+
+async def _wait_until_settled(
+    read_fn: Callable[[], Awaitable[tuple[bool, str]]],
+    avoid_marker: str,
+    abort_ev: asyncio.Event,
+    max_wait_sec: float = 2.4,
+) -> tuple[bool, str]:
+    """Freefall-inspired Adaptive Screen Settle: poll until target app renders instead of fixed sleep."""
+    deadline = time.monotonic() + max_wait_sec
+    last_ok, last_txt = False, ""
+    while time.monotonic() < deadline:
+        if abort_ev.is_set():
+            return False, "تم إيقاف المهمة بناءً على طلبك."
+        ok, txt = await read_fn()
+        last_ok, last_txt = ok, txt
+        if ok and txt and (not avoid_marker or avoid_marker not in txt):
+            return True, txt
+        await asyncio.sleep(0.32)
+    return last_ok, last_txt
 
 _PLANNER_SYSTEM = (
     "You are a brilliant, autonomous Android UI execution agent. You can operate ANY installed app — "
@@ -172,6 +206,94 @@ async def _open_app_smart(user_id: int, app_name: str) -> tuple[bool, str]:
     return False, msg
 
 
+async def _run_unified_ui_loop(
+    *,
+    user_id: int,
+    platform: str,
+    goal: str,
+    read_fn: Callable[[], Awaitable[tuple[bool, str]]],
+    automate_fn: Callable[[str], Awaitable[tuple[bool, str]]],
+    initial_screen: str,
+    history: list[str],
+    abort_ev: asyncio.Event,
+    max_steps: int = 7,
+    budget_sec: float = 34.0,
+) -> tuple[bool, str]:
+    deadline = time.monotonic() + max(12.0, min(budget_sec, 48.0))
+    current_screen = _extract_current_screen(initial_screen)
+    stagnant_count = 0
+    succeeded_step_sigs: set[str] = set()
+
+    for step_idx in range(1, max(1, min(max_steps, 10)) + 1):
+        if abort_ev.is_set():
+            return False, "تم إيقاف المهمة فوراً بناءً على طلبك."
+        if time.monotonic() >= deadline:
+            break
+
+        recovery_note = ""
+        if stagnant_count >= 1:
+            recovery_note = (
+                "\nWARNING: The previous action did not change the screen or missed the target. "
+                "Try an alternative (tap_xy using @(x,y), scroll_down, long_click, or back)."
+            )
+
+        planner_prompt = (
+            f"PLATFORM: {platform}\n"
+            f"GOAL: {goal}\n"
+            f"ITERATION: {step_idx}/{max_steps}\n"
+            f"HISTORY:\n" + ("\n".join(history[-6:]) if history else "(none)") + "\n"
+            f"{recovery_note}\n"
+            f"CURRENT_SCREEN:\n{current_screen[:4500]}"
+        )
+        try:
+            plan = await asyncio.wait_for(
+                asyncio.to_thread(_plan_next_step_sync, planner_prompt),
+                timeout=7.5,
+            )
+        except Exception:
+            plan = {}
+
+        if abort_ev.is_set():
+            return False, "تم إيقاف المهمة فوراً بناءً على طلبك."
+
+        status = str(plan.get("status") or "").strip().lower()
+        reason = str(plan.get("reason") or "").strip()
+
+        if status == "done":
+            return True, reason or f"تم تنفيذ المطلوب ({goal[:60]}) بنجاح ✅"
+        if status == "blocked":
+            return False, reason or "تعذر إكمال الخطوة الحالية على الشاشة."
+
+        steps = plan.get("steps")
+        if not isinstance(steps, list) or not steps:
+            return False, reason or "لم أتمكن من تحديد الخطوة التالية على الشاشة الحالية."
+
+        step_sig = json.dumps(steps[:4], sort_keys=True, ensure_ascii=False)
+        first_op = str((steps[0] or {}).get("op") or "").lower() if isinstance(steps[0], dict) else ""
+        if step_sig in succeeded_step_sigs and first_op in ("click", "long_click", "tap_xy"):
+            return True, reason or f"تم تنفيذ المطلوب ({goal[:60]}) بنجاح ✅"
+
+        safe_steps = json.dumps(steps[:4], ensure_ascii=False)
+        ok_act, act_res = await automate_fn(safe_steps)
+        if "ACCESSIBILITY_REQUIRED" in act_res:
+            return False, act_res
+
+        if ok_act and ": OK" in act_res:
+            succeeded_step_sigs.add(step_sig)
+
+        changed = "SCREEN_CHANGED: true" in act_res
+        stagnant_count = 0 if (ok_act and changed) else (stagnant_count + 1)
+
+        summary_line = act_res.split("CURRENT_SCREEN:", 1)[0].strip().replace("\n", " | ")[:220]
+        history.append(f"Step {step_idx}: {summary_line}")
+        current_screen = _extract_current_screen(act_res)
+
+        if stagnant_count >= 3:
+            return False, "الشاشة لم تستجب بعد عدة محاولات — جرب تفتح الصفحة المطلوبة وسأكمل فوراً."
+
+    return True, f"نفذت الخطوات المتاحة لـ «{goal[:60]}»."
+
+
 async def run_autonomous_mobile_task(
     user_id: int,
     goal: str,
@@ -187,96 +309,95 @@ async def run_autonomous_mobile_task(
 
     from phone.android_bridge import send_command_to_phone
 
-    deadline = time.monotonic() + max(12.0, min(budget_sec, 48.0))
+    abort_ev = _fresh_abort_event(user_id)
     history: list[str] = []
 
     if (app_name or "").strip():
         ok_open, open_msg = await _open_app_smart(user_id, app_name.strip())
         if not ok_open:
             return False, open_msg or f"تعذر فتح تطبيق {app_name} على الموبايل."
-        history.append(f"Opened app: {app_name.strip()}")
-        await asyncio.sleep(1.3)
+        history.append(f"Opened mobile app: {app_name.strip()}")
 
-    ok_read, screen_text = await send_command_to_phone(user_id, "screen_read", {}, timeout_sec=12.0)
+    async def _read_mobile() -> tuple[bool, str]:
+        return await send_command_to_phone(user_id, "screen_read", {}, timeout_sec=12.0)
+
+    async def _auto_mobile(steps_json: str) -> tuple[bool, str]:
+        return await send_command_to_phone(
+            user_id, "screen_automate", {"steps_json": steps_json}, timeout_sec=16.0
+        )
+
+    ok_read, screen_text = await _wait_until_settled(
+        _read_mobile,
+        "APP: ai.vora.a3mely" if (app_name or "").strip() else "",
+        abort_ev,
+        max_wait_sec=2.4,
+    )
     if not ok_read:
         return False, screen_text or "تعذر قراءة شاشة الموبايل."
     if "ACCESSIBILITY_REQUIRED" in screen_text:
         return False, screen_text
-    if (app_name or "").strip() and "APP: ai.vora.a3mely" in screen_text:
-        await asyncio.sleep(1.0)
-        ok_r2, st2 = await send_command_to_phone(user_id, "screen_read", {}, timeout_sec=12.0)
-        if ok_r2 and st2:
-            screen_text = st2
 
-    current_screen = _extract_current_screen(screen_text)
-    stagnant_count = 0
-    succeeded_step_sigs: set[str] = set()
+    return await _run_unified_ui_loop(
+        user_id=user_id,
+        platform="Android",
+        goal=clean_goal,
+        read_fn=_read_mobile,
+        automate_fn=_auto_mobile,
+        initial_screen=screen_text,
+        history=history,
+        abort_ev=abort_ev,
+        max_steps=max_steps,
+        budget_sec=budget_sec,
+    )
 
-    for step_idx in range(1, max(1, min(max_steps, 10)) + 1):
-        if time.monotonic() >= deadline:
-            break
 
-        recovery_note = ""
-        if stagnant_count >= 1:
-            recovery_note = (
-                "\nWARNING: The previous action did not change the screen or missed the target. "
-                "Try an alternative (tap_xy using @(x,y), scroll_down, long_click, or back)."
-            )
+async def run_autonomous_pc_task(
+    user_id: int,
+    goal: str,
+    *,
+    app_name: str = "",
+    max_steps: int = 7,
+    budget_sec: float = 34.0,
+) -> tuple[bool, str]:
+    """Autonomously accomplish a multi-step goal inside ANY Windows PC app via UI Automation."""
+    clean_goal = (goal or "").strip()
+    if not clean_goal:
+        return False, "حدد المطلوب تنفيذه على الكمبيوتر."
 
-        planner_prompt = (
-            f"GOAL: {clean_goal}\n"
-            f"ITERATION: {step_idx}/{max_steps}\n"
-            f"HISTORY:\n" + ("\n".join(history[-6:]) if history else "(none)") + "\n"
-            f"{recovery_note}\n"
-            f"CURRENT_SCREEN:\n{current_screen[:4500]}"
+    from pc.pc_bridge import send_command_to_pc
+
+    abort_ev = _fresh_abort_event(user_id)
+    history: list[str] = []
+
+    if (app_name or "").strip():
+        ok_open, open_msg, _ = await send_command_to_pc(
+            user_id, "app_launch", {"query": app_name.strip(), "app_name": app_name.strip()}, timeout_sec=12.0
         )
-        try:
-            plan = await asyncio.wait_for(
-                asyncio.to_thread(_plan_next_step_sync, planner_prompt),
-                timeout=7.5,
-            )
-        except Exception:
-            plan = {}
+        if not ok_open:
+            return False, open_msg or f"تعذر فتح برنامج {app_name} على الكمبيوتر."
+        history.append(f"Opened Windows app: {app_name.strip()}")
 
-        status = str(plan.get("status") or "").strip().lower()
-        reason = str(plan.get("reason") or "").strip()
+    async def _read_pc() -> tuple[bool, str]:
+        ok, msg, _ = await send_command_to_pc(user_id, "ui_read", {}, timeout_sec=12.0)
+        return ok, msg
 
-        if status == "done":
-            return True, reason or f"تم تنفيذ المطلوب ({clean_goal[:60]}) بنجاح ✅"
-        if status == "blocked":
-            return False, reason or "تعذر إكمال الخطوة الحالية على الشاشة."
+    async def _auto_pc(steps_json: str) -> tuple[bool, str]:
+        ok, msg, _ = await send_command_to_pc(user_id, "ui_automate", {"steps_json": steps_json}, timeout_sec=18.0)
+        return ok, msg
 
-        steps = plan.get("steps")
-        if not isinstance(steps, list) or not steps:
-            return False, reason or "لم أتمكن من تحديد الخطوة التالية على الشاشة الحالية."
+    ok_read, screen_text = await _wait_until_settled(_read_pc, "", abort_ev, max_wait_sec=2.0)
+    if not ok_read:
+        return False, screen_text or "تعذر قراءة عناصر النافذة على الكمبيوتر."
 
-        # Hard anti-repeat guard: never re-click the exact same toggle/action that already succeeded
-        step_sig = json.dumps(steps[:4], sort_keys=True, ensure_ascii=False)
-        first_op = str((steps[0] or {}).get("op") or "").lower() if isinstance(steps[0], dict) else ""
-        if step_sig in succeeded_step_sigs and first_op in ("click", "long_click", "tap_xy"):
-            return True, reason or f"تم تنفيذ المطلوب ({clean_goal[:60]}) بنجاح ✅"
-
-        safe_steps = json.dumps(steps[:4], ensure_ascii=False)
-        ok_act, act_res = await send_command_to_phone(
-            user_id, "screen_automate", {"steps_json": safe_steps}, timeout_sec=16.0
-        )
-        if "ACCESSIBILITY_REQUIRED" in act_res:
-            return False, act_res
-
-        if ok_act and ": OK" in act_res:
-            succeeded_step_sigs.add(step_sig)
-
-        changed = "SCREEN_CHANGED: true" in act_res
-        if not ok_act or not changed:
-            stagnant_count += 1
-        else:
-            stagnant_count = 0
-
-        summary_line = act_res.split("CURRENT_SCREEN:", 1)[0].strip().replace("\n", " | ")[:220]
-        history.append(f"Step {step_idx}: {summary_line}")
-        current_screen = _extract_current_screen(act_res)
-
-        if stagnant_count >= 3:
-            return False, "الشاشة لم تستجب بعد عدة محاولات — جرب تفتح الصفحة المطلوبة وسأكمل فوراً."
-
-    return True, f"نفذت الخطوات المتاحة لـ «{clean_goal[:60]}» على الموبايل."
+    return await _run_unified_ui_loop(
+        user_id=user_id,
+        platform="Windows Desktop (UIA)",
+        goal=clean_goal,
+        read_fn=_read_pc,
+        automate_fn=_auto_pc,
+        initial_screen=screen_text,
+        history=history,
+        abort_ev=abort_ev,
+        max_steps=max_steps,
+        budget_sec=budget_sec,
+    )

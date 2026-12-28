@@ -49,6 +49,8 @@ const ALLOWED_LOCAL_ACTIONS: &[&str] = &[
     "press_keys",
     "mouse_action",
     "capture_screen",
+    "ui_read",
+    "ui_automate",
 ];
 
 #[derive(Clone, Default)]
