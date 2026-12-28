@@ -18,6 +18,85 @@ from core.freefall_commands import parse_freefall_lines
 
 logger = logging.getLogger("a3mely.autonomous_brain")
 
+_GENAI_CLIENT_CACHE: dict[str, Any] = {}
+THINKING_HEADROOM = 2048
+
+
+def _get_genai_client(api_key: str) -> Any:
+    cli = _GENAI_CLIENT_CACHE.get(api_key)
+    if cli is None:
+        from google import genai
+
+        cli = genai.Client(api_key=api_key)
+        _GENAI_CLIENT_CACHE[api_key] = cli
+    return cli
+
+
+def _model_version(model: str) -> tuple[int, int]:
+    """Exact port of Freefall's Gemini model version parser."""
+    low = (model or "").lower()
+    m = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
+    if m:
+        return int(m.group(1)), int(m.group(2)) if m.group(2) is not None else 0
+    name = low.rpartition("gemini-")[2] if "gemini-" in low else ""
+    if name and not any(ch.isdigit() for ch in name):
+        return 4, 0
+    return 2, 0
+
+
+def _supports_temperature(model: str) -> bool:
+    """Freefall rule: Gemini 3.5+ Flash/Flash-Lite and Gemini 4 deprecate temperature."""
+    major, minor = _model_version(model)
+    if major >= 4:
+        return False
+    if major == 3 and minor >= 5:
+        return "flash" not in (model or "").lower()
+    return True
+
+
+def _default_thinking_config(model: str) -> dict[str, Any] | None:
+    """Freefall lowest-latency thinking config for control loops (prevents 2-4s lag & MAX_TOKENS starvation)."""
+    low = (model or "").lower()
+    major, minor = _model_version(model)
+    if major >= 4:
+        if any(tag in low for tag in ("live", "image", "tts", "embedding", "decision")):
+            return None
+        return {"thinking_level": "low"}
+    if "flash" not in low:
+        return None
+    if major < 3:
+        return {"thinking_budget": 0}
+    if major == 3 and minor >= 8:
+        return {"thinking_level": "low"}
+    return {"thinking_level": "minimal"}
+
+
+def _build_gemini_config(
+    types_mod: Any,
+    model_name: str,
+    *,
+    system_instruction: str,
+    max_tokens: int,
+    json_mode: bool = False,
+) -> Any:
+    thinking = _default_thinking_config(model_name)
+    is_no_or_min = bool(thinking and (thinking.get("thinking_budget") == 0 or thinking.get("thinking_level") == "minimal"))
+    budget_tokens = max_tokens if is_no_or_min else max(max_tokens, max_tokens + THINKING_HEADROOM)
+    kwargs: dict[str, Any] = {
+        "system_instruction": system_instruction,
+        "max_output_tokens": budget_tokens,
+    }
+    if _supports_temperature(model_name):
+        kwargs["temperature"] = 0.1
+    if json_mode:
+        kwargs["response_mime_type"] = "application/json"
+    if thinking:
+        try:
+            kwargs["thinking_config"] = types_mod.ThinkingConfig(**thinking)
+        except Exception:
+            pass
+    return types_mod.GenerateContentConfig(**kwargs)
+
 _WINDOWS_SHORTCUTS = (
     "- Prefer keyboard shortcuts on Windows: `press ctrl+l` focuses browser address bar, "
     "`press ctrl+t` opens new tab, `press ctrl+s` saves, `press alt+tab` switches apps, "
@@ -215,21 +294,22 @@ def plan_task_roadmap_sync(
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if api_key:
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=api_key)
+            client = _get_genai_client(api_key)
             for model_name in _get_planner_model_chain():
                 try:
+                    cfg = _build_gemini_config(
+                        types,
+                        model_name,
+                        system_instruction=_PLANNER_ROADMAP_SYSTEM,
+                        max_tokens=200,
+                        json_mode=True,
+                    )
                     resp = client.models.generate_content(
                         model=model_name,
                         contents=prompt,
-                        config=types.GenerateContentConfig(
-                            system_instruction=_PLANNER_ROADMAP_SYSTEM,
-                            temperature=0.1,
-                            max_output_tokens=200,
-                            response_mime_type="application/json",
-                        ),
+                        config=cfg,
                     )
                     parsed = _extract_json_dict(getattr(resp, "text", "") or "")
                     steps = parsed.get("roadmap")
@@ -270,17 +350,16 @@ def decide_next_ui_action_sync(
     platform: str = "Windows",
     screen_dims: tuple[int, int] = (1000, 1000),
 ) -> dict[str, Any]:
-    """Freefall-grade Ultra-Fast Line-Command Decider (multimodal screenshot + UI tree or text-only)."""
+    """Freefall-grade Ultra-Fast Line-Command Decider with lowest-latency Gemini thinking config."""
     sys_prompt = build_freefall_system_prompt(platform)
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
 
     if api_key:
         try:
             import base64
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=api_key)
+            client = _get_genai_client(api_key)
             contents: Any = prompt
             if image_b64:
                 try:
@@ -294,15 +373,25 @@ def decide_next_ui_action_sync(
 
             for model_name in _get_fast_decider_model_chain():
                 try:
-                    resp = client.models.generate_content(
-                        model=model_name,
-                        contents=contents,
-                        config=types.GenerateContentConfig(
-                            system_instruction=sys_prompt,
-                            temperature=0.1,
-                            max_output_tokens=200,
-                        ),
+                    cfg = _build_gemini_config(
+                        types,
+                        model_name,
+                        system_instruction=sys_prompt,
+                        max_tokens=220,
+                        json_mode=False,
                     )
+                    try:
+                        resp = client.models.generate_content(model=model_name, contents=contents, config=cfg)
+                    except Exception as first_exc:
+                        # Freefall retry: drop thinking_config once if HTTP 400 rejects it
+                        if "400" in str(first_exc) and getattr(cfg, "thinking_config", None) is not None:
+                            cfg_plain = types.GenerateContentConfig(
+                                system_instruction=sys_prompt,
+                                max_output_tokens=220,
+                            )
+                            resp = client.models.generate_content(model=model_name, contents=contents, config=cfg_plain)
+                        else:
+                            raise
                     parsed = _parse_decider_reply(getattr(resp, "text", "") or "", platform, screen_dims)
                     if parsed.get("status"):
                         return parsed

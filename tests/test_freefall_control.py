@@ -3,7 +3,13 @@ from pathlib import Path
 import unittest
 
 from core.freefall_commands import parse_freefall_lines
-from core.autonomous_brain import build_freefall_system_prompt, _parse_decider_reply
+from core.freefall_instant import match_instant_command
+from core.autonomous_brain import (
+    build_freefall_system_prompt,
+    _parse_decider_reply,
+    _default_thinking_config,
+    _supports_temperature,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -57,17 +63,36 @@ class TestFreefallControl(unittest.TestCase):
         self.assertIn("ctrl+l", build_freefall_system_prompt("Windows Desktop (UIA)"))
         self.assertIn("long #N", build_freefall_system_prompt("Android"))
 
+    def test_instant_commands_and_gemini_thinking_config(self):
+        # 0-LLM instant commands (Arabic + English)
+        self.assertEqual(match_instant_command("انزل تحت", "Windows")[0], [{"op": "scroll_down"}])
+        self.assertEqual(match_instant_command("تاب جديد", "Windows")[0], [{"op": "press_keys", "keys": "ctrl+t"}])
+        self.assertEqual(match_instant_command("ارجع ورا", "Android")[0], [{"op": "back"}])
+        # Multi-step tasky goals must NOT match instant commands
+        self.assertIsNone(match_instant_command("انزل تحت وافتح أول فيديو", "Windows"))
+        self.assertIsNone(match_instant_command("scroll down and click send", "Windows"))
+        # Freefall Gemini thinking & temperature rules
+        self.assertEqual(_default_thinking_config("gemini-2.5-flash-lite"), {"thinking_budget": 0})
+        self.assertEqual(_default_thinking_config("gemini-3.5-flash-lite"), {"thinking_level": "minimal"})
+        self.assertEqual(_default_thinking_config("gemini-4-hydrogen"), {"thinking_level": "low"})
+        self.assertFalse(_supports_temperature("gemini-3.5-flash-lite"))
+        self.assertFalse(_supports_temperature("gemini-4-hydrogen"))
+        self.assertTrue(_supports_temperature("gemini-2.5-flash"))
+
     def test_native_com_uia_has_zero_powershell_and_stays_modular(self):
         win_uia = (ROOT / "desktop-tauri/src-tauri/src/win_uia.rs").read_text(encoding="utf-8")
         win_com = (ROOT / "desktop-tauri/src-tauri/src/win_uia_com.rs").read_text(encoding="utf-8")
         self.assertNotIn("powershell.exe", win_uia)
         self.assertNotIn("SetWindowsHookEx", win_uia)
         self.assertNotIn("SetWindowsHookEx", win_com)
+        self.assertIn("ensure_target_window_focused", win_uia)
+        self.assertIn("capture_inline_frame_fields", win_uia)
         self.assertIn("ElementFromHandleBuildCache", win_com)
         self.assertIn("IUIAutomationInvokePattern", win_com)
         for rel in (
             "desktop-tauri/src-tauri/src/win_uia.rs",
             "desktop-tauri/src-tauri/src/win_uia_com.rs",
+            "core/freefall_instant.py",
             "core/freefall_commands.py",
             "core/autonomous_brain.py",
             "core/autonomous_device_executor.py",

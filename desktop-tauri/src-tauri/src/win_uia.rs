@@ -78,14 +78,50 @@ pub fn format_uia_snapshot(app_title: &str, elements: &[UiaElement]) -> String {
     sb.trim().to_string()
 }
 
+#[cfg(windows)]
+fn ensure_target_window_focused() {
+    use crate::win_input::{activate_hwnd_reliable, find_own_main_hwnd, find_window_behind_a3mely};
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    unsafe {
+        let fg = GetForegroundWindow();
+        let own = find_own_main_hwnd();
+        if fg.is_null() || own.is_some_and(|o| o == fg) {
+            if let Some(target) = find_window_behind_a3mely() {
+                let _ = activate_hwnd_reliable(target);
+                thread::sleep(Duration::from_millis(60));
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn ensure_target_window_focused() {}
+
+fn capture_inline_frame_fields() -> (String, String) {
+    let (ok, _, val) = crate::win_capture::capture_screen_b64(1280, 62);
+    if ok {
+        let b64 = val.get("image_b64").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let mime = val.get("mime").and_then(|v| v.as_str()).unwrap_or("image/jpeg").to_string();
+        return (b64, mime);
+    }
+    (String::new(), "image/jpeg".to_string())
+}
+
 pub fn ui_read() -> (bool, String, Value) {
     match capture_native_uia_snapshot() {
         Ok(snap) => {
             let text = format_uia_snapshot(&snap.app_title, &snap.elements);
+            let (image_b64, mime) = capture_inline_frame_fields();
             (
                 true,
                 text.clone(),
-                json!({ "app": snap.app_title, "count": snap.elements.len(), "screen": text }),
+                json!({
+                    "app": snap.app_title,
+                    "count": snap.elements.len(),
+                    "screen": text,
+                    "image_b64": image_b64,
+                    "mime": mime
+                }),
             )
         }
         Err(e) => (false, e, json!({})),
@@ -272,10 +308,12 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
                 }
             }
             "type" => {
+                ensure_target_window_focused();
                 if !target.is_empty() {
                     if let Some(snap) = cur_snap.as_ref() {
                         if let Some(el) = find_uia_element(&snap.elements, target) {
-                            if !snap.focus_element(el.handle_idx) {
+                            let _ = snap.focus_element(el.handle_idx);
+                            if !el.focused {
                                 let _ = mouse_action("click", el.x_norm, el.y_norm, 0);
                                 guard.snapshot_cursor();
                             }
@@ -287,8 +325,14 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
                 }
                 type_unicode_text(text, submit).0
             }
-            "enter" => press_key_combo("enter").0,
-            "press_keys" => press_key_combo(st.get("keys").and_then(|v| v.as_str()).unwrap_or("enter")).0,
+            "enter" => {
+                ensure_target_window_focused();
+                press_key_combo("enter").0
+            }
+            "press_keys" => {
+                ensure_target_window_focused();
+                press_key_combo(st.get("keys").and_then(|v| v.as_str()).unwrap_or("enter")).0
+            }
             "scroll_down" => {
                 let r = mouse_action("scroll", 500, 500, -4).0;
                 guard.snapshot_cursor();
@@ -307,7 +351,10 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
                 guard.snapshot_cursor();
                 r
             }
-            "back" => press_key_combo("alt+left").0,
+            "back" => {
+                ensure_target_window_focused();
+                press_key_combo("alt+left").0
+            }
             "wait" => {
                 let ms = st.get("ms").and_then(|v| v.as_u64()).unwrap_or(500).clamp(80, 3000);
                 if let Some(abort_msg) = guard.sleep_checked(ms) {
@@ -345,6 +392,7 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
     let after_snap = capture_native_uia_snapshot()
         .map(|s| format_uia_snapshot(&s.app_title, &s.elements))
         .unwrap_or_else(|_| before_snap.clone());
+    let (image_b64, mime) = capture_inline_frame_fields();
     let changed = before_snap != after_snap;
     let combined = format!(
         "STEPS_EXECUTED ({}/{}) | SCREEN_CHANGED: {}\n{}\n\nCURRENT_SCREEN:\n{}",
@@ -354,7 +402,11 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
         log_lines.join("\n"),
         after_snap
     );
-    (succeeded > 0, combined, json!({ "changed": changed, "succeeded": succeeded }))
+    (
+        succeeded > 0,
+        combined,
+        json!({ "changed": changed, "succeeded": succeeded, "image_b64": image_b64, "mime": mime }),
+    )
 }
 
 #[cfg(test)]

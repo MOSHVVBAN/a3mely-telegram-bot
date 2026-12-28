@@ -22,6 +22,7 @@ from core.autonomous_brain import (
     plan_task_roadmap_sync,
 )
 from core.freefall_commands import OPEN_AGAIN_COOLDOWN_S, STILL_VERBS
+from core.freefall_instant import match_instant_command
 
 logger = logging.getLogger("a3mely.autonomous_exec")
 _ABORT_EVENTS: dict[int, asyncio.Event] = {}
@@ -31,67 +32,36 @@ _PC_LOCAL_RUNNERS: dict[int, Callable[[str, dict[str, Any], float], Awaitable[tu
 
 def register_pc_local_runner(user_id: int, fn: Callable[[str, dict[str, Any], float], Awaitable[tuple[bool, str, dict[str, Any]]]]) -> None:
     _PC_LOCAL_RUNNERS[int(user_id)] = fn
-
-
-def unregister_pc_local_runner(user_id: int) -> None:
-    _PC_LOCAL_RUNNERS.pop(int(user_id), None)
-
-
-def register_progress_emitter(user_id: int, fn: Callable[[str], Awaitable[None]]) -> None:
-    _PROGRESS_EMITTERS[int(user_id)] = fn
-
-
-def unregister_progress_emitter(user_id: int) -> None:
-    _PROGRESS_EMITTERS.pop(int(user_id), None)
-
+def unregister_pc_local_runner(user_id: int) -> None: _PC_LOCAL_RUNNERS.pop(int(user_id), None)
+def register_progress_emitter(user_id: int, fn: Callable[[str], Awaitable[None]]) -> None: _PROGRESS_EMITTERS[int(user_id)] = fn
+def unregister_progress_emitter(user_id: int) -> None: _PROGRESS_EMITTERS.pop(int(user_id), None)
+def request_abort_autonomous_task(user_id: int) -> None:
+    ev = _ABORT_EVENTS.get(int(user_id))
+    if ev is not None: ev.set()
+def _fresh_abort_event(user_id: int) -> asyncio.Event:
+    ev = asyncio.Event(); _ABORT_EVENTS[int(user_id)] = ev; return ev
 
 async def _emit_progress(user_id: int, text: str) -> None:
     fn = _PROGRESS_EMITTERS.get(int(user_id))
     if fn and text:
-        try:
-            await fn(text[:54])
-        except Exception:
-            pass
-
-
-def request_abort_autonomous_task(user_id: int) -> None:
-    """Immediately abort any running autonomous PC/Mobile loop for this user (<200ms)."""
-    ev = _ABORT_EVENTS.get(int(user_id))
-    if ev is not None:
-        ev.set()
-
-
-def _fresh_abort_event(user_id: int) -> asyncio.Event:
-    ev = asyncio.Event()
-    _ABORT_EVENTS[int(user_id)] = ev
-    return ev
-
+        try: await fn(text[:54])
+        except Exception: pass
 
 async def _wait_until_settled(
-    read_fn: Callable[[], Awaitable[tuple[bool, str]]],
-    avoid_marker: str,
-    abort_ev: asyncio.Event,
-    max_wait_sec: float = 2.4,
-    poll_interval_sec: float = 0.22,
+    read_fn: Callable[[], Awaitable[tuple[bool, str]]], avoid_marker: str, abort_ev: asyncio.Event,
+    max_wait_sec: float = 2.4, poll_interval_sec: float = 0.22,
 ) -> tuple[bool, str]:
-    """Freefall-inspired Adaptive Screen Settle: poll until target app renders instead of fixed sleep."""
-    deadline = time.monotonic() + max_wait_sec
-    last_ok, last_txt = False, ""
+    deadline, last_ok, last_txt = time.monotonic() + max_wait_sec, False, ""
     while time.monotonic() < deadline:
-        if abort_ev.is_set():
-            return False, "تم إيقاف المهمة بناءً على طلبك."
+        if abort_ev.is_set(): return False, "تم إيقاف المهمة بناءً على طلبك."
         ok, txt = await read_fn()
         last_ok, last_txt = ok, txt
-        if ok and txt and (not avoid_marker or avoid_marker not in txt):
-            return True, txt
+        if ok and txt and (not avoid_marker or avoid_marker not in txt): return True, txt
         await asyncio.sleep(poll_interval_sec)
     return last_ok, last_txt
 
 def _extract_current_screen(raw_result: str) -> str:
-    marker = "CURRENT_SCREEN:"
-    if marker in raw_result:
-        return raw_result.split(marker, 1)[1].strip()
-    return raw_result.strip()
+    return raw_result.split("CURRENT_SCREEN:", 1)[1].strip() if "CURRENT_SCREEN:" in raw_result else raw_result.strip()
 
 
 async def _open_app_smart(user_id: int, app_name: str) -> tuple[bool, str]:
@@ -368,6 +338,17 @@ async def run_autonomous_mobile_task(
     abort_ev = _fresh_abort_event(user_id)
     history: list[str] = []
 
+    if not (app_name or "").strip():
+        instant = match_instant_command(clean_goal, "Android")
+        if instant is not None:
+            ok_i, res_i = await send_command_to_phone(
+                user_id, "screen_automate", {"steps_json": json.dumps(instant[0], ensure_ascii=False)}, timeout_sec=10.0
+            )
+            if ok_i:
+                return True, f"{instant[1]} ✅"
+            if "ACCESSIBILITY_REQUIRED" in res_i:
+                return False, res_i
+
     if (app_name or "").strip():
         await _emit_progress(user_id, f"بفتح {app_name.strip()}...")
         ok_open, open_msg = await _open_app_smart(user_id, app_name.strip())
@@ -446,6 +427,14 @@ async def run_autonomous_pc_task(
 
     abort_ev = _fresh_abort_event(user_id)
     history: list[str] = []
+    inline_frame: list[str] = ["", "image/jpeg"]
+
+    if not (app_name or "").strip():
+        instant = match_instant_command(clean_goal, "Windows Desktop (UIA)")
+        if instant is not None:
+            ok_i, _, _ = await _pc_exec("ui_automate", {"steps_json": json.dumps(instant[0], ensure_ascii=False)}, 8.0)
+            if ok_i:
+                return True, f"{instant[1]} ✅"
 
     if (app_name or "").strip():
         await _emit_progress(user_id, f"بفتح {app_name.strip()}...")
@@ -454,16 +443,27 @@ async def run_autonomous_pc_task(
             return False, open_msg or f"تعذر فتح برنامج {app_name} على الكمبيوتر."
         history.append(f"Opened Windows app: {app_name.strip()}")
 
+    def _stash_inline(pay: dict[str, Any]) -> None:
+        b64 = str((pay or {}).get("image_b64") or "").strip()
+        if b64:
+            inline_frame[0], inline_frame[1] = b64, str((pay or {}).get("mime") or "image/jpeg")
+
     async def _read_pc() -> tuple[bool, str]:
-        ok, msg, _ = await _pc_exec("ui_read", {}, 10.0)
+        ok, msg, pay = await _pc_exec("ui_read", {}, 10.0)
+        _stash_inline(pay)
         return ok, msg
 
     async def _auto_pc(steps_json: str) -> tuple[bool, str]:
-        ok, msg, _ = await _pc_exec("ui_automate", {"steps_json": steps_json}, 16.0)
+        ok, msg, pay = await _pc_exec("ui_automate", {"steps_json": steps_json}, 16.0)
+        _stash_inline(pay)
         return ok, msg
 
     async def _cap_pc() -> tuple[bool, str, str, tuple[int, int]]:
-        ok_c, _, payload = await _pc_exec("capture_screen", {"quality": 65, "max_width": 1280}, 8.0)
+        if inline_frame[0]:
+            b64, mime = inline_frame[0], inline_frame[1]
+            inline_frame[0] = ""
+            return True, b64, mime, (1000, 1000)
+        ok_c, _, payload = await _pc_exec("capture_screen", {"quality": 62, "max_width": 1280}, 8.0)
         b64 = str((payload or {}).get("image_b64") or "").strip()
         return bool(ok_c and b64), b64, str((payload or {}).get("mime") or "image/jpeg"), (1000, 1000)
 
