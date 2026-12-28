@@ -9,10 +9,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 import time
 from typing import Any, Awaitable, Callable
+
+from core.autonomous_brain import (
+    decide_next_ui_action_sync,
+    plan_task_roadmap_sync,
+    should_run_strategic_planner,
+)
 
 logger = logging.getLogger("a3mely.autonomous_exec")
 _ABORT_EVENTS: dict[int, asyncio.Event] = {}
@@ -49,86 +54,6 @@ async def _wait_until_settled(
             return True, txt
         await asyncio.sleep(0.32)
     return last_ok, last_txt
-
-_PLANNER_SYSTEM = (
-    "You are a brilliant, autonomous Android UI execution agent. You can operate ANY installed app — "
-    "even apps you have never seen before — by reading the live CURRENT_SCREEN elements (`[#N] [BTN|EDIT|TXT] label @(x,y)`).\n"
-    "Output ONLY valid JSON:\n"
-    "{\n"
-    '  "status": "continue" | "done" | "blocked",\n'
-    '  "reason": "short Arabic summary if done or blocked",\n'
-    '  "steps": [ ... 1 to 3 atomic steps when status=="continue" ... ]\n'
-    "}\n"
-    "Allowed step ops:\n"
-    '- {"op":"click","target":"#N or exact label"}\n'
-    '- {"op":"long_click","target":"#N or exact label"} (for reactions/secondary menus)\n'
-    '- {"op":"type","target":"#N or hint","text":"...","submit":true|false}\n'
-    '- {"op":"enter"}\n'
-    '- {"op":"tap_xy","x":123,"y":456} (using exact @(x,y) from CURRENT_SCREEN)\n'
-    '- {"op":"vision_tap","nx":500,"ny":320} (ONLY when a live screenshot image is attached: normalized 0..1000 center of ANY visual button/icon/canvas element)\n'
-    '- {"op":"scroll_down"} | {"op":"scroll_up"} | {"op":"swipe","x1":540,"y1":1500,"x2":540,"y2":500,"ms":300}\n'
-    '- {"op":"back"} | {"op":"wait","ms":800}\n'
-    "CRITICAL INTELLIGENCE RULES:\n"
-    "1. BILINGUAL ARABIC<->ENGLISH SEARCH: Users frequently speak Arabic while contacts, chats, items, or settings "
-    "on their phone are saved in English (or vice versa). When searching for ANY name/contact/item: if your first search "
-    "spelling shows no matching result in CURRENT_SCREEN, IMMEDIATELY re-type the transliterated spelling in the other "
-    "language (and if still empty, try just the first name!) before ever giving up!\n"
-    "2. BATCH SMARTLY: Combine 1-2 consecutive steps when obvious (e.g. click Search icon -> wait 400ms, OR type query with submit:true).\n"
-    "3. ADAPT & RECOVER: Prefer `#N` from CURRENT_SCREEN. If a previous step had NOT_FOUND or SCREEN_CHANGED:false, "
-    "NEVER repeat it — use tap_xy @(x,y), scroll_down, long_click, or back to find an alternate path.\n"
-    "4. SINGLE-SHOT GUARD: Once a toggle/final action (like, love, react, send, add friend, follow, submit, save) "
-    "returns `OK` in HISTORY, NEVER click it a second time! Immediately return `status: \"done\"`.\n"
-    "5. Output raw JSON ONLY — zero markdown, zero prose."
-)
-
-
-def _plan_next_step_sync(prompt: str) -> dict[str, Any]:
-    from core.voice_call_vision import _extract_json_dict, get_vision_model_chain
-
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if api_key:
-        try:
-            from google import genai
-            from google.genai import types
-
-            client = genai.Client(api_key=api_key)
-            for model_name in get_vision_model_chain():
-                try:
-                    resp = client.models.generate_content(
-                        model=model_name,
-                        contents=prompt,
-                        config=types.GenerateContentConfig(
-                            system_instruction=_PLANNER_SYSTEM,
-                            temperature=0.1,
-                            max_output_tokens=360,
-                            response_mime_type="application/json",
-                        ),
-                    )
-                    parsed = _extract_json_dict(getattr(resp, "text", "") or "")
-                    if parsed.get("status"):
-                        return parsed
-                except Exception as exc:
-                    logger.debug("autonomous planner %s failed: %s", model_name, exc)
-        except Exception as exc:
-            logger.debug("autonomous planner genai init failed: %s", exc)
-
-    # Fast Groq fallback if Gemini is unavailable
-    try:
-        from core.groq_client import groq_chat_sync
-
-        raw = groq_chat_sync(
-            system_prompt=_PLANNER_SYSTEM,
-            user_prompt=prompt,
-            max_tokens=360,
-            temperature=0.1,
-        )
-        parsed = _extract_json_dict(raw or "")
-        if parsed.get("status"):
-            return parsed
-    except Exception as exc:
-        logger.debug("autonomous planner groq fallback failed: %s", exc)
-    return {}
-
 
 def _extract_current_screen(raw_result: str) -> str:
     marker = "CURRENT_SCREEN:"
@@ -246,13 +171,53 @@ async def _run_unified_ui_loop(
     deadline = time.monotonic() + max(12.0, min(budget_sec, 48.0))
     current_screen = _extract_current_screen(initial_screen)
     stagnant_count = 0
+    replan_used = False
     succeeded_step_sigs: set[str] = set()
+
+    # Tier A — Strategic Planner (runs ONCE upfront for multi-step/ambiguous goals; skipped for trivial 1-step goals)
+    roadmap = ""
+    if should_run_strategic_planner(goal, current_screen) and not abort_ev.is_set():
+        try:
+            roadmap = await asyncio.wait_for(
+                asyncio.to_thread(
+                    plan_task_roadmap_sync,
+                    platform=platform,
+                    goal=goal,
+                    screen_text=current_screen,
+                    history=history,
+                    is_replan=False,
+                ),
+                timeout=6.0,
+            )
+        except Exception:
+            roadmap = ""
 
     for step_idx in range(1, max(1, min(max_steps, 10)) + 1):
         if abort_ev.is_set():
             return False, "تم إيقاف المهمة فوراً بناءً على طلبك."
         if time.monotonic() >= deadline:
             break
+
+        # Automatic Strategic Re-Plan if stuck twice (once per task)
+        if stagnant_count == 2 and not replan_used:
+            replan_used = True
+            try:
+                fresh_map = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        plan_task_roadmap_sync,
+                        platform=platform,
+                        goal=goal,
+                        screen_text=current_screen,
+                        history=history,
+                        is_replan=True,
+                    ),
+                    timeout=6.0,
+                )
+                if fresh_map:
+                    roadmap = fresh_map
+                    history.append("Re-planned strategy after stuck screen.")
+            except Exception:
+                pass
 
         # Hybrid UI Tree + Automatic Vision Fallback:
         # Fast text-only UI tree by default; auto-capture live screenshot when tree is sparse OR step stagnated!
@@ -278,35 +243,27 @@ async def _run_unified_ui_loop(
                 "Try an alternative (tap_xy using @(x,y), scroll_down, long_click, or back)."
             )
 
-        planner_prompt = (
+        roadmap_block = f"ROADMAP:\n{roadmap}\n" if roadmap else ""
+        decider_prompt = (
             f"PLATFORM: {platform}\n"
             f"GOAL: {goal}\n"
+            f"{roadmap_block}"
             f"ITERATION: {step_idx}/{max_steps}\n"
             f"HISTORY:\n" + ("\n".join(history[-6:]) if history else "(none)") + "\n"
             f"{recovery_note}\n"
             f"CURRENT_SCREEN:\n{current_screen[:4500]}"
         )
+        # Tier B — Ultra-Fast Decider (executes each UI step in <600ms, or Hybrid Vision when attached)
         try:
-            if img_b64:
-                from core.voice_call_vision import plan_multimodal_ui_step_sync
-
-                plan = await asyncio.wait_for(
-                    asyncio.to_thread(
-                        plan_multimodal_ui_step_sync,
-                        planner_prompt,
-                        img_b64,
-                        system_instruction=_PLANNER_SYSTEM,
-                        mime=img_mime,
-                    ),
-                    timeout=9.0,
-                )
-            else:
-                plan = {}
-            if not plan:
-                plan = await asyncio.wait_for(
-                    asyncio.to_thread(_plan_next_step_sync, planner_prompt),
-                    timeout=7.5,
-                )
+            plan = await asyncio.wait_for(
+                asyncio.to_thread(
+                    decide_next_ui_action_sync,
+                    decider_prompt,
+                    image_b64=img_b64,
+                    mime=img_mime,
+                ),
+                timeout=9.0 if img_b64 else 6.0,
+            )
         except Exception:
             plan = {}
 
@@ -315,6 +272,27 @@ async def _run_unified_ui_loop(
 
         status = str(plan.get("status") or "").strip().lower()
         reason = str(plan.get("reason") or "").strip()
+
+        if status == "replan" and not replan_used:
+            replan_used = True
+            try:
+                fresh_map = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        plan_task_roadmap_sync,
+                        platform=platform,
+                        goal=goal,
+                        screen_text=current_screen,
+                        history=history + ([f"Decider requested replan: {reason}"] if reason else []),
+                        is_replan=True,
+                    ),
+                    timeout=6.0,
+                )
+                if fresh_map:
+                    roadmap = fresh_map
+                    history.append("Re-planned strategy on Decider request.")
+                    continue
+            except Exception:
+                pass
 
         if status == "done":
             return True, reason or f"تم تنفيذ المطلوب ({goal[:60]}) بنجاح ✅"
