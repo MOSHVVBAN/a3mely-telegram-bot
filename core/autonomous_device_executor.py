@@ -14,7 +14,11 @@ import time
 from typing import Any, Awaitable, Callable
 
 from core.autonomous_brain import (
+    _is_ui_tree_sparse,
+    _parse_mobile_screenshot,
+    _translate_vision_steps,
     decide_next_ui_action_sync,
+    extract_send_signature,
     plan_task_roadmap_sync,
     should_run_strategic_planner,
 )
@@ -22,6 +26,15 @@ from core.autonomous_brain import (
 logger = logging.getLogger("a3mely.autonomous_exec")
 _ABORT_EVENTS: dict[int, asyncio.Event] = {}
 _PROGRESS_EMITTERS: dict[int, Callable[[str], Awaitable[None]]] = {}
+_PC_LOCAL_RUNNERS: dict[int, Callable[[str, dict[str, Any], float], Awaitable[tuple[bool, str, dict[str, Any]]]]] = {}
+
+
+def register_pc_local_runner(user_id: int, fn: Callable[[str, dict[str, Any], float], Awaitable[tuple[bool, str, dict[str, Any]]]]) -> None:
+    _PC_LOCAL_RUNNERS[int(user_id)] = fn
+
+
+def unregister_pc_local_runner(user_id: int) -> None:
+    _PC_LOCAL_RUNNERS.pop(int(user_id), None)
 
 
 def register_progress_emitter(user_id: int, fn: Callable[[str], Awaitable[None]]) -> None:
@@ -124,54 +137,6 @@ async def _open_app_smart(user_id: int, app_name: str) -> tuple[bool, str]:
     return False, msg
 
 
-def _is_ui_tree_sparse(screen_text: str) -> bool:
-    """True when Accessibility/UIA tree has <3 indexed elements (games, Canvas, Electron, icon-only)."""
-    if not screen_text:
-        return True
-    return len(re.findall(r"\[#\d+\]", screen_text)) < 3
-
-
-def _translate_vision_steps(
-    steps: list[Any],
-    platform: str,
-    screen_dims: tuple[int, int],
-) -> list[Any]:
-    """Convert normalized 0..1000 `vision_tap` into platform-native `tap_xy` coordinates."""
-    is_android = "android" in platform.lower()
-    w, h = screen_dims
-    out: list[Any] = []
-    for st in steps:
-        if isinstance(st, dict) and str(st.get("op") or "").lower() == "vision_tap":
-            nx = max(0, min(1000, int(round(float(st.get("nx", st.get("x", 500)))))))
-            ny = max(0, min(1000, int(round(float(st.get("ny", st.get("y", 500)))))))
-            if is_android and w > 0 and h > 0:
-                tx, ty = int(round(nx * w / 1000.0)), int(round(ny * h / 1000.0))
-            else:
-                tx, ty = nx, ny
-            out.append({"op": "tap_xy", "x": tx, "y": ty})
-        else:
-            out.append(st)
-    return out
-
-
-def _parse_mobile_screenshot(raw_msg: str) -> tuple[bool, str, str, tuple[int, int]]:
-    prefix = "SCREENSHOT_B64:"
-    if not raw_msg or not raw_msg.startswith(prefix):
-        return False, "", "image/jpeg", (0, 0)
-    rest = raw_msg[len(prefix) :]
-    parts = rest.split(":", 1)
-    if len(parts) != 2 or not parts[1]:
-        return False, "", "image/jpeg", (0, 0)
-    dims = (0, 0)
-    if "x" in parts[0]:
-        try:
-            ws, hs = parts[0].split("x", 1)
-            dims = (int(ws), int(hs))
-        except Exception:
-            dims = (0, 0)
-    return True, parts[1].strip(), "image/jpeg", dims
-
-
 async def _run_unified_ui_loop(
     *,
     user_id: int,
@@ -191,6 +156,9 @@ async def _run_unified_ui_loop(
     stagnant_count = 0
     replan_used = False
     succeeded_step_sigs: set[str] = set()
+    submitted_texts: set[str] = set()
+    last_typed_text = ""
+    send_completed = False
 
     # Tier A — Strategic Planner (runs ONCE upfront for multi-step/ambiguous goals; skipped for trivial 1-step goals)
     roadmap = ""
@@ -328,7 +296,13 @@ async def _run_unified_ui_loop(
         translated_steps = _translate_vision_steps(steps[:4], platform, screen_dims)
         step_sig = json.dumps(translated_steps, sort_keys=True, ensure_ascii=False)
         first_op = str((translated_steps[0] or {}).get("op") or "").lower() if isinstance(translated_steps[0], dict) else ""
-        if step_sig in succeeded_step_sigs and first_op in ("click", "long_click", "tap_xy"):
+        typed_now, is_send_now = extract_send_signature(translated_steps)
+        if (
+            (step_sig in succeeded_step_sigs and first_op in ("click", "long_click", "tap_xy", "type", "enter"))
+            or (typed_now and typed_now in submitted_texts)
+            or (send_completed and is_send_now)
+        ):
+            await _emit_progress(user_id, "تم التنفيذ ✅")
             return True, reason or f"تم تنفيذ المطلوب ({goal[:60]}) بنجاح ✅"
 
         await _emit_progress(user_id, f"بنفّذ خطوة {step_idx}...")
@@ -342,6 +316,14 @@ async def _run_unified_ui_loop(
 
         if ok_act and ": OK" in act_res:
             succeeded_step_sigs.add(step_sig)
+            if typed_now:
+                last_typed_text = typed_now
+            if is_send_now:
+                if typed_now:
+                    submitted_texts.add(typed_now)
+                elif last_typed_text:
+                    submitted_texts.add(last_typed_text)
+                send_completed = True
 
         changed = "SCREEN_CHANGED: true" in act_res
         stagnant_count = 0 if (ok_act and changed) else (stagnant_count + 1)
@@ -437,35 +419,36 @@ async def run_autonomous_pc_task(
 
     from pc.pc_bridge import send_command_to_pc
 
+    local_pc = _PC_LOCAL_RUNNERS.get(int(user_id))
+
+    async def _pc_exec(act_name: str, params: dict[str, Any], timeout_sec: float) -> tuple[bool, str, dict[str, Any]]:
+        if local_pc is not None:
+            return await local_pc(act_name, params, timeout_sec)
+        ok_r, msg_r, pay_r = await send_command_to_pc(user_id, act_name, params, timeout_sec=timeout_sec)
+        return ok_r, msg_r, pay_r if isinstance(pay_r, dict) else {}
+
     abort_ev = _fresh_abort_event(user_id)
     history: list[str] = []
 
     if (app_name or "").strip():
         await _emit_progress(user_id, f"بفتح {app_name.strip()}...")
-        ok_open, open_msg, _ = await send_command_to_pc(
-            user_id, "app_launch", {"query": app_name.strip(), "app_name": app_name.strip()}, timeout_sec=12.0
-        )
+        ok_open, open_msg, _ = await _pc_exec("app_launch", {"query": app_name.strip(), "app_name": app_name.strip()}, 10.0)
         if not ok_open:
             return False, open_msg or f"تعذر فتح برنامج {app_name} على الكمبيوتر."
         history.append(f"Opened Windows app: {app_name.strip()}")
 
     async def _read_pc() -> tuple[bool, str]:
-        ok, msg, _ = await send_command_to_pc(user_id, "ui_read", {}, timeout_sec=12.0)
+        ok, msg, _ = await _pc_exec("ui_read", {}, 10.0)
         return ok, msg
 
     async def _auto_pc(steps_json: str) -> tuple[bool, str]:
-        ok, msg, _ = await send_command_to_pc(user_id, "ui_automate", {"steps_json": steps_json}, timeout_sec=18.0)
+        ok, msg, _ = await _pc_exec("ui_automate", {"steps_json": steps_json}, 16.0)
         return ok, msg
 
     async def _cap_pc() -> tuple[bool, str, str, tuple[int, int]]:
-        ok_c, _, payload = await send_command_to_pc(
-            user_id, "capture_screen", {"quality": 65, "max_width": 1280}, timeout_sec=8.0
-        )
-        if not ok_c or not isinstance(payload, dict):
-            return False, "", "image/jpeg", (0, 0)
-        b64 = str(payload.get("image_b64") or "").strip()
-        mime = str(payload.get("mime") or "image/jpeg")
-        return bool(b64), b64, mime, (1000, 1000)
+        ok_c, _, payload = await _pc_exec("capture_screen", {"quality": 65, "max_width": 1280}, 8.0)
+        b64 = str((payload or {}).get("image_b64") or "").strip()
+        return bool(ok_c and b64), b64, str((payload or {}).get("mime") or "image/jpeg"), (1000, 1000)
 
     ok_read, screen_text = await _wait_until_settled(_read_pc, "", abort_ev, max_wait_sec=2.0)
     if not ok_read:

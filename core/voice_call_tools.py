@@ -315,33 +315,34 @@ async def _run_single_tool(
                 ok, msg = await run_autonomous_pc_task(user_id, goal, app_name=app_nm)
                 client_ev = {"type": "call_action", "action": "badge", "label": f"تنفيذ: {goal[:28]}"} if ok else None
                 result_text = msg
-            elif act == "type_text":
-                txt = str(args.get("text") or "").strip()
-                pc_act, params, lbl = "type_text", {"text": txt, "press_enter": bool(args.get("press_enter", False))}, f"كتابة: {txt[:28]}"
-            elif act == "press_keys":
-                k = str(args.get("keys") or "enter").strip()
-                pc_act, params, lbl = "press_keys", {"keys": k}, f"اختصار: {k}"
             else:
-                tgt = str(args.get("target") or args.get("text") or "").strip()
-                has_xy = args.get("x") is not None and args.get("y") is not None
-                params = {
-                    "mode": act,
-                    "x": int(args.get("x") or 500),
-                    "y": int(args.get("y") or 500),
-                    "target": tgt,
-                    "has_explicit_xy": has_xy,
-                }
-                pc_act = "mouse_action"
-                lbl = f"ضغط على {tgt[:28]}" if tgt else f"تحكم: {act}"
-            if is_desktop:
-                client_ev = {"type": "call_action", "action": "pc_local_exec", "pc_action": pc_act, "params": params, "label": lbl}
-                result_text = f"تم تنفيذ {lbl}."
-            else:
-                from pc.pc_bridge import send_command_to_pc
+                if act == "type_text":
+                    txt = str(args.get("text") or "").strip()
+                    pc_act, params, lbl = "type_text", {"text": txt, "press_enter": bool(args.get("press_enter", False))}, f"كتابة: {txt[:28]}"
+                elif act == "press_keys":
+                    k = str(args.get("keys") or "enter").strip()
+                    pc_act, params, lbl = "press_keys", {"keys": k}, f"اختصار: {k}"
+                else:
+                    tgt = str(args.get("target") or args.get("text") or "").strip()
+                    has_xy = args.get("x") is not None and args.get("y") is not None
+                    params = {
+                        "mode": act,
+                        "x": int(args.get("x") or 500),
+                        "y": int(args.get("y") or 500),
+                        "target": tgt,
+                        "has_explicit_xy": has_xy,
+                    }
+                    pc_act = "mouse_action"
+                    lbl = f"ضغط على {tgt[:28]}" if tgt else f"تحكم: {act}"
+                if is_desktop:
+                    client_ev = {"type": "call_action", "action": "pc_local_exec", "pc_action": pc_act, "params": params, "label": lbl}
+                    result_text = f"تم تنفيذ {lbl}."
+                else:
+                    from pc.pc_bridge import send_command_to_pc
 
-                ok, msg, _ = await send_command_to_pc(user_id, pc_act, params, timeout_sec=10.0)
-                client_ev = {"type": "call_action", "action": "badge", "label": lbl} if ok else None
-                result_text = msg or f"تم تنفيذ {lbl}."
+                    ok, msg, _ = await send_command_to_pc(user_id, pc_act, params, timeout_sec=10.0)
+                    client_ev = {"type": "call_action", "action": "badge", "label": lbl} if ok else None
+                    result_text = msg or f"تم تنفيذ {lbl}."
         elif name == "see_screen":
             if is_desktop:
                 client_ev = {

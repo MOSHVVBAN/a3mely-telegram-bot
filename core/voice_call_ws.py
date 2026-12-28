@@ -29,7 +29,7 @@ from core.web_security import verify_web_session_token
 
 logger = logging.getLogger("a3mely.voice_call")
 
-_INFO_SPEAKING_TOOLS = frozenset({"see_screen", "quick_web_search", "deep_action", "phone_screen_action", "open_app"})
+_INFO_SPEAKING_TOOLS = frozenset({"see_screen", "quick_web_search", "deep_action"})
 _VOICE_REPLY_CUES = (
     "رد بصوت", "رد عليا بصوت", "اتكلم", "كلمني", "قولي", "قلي", "احكي",
     "اشرح", "اقرا", "اقرأ", "إيه", "ايه", "كام", "ليه", "إزاي", "ازاي",
@@ -130,10 +130,28 @@ def build_voice_call_router() -> APIRouter:
             "enable_compression": True, "enable_tools": True, "go_away": False,
             "suppress_audio": False, "last_user_wants_voice": False, "call_mode": init_mode,
         }
-        from core.autonomous_device_executor import register_progress_emitter, unregister_progress_emitter
+        from core.autonomous_device_executor import (
+            register_pc_local_runner, register_progress_emitter,
+            unregister_pc_local_runner, unregister_progress_emitter,
+        )
         async def _emit_ws_progress(txt: str) -> None:
             await websocket.send_json({"type": "call_progress", "text": txt})
         register_progress_emitter(uid, _emit_ws_progress)
+        if is_desktop:
+            pc_exec_seq = 0
+            async def _ws_local_pc_runner(pc_act: str, params: dict[str, Any], wait_sec: float = 10.0) -> tuple[bool, str, dict[str, Any]]:
+                nonlocal pc_exec_seq
+                pc_exec_seq += 1
+                eid = f"auto_{pc_exec_seq}_{int(time.monotonic() * 1000)}"
+                fut = asyncio.get_running_loop().create_future()
+                pending_local_exec[eid] = fut
+                await websocket.send_json({"type": "call_action", "action": "pc_local_exec", "pc_action": pc_act, "params": params, "label": pc_act, "exec_id": eid})
+                try:
+                    return await asyncio.wait_for(fut, timeout=wait_sec)
+                except Exception:
+                    pending_local_exec.pop(eid, None)
+                    return False, "انتهت مهلة التنفيذ المحلي على الكمبيوتر.", {}
+            register_pc_local_runner(uid, _ws_local_pc_runner)
         session_deadline = time.monotonic() + VOICE_CALL_MAX_SECONDS
         silent_retries = 0
         max_silent_retries = 6
@@ -303,51 +321,27 @@ def build_voice_call_router() -> APIRouter:
                                     nonlocal exec_seq
                                     awaited: list[tuple[str, str, str, asyncio.Future]] = []
                                     for act in batch:
-                                        # Vision-Grounded Click: whenever clicking a UI target label (or missing coords),
-                                        # capture a live <25ms screenshot and resolve exact (x, y) via Vision before clicking!
-                                        if (
-                                            act.get("action") == "pc_local_exec"
-                                            and act.get("pc_action") == "mouse_action"
-                                            and isinstance(act.get("params"), dict)
-                                            and str(act["params"].get("mode") or "") in ("click", "double_click", "right_click")
-                                            and (
-                                                str(act["params"].get("target") or "").strip()
-                                                or not act["params"].get("has_explicit_xy")
-                                            )
-                                        ):
-                                            p_dict = dict(act["params"])
+                                        p_raw = act.get("params") if isinstance(act.get("params"), dict) else {}
+                                        if act.get("action") == "pc_local_exec" and act.get("pc_action") == "mouse_action" and str(p_raw.get("mode") or "") in ("click", "double_click", "right_click") and (str(p_raw.get("target") or "").strip() or not p_raw.get("has_explicit_xy")):
+                                            p_dict = dict(p_raw)
                                             tgt_label = str(p_dict.get("target") or "").strip()
                                             cid = str(act.get("call_id") or "")
-                                            matched_fr = (
-                                                next((fr for fr in fn_resps if str(fr.get("id") or "") == cid), None)
-                                                if cid
-                                                else next((fr for fr in fn_resps if fr.get("name") == "computer_action"), None)
-                                            )
+                                            matched_fr = next((fr for fr in fn_resps if (str(fr.get("id") or "") == cid if cid else fr.get("name") == "computer_action")), None)
                                             if tgt_label:
-                                                cap_ok, cap_msg, cap_data = await _run_local_pc_once(
-                                                    "capture_screen", {}, "تحديد مكان الزرار...", wait_sec=5.0
-                                                )
+                                                cap_ok, cap_msg, cap_data = await _run_local_pc_once("capture_screen", {}, "تحديد مكان الزرار...", wait_sec=5.0)
                                                 img_b64 = str((cap_data or {}).get("image_b64") or "")
                                                 if not cap_ok or not img_b64:
                                                     if matched_fr is not None:
                                                         matched_fr["response"]["result"] = f"تعذر قراءة الشاشة لتحديد «{tgt_label}»: {cap_msg}"
                                                     continue
                                                 from core.voice_call_vision import locate_ui_target_on_screen
-
-                                                loc = await locate_ui_target_on_screen(
-                                                    img_b64, tgt_label, mime=str(cap_data.get("mime") or "image/jpeg")
-                                                )
+                                                loc = await locate_ui_target_on_screen(img_b64, tgt_label, mime=str(cap_data.get("mime") or "image/jpeg"))
                                                 if not loc.get("found"):
                                                     if matched_fr is not None:
                                                         matched_fr["response"]["result"] = f"ملقتش زرار أو عنصر باسم «{tgt_label}» ظاهر على الشاشة حالياً."
                                                     continue
-                                                p_dict["x"] = int(loc["x"])
-                                                p_dict["y"] = int(loc["y"])
-                                                act = {
-                                                    **act,
-                                                    "params": p_dict,
-                                                    "label": f"ضغط على {loc.get('label') or tgt_label}",
-                                                }
+                                                p_dict["x"], p_dict["y"] = int(loc["x"]), int(loc["y"])
+                                                act = {**act, "params": p_dict, "label": f"ضغط على {loc.get('label') or tgt_label}"}
 
                                         if act.get("action") in ("pc_local_exec", "android_local_exec"):
                                             exec_seq += 1
@@ -413,7 +407,7 @@ def build_voice_call_router() -> APIRouter:
                                         for fr in fn_resps:
                                             resp_obj = fr.get("response")
                                             if isinstance(resp_obj, dict) and resp_obj.get("result"):
-                                                resp_obj["result"] = f"{resp_obj['result']} [SILENT_OK: لا تتكلم، اكتفِ بـ 'تم']"
+                                                resp_obj["result"] = f"{resp_obj['result']} [SILENT_OK: نُفّذ بنجاح — لا ترد بصوت أبداً]"
                                     else:
                                         session_state["suppress_audio"] = False
                                     await _safe_gemini_send(tool_resp)
@@ -484,6 +478,7 @@ def build_voice_call_router() -> APIRouter:
             break
 
         unregister_progress_emitter(uid)
+        unregister_pc_local_runner(uid)
         try:
             await websocket.close()
         except Exception:

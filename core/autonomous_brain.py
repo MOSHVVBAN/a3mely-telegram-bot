@@ -57,7 +57,7 @@ DECIDER_SYSTEM = (
     "1. BILINGUAL AR<->EN SEARCH: If a search shows no match in CURRENT_SCREEN, immediately re-type the transliterated spelling in the other language (or first name only).\n"
     "2. BATCH SMARTLY: Combine 1-2 obvious steps (e.g. click Search -> wait 400ms, OR type with submit:true).\n"
     "3. ADAPT & REPLAN: Prefer `#N` from CURRENT_SCREEN. If previous step failed or SCREEN_CHANGED:false, try tap_xy/vision_tap/scroll_down/back, or return status='replan' if the roadmap no longer matches the screen.\n"
-    "4. SINGLE-SHOT GUARD: Once a toggle/final action (like, love, react, send, add, follow, submit, save) returns `OK` in HISTORY, NEVER click it again! Return `status: \"done\"`.\n"
+    "4. SINGLE-SHOT & MESSAGE SEND GUARD: Once a toggle/final action (like, love, react, send, إرسال, add, follow, submit, save) OR typing+submitting the target message returns `OK` in HISTORY, NEVER type or click Send a second time! Immediately return `status: \"done\"`.\n"
     "5. Output raw JSON ONLY — zero markdown, zero prose."
 )
 
@@ -96,13 +96,72 @@ def _get_fast_decider_model_chain() -> list[str]:
     return ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
 
 
+_SEND_TARGET_RE = re.compile(r"(?:send|إرسال|ارسال|ابعت|أرسل|بعت|post|نشر|تأكيد|submit)", re.IGNORECASE)
+
+
+def extract_send_signature(steps: list[Any]) -> tuple[str, bool]:
+    """Return `(normalized_typed_text, is_send_or_submit)` for semantic anti-repeat protection."""
+    typed = ""
+    is_send = False
+    for st in steps:
+        if not isinstance(st, dict):
+            continue
+        op = str(st.get("op") or "").strip().lower()
+        if op == "type":
+            t = str(st.get("text") or "").strip().lower()
+            if len(t) >= 2:
+                typed = t
+            if st.get("submit") or st.get("press_enter"):
+                is_send = True
+        elif op in ("enter", "submit"):
+            is_send = True
+        elif op in ("click", "tap_xy") and _SEND_TARGET_RE.search(str(st.get("target") or "")):
+            is_send = True
+    return typed, is_send
+
+
+def _is_ui_tree_sparse(screen_text: str) -> bool:
+    """True when Accessibility/UIA tree has <3 indexed elements (games, Canvas, Electron, icon-only)."""
+    return (not screen_text) or len(re.findall(r"\[#\d+\]", screen_text)) < 3
+
+
+def _translate_vision_steps(steps: list[Any], platform: str, screen_dims: tuple[int, int]) -> list[Any]:
+    """Convert normalized 0..1000 `vision_tap` into platform-native `tap_xy` coordinates."""
+    is_android = "android" in platform.lower()
+    w, h = screen_dims
+    out: list[Any] = []
+    for st in steps:
+        if isinstance(st, dict) and str(st.get("op") or "").lower() == "vision_tap":
+            nx = max(0, min(1000, int(round(float(st.get("nx", st.get("x", 500)))))))
+            ny = max(0, min(1000, int(round(float(st.get("ny", st.get("y", 500)))))))
+            tx, ty = (int(round(nx * w / 1000.0)), int(round(ny * h / 1000.0))) if (is_android and w > 0 and h > 0) else (nx, ny)
+            out.append({"op": "tap_xy", "x": tx, "y": ty})
+        else:
+            out.append(st)
+    return out
+
+
+def _parse_mobile_screenshot(raw_msg: str) -> tuple[bool, str, str, tuple[int, int]]:
+    prefix = "SCREENSHOT_B64:"
+    if not raw_msg or not raw_msg.startswith(prefix):
+        return False, "", "image/jpeg", (0, 0)
+    parts = raw_msg[len(prefix) :].split(":", 1)
+    if len(parts) != 2 or not parts[1]:
+        return False, "", "image/jpeg", (0, 0)
+    dims = (0, 0)
+    if "x" in parts[0]:
+        try:
+            ws, hs = parts[0].split("x", 1)
+            dims = (int(ws), int(hs))
+        except Exception:
+            dims = (0, 0)
+    return True, parts[1].strip(), "image/jpeg", dims
+
+
 def should_run_strategic_planner(goal: str, initial_screen: str) -> bool:
-    """Skip Planner round-trip for trivial 1-step micro-goals when UI elements are already visible."""
-    clean = (goal or "").strip()
-    if len(clean) >= 28 or _MULTI_STEP_CUE_RE.search(clean):
-        return True
-    # Also plan if the initial screen is sparse/ambiguous
-    return len(re.findall(r"\[#\d+\]", initial_screen or "")) < 3
+    """Fast-First Architecture: start immediately with Ultra-Fast Decider (<600ms) to avoid upfront hesitation;
+    invoke Strategic Planner ONLY on recovery/re-plan when stuck!"""
+    return False
 
 
 def plan_task_roadmap_sync(
