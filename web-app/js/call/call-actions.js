@@ -3,15 +3,21 @@
 import { getApiBase } from '../config.js';
 import { showToast } from '../ui.js';
 
+const SILENT_INTERNAL_ACTIONS = new Set([
+  'capture_screen',
+  'ui_read',
+  'ui_automate',
+  'screen_read',
+  'screen_automate',
+  'screen_capture',
+]);
+
 function pushActionChip(overlay, { label, tag = '', url = '', ms = 0, blocked = false, ok = true }) {
   const cleanLabel = blocked ? `اضغط لفتح ${label}` : String(label || '').replace(/^[✓✔🔍🚀⚠️🖥️☀️📌]+/u, '').trim();
-  const badgeText = tag || (ok ? 'تم' : 'غير متاح');
-  if (document.body.classList.contains('desktop-pill-mode') && window.pywebview?.api?.show_native_toast) {
-    try {
-      window.pywebview.api.show_native_toast(cleanLabel, badgeText);
-    } catch (_) {}
+  if (!cleanLabel || cleanLabel.startsWith('APP:') || cleanLabel.includes('ELEMENTS:') || cleanLabel.startsWith('STEPS_EXECUTED')) {
     return;
   }
+  const badgeText = tag || (ok ? 'تم' : 'غير متاح');
   const feed = overlay?.querySelector('#vc-actions-feed');
   if (!feed) return;
   const el = url ? document.createElement('a') : document.createElement('div');
@@ -92,41 +98,51 @@ export function executeVoiceCallAction(overlay, msg, onLocalExecResult = null) {
 
   if (action === 'android_local_exec' && msg.android_action && typeof window.runLocalAndroidAction === 'function') {
     const execId = String(msg.exec_id || '');
+    const actName = String(msg.android_action).toLowerCase();
     window.runLocalAndroidAction(String(msg.android_action), msg.params || {}).then((res) => {
       const ok = Boolean(res?.ok);
       const outMsg = String(res?.message || label);
       if (execId && typeof onLocalExecResult === 'function') {
         onLocalExecResult(execId, ok, outMsg, {});
       }
-      pushActionChip(overlay, { label: outMsg, tag: ok ? 'تم التنفيذ' : 'تعذر', ok });
+      if (!SILENT_INTERNAL_ACTIONS.has(actName)) {
+        pushActionChip(overlay, { label: outMsg, tag: ok ? 'تم التنفيذ' : 'تعذر', ok });
+      }
     }).catch((err) => {
       if (execId && typeof onLocalExecResult === 'function') {
         onLocalExecResult(execId, false, String(err || 'تعذر التنفيذ على الهاتف'), {});
       }
-      pushActionChip(overlay, { label: 'تعذر التنفيذ على الهاتف', tag: 'خطأ', ok: false });
+      if (!SILENT_INTERNAL_ACTIONS.has(actName)) {
+        pushActionChip(overlay, { label: 'تعذر التنفيذ على الهاتف', tag: 'خطأ', ok: false });
+      }
     });
     return;
   }
 
   if (action === 'pc_local_exec' && msg.pc_action && window.pywebview?.api?.execute_local_command) {
     const execId = String(msg.exec_id || '');
+    const actName = String(msg.pc_action).toLowerCase();
     window.pywebview.api.execute_local_command(String(msg.pc_action), msg.params || {}).then((res) => {
       const ok = Boolean(res?.ok);
       const outMsg = String(res?.message || label);
       if (execId && typeof onLocalExecResult === 'function') {
         onLocalExecResult(execId, ok, outMsg, res?.data || {});
       }
-      pushActionChip(overlay, {
-        label: outMsg,
-        tag: ok ? 'تم التنفيذ' : 'غير موجود',
-        ms: Number(res?.ms || ms),
-        ok,
-      });
+      if (!SILENT_INTERNAL_ACTIONS.has(actName)) {
+        pushActionChip(overlay, {
+          label: outMsg,
+          tag: ok ? 'تم التنفيذ' : 'غير موجود',
+          ms: Number(res?.ms || ms),
+          ok,
+        });
+      }
     }).catch((err) => {
       if (execId && typeof onLocalExecResult === 'function') {
         onLocalExecResult(execId, false, String(err || 'تعذر التنفيذ'), {});
       }
-      pushActionChip(overlay, { label: 'تعذر التنفيذ على الكمبيوتر', tag: 'خطأ', ms, ok: false });
+      if (!SILENT_INTERNAL_ACTIONS.has(actName)) {
+        pushActionChip(overlay, { label: 'تعذر التنفيذ على الكمبيوتر', tag: 'خطأ', ms, ok: false });
+      }
     });
     return;
   }

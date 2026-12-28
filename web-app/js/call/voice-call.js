@@ -427,7 +427,6 @@ async function openVoiceCall() {
       audioEngine?.setMuted(isMuted);
     }
     updateMicUi();
-    window.pywebview?.api?.show_native_toast?.(isMuted ? 'المايك مكتوم' : 'المايك شغال', isMuted ? 'كتم' : 'صوت');
   };
 
   overlay.querySelector('#vc-text-form')?.addEventListener('submit', (e) => {
