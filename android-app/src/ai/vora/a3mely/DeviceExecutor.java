@@ -318,7 +318,8 @@ public class DeviceExecutor {
                 case "ui_read":
                     return A3melyScreenAgentService.readScreenSnapshot();
                 case "open_and_read": {
-                    ExecResult openRes = openApp(ctx, params);
+                    String lbl = params.optString("label", params.optString("app_name", params.optString("query", "")));
+                    ExecResult openRes = openApp(params.optString("package", ""), lbl);
                     if (!openRes.ok) {
                         return openRes;
                     }
