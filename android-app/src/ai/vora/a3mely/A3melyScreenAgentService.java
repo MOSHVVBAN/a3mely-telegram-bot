@@ -42,6 +42,8 @@ public class A3melyScreenAgentService extends AccessibilityService {
     private static volatile boolean automationRunning = false;
     private static volatile boolean userAborted = false;
     private static volatile long lastAgentActionMs = 0L;
+    private static volatile long lastUiChangeMs = 0L;
+    private static volatile long uiChangeSeq = 0L;
     private static volatile List<NodeEntry> lastSnapshotEntries = new ArrayList<>();
 
     public static void requestEmergencyStop() {
@@ -80,14 +82,34 @@ public class A3melyScreenAgentService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event == null) return;
+        int et = event.getEventType();
+        if (et == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                || et == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                || et == AccessibilityEvent.TYPE_VIEW_FOCUSED
+                || et == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+            lastUiChangeMs = System.currentTimeMillis();
+            uiChangeSeq++;
+        }
         // Yield immediately if the user physically touches the screen while automation is running
         // (ignore events within 420ms of our own injected action).
-        if (automationRunning && event != null) {
-            int et = event.getEventType();
-            if (et == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START
-                    && (System.currentTimeMillis() - lastAgentActionMs) > 420L) {
-                userAborted = true;
+        if (automationRunning
+                && et == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START
+                && (System.currentTimeMillis() - lastAgentActionMs) > 420L) {
+            userAborted = true;
+        }
+    }
+
+    /** Event-driven UI settle: wakes early once an Accessibility change arrives and quiets down. */
+    private static void waitForUiSettle(long beforeSeq, long minWaitMs, long maxWaitMs) {
+        long t0 = System.currentTimeMillis();
+        long deadline = t0 + Math.max(minWaitMs, maxWaitMs);
+        sleepQuiet(minWaitMs);
+        while (System.currentTimeMillis() < deadline && !userAborted) {
+            if (uiChangeSeq > beforeSeq && (System.currentTimeMillis() - lastUiChangeMs) >= 75L) {
+                return;
             }
+            sleepQuiet(25L);
         }
     }
 
@@ -435,24 +457,27 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 continue;
             }
             if ("back".equals(op)) {
+                long seq0 = uiChangeSeq;
                 boolean ok = svc.performGlobalAction(GLOBAL_ACTION_BACK);
                 log.append("• back: ").append(ok ? "OK" : "FAIL").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(280);
+                waitForUiSettle(seq0, 60L, 260L);
                 continue;
             }
             if ("home".equals(op)) {
+                long seq0 = uiChangeSeq;
                 boolean ok = svc.performGlobalAction(GLOBAL_ACTION_HOME);
                 log.append("• home: ").append(ok ? "OK" : "FAIL").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(260);
+                waitForUiSettle(seq0, 60L, 240L);
                 continue;
             }
             if ("scroll_down".equals(op) || "scroll_up".equals(op)) {
+                long seq0 = uiChangeSeq;
                 boolean ok = performScroll(svc, "scroll_down".equals(op));
                 log.append("• ").append(op).append(": ").append(ok ? "OK" : "FAIL").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(260);
+                waitForUiSettle(seq0, 60L, 240L);
                 continue;
             }
             if ("scroll_xy".equals(op)) {
@@ -467,14 +492,15 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 continue;
             }
             if ("click".equals(op) || "double_click".equals(op)) {
+                long seq0 = uiChangeSeq;
                 boolean ok = clickMatchingNode(svc, target, false);
                 if (ok && "double_click".equals(op)) {
-                    sleepQuiet(70);
+                    sleepQuiet(60);
                     clickMatchingNode(svc, target, false);
                 }
                 log.append("• ").append(op).append("(").append(target).append("): ").append(ok ? "OK" : "NOT_FOUND").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(Math.max(110, Math.min(waitMs, 1000)));
+                waitForUiSettle(seq0, 65L, Math.max(110, Math.min(waitMs, 420)));
                 continue;
             }
             if ("long_click".equals(op) || "long_press".equals(op)) {
@@ -673,10 +699,28 @@ public class A3melyScreenAgentService extends AccessibilityService {
         collectVisibleNodes(root, entries, 0);
 
         NodeEntry match = null;
-        if (targetQuery != null && !targetQuery.trim().isEmpty()) {
-            match = findBestEntry(entries, targetQuery, true);
+        // 1. Handle-cache + live refresh verification for #N targets (never type into a shifted field!)
+        String tq = targetQuery == null ? "" : targetQuery.trim();
+        if (tq.startsWith("#") || tq.matches("\\d{1,4}")) {
+            int idx = -1;
+            try { idx = Integer.parseInt(tq.startsWith("#") ? tq.substring(1) : tq); } catch (Exception ignored) {}
+            if (idx > 0) {
+                for (NodeEntry ce : lastSnapshotEntries) {
+                    if (ce.index == idx && ce.node != null) {
+                        try {
+                            if (ce.node.refresh()) {
+                                match = ce;
+                            }
+                        } catch (Exception ignored) {}
+                        break;
+                    }
+                }
+            }
+        }
+        if (match == null && !tq.isEmpty()) {
+            match = findBestEntry(entries, tq, true);
             if (match == null) {
-                match = findBestEntry(entries, targetQuery, false);
+                match = findBestEntry(entries, tq, false);
             }
         }
         if (match == null) {
@@ -860,7 +904,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
         int count = node.getChildCount();
         for (int i = 0; i < count; i++) {
             collectVisibleNodes(node.getChild(i), out, depth + 1);
-            if (out.size() >= 70) break;
+            if (out.size() >= 100) break;
         }
     }
 

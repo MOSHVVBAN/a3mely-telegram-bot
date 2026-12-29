@@ -74,7 +74,8 @@ async def send_pc_command_via_firebase(
     if not ok_put:
         return False, "⚠️ تعذر الاتصال بسحابة الربط حالياً — جرب تاني بعد لحظات.", {}
 
-    deadline = time.monotonic() + timeout_sec
+    t0 = time.monotonic()
+    deadline = t0 + timeout_sec
     try:
         while time.monotonic() < deadline:
             res_raw = await asyncio.to_thread(_fb_get, res_path)
@@ -88,7 +89,8 @@ async def send_pc_command_via_firebase(
                 if ok:
                     return True, msg or "تم التنفيذ على الكمبيوتر ✅", data
                 return False, msg or "تعذر التنفيذ على الكمبيوتر ⚠️", data
-            await asyncio.sleep(0.12)
+            elapsed = time.monotonic() - t0
+            await asyncio.sleep(0.025 if elapsed < 1.2 else (0.06 if elapsed < 4.0 else 0.12))
         return (
             False,
             "💻 الكمبيوتر غير متصل حالياً — اتأكد إن تطبيق اعملي شغال على الكمبيوتر وجرب تاني.",

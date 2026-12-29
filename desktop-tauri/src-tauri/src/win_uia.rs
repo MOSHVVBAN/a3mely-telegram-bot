@@ -107,11 +107,15 @@ fn capture_inline_frame_fields() -> (String, String) {
     (String::new(), "image/jpeg".to_string())
 }
 
-pub fn ui_read() -> (bool, String, Value) {
+pub fn ui_read_opts(include_screenshot: bool) -> (bool, String, Value) {
     match capture_native_uia_snapshot() {
         Ok(snap) => {
             let text = format_uia_snapshot(&snap.app_title, &snap.elements);
-            let (image_b64, mime) = capture_inline_frame_fields();
+            let (image_b64, mime) = if include_screenshot {
+                capture_inline_frame_fields()
+            } else {
+                (String::new(), "image/jpeg".to_string())
+            };
             (
                 true,
                 text.clone(),
@@ -126,6 +130,10 @@ pub fn ui_read() -> (bool, String, Value) {
         }
         Err(e) => (false, e, json!({})),
     }
+}
+
+pub fn ui_read() -> (bool, String, Value) {
+    ui_read_opts(true)
 }
 
 fn find_uia_element<'a>(elements: &'a [UiaElement], query: &str) -> Option<&'a UiaElement> {
@@ -234,6 +242,10 @@ fn scroll_notches(dy_px: i64) -> i64 {
 }
 
 pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
+    ui_automate_opts(steps_val, true)
+}
+
+pub fn ui_automate_opts(steps_val: &Value, include_screenshot: bool) -> (bool, String, Value) {
     let steps = if let Some(arr) = steps_val.as_array() {
         arr.clone()
     } else if let Some(s) = steps_val.as_str() {
@@ -242,7 +254,7 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
         Vec::new()
     };
     if steps.is_empty() {
-        return ui_read();
+        return ui_read_opts(include_screenshot);
     }
 
     let mut cur_snap: Option<NativeUiaSnapshot> = capture_native_uia_snapshot().ok();
@@ -370,7 +382,7 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
         log_lines.push(format!("• {}({}): {}", op, target, if ok { "OK" } else { "NOT_FOUND" }));
 
         let is_last = i + 1 >= max_steps;
-        let pause_ms = if is_last { 180 } else { 110 };
+        let pause_ms = if is_last { 95 } else { 70 };
         if let Some(abort_msg) = guard.sleep_checked(pause_ms) {
             return (false, abort_msg.to_string(), json!({ "aborted": true, "succeeded": succeeded }));
         }
@@ -392,7 +404,11 @@ pub fn ui_automate(steps_val: &Value) -> (bool, String, Value) {
     let after_snap = capture_native_uia_snapshot()
         .map(|s| format_uia_snapshot(&s.app_title, &s.elements))
         .unwrap_or_else(|_| before_snap.clone());
-    let (image_b64, mime) = capture_inline_frame_fields();
+    let (image_b64, mime) = if include_screenshot {
+        capture_inline_frame_fields()
+    } else {
+        (String::new(), "image/jpeg".to_string())
+    };
     let changed = before_snap != after_snap;
     let combined = format!(
         "STEPS_EXECUTED ({}/{}) | SCREEN_CHANGED: {}\n{}\n\nCURRENT_SCREEN:\n{}",

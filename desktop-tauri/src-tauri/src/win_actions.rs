@@ -17,7 +17,7 @@ use crate::win_notes_clip::{
     power_action,
 };
 use crate::win_shell::{has_control_chars, shell_open};
-use crate::win_uia::{ui_automate, ui_read};
+use crate::win_uia::{ui_automate_opts, ui_read_opts};
 use crate::win_web_edge::{web_hitl_handoff, web_read};
 use crate::win_workspace::{files_fetch, files_list, files_read, files_search};
 use serde_json::{json, Value};
@@ -353,14 +353,19 @@ pub fn execute_action(cfg: &AgentConfig, action: &str, params: &Value) -> (bool,
             if cfg.privacy_mode {
                 (false, "وضع الخصوصية مفعّل — أوقفه لقراءة عناصر الشاشة.".to_string(), json!({}))
             } else {
-                ui_read()
+                let inc_img = params.get("include_screenshot").and_then(|v| v.as_bool()).unwrap_or(true);
+                ui_read_opts(inc_img)
             }
         }
         "ui_automate" => {
             if cfg.privacy_mode {
                 (false, "وضع الخصوصية مفعّل — أوقفه للتنفيذ التلقائي على الشاشة.".to_string(), json!({}))
             } else {
-                ui_automate(params.get("steps").or_else(|| params.get("steps_json")).unwrap_or(&json!([])))
+                let inc_img = params.get("include_screenshot").and_then(|v| v.as_bool()).unwrap_or(true);
+                ui_automate_opts(
+                    params.get("steps").or_else(|| params.get("steps_json")).unwrap_or(&json!([])),
+                    inc_img,
+                )
             }
         }
         "self_update" => {

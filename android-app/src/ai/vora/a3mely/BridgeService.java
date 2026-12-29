@@ -40,6 +40,16 @@ public class BridgeService extends Service {
     private volatile boolean running = false;
     private volatile long lastActivityMs = 0L;
     private volatile HttpURLConnection activeConn;
+    private final java.util.Set<String> seenCmdIds = java.util.Collections.newSetFromMap(
+            new java.util.LinkedHashMap<String, Boolean>(128, 0.75f, false) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, Boolean> eldest) {
+                    return size() > 128;
+                }
+            }
+    );
+    private final java.util.concurrent.ExecutorService asyncNetExec =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
     private Thread pollThread;
     private PowerManager.WakeLock wakeLock;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -165,18 +175,18 @@ public class BridgeService extends Service {
     private long computeAdaptivePollIntervalMs() {
         long now = System.currentTimeMillis();
         long sinceActivity = now - lastActivityMs;
-        if (sinceActivity < 45_000L) {
+        if (sinceActivity < 90_000L) {
             return 80L;
         }
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         boolean screenOn = (pm == null || pm.isInteractive());
-        if (screenOn || sinceActivity < 120_000L || isFocusLockActive(this)) {
-            return 1600L;
+        if (screenOn || sinceActivity < 180_000L || isFocusLockActive(this)) {
+            return 450L;
         }
         if (sinceActivity < 600_000L) {
-            return 10_000L;
+            return 6_000L;
         }
-        return 20_000L;
+        return 15_000L;
     }
 
     void markUserActiveAndWake() {
@@ -414,14 +424,28 @@ public class BridgeService extends Service {
             JSONObject params = cmd.optJSONObject("params");
             if (params == null) params = new JSONObject();
 
-            // Delete command first so it never executes twice
-            try {
-                URL delUrl = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/cmds/" + cmdId + ".json");
-                HttpURLConnection dc = (HttpURLConnection) delUrl.openConnection();
-                dc.setRequestMethod("DELETE");
-                dc.setConnectTimeout(6000);
-                dc.getResponseCode();
-            } catch (Exception ignored) {}
+            synchronized (seenCmdIds) {
+                if (!seenCmdIds.add(cmdId)) {
+                    return;
+                }
+            }
+            // Non-blocking async DELETE so command execution starts immediately (saves 150-400ms/cmd!)
+            asyncNetExec.execute(() -> {
+                HttpURLConnection dc = null;
+                try {
+                    URL delUrl = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/cmds/" + cmdId + ".json");
+                    dc = (HttpURLConnection) delUrl.openConnection();
+                    dc.setRequestMethod("DELETE");
+                    dc.setConnectTimeout(6000);
+                    dc.setReadTimeout(6000);
+                    dc.getResponseCode();
+                } catch (Exception ignored) {
+                } finally {
+                    if (dc != null) {
+                        try { dc.disconnect(); } catch (Exception ignored) {}
+                    }
+                }
+            });
 
             DeviceExecutor.ExecResult res = executor.execute(action, params);
             String resMsg = res != null && res.message != null ? res.message : "";

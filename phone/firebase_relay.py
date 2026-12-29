@@ -8,16 +8,23 @@ import logging
 import os
 import time
 import requests
+from requests.adapters import HTTPAdapter
 
 FIREBASE_RELAY_URL = os.getenv(
     "FIREBASE_RELAY_URL",
     "https://zatona-503dc49d-default-rtdb.firebaseio.com/a3mely_relay",
 ).rstrip("/")
 
+# Persistent HTTP keep-alive session pool — eliminates repeated TCP+TLS handshakes (~80-200ms/call)
+_FB_SESSION = requests.Session()
+_FB_ADAPTER = HTTPAdapter(pool_connections=16, pool_maxsize=32)
+_FB_SESSION.mount("https://", _FB_ADAPTER)
+_FB_SESSION.mount("http://", _FB_ADAPTER)
+
 
 def _fb_put(path: str, data: dict) -> bool:
     try:
-        r = requests.put(f"{FIREBASE_RELAY_URL}/{path}.json", json=data, timeout=8)
+        r = _FB_SESSION.put(f"{FIREBASE_RELAY_URL}/{path}.json", json=data, timeout=8)
         return r.ok
     except Exception:
         logging.debug("Firebase PUT failed for %s", path, exc_info=True)
@@ -26,7 +33,7 @@ def _fb_put(path: str, data: dict) -> bool:
 
 def _fb_get(path: str):
     try:
-        r = requests.get(f"{FIREBASE_RELAY_URL}/{path}.json", timeout=8)
+        r = _FB_SESSION.get(f"{FIREBASE_RELAY_URL}/{path}.json", timeout=8)
         if r.ok:
             return r.json()
     except Exception:
@@ -36,7 +43,7 @@ def _fb_get(path: str):
 
 def _fb_delete(path: str) -> None:
     try:
-        requests.delete(f"{FIREBASE_RELAY_URL}/{path}.json", timeout=6)
+        _FB_SESSION.delete(f"{FIREBASE_RELAY_URL}/{path}.json", timeout=6)
     except Exception:
         pass
 
@@ -73,7 +80,8 @@ async def send_command_via_firebase(
     if not ok_put:
         return False, "⚠️ تعذر الاتصال حالياً — جرب تاني بعد لحظات."
 
-    deadline = time.monotonic() + timeout_sec
+    t0 = time.monotonic()
+    deadline = t0 + timeout_sec
     try:
         while time.monotonic() < deadline:
             res = await asyncio.to_thread(_fb_get, res_path)
@@ -83,7 +91,8 @@ async def send_command_via_firebase(
                 if ok:
                     return True, msg or "تم التنفيذ على الموبايل ✅"
                 return False, msg or "تعذر التنفيذ على الموبايل ⚠️"
-            await asyncio.sleep(0.06)
+            elapsed = time.monotonic() - t0
+            await asyncio.sleep(0.025 if elapsed < 1.2 else (0.055 if elapsed < 4.0 else 0.10))
         return False, "📴 موبايلك مش متصل حالياً — افتح تطبيق A3MELY | اعملي على الموبايل وجرب تاني."
     finally:
         asyncio.create_task(asyncio.to_thread(_fb_delete, cmd_path))

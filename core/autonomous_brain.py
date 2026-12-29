@@ -434,3 +434,56 @@ def decide_next_ui_action_sync(
         except Exception as exc:
             logger.debug("fast decider groq fallback failed: %s", exc)
     return {}
+
+
+def stream_next_ui_action_chunks(prompt: str, *, image_b64: str = "", mime: str = "image/jpeg", platform: str = "Windows"):
+    """Yield raw text deltas from Gemini `generate_content_stream` for incremental line execution."""
+    global _LAST_GOOD_DECIDER_MODEL
+    sys_prompt = build_freefall_system_prompt(platform)
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if api_key:
+        try:
+            import base64
+            from google.genai import types
+
+            client = _get_genai_client(api_key)
+            contents: Any = prompt
+            if image_b64:
+                try:
+                    contents = [types.Part.from_bytes(data=base64.b64decode(image_b64), mime_type=mime or "image/jpeg"), prompt]
+                except Exception:
+                    contents = prompt
+            chain = list(_get_fast_decider_model_chain())
+            if _LAST_GOOD_DECIDER_MODEL in chain:
+                chain.remove(_LAST_GOOD_DECIDER_MODEL)
+                chain.insert(0, _LAST_GOOD_DECIDER_MODEL)
+            for model_name in chain:
+                yielded = False
+                try:
+                    cfg = _build_gemini_config(types, model_name, system_instruction=sys_prompt, max_tokens=180)
+                    stream_fn = getattr(client.models, "generate_content_stream", None)
+                    it = stream_fn(model=model_name, contents=contents, config=cfg) if stream_fn else [client.models.generate_content(model=model_name, contents=contents, config=cfg)]
+                    for chunk in it:
+                        txt = getattr(chunk, "text", "") or ""
+                        if txt:
+                            yielded = True
+                            yield txt
+                    if yielded:
+                        _LAST_GOOD_DECIDER_MODEL = model_name
+                        return
+                except Exception as exc:
+                    if yielded:
+                        return
+                    logger.debug("stream decider %s failed: %s", model_name, exc)
+        except Exception as exc:
+            logger.debug("stream decider genai init failed: %s", exc)
+    if os.getenv("GROQ_API_KEY", "").strip():
+        try:
+            from core.groq_client import groq_chat_sync
+
+            raw = groq_chat_sync(system_prompt=sys_prompt, user_prompt=prompt, max_tokens=180, temperature=0.05)
+            if raw:
+                yield raw
+        except Exception as exc:
+            logger.debug("stream decider groq fallback failed: %s", exc)
+
