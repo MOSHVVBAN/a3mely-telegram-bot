@@ -135,6 +135,12 @@ function connectSocket() {
       syncDesktopPillHeight();
       return;
     }
+    if (msg.type === 'tools_done') {
+      bar?.classList.remove('is-running');
+      setCallStatus(overlay, isMuted ? 'المايك مكتوم' : '');
+      syncDesktopPillHeight();
+      return;
+    }
     if (msg.type === 'call_progress' && msg.text) {
       bar?.classList.add('is-running');
       setCallStatus(overlay, String(msg.text).slice(0, 42));

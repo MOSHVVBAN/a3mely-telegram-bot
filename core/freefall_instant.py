@@ -216,6 +216,16 @@ _WEB_APP_URLS: dict[str, str] = {
 }
 
 
+def is_open_only_goal(goal: str, app_name: str) -> bool:
+    """True when the user ONLY asked to open the app/site (no follow-up steps inside it)."""
+    g = _POLITE_PREFIX_RE.sub("", (goal or "").strip()).strip().rstrip(".!?؟")
+    if not g or not (app_name or "").strip():
+        return False
+    if _TASKY_RE.search(g):
+        return False
+    return bool(re.match(r"^(?:open|launch|start|افتح(?:لي)?|شغّل(?:لي)?|شغل(?:لي)?)\s+.+$", g, re.I)) and len(g.split()) <= 4
+
+
 def resolve_site_fallback_url(target_name: str) -> str:
     """Resolve a web app / website name (Arabic or English) to its URL when not installed as a native app."""
     raw = (target_name or "").strip()

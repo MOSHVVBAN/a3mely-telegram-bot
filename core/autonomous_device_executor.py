@@ -23,6 +23,7 @@ from core.autonomous_brain import (
 )
 from core.freefall_commands import OPEN_AGAIN_COOLDOWN_S, STILL_VERBS
 from core.freefall_instant import (
+    is_open_only_goal,
     match_instant_command,
     open_android_app_smart as _open_app_smart,
     resolve_site_fallback_url as _resolve_site_fallback_url,
@@ -334,6 +335,9 @@ async def run_autonomous_mobile_task(
                 return False, open_msg or f"تعذر فتح {target_app} على الموبايل."
         else:
             history.append(f"Opened mobile app: {target_app}")
+        if is_open_only_goal(clean_goal, target_app):
+            await _emit_progress(user_id, "")
+            return True, f"تم فتح {target_app} ✅"
 
     async def _read_mobile() -> tuple[bool, str]:
         return await send_command_to_phone(user_id, "screen_read", {}, timeout_sec=12.0)
@@ -432,6 +436,9 @@ async def run_autonomous_pc_task(
                 return False, open_msg or f"تعذر فتح {target_app} على الكمبيوتر."
         else:
             history.append(f"Opened Windows app: {target_app}")
+        if is_open_only_goal(clean_goal, target_app):
+            await _emit_progress(user_id, "")
+            return True, f"تم فتح {target_app} ✅"
 
     def _stash_inline(pay: dict[str, Any]) -> None:
         b64 = str((pay or {}).get("image_b64") or "").strip()

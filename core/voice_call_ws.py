@@ -402,6 +402,13 @@ def build_voice_call_router() -> APIRouter:
                                     ]
                                     if failed_msgs:
                                         await websocket.send_json({"type": "call_feedback", "ok": False, "message": failed_msgs[0][:160]})
+                                    elif all_control:
+                                        ok_summary = next(
+                                            (r.split("\n")[0].strip() for fr in fn_resps if (r := str((fr.get("response") or {}).get("result") or "").strip()) and not r.startswith("APP:")),
+                                            "",
+                                        )
+                                        if ok_summary:
+                                            await websocket.send_json({"type": "call_feedback", "ok": True, "message": ok_summary[:120]})
                                     if all_control and not failed_msgs and not session_state.get("last_user_wants_voice") and session_state.get("call_mode") != "guide":
                                         session_state["suppress_audio"] = True
                                         for fr in fn_resps:
@@ -414,6 +421,8 @@ def build_voice_call_router() -> APIRouter:
                             finally:
                                 session_state["tool_busy"] = False
                                 session_state["audio_pause_until"] = time.monotonic() + 0.35
+                                try: await websocket.send_json({"type": "tools_done"})
+                                except Exception: pass
                 except Exception as exc:
                     code = getattr(exc, "code", None) or getattr(getattr(exc, "rcvd", None), "code", None)
                     logger.warning("voice_call gemini_to_client ended (model=%s, code=%s): %s", model_name, code, exc)
