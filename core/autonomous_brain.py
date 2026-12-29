@@ -19,6 +19,7 @@ from core.freefall_commands import parse_freefall_lines
 logger = logging.getLogger("a3mely.autonomous_brain")
 
 _GENAI_CLIENT_CACHE: dict[str, Any] = {}
+_LAST_GOOD_DECIDER_MODEL: str = ""
 THINKING_HEADROOM = 2048
 
 
@@ -351,10 +352,31 @@ def decide_next_ui_action_sync(
     platform: str = "Windows",
     screen_dims: tuple[int, int] = (1000, 1000),
 ) -> dict[str, Any]:
-    """Freefall-grade Ultra-Fast Line-Command Decider with lowest-latency Gemini thinking config."""
+    """Ultra-Fast Freefall Line-Command Decider:
+    - Text-only UI tree -> Groq LPU FIRST (~180-300ms!), Gemini fallback.
+    - Multimodal (with screenshot) -> Cached fastest Gemini model with minimal/zero thinking.
+    """
+    global _LAST_GOOD_DECIDER_MODEL
     sys_prompt = build_freefall_system_prompt(platform)
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
 
+    # FAST PATH: Text-only UI tree -> Groq LPU (~200ms vs 1200ms on Gemini!)
+    if not image_b64 and os.getenv("GROQ_API_KEY", "").strip():
+        try:
+            from core.groq_client import groq_chat_sync
+
+            raw = groq_chat_sync(
+                system_prompt=sys_prompt,
+                user_prompt=prompt,
+                max_tokens=160,
+                temperature=0.05,
+            )
+            parsed = _parse_decider_reply(raw or "", platform, screen_dims)
+            if parsed.get("status"):
+                return parsed
+        except Exception as exc:
+            logger.debug("fast decider groq-first failed: %s", exc)
+
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if api_key:
         try:
             import base64
@@ -372,47 +394,53 @@ def decide_next_ui_action_sync(
                 except Exception:
                     contents = prompt
 
-            for model_name in _get_fast_decider_model_chain():
+            chain = list(_get_fast_decider_model_chain())
+            if _LAST_GOOD_DECIDER_MODEL and _LAST_GOOD_DECIDER_MODEL in chain:
+                chain.remove(_LAST_GOOD_DECIDER_MODEL)
+                chain.insert(0, _LAST_GOOD_DECIDER_MODEL)
+
+            for model_name in chain:
                 try:
                     cfg = _build_gemini_config(
                         types,
                         model_name,
                         system_instruction=sys_prompt,
-                        max_tokens=220,
+                        max_tokens=180,
                         json_mode=False,
                     )
                     try:
                         resp = client.models.generate_content(model=model_name, contents=contents, config=cfg)
                     except Exception as first_exc:
-                        # Freefall retry: drop thinking_config once if HTTP 400 rejects it
                         if "400" in str(first_exc) and getattr(cfg, "thinking_config", None) is not None:
                             cfg_plain = types.GenerateContentConfig(
                                 system_instruction=sys_prompt,
-                                max_output_tokens=220,
+                                max_output_tokens=180,
                             )
                             resp = client.models.generate_content(model=model_name, contents=contents, config=cfg_plain)
                         else:
                             raise
                     parsed = _parse_decider_reply(getattr(resp, "text", "") or "", platform, screen_dims)
                     if parsed.get("status"):
+                        _LAST_GOOD_DECIDER_MODEL = model_name
                         return parsed
                 except Exception as exc:
                     logger.debug("fast decider %s failed: %s", model_name, exc)
         except Exception as exc:
             logger.debug("fast decider genai init failed: %s", exc)
 
-    try:
-        from core.groq_client import groq_chat_sync
+    if image_b64 and os.getenv("GROQ_API_KEY", "").strip():
+        try:
+            from core.groq_client import groq_chat_sync
 
-        raw = groq_chat_sync(
-            system_prompt=sys_prompt,
-            user_prompt=prompt,
-            max_tokens=200,
-            temperature=0.1,
-        )
-        parsed = _parse_decider_reply(raw or "", platform, screen_dims)
-        if parsed.get("status"):
-            return parsed
-    except Exception as exc:
-        logger.debug("fast decider groq fallback failed: %s", exc)
+            raw = groq_chat_sync(
+                system_prompt=sys_prompt,
+                user_prompt=prompt,
+                max_tokens=180,
+                temperature=0.05,
+            )
+            parsed = _parse_decider_reply(raw or "", platform, screen_dims)
+            if parsed.get("status"):
+                return parsed
+        except Exception as exc:
+            logger.debug("fast decider groq fallback failed: %s", exc)
     return {}

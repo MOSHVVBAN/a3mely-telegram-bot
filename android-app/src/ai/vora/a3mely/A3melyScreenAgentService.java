@@ -472,28 +472,28 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 }
                 log.append("• ").append(op).append("(").append(target).append("): ").append(ok ? "OK" : "NOT_FOUND").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(Math.max(180, Math.min(waitMs, 1500)));
+                sleepQuiet(Math.max(110, Math.min(waitMs, 1000)));
                 continue;
             }
             if ("long_click".equals(op) || "long_press".equals(op)) {
                 boolean ok = clickMatchingNode(svc, target, true);
                 log.append("• long_click(").append(target).append("): ").append(ok ? "OK" : "NOT_FOUND").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(Math.max(260, Math.min(waitMs, 1500)));
+                sleepQuiet(Math.max(180, Math.min(waitMs, 1000)));
                 continue;
             }
             if ("tap_xy".equals(op) || "double_xy".equals(op) || "long_xy".equals(op)) {
                 int x = st.optInt("x", -1);
                 int y = st.optInt("y", -1);
-                long dur = "long_xy".equals(op) ? 620L : 70L;
+                long dur = "long_xy".equals(op) ? 580L : 60L;
                 boolean ok = x >= 0 && y >= 0 && dispatchTapGesture(svc, x, y, dur);
                 if (ok && "double_xy".equals(op)) {
-                    sleepQuiet(70);
-                    dispatchTapGesture(svc, x, y, 70L);
+                    sleepQuiet(60);
+                    dispatchTapGesture(svc, x, y, 60L);
                 }
                 log.append("• ").append(op).append("(").append(x).append(",").append(y).append("): ").append(ok ? "OK" : "FAIL").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(Math.max(180, Math.min(waitMs, 1500)));
+                sleepQuiet(Math.max(110, Math.min(waitMs, 1000)));
                 continue;
             }
             if ("swipe".equals(op) || "drag".equals(op)) {
@@ -514,14 +514,14 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 log.append("• type(").append(target.isEmpty() ? "active_input" : target).append("): ")
                         .append(ok ? "OK" : "NO_EDIT_FIELD").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(submit ? 340 : 180);
+                sleepQuiet(submit ? 200 : 110);
                 continue;
             }
             if ("enter".equals(op) || "submit".equals(op)) {
                 boolean ok = pressImeEnterOnFocused(svc);
                 log.append("• enter: ").append(ok ? "OK" : "FAIL").append("\n");
                 if (ok) succeeded++;
-                sleepQuiet(320);
+                sleepQuiet(190);
                 continue;
             }
             if ("read".equals(op)) {

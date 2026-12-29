@@ -317,6 +317,23 @@ public class DeviceExecutor {
                 case "screen_read":
                 case "ui_read":
                     return A3melyScreenAgentService.readScreenSnapshot();
+                case "open_and_read": {
+                    ExecResult openRes = openApp(ctx, params);
+                    if (!openRes.ok) {
+                        return openRes;
+                    }
+                    // Local 80ms settle poll inside Android (ZERO Firebase round-trips!)
+                    long deadline = System.currentTimeMillis() + 1800L;
+                    ExecResult snap = A3melyScreenAgentService.readScreenSnapshot();
+                    while (System.currentTimeMillis() < deadline) {
+                        if (snap.ok && snap.message != null && !snap.message.contains("APP: ai.vora.a3mely") && snap.message.contains("[#")) {
+                            break;
+                        }
+                        try { Thread.sleep(90L); } catch (InterruptedException ignored) { break; }
+                        snap = A3melyScreenAgentService.readScreenSnapshot();
+                    }
+                    return snap.ok ? snap : openRes;
+                }
                 case "screen_capture":
                     return A3melyScreenAgentService.captureScreenSnapshot();
                 case "unlock_phone":

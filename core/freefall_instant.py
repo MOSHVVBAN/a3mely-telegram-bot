@@ -250,8 +250,10 @@ def resolve_site_fallback_url(target_name: str) -> str:
     return ""
 
 
-async def open_android_app_smart(user_id: int, app_name: str) -> tuple[bool, str]:
-    """Open an Android app by package hint or InstalledAppsHelper fuzzy discovery."""
+async def open_android_app_smart(user_id: int, app_name: str, *, also_read: bool = False) -> tuple[bool, str]:
+    """Open an Android app by package hint or InstalledAppsHelper fuzzy discovery.
+    When `also_read=True`, uses 1-hop `open_and_read` (eliminates 2-3 Firebase settle polls!).
+    """
     from phone.android_bridge import send_command_to_phone
 
     pkg_hint = ""
@@ -261,12 +263,18 @@ async def open_android_app_smart(user_id: int, app_name: str) -> tuple[bool, str
     except Exception:
         pass
 
+    cmd = "open_and_read" if also_read else "open_app"
     params = {"label": app_name, "app_name": app_name, "query": app_name}
     if pkg_hint:
         params["package"] = pkg_hint
-    ok, msg = await send_command_to_phone(user_id, "open_app", params, timeout_sec=12.0)
+    ok, msg = await send_command_to_phone(user_id, cmd, params, timeout_sec=12.0)
     if ok:
         return True, msg
+    if also_read and "غير معروف" in (msg or ""):
+        # Backward compatibility with older APK < v79
+        ok_fb, msg_fb = await send_command_to_phone(user_id, "open_app", params, timeout_sec=12.0)
+        if ok_fb:
+            return True, msg_fb
     ok_f, found = await send_command_to_phone(user_id, "find_apps", {"query": app_name}, timeout_sec=12.0)
     if ok_f and found:
         q_low, best_pkg = app_name.strip().lower(), ""
@@ -279,7 +287,7 @@ async def open_android_app_smart(user_id: int, app_name: str) -> tuple[bool, str
                 best_pkg = m.group(1)
                 break
         if best_pkg:
-            ok2, msg2 = await send_command_to_phone(user_id, "open_app", {"package": best_pkg, "label": app_name}, timeout_sec=12.0)
+            ok2, msg2 = await send_command_to_phone(user_id, cmd, {"package": best_pkg, "label": app_name}, timeout_sec=12.0)
             if ok2:
                 return True, msg2
     return False, msg

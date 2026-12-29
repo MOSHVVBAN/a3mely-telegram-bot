@@ -311,24 +311,27 @@ async def run_autonomous_mobile_task(
             if "ACCESSIBILITY_REQUIRED" in res_i:
                 return False, res_i
 
+    prefetched_screen = ""
     if (app_name or "").strip():
         target_app = app_name.strip()
         await _emit_progress(user_id, f"بفتح {target_app}...")
-        ok_open, open_msg = await _open_app_smart(user_id, target_app)
+        want_open_only = is_open_only_goal(clean_goal, target_app)
+        ok_open, open_msg = await _open_app_smart(user_id, target_app, also_read=(not want_open_only))
         if not ok_open:
-            # Website fallback (e.g. Gemini, ChatGPT, YouTube, Gmail -> open in browser!)
             fallback_url = _resolve_site_fallback_url(target_app)
             if fallback_url:
                 ok_u, msg_u = await send_command_to_phone(user_id, "open_url", {"url": fallback_url}, timeout_sec=10.0)
                 if ok_u:
                     ok_open, open_msg = True, msg_u
                     history.append(f"Opened website on mobile: {fallback_url}")
-                    await asyncio.sleep(1.2)
+                    await asyncio.sleep(0.9)
             if not ok_open:
                 return False, open_msg or f"تعذر فتح {target_app} على الموبايل."
         else:
             history.append(f"Opened mobile app: {target_app}")
-        if is_open_only_goal(clean_goal, target_app):
+            if "ELEMENTS:" in (open_msg or ""):
+                prefetched_screen = open_msg
+        if want_open_only:
             await _emit_progress(user_id, "")
             return True, f"تم فتح {target_app} ✅"
 
@@ -346,12 +349,15 @@ async def run_autonomous_mobile_task(
             return False, "", "image/jpeg", (0, 0)
         return _parse_mobile_screenshot(msg_c)
 
-    ok_read, screen_text = await _wait_until_settled(
-        _read_mobile,
-        "APP: ai.vora.a3mely" if (app_name or "").strip() else "",
-        abort_ev,
-        max_wait_sec=2.4,
-    )
+    if prefetched_screen:
+        ok_read, screen_text = True, prefetched_screen
+    else:
+        ok_read, screen_text = await _wait_until_settled(
+            _read_mobile,
+            "APP: ai.vora.a3mely" if (app_name or "").strip() else "",
+            abort_ev,
+            max_wait_sec=2.0,
+        )
     if not ok_read:
         return False, screen_text or "تعذر قراءة شاشة الموبايل."
     if "ACCESSIBILITY_REQUIRED" in screen_text:
