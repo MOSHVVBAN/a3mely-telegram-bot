@@ -9,6 +9,7 @@ from core.autonomous_brain import (
     _parse_decider_reply,
     _default_thinking_config,
     _supports_temperature,
+    extract_send_signature,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -71,6 +72,11 @@ class TestFreefallControl(unittest.TestCase):
         self.assertEqual(resolve_site_fallback_url("جيميناي"), "https://gemini.google.com")
         self.assertEqual(resolve_site_fallback_url("Gemini"), "https://gemini.google.com")
         self.assertEqual(resolve_site_fallback_url("ChatGPT"), "https://chatgpt.com")
+        # Search submit must NEVER be mistaken for a final message send
+        _, is_search_send = extract_send_signature([{"op": "type", "target": "#2 Search", "text": "earbuds", "submit": True}])
+        self.assertFalse(is_search_send)
+        _, is_real_send = extract_send_signature([{"op": "click", "target": "Send"}])
+        self.assertTrue(is_real_send)
         # Multi-step tasky goals must NOT match instant commands
         self.assertIsNone(match_instant_command("انزل تحت وافتح أول فيديو", "Windows"))
         self.assertIsNone(match_instant_command("scroll down and click send", "Windows"))

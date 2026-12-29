@@ -97,10 +97,10 @@ async def _run_unified_ui_loop(
     initial_screen: str,
     history: list[str],
     abort_ev: asyncio.Event,
-    max_steps: int = 8,
-    budget_sec: float = 38.0,
+    max_steps: int = 14,
+    budget_sec: float = 75.0,
 ) -> tuple[bool, str]:
-    deadline = time.monotonic() + max(12.0, min(budget_sec, 52.0))
+    deadline = time.monotonic() + max(15.0, min(budget_sec, 95.0))
     current_screen = _extract_current_screen(initial_screen)
     stagnant_count = 0
     replan_used = False
@@ -112,7 +112,7 @@ async def _run_unified_ui_loop(
     is_windows = "windows" in platform.lower()
 
     roadmap = ""
-    for step_idx in range(1, max(1, min(max_steps, 10)) + 1):
+    for step_idx in range(1, max(1, min(max_steps, 16)) + 1):
         if abort_ev.is_set():
             return False, "تم إيقاف المهمة فوراً بناءً على طلبك."
         if time.monotonic() >= deadline:
@@ -126,13 +126,10 @@ async def _run_unified_ui_loop(
                 roadmap = fresh_map
                 history.append("Re-planned strategy after stuck screen.")
 
-        # Freefall Visual Grounding:
-        # On Windows (<25ms GDI) ALWAYS attach screenshot; on Android attach on Turn 1, sparse tree, or recovery so icons/reactions/chats are always visible!
+        # Freefall Visual Grounding: attach live screenshot on EVERY turn (both Windows & Android)
+        # so popups, reaction bars, filters, product cards, and icon buttons are ALWAYS visible!
         img_b64, img_mime, screen_dims = "", "image/jpeg", (1000, 1000) if is_windows else (0, 0)
-        want_vision = capture_fn is not None and (
-            is_windows or step_idx == 1 or _is_ui_tree_sparse(current_screen) or stagnant_count >= 1
-        )
-        if want_vision:
+        if capture_fn is not None:
             try:
                 cap_ok, cap_b64, cap_mime, cap_dims = await capture_fn()
                 if cap_ok and cap_b64:
@@ -296,8 +293,8 @@ async def run_autonomous_mobile_task(
     goal: str,
     *,
     app_name: str = "",
-    max_steps: int = 7,
-    budget_sec: float = 34.0,
+    max_steps: int = 14,
+    budget_sec: float = 75.0,
 ) -> tuple[bool, str]:
     """Autonomously accomplish a multi-step goal inside ANY Android app via Accessibility."""
     clean_goal = (goal or "").strip()
@@ -389,8 +386,8 @@ async def run_autonomous_pc_task(
     goal: str,
     *,
     app_name: str = "",
-    max_steps: int = 7,
-    budget_sec: float = 34.0,
+    max_steps: int = 14,
+    budget_sec: float = 75.0,
 ) -> tuple[bool, str]:
     """Autonomously accomplish a multi-step goal inside ANY Windows PC app via UI Automation."""
     clean_goal = (goal or "").strip()

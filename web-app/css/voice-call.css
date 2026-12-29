@@ -279,6 +279,11 @@
   background: rgba(185, 28, 28, 0.94);
 }
 
+.vc-feedback-toast.is-question {
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+}
+
 .vc-float-meta {
   width: 100%;
   display: flex;

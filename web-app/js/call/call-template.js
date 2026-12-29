@@ -69,17 +69,19 @@ export function showCallFeedback(overlay, text, isErr = false) {
   if (!clean || clean.startsWith('APP:') || clean.includes('ELEMENTS:') || clean.startsWith('STEPS_EXECUTED')) {
     return;
   }
+  const isQuestion = /[?؟]/.test(clean);
   try {
     window.A3melyAndroid?.updateCallStatus?.(clean.slice(0, 48), !!isErr);
   } catch (_) {}
   if (!el) return;
-  el.textContent = clean.slice(0, 140);
+  el.textContent = clean.slice(0, 180);
   el.classList.toggle('is-err', !!isErr);
+  el.classList.toggle('is-question', !isErr && isQuestion);
   el.classList.add('is-visible');
   clearTimeout(_feedbackTimer);
   _feedbackTimer = setTimeout(() => {
-    el.classList.remove('is-visible');
-  }, isErr ? 5500 : 3000);
+    el.classList.remove('is-visible', 'is-question');
+  }, isErr ? 5500 : (isQuestion ? 10000 : 4200));
 }
 
 export function updateWaveBars(overlay, rms) {

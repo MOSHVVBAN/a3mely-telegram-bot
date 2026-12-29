@@ -349,6 +349,21 @@ public class A3melyScreenAgentService extends AccessibilityService {
         }
         String pkg = root.getPackageName() != null ? root.getPackageName().toString() : "unknown";
         List<NodeEntry> entries = new ArrayList<>();
+        // Freefall layer priority: include higher-layer popups/reaction bars of the same app FIRST
+        try {
+            List<AccessibilityWindowInfo> wins = svc.getWindows();
+            if (wins != null) {
+                for (AccessibilityWindowInfo w : wins) {
+                    if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                    AccessibilityNodeInfo wr = w.getRoot();
+                    if (wr == null || wr.equals(root)) continue;
+                    String wpkg = wr.getPackageName() != null ? wr.getPackageName().toString() : "";
+                    if (pkg.equals(wpkg)) {
+                        collectVisibleNodes(wr, entries, 0);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
         collectVisibleNodes(root, entries, 0);
 
         StringBuilder sb = new StringBuilder();

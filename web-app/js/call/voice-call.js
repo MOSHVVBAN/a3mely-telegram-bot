@@ -26,6 +26,8 @@ let pingInterval = null;
 let pillResizeObserver = null;
 let usingNativeMic = false;
 let aiSpeakingUntil = 0;
+let aiTurnText = '';
+const SILENT_TEXT_REPLY = true;
 
 function stopPing() {
   if (pingInterval) {
@@ -100,25 +102,30 @@ function connectSocket() {
     }
     if (msg.type === 'audio' && msg.data) {
       bar?.classList.remove('is-running');
-      const approxBytes = Math.floor((String(msg.data).length * 3) / 4);
-      const chunkMs = Math.max(80, Math.round((approxBytes / 48000) * 1000));
-      aiSpeakingUntil = Math.max(aiSpeakingUntil, Date.now()) + chunkMs;
-      audioEngine?.playPcmBase64(msg.data);
+      if (!SILENT_TEXT_REPLY) {
+        const approxBytes = Math.floor((String(msg.data).length * 3) / 4);
+        const chunkMs = Math.max(80, Math.round((approxBytes / 48000) * 1000));
+        aiSpeakingUntil = Math.max(aiSpeakingUntil, Date.now()) + chunkMs;
+        audioEngine?.playPcmBase64(msg.data);
+      }
       return;
     }
     if (msg.type === 'interrupted') {
       aiSpeakingUntil = 0;
+      aiTurnText = '';
       audioEngine?.interruptPlayback();
-      setCallStatus(overlay, 'بيستمعلك...');
+      setCallStatus(overlay, 'بيسمعك...');
       return;
     }
     if (msg.type === 'user_transcript' && msg.text) {
       appendCallCaption(overlay, 'user', msg.text);
-      syncDesktopPillHeight();
       return;
     }
     if (msg.type === 'ai_transcript' && msg.text) {
-      appendCallCaption(overlay, 'ai', msg.text);
+      const piece = String(msg.text || '');
+      const needsSp = aiTurnText && !/[\s\n]$/.test(aiTurnText) && !/^[\s.,،؟!]/.test(piece);
+      aiTurnText = (aiTurnText + (needsSp ? ' ' : '') + piece).trim();
+      showCallFeedback(overlay, aiTurnText, false);
       syncDesktopPillHeight();
       return;
     }
@@ -152,6 +159,10 @@ function connectSocket() {
     if (msg.type === 'turn_complete') {
       bar?.classList.remove('is-running');
       finishCallCaptionTurn(overlay);
+      if (aiTurnText) {
+        showCallFeedback(overlay, aiTurnText, false);
+        aiTurnText = '';
+      }
       setCallStatus(overlay, isMuted ? 'المايك مكتوم' : '');
       syncDesktopPillHeight();
       return;
