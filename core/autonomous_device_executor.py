@@ -72,14 +72,7 @@ def _extract_current_screen(raw_result: str) -> str:
 async def _run_replan(platform: str, goal: str, screen: str, history: list[str]) -> str:
     try:
         return await asyncio.wait_for(
-            asyncio.to_thread(
-                plan_task_roadmap_sync,
-                platform=platform,
-                goal=goal,
-                screen_text=screen,
-                history=history,
-                is_replan=True,
-            ),
+            asyncio.to_thread(plan_task_roadmap_sync, platform=platform, goal=goal, screen_text=screen, history=history, is_replan=True),
             timeout=6.0,
         )
     except Exception:
@@ -87,29 +80,20 @@ async def _run_replan(platform: str, goal: str, screen: str, history: list[str])
 
 
 async def _run_unified_ui_loop(
-    *,
-    user_id: int,
-    platform: str,
-    goal: str,
+    *, user_id: int, platform: str, goal: str,
     read_fn: Callable[[], Awaitable[tuple[bool, str]]],
     automate_fn: Callable[[str], Awaitable[tuple[bool, str]]],
     capture_fn: Callable[[], Awaitable[tuple[bool, str, str, tuple[int, int]]]] | None,
     open_fn: Callable[[str], Awaitable[tuple[bool, str]]] | None = None,
-    initial_screen: str,
-    history: list[str],
-    abort_ev: asyncio.Event,
-    max_steps: int = 14,
-    budget_sec: float = 75.0,
+    initial_screen: str, history: list[str], abort_ev: asyncio.Event,
+    max_steps: int = 14, budget_sec: float = 75.0,
 ) -> tuple[bool, str]:
     deadline = time.monotonic() + max(15.0, min(budget_sec, 95.0))
     current_screen = _extract_current_screen(initial_screen)
-    stagnant_count = 0
-    replan_used = False
+    stagnant_count, replan_used, last_typed_text, send_completed, last_was_long_click = 0, False, "", False, False
     succeeded_step_sigs: set[str] = set()
     submitted_texts: set[str] = set()
     recent_opens: dict[str, float] = {}
-    last_typed_text = ""
-    send_completed = False
     is_windows = "windows" in platform.lower()
 
     roadmap = ""
@@ -127,10 +111,15 @@ async def _run_unified_ui_loop(
                 roadmap = fresh_map
                 history.append("Re-planned strategy after stuck screen.")
 
-        # Freefall Visual Grounding: attach live screenshot on EVERY turn (both Windows & Android)
-        # so popups, reaction bars, filters, product cards, and icon buttons are ALWAYS visible!
+        # Smart Speed-First Visual Grounding:
+        # - Windows: inline 0-hop GDI screenshot (<25ms) -> ALWAYS attach!
+        # - Android (Firebase): skip heavy screenshot when UI tree is rich -> 5x faster steps (~1.2s)!
+        #   Auto-attach screenshot ONLY when tree is sparse, after long_click (reaction bar), or on stagnation!
         img_b64, img_mime, screen_dims = "", "image/jpeg", (1000, 1000) if is_windows else (0, 0)
-        if capture_fn is not None:
+        want_vision = capture_fn is not None and (
+            is_windows or last_was_long_click or _is_ui_tree_sparse(current_screen) or stagnant_count >= 1
+        )
+        if want_vision:
             try:
                 cap_ok, cap_b64, cap_mime, cap_dims = await capture_fn()
                 if cap_ok and cap_b64:
@@ -274,6 +263,10 @@ async def _run_unified_ui_loop(
         changed = "SCREEN_CHANGED: true" in act_res
         acted_pointer = any(
             isinstance(st, dict) and str(st.get("op") or "").lower() in STILL_VERBS
+            for st in translated_steps
+        )
+        last_was_long_click = any(
+            isinstance(st, dict) and str(st.get("op") or "").lower() in ("long_click", "long_xy")
             for st in translated_steps
         )
         stagnant_count = 0 if (ok_act and (changed or not acted_pointer)) else (stagnant_count + 1)

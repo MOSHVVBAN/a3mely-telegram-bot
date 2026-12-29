@@ -53,7 +53,7 @@ public class A3melyWebAppActivity extends Activity {
 
     private static final String APP_URL = "https://a3mely-ai.vercel.app/";
     private static final String TRUSTED_HOST = "a3mely-ai.vercel.app";
-    private static final int APP_VERSION_CODE = 76;
+    private static final int APP_VERSION_CODE = 77;
     private static final int REQ_MEDIA_PERMS = 4091;
     private static final String KEY_OVERLAY_ENABLED = FloatingVoiceService.KEY_BUBBLE_ENABLED;
     private volatile boolean callActive = false;
@@ -614,6 +614,13 @@ public class A3melyWebAppActivity extends Activity {
         public void updateCallStatus(String text, boolean isErr) {
             if (isTrustedAppUrl(host.currentLoadedUrl)) {
                 FloatingVoiceService.updateLiveStatus(text, isErr);
+            }
+        }
+
+        @JavascriptInterface
+        public void showCallFeedback(String text, boolean isErr) {
+            if (isTrustedAppUrl(host.currentLoadedUrl)) {
+                FloatingVoiceService.showOverlayFeedback(text, isErr);
             }
         }
 

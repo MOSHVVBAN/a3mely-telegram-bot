@@ -39,7 +39,13 @@ public class FloatingVoiceService extends Service {
     private boolean callCollapsed = false;
     private static volatile FloatingVoiceService liveInstance;
     private android.widget.EditText liveInputView;
+    private android.widget.TextView liveFeedbackBanner;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable hideFeedbackRunnable = () -> {
+        if (liveFeedbackBanner != null) {
+            liveFeedbackBanner.setVisibility(View.GONE);
+        }
+    };
 
     public static void updateLiveStatus(final String text, final boolean isErr) {
         final FloatingVoiceService svc = liveInstance;
@@ -49,6 +55,27 @@ public class FloatingVoiceService extends Service {
                 svc.liveInputView.setHint((text == null || text.trim().isEmpty()) ? "بيسمعك..." : text.trim());
                 svc.liveInputView.setHintTextColor(Color.parseColor(isErr ? "#DC2626" : "#52525B"));
             }
+        });
+    }
+
+    public static void showOverlayFeedback(final String text, final boolean isErr) {
+        final FloatingVoiceService svc = liveInstance;
+        if (svc == null || text == null || text.trim().isEmpty()) return;
+        final String clean = text.trim();
+        final boolean isQuestion = clean.contains("؟") || clean.contains("?");
+        svc.uiHandler.post(() -> {
+            if (svc.liveFeedbackBanner == null) return;
+            svc.liveFeedbackBanner.setText(clean.length() > 140 ? clean.substring(0, 140) : clean);
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(14f * svc.getResources().getDisplayMetrics().density);
+            bg.setColor(Color.parseColor(isErr ? "#EEB91C1C" : "#EB18181B"));
+            if (!isErr && isQuestion) {
+                bg.setStroke(Math.round(1.5f * svc.getResources().getDisplayMetrics().density), Color.parseColor("#38BDF8"));
+            }
+            svc.liveFeedbackBanner.setBackground(bg);
+            svc.liveFeedbackBanner.setVisibility(View.VISIBLE);
+            svc.uiHandler.removeCallbacks(svc.hideFeedbackRunnable);
+            svc.uiHandler.postDelayed(svc.hideFeedbackRunnable, isErr ? 5500L : (isQuestion ? 9500L : 4000L));
         });
     }
 
@@ -110,6 +137,10 @@ public class FloatingVoiceService extends Service {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (wm == null) return;
         float d = getResources().getDisplayMetrics().density;
+
+        android.widget.LinearLayout container = new android.widget.LinearLayout(this);
+        container.setOrientation(android.widget.LinearLayout.VERTICAL);
+        container.setGravity(Gravity.CENTER_HORIZONTAL);
 
         android.widget.LinearLayout pill = new android.widget.LinearLayout(this);
         pill.setOrientation(android.widget.LinearLayout.HORIZONTAL);
@@ -173,7 +204,7 @@ public class FloatingVoiceService extends Service {
         input.setOnTouchListener((v, ev) -> {
             if (ev.getAction() == MotionEvent.ACTION_DOWN) {
                 lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-                try { wm.updateViewLayout(pill, lp); } catch (Exception ignored) {}
+                try { wm.updateViewLayout(container, lp); } catch (Exception ignored) {}
                 input.requestFocus();
             }
             return false;
@@ -185,7 +216,7 @@ public class FloatingVoiceService extends Service {
                 input.setText("");
             }
             lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-            try { wm.updateViewLayout(pill, lp); } catch (Exception ignored) {}
+            try { wm.updateViewLayout(container, lp); } catch (Exception ignored) {}
             return true;
         });
 
@@ -195,7 +226,7 @@ public class FloatingVoiceService extends Service {
             miniBtn.setVisibility(View.GONE);
             stopBtn.setVisibility(View.GONE);
             lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-            try { wm.updateViewLayout(pill, lp); } catch (Exception ignored) {}
+            try { wm.updateViewLayout(container, lp); } catch (Exception ignored) {}
         });
 
         orb.setOnClickListener(v -> {
@@ -215,10 +246,27 @@ public class FloatingVoiceService extends Service {
             A3melyWebAppActivity.triggerCallStop();
             stopSelf();
         });
-        pill.setOnTouchListener(new BubbleTouchListener(this, wm, lp, Math.round(44 * d), d));
-        bubbleView = pill;
+        android.widget.TextView banner = new android.widget.TextView(this);
+        banner.setTextColor(Color.WHITE);
+        banner.setTextSize(12f);
+        banner.setGravity(Gravity.CENTER);
+        banner.setMaxLines(3);
+        banner.setPadding(Math.round(12 * d), Math.round(6 * d), Math.round(12 * d), Math.round(6 * d));
+        banner.setVisibility(View.GONE);
+        liveFeedbackBanner = banner;
+
+        container.addView(pill);
+        android.widget.LinearLayout.LayoutParams blp = new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        blp.topMargin = Math.round(5 * d);
+        container.addView(banner, blp);
+
+        container.setOnTouchListener(new BubbleTouchListener(this, wm, lp, Math.round(44 * d), d));
+        bubbleView = container;
         try {
-            wm.addView(pill, lp);
+            wm.addView(container, lp);
         } catch (Exception ignored) {
             bubbleView = null;
         }

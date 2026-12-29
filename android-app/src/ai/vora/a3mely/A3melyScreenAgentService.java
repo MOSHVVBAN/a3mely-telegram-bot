@@ -845,14 +845,14 @@ public class A3melyScreenAgentService extends AccessibilityService {
                                     int origH = hwBmp.getHeight();
                                     swBmp = hwBmp.copy(Bitmap.Config.ARGB_8888, false);
                                     Bitmap src = swBmp != null ? swBmp : hwBmp;
-                                    int maxW = 720;
+                                    int maxW = 520;
                                     if (origW > maxW && origW > 0) {
                                         int targetH = Math.max(1, (int) Math.round(origH * (maxW / (double) origW)));
                                         scaled = Bitmap.createScaledBitmap(src, maxW, targetH, true);
                                         src = scaled;
                                     }
                                     ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                                    src.compress(Bitmap.CompressFormat.JPEG, 62, baos);
+                                    src.compress(Bitmap.CompressFormat.JPEG, 50, baos);
                                     String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
                                     outRef.set("SCREENSHOT_B64:" + origW + "x" + origH + ":" + b64);
                                 } else {

@@ -71,7 +71,7 @@ export function showCallFeedback(overlay, text, isErr = false) {
   }
   const isQuestion = /[?؟]/.test(clean);
   try {
-    window.A3melyAndroid?.updateCallStatus?.(clean.slice(0, 48), !!isErr);
+    window.A3melyAndroid?.showCallFeedback?.(clean.slice(0, 150), !!isErr);
   } catch (_) {}
   if (!el) return;
   el.textContent = clean.slice(0, 180);
