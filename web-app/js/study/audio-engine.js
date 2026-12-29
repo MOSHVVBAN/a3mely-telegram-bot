@@ -70,11 +70,19 @@ export class StudyAudioEngine {
     this.activeSources = new Set();
     this.speakingTimer = null;
     this.lastVoiceAt = 0;
+    this.destroyed = false;
   }
 
   async startMic() {
+    if (this.destroyed) return;
+    // Stop any previous leaked mic stream before opening a new one
+    if (this.micStream) {
+      try { this.micStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      this.micStream = null;
+    }
+    let stream = null;
     try {
-      this.micStream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
@@ -83,8 +91,14 @@ export class StudyAudioEngine {
         },
       });
     } catch (_) {
-      this.micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     }
+    // Race guard: if call closed while getUserMedia was pending, stop tracks IMMEDIATELY!
+    if (this.destroyed) {
+      try { stream?.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      return;
+    }
+    this.micStream = stream;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     try {
       this.inputCtx = new AudioCtx({ sampleRate: 16000 });
@@ -92,6 +106,10 @@ export class StudyAudioEngine {
       this.inputCtx = new AudioCtx();
     }
     if (this.inputCtx.state === 'suspended') await this.inputCtx.resume();
+    if (this.destroyed) {
+      this.destroy();
+      return;
+    }
 
     this.source = this.inputCtx.createMediaStreamSource(this.micStream);
     this.processor = this.inputCtx.createScriptProcessor(4096, 1, 1);
@@ -195,16 +213,27 @@ export class StudyAudioEngine {
   }
 
   destroy() {
+    this.destroyed = true;
+    this.muted = true;
     this.interruptPlayback();
     try {
+      if (this.processor) this.processor.onaudioprocess = null;
       this.processor?.disconnect();
       this.zeroGain?.disconnect();
     } catch (_) {}
     try {
       this.source?.disconnect();
     } catch (_) {}
-    this.micStream?.getTracks().forEach((t) => t.stop());
+    try {
+      this.micStream?.getTracks().forEach((t) => {
+        t.enabled = false;
+        t.stop();
+      });
+    } catch (_) {}
     this.micStream = null;
+    this.processor = null;
+    this.source = null;
+    this.zeroGain = null;
     try {
       this.inputCtx?.close();
     } catch (_) {}

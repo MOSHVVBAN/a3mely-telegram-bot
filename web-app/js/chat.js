@@ -28,6 +28,9 @@ import {
   truncateActiveThreadFrom,
 } from './threads.js';
 import { confirmDialog, showToast, switchView } from './ui.js';
+import { initNetworkResilience, isLikelyNetworkError, queueAutoResumeOnOnline } from './net-resilience.js';
+
+initNetworkResilience();
 
 const SEND_ICON_HTML =
   '<svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
@@ -549,9 +552,15 @@ async function runStreamingTurn({ payload, thinkingBubble, thinkingCtx, userBubb
           setMessageReactionAt(msgIndex, res.reaction);
         }
         finishModelResponse(thinkingBubble, res);
-      } catch (_) {
-        renderFriendlyErrorBubble(thinkingBubble, retry);
+      } catch (fallbackErr) {
+        if (isLikelyNetworkError(fallbackErr)) {
+          queueAutoResumeOnOnline(retry, thinkingBubble);
+        } else {
+          renderFriendlyErrorBubble(thinkingBubble, retry);
+        }
       }
+    } else if (isLikelyNetworkError(err)) {
+      queueAutoResumeOnOnline(retry, thinkingBubble);
     } else {
       renderFriendlyErrorBubble(thinkingBubble, retry);
     }

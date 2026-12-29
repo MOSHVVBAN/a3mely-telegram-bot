@@ -54,8 +54,8 @@ jobs:
           exe = Path('static/A3MELY-PC-Agent.exe')
           data = exe.read_bytes()
           meta = {
-              'version_code': 51,
-              'version_name': '5.18',
+              'version_code': 52,
+              'version_name': '5.19',
               'engine': 'tauri-v2',
               'size_bytes': len(data),
               'size_mb': round(len(data) / (1024 * 1024), 2),
@@ -84,6 +84,6 @@ jobs:
             echo "No binary changes to commit."
             exit 0
           fi
-          git commit -m "chore(desktop): build A3MELY Tauri v2 Windows Desktop App v5.18"
+          git commit -m "chore(desktop): build A3MELY Tauri v2 Windows Desktop App v5.19"
           git pull --rebase --autostash origin main
           git push origin main

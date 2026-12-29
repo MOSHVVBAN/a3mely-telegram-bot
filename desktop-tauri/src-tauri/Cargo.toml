@@ -1,6 +1,6 @@
 [package]
 name = "a3mely-desktop"
-version = "5.18.0"
+version = "5.19.0"
 description = "A3MELY | اعملي Native Windows Desktop App"
 authors = ["VORA"]
 edition = "2021"

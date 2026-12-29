@@ -41,7 +41,7 @@ async function performCleanReload() {
 }
 
 async function checkForNewDeploy() {
-  if (checking || document.visibilityState !== 'visible') return;
+  if (checking || document.visibilityState !== 'visible' || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
   checking = true;
   try {
     const sig = await fetchPageSignature();
@@ -136,7 +136,7 @@ function initPullToRefresh() {
 export function startAutoUpdateWatcher() {
   initPullToRefresh();
   checkForNewDeploy();
-  setInterval(checkForNewDeploy, 60000);
+  setInterval(checkForNewDeploy, 300000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') checkForNewDeploy();
   });

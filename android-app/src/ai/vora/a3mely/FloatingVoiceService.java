@@ -362,6 +362,11 @@ public class FloatingVoiceService extends Service {
 
     @Override
     public void onDestroy() {
+        uiHandler.removeCallbacks(hideFeedbackRunnable);
+        liveInstance = null;
+        liveInputView = null;
+        liveFeedbackBanner = null;
+        try { stopForeground(true); } catch (Exception ignored) {}
         hideDismissTarget();
         if (wm != null && bubbleView != null) {
             try { wm.removeView(bubbleView); } catch (Exception ignored) {}

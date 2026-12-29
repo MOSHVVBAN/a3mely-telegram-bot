@@ -27,6 +27,9 @@ let pillResizeObserver = null;
 let usingNativeMic = false;
 let aiSpeakingUntil = 0;
 let aiTurnText = '';
+let pendingCallText = '';
+let onOnlineHandler = null;
+let onOfflineHandler = null;
 const SILENT_TEXT_REPLY = true;
 
 function stopPing() {
@@ -97,6 +100,13 @@ function connectSocket() {
     if (msg.type === 'ready') {
       isReady = true;
       setCallStatus(overlay, '');
+      if (pendingCallText && ws && ws.readyState === WebSocket.OPEN) {
+        const queued = pendingCallText;
+        pendingCallText = '';
+        overlay?.querySelector('#vc-pill-bar')?.classList.add('is-running');
+        setCallStatus(overlay, 'جاري استكمال الأمر...');
+        ws.send(JSON.stringify({ type: 'text', text: queued }));
+      }
       syncDesktopPillHeight();
       return;
     }
@@ -183,9 +193,13 @@ function connectSocket() {
     ws = null;
     isReady = false;
     if (isClosing || !overlay) return;
-    if (reconnectAttempts < 3) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setCallStatus(overlay, 'في انتظار عودة الإنترنت...', true);
+      return;
+    }
+    if (reconnectAttempts < 5) {
       reconnectAttempts += 1;
-      setTimeout(() => connectSocket(), 450 * reconnectAttempts);
+      setTimeout(() => connectSocket(), Math.min(4000, 500 * reconnectAttempts));
     } else {
       setCallStatus(overlay, 'انقطع الاتصال الصوتي', true);
     }
@@ -208,10 +222,8 @@ function closeVoiceCall() {
     ws?.close();
   } catch (_) {}
   ws = null;
-  if (usingNativeMic) {
-    try { window.pywebview?.api?.stop_native_mic?.(); } catch (_) {}
-    usingNativeMic = false;
-  }
+  try { window.pywebview?.api?.stop_native_mic?.(); } catch (_) {}
+  usingNativeMic = false;
   delete window.__a3melyOnNativeMic;
   try {
     audioEngine?.destroy();
@@ -221,6 +233,9 @@ function closeVoiceCall() {
     pillResizeObserver?.disconnect();
   } catch (_) {}
   pillResizeObserver = null;
+  if (onOnlineHandler) { window.removeEventListener('online', onOnlineHandler); onOnlineHandler = null; }
+  if (onOfflineHandler) { window.removeEventListener('offline', onOfflineHandler); onOfflineHandler = null; }
+  pendingCallText = '';
   overlay?.remove();
   overlay = null;
   delete window.__a3melyCallText;
@@ -274,7 +289,7 @@ async function openVoiceCall() {
   }
 
   audioEngine = new StudyAudioEngine({
-    silenceGate: false,
+    silenceGate: true,
     onPcmChunk: (b64) => {
       if (ws && ws.readyState === WebSocket.OPEN && isReady && !isMuted) {
         ws.send(JSON.stringify({ type: 'audio', data: b64 }));
@@ -288,6 +303,13 @@ async function openVoiceCall() {
   audioEngine.unlockAudio();
 
   connectSocket();
+  onOnlineHandler = () => {
+    if (isClosing || !overlay || (ws && ws.readyState === WebSocket.OPEN)) return;
+    reconnectAttempts = 0; setCallStatus(overlay, 'عاد الإنترنت — جاري الاتصال...'); connectSocket();
+  };
+  onOfflineHandler = () => { if (!isClosing && overlay) setCallStatus(overlay, 'في انتظار عودة الإنترنت...', true); };
+  window.addEventListener('online', onOnlineHandler);
+  window.addEventListener('offline', onOfflineHandler);
   const tryStartMic = async () => {
     // Primary: Chromium/WebView2 WebRTC getUserMedia (full hardware AEC, noise suppression, AGC — same as Chrome/Edge!)
     try {
@@ -421,7 +443,16 @@ async function openVoiceCall() {
 
   const sendCallText = (txt) => {
     const clean = String(txt || '').trim();
-    if (!clean || !ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!clean) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      pendingCallText = clean;
+      setCallStatus(overlay, 'في انتظار عودة الإنترنت لإرسال الأمر...', true);
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        reconnectAttempts = 0;
+        connectSocket();
+      }
+      return;
+    }
     audioEngine?.interruptPlayback();
     overlay?.querySelector('#vc-pill-bar')?.classList.add('is-running');
     setCallStatus(overlay, 'جاري التنفيذ...');
@@ -461,4 +492,5 @@ export function initVoiceCallButton(btnId = 'open-voice-call-btn') {
   if (!btn || btn.dataset.vcBound === '1') return;
   btn.dataset.vcBound = '1';
   btn.addEventListener('click', () => openVoiceCall());
+  window.addEventListener('pagehide', () => { if (overlay) closeVoiceCall(); });
 }

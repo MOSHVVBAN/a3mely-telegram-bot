@@ -74,9 +74,9 @@ class TestFreefallControl(unittest.TestCase):
         self.assertEqual(resolve_site_fallback_url("جيميناي"), "https://gemini.google.com")
         self.assertEqual(resolve_site_fallback_url("Gemini"), "https://gemini.google.com")
         self.assertEqual(resolve_site_fallback_url("ChatGPT"), "https://chatgpt.com")
-        # Strong GUI Vision model chain must NOT default to weak flash-lite
+        # Strong GUI Vision model chain must start with live flagship Gemini 4 (not retired 2.5 or lite)
         gui_chain = _get_fast_decider_model_chain()
-        self.assertTrue(gui_chain and "lite" not in gui_chain[0].lower())
+        self.assertTrue(gui_chain and "gemini-4-hydrogen" in gui_chain[0].lower())
         # Set-of-Mark element parser extracts #N + coordinates cleanly
         som_els = parse_screen_elements("[#12] [BTN] أعجبني @(240,1450)\n[#13] [INPUT] بحث @(500,120)")
         self.assertEqual(len(som_els), 2)

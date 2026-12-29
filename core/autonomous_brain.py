@@ -80,20 +80,26 @@ def _build_gemini_config(
     max_tokens: int,
     json_mode: bool = False,
 ) -> Any:
-    thinking = _default_thinking_config(model_name)
-    is_no_or_min = bool(thinking and (thinking.get("thinking_budget") == 0 or thinking.get("thinking_level") == "minimal"))
-    budget_tokens = max_tokens if is_no_or_min else max(max_tokens, max_tokens + THINKING_HEADROOM)
+    """Use the exact proven HF Space ThinkingLevel enum & headroom so Gemini 4 / 3.5 never 400s or starves."""
+    from core.agent_runtime.model_config import _resolve_thinking_level_value, is_gemini_4_model
+
+    is_g4 = is_gemini_4_model(model_name)
+    budget_tokens = max(int(max_tokens), int(max_tokens) + THINKING_HEADROOM)
     kwargs: dict[str, Any] = {
         "system_instruction": system_instruction,
         "max_output_tokens": budget_tokens,
     }
-    if _supports_temperature(model_name):
+    if not is_g4 and _supports_temperature(model_name):
         kwargs["temperature"] = 0.1
     if json_mode:
         kwargs["response_mime_type"] = "application/json"
-    if thinking:
+
+    thinking_cfg_cls = getattr(types_mod, "ThinkingConfig", None)
+    if thinking_cfg_cls is not None and (is_g4 or "gemini-3" in (model_name or "").lower()):
         try:
-            kwargs["thinking_config"] = types_mod.ThinkingConfig(**thinking)
+            kwargs["thinking_config"] = thinking_cfg_cls(
+                thinking_level=_resolve_thinking_level_value(types_mod, "LOW")
+            )
         except Exception:
             pass
     return types_mod.GenerateContentConfig(**kwargs)
@@ -177,27 +183,19 @@ def _get_planner_model_chain() -> list[str]:
 
 
 def _get_fast_decider_model_chain() -> list[str]:
-    """Strong GUI Vision / Computer-Use model chain (NO weak flash-lite hallucinations!)."""
+    """Live Dec 2026 GUI Vision model chain (matches core/agent_runtime/helpers.py exactly)."""
     seen: list[str] = []
     candidates = [
         os.getenv("GEMINI_GUI_MODEL", "").strip(),
-        "gemini-2.5-flash",
         os.getenv("GEMINI_COMPLEX_MODEL", "gemini-4-hydrogen").strip(),
-        "gemini-3.8-flash",
-        "gemini-2.5-pro",
+        os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").strip(),
+        "gemini-4-carbon",
+        "gemini-3.1-flash-lite",
     ]
     for m in candidates:
         if m and m not in seen:
             seen.append(m)
-    try:
-        from core.agent_runtime.helpers import get_agent_model_chain
-
-        for m in get_agent_model_chain(seen[0])[:3]:
-            if m and m not in seen and "lite" not in m.lower():
-                seen.append(m)
-    except Exception:
-        pass
-    return seen[:4] or ["gemini-2.5-flash", "gemini-4-hydrogen"]
+    return seen[:4] or ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]
 
 
 _FINAL_SEND_TARGET_RE = re.compile(r"(?:^|\b)(?:send|إرسال|ارسال|ابعت|أرسل|post|نشر|confirm\s+order|place\s+order|تأكيد\s+الطلب)(?:\b|$)", re.IGNORECASE)
