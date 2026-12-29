@@ -127,10 +127,11 @@ async def _run_unified_ui_loop(
                 history.append("Re-planned strategy after stuck screen.")
 
         # Freefall Visual Grounding:
-        # On Windows, GDI BitBlt takes <25ms -> ALWAYS attach live screenshot + UIA elements!
-        # On Android, attach screenshot when tree is sparse OR step stagnated (saves Firebase bandwidth).
+        # On Windows (<25ms GDI) ALWAYS attach screenshot; on Android attach on Turn 1, sparse tree, or recovery so icons/reactions/chats are always visible!
         img_b64, img_mime, screen_dims = "", "image/jpeg", (1000, 1000) if is_windows else (0, 0)
-        want_vision = capture_fn is not None and (is_windows or _is_ui_tree_sparse(current_screen) or stagnant_count >= 1)
+        want_vision = capture_fn is not None and (
+            is_windows or step_idx == 1 or _is_ui_tree_sparse(current_screen) or stagnant_count >= 1
+        )
         if want_vision:
             try:
                 cap_ok, cap_b64, cap_mime, cap_dims = await capture_fn()

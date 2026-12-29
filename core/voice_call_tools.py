@@ -159,7 +159,7 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
         "name": "phone_screen_action",
         "description": (
             "Autonomously complete ANY multi-step task inside ANY Android app via action='run_task' (pass `goal` + optional `app_name`), "
-            "wake & unlock the Android lockscreen when the user explicitly provides their PIN/password via action='unlock' (pass `pin`), "
+            "wake & unlock the Android lockscreen via action='unlock' (pass `pin` if the user provided one, or omit `pin` to use the locally saved PIN on the phone!), "
             "OR manually read/automate the phone screen."
         ),
         "parameters": {
@@ -168,7 +168,7 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
                 "action": {"type": "STRING", "enum": ["run_task", "unlock", "read", "automate"]},
                 "goal": {"type": "STRING", "description": "Full natural-language goal for action='run_task' (what to accomplish inside the mobile app)."},
                 "app_name": {"type": "STRING", "description": "Optional app name to open first before executing `goal`."},
-                "pin": {"type": "STRING", "description": "User-provided PIN or password when action='unlock' (never guessed or stored)."},
+                "pin": {"type": "STRING", "description": "Optional PIN/password when action='unlock' (saved locally on-device for future hands-free unlocks; omit to use saved PIN, or pass 'clear' to erase)."},
                 "steps_json": {
                     "type": "STRING",
                     "description": "JSON array of steps when action='automate' (click, long_click, type, enter, tap_xy, swipe, scroll_down, back).",

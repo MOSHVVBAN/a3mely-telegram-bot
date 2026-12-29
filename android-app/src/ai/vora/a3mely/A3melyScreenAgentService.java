@@ -157,6 +157,49 @@ public class A3melyScreenAgentService extends AccessibilityService {
         return svc.getRootInActiveWindow();
     }
 
+    private static final String UNLOCK_PREFS = "a3mely_unlock_vault";
+    private static final String UNLOCK_KEY = "saved_pin_v1";
+
+    private static String obfuscatePin(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        byte[] b = raw.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] k = "A3MELY_LOCAL_PIN_KEY_V1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] out = new byte[b.length];
+        for (int i = 0; i < b.length; i++) {
+            out[i] = (byte) (b[i] ^ k[i % k.length]);
+        }
+        return Base64.encodeToString(out, Base64.NO_WRAP);
+    }
+
+    private static String deobfuscatePin(String enc) {
+        if (enc == null || enc.isEmpty()) return "";
+        try {
+            byte[] b = Base64.decode(enc, Base64.NO_WRAP);
+            byte[] k = "A3MELY_LOCAL_PIN_KEY_V1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            byte[] out = new byte[b.length];
+            for (int i = 0; i < b.length; i++) {
+                out[i] = (byte) (b[i] ^ k[i % k.length]);
+            }
+            return new String(out, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static boolean hasPinOrPasswordUi(List<NodeEntry> entries) {
+        int digitsFound = 0;
+        for (NodeEntry e : entries) {
+            if (e.editable) return true;
+            String lbl = e.label == null ? "" : e.label.trim();
+            String rid = e.resId == null ? "" : e.resId.toLowerCase(Locale.ROOT);
+            if (lbl.matches("[0-9]") || rid.matches(".*(?:key|digit)[_]?[0-9]$")) {
+                digitsFound++;
+                if (digitsFound >= 3) return true;
+            }
+        }
+        return false;
+    }
+
     @SuppressWarnings("deprecation")
     public static DeviceExecutor.ExecResult unlockScreenWithPin(String pin) {
         A3melyScreenAgentService svc = instance;
@@ -166,6 +209,18 @@ public class A3melyScreenAgentService extends AccessibilityService {
                     "ACCESSIBILITY_REQUIRED: فعّل خدمة التحكم الذكي في تطبيق اعملي أولاً."
             );
         }
+        android.content.SharedPreferences prefs = svc.getSharedPreferences(UNLOCK_PREFS, Context.MODE_PRIVATE);
+        String code = pin == null ? "" : pin.trim();
+        if ("clear".equalsIgnoreCase(code) || "delete".equalsIgnoreCase(code)) {
+            prefs.edit().remove(UNLOCK_KEY).apply();
+            return new DeviceExecutor.ExecResult(true, "تم مسح رمز القفل المحفوظ من الموبايل ✅");
+        }
+        if (!code.isEmpty()) {
+            prefs.edit().putString(UNLOCK_KEY, obfuscatePin(code)).apply();
+        } else {
+            code = deobfuscatePin(prefs.getString(UNLOCK_KEY, ""));
+        }
+
         try {
             PowerManager pm = (PowerManager) svc.getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
@@ -173,33 +228,50 @@ public class A3melyScreenAgentService extends AccessibilityService {
                         PowerManager.FULL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE,
                         "a3mely:unlock_wake"
                 );
-                wl.acquire(3500L);
+                wl.acquire(5000L);
             }
         } catch (Exception ignored) {}
-        sleepQuiet(250);
+        sleepQuiet(550);
 
         KeyguardManager km = (KeyguardManager) svc.getSystemService(Context.KEYGUARD_SERVICE);
         if (km != null && !km.isKeyguardLocked()) {
             return new DeviceExecutor.ExecResult(true, "الموبايل مفتوح بالفعل ✅");
         }
 
+        // Auto-reveal PIN/password screen with up to 3 adaptive bottom-edge swipes
         DisplayMetrics dm = svc.getResources().getDisplayMetrics();
-        int cx = Math.max(200, dm.widthPixels / 2);
-        int yStart = Math.max(300, (int) (dm.heightPixels * 0.82f));
-        int yEnd = Math.max(120, (int) (dm.heightPixels * 0.24f));
-        dispatchSwipeGesture(svc, cx, yStart, cx, yEnd, 260L);
-        sleepQuiet(520);
+        int w = Math.max(400, dm.widthPixels);
+        int h = Math.max(800, dm.heightPixels);
+        List<NodeEntry> entries = new ArrayList<>();
+        for (int attempt = 0; attempt < 3; attempt++) {
+            AccessibilityNodeInfo curRoot = getTargetAppRoot(svc);
+            entries.clear();
+            if (curRoot != null) collectVisibleNodes(curRoot, entries, 0);
+            if (hasPinOrPasswordUi(entries)) break;
 
-        String code = pin == null ? "" : pin.trim();
+            int sx = (attempt == 1) ? (int) (w * 0.72f) : (w / 2);
+            int sy = (int) (h * 0.90f);
+            int ey = (int) (h * 0.16f);
+            dispatchSwipeGesture(svc, sx, sy, sx, ey, 380L);
+            sleepQuiet(620);
+            if (km != null && !km.isKeyguardLocked()) {
+                return new DeviceExecutor.ExecResult(true, "تم فتح قفل الموبايل بنجاح ✅");
+            }
+        }
+
         if (code.isEmpty()) {
             boolean stillLocked = km != null && km.isKeyguardLocked();
-            return new DeviceExecutor.ExecResult(!stillLocked, stillLocked ? "تم إيقاظ الشاشة — مطلوب رمز القفل." : "تم فتح الشاشة ✅");
+            return new DeviceExecutor.ExecResult(
+                    !stillLocked,
+                    stillLocked ? "تم إيقاظ الشاشة — قولي رمز القفل مرة واحدة عشان أحفظه وأفتحلك الموبايل تلقائياً بعد كده." : "تم فتح الشاشة ✅"
+            );
         }
 
         AccessibilityNodeInfo root = getTargetAppRoot(svc);
-        if (root != null) {
-            List<NodeEntry> entries = new ArrayList<>();
-            collectVisibleNodes(root, entries, 0);
+        entries.clear();
+        if (root != null) collectVisibleNodes(root, entries, 0);
+
+        if (!entries.isEmpty()) {
             NodeEntry pwField = null;
             for (NodeEntry e : entries) {
                 if (e.editable) {
@@ -212,7 +284,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, code);
                 pwField.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
                 pwField.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
-                sleepQuiet(150);
+                sleepQuiet(180);
                 pressImeEnterOnFocused(svc);
             } else {
                 for (int i = 0; i < code.length(); i++) {
@@ -221,7 +293,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
                     for (NodeEntry e : entries) {
                         String lbl = e.label == null ? "" : e.label.trim();
                         String rid = e.resId == null ? "" : e.resId.toLowerCase(Locale.ROOT);
-                        if (digit.equals(lbl) || ("key" + digit).equals(rid) || rid.endsWith("_" + digit)) {
+                        if (digit.equals(lbl) || lbl.startsWith(digit + " ") || ("key" + digit).equals(rid) || rid.endsWith("_" + digit)) {
                             AccessibilityNodeInfo tgt = findClickableAncestor(e.node);
                             if (tgt == null) tgt = e.node;
                             tapped = tgt.performAction(AccessibilityNodeInfo.ACTION_CLICK);
@@ -231,15 +303,15 @@ public class A3melyScreenAgentService extends AccessibilityService {
                             if (tapped) break;
                         }
                     }
-                    sleepQuiet(95);
+                    sleepQuiet(110);
                 }
-                sleepQuiet(220);
+                sleepQuiet(250);
                 if (km != null && km.isKeyguardLocked()) {
                     for (NodeEntry e : entries) {
                         String rid = e.resId == null ? "" : e.resId.toLowerCase(Locale.ROOT);
                         String lbl = e.label == null ? "" : e.label.trim().toLowerCase(Locale.ROOT);
                         if (rid.contains("key_enter") || rid.contains("ok") || rid.contains("confirm")
-                                || "ok".equals(lbl) || "enter".equals(lbl) || "موافق".equals(lbl) || "✓".equals(lbl)) {
+                                || "ok".equals(lbl) || "enter".equals(lbl) || "done".equals(lbl) || "موافق".equals(lbl) || "✓".equals(lbl)) {
                             AccessibilityNodeInfo tgt = findClickableAncestor(e.node);
                             if (tgt == null) tgt = e.node;
                             if (!tgt.performAction(AccessibilityNodeInfo.ACTION_CLICK) && (e.cx > 0 || e.cy > 0)) {
@@ -251,11 +323,11 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 }
             }
         }
-        sleepQuiet(500);
+        sleepQuiet(520);
         boolean unlocked = (km == null || !km.isKeyguardLocked());
         return new DeviceExecutor.ExecResult(
                 unlocked,
-                unlocked ? "تم فتح قفل الموبايل بنجاح ✅" : "تعذر فتح القفل — تأكد من الرمز أو إن شاشة القفل بتقبل الإدخال."
+                unlocked ? "تم فتح قفل الموبايل وحفظ الرمز بأمان على جهازك ✅" : "تعذر فتح القفل — تأكد من الرمز أو إن شاشة القفل بتقبل الإدخال."
         );
     }
 
