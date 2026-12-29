@@ -126,10 +126,11 @@ done "short Arabic summary"   (task is complete)
 blocked "short Arabic reason" (only if genuinely impossible / login / CAPTCHA required)
 
 How to work:
-- Start with the most useful command immediately; speed and accuracy matter.
-- Emit ONLY the next 1 to 4 confident commands, then stop. You will get a fresh screen state.
+- SET-OF-MARK VISUAL GROUNDING: The attached screenshot has crisp numbered badges (`1`, `15`, ...; Red=Button, Blue=Input, Green=Item) drawn directly on top of interactive controls matching `#N` in CURRENT_SCREEN. Look directly at the badge sitting ON the exact control you want in the image, verify its label in CURRENT_SCREEN, and emit `press #N` or `type #N "text"`!
+- Start with the most useful command immediately; accuracy and speed matter.
+- Emit ONLY the next 1 to 3 confident commands, then stop. You will get a fresh annotated screenshot.
 - End the turn immediately after anything that changes the screen (opening an app, clicking a link/chat, submitting, a dialog).
-- Prefer `#N` element commands whenever the target is in CURRENT_SCREEN; use `click X Y` from the screenshot for icons, canvases, or unlabeled controls.
+- Prefer `#N` badge commands whenever a badge sits on your target; use `click X Y` (0..1000 grid) for icons, reaction emojis, or canvas elements that have no badge.
 - Elements marked `[focused]` already have keyboard focus; elements marked `(in dialog)` are on top.
 {shortcuts}- SEARCH & FILTER DISCIPLINE: When searching for a product, contact, or item with constraints (e.g. price limit, rating, color), type ONLY the clean core keyword in the search box (NEVER dump price/filter conditions into the search box!). After search results load, apply filters/sort OR visually pick an item matching ALL constraints — NEVER stop right after typing a search!
 - MULTI-STEP COMPLETION: Keep going step-by-step until the ENTIRE user GOAL is actually achieved (e.g. search -> filter/pick matching item -> open -> add to cart / checkout). ONLY emit `done "..."` when the final requested outcome is visibly complete on screen!
@@ -176,20 +177,27 @@ def _get_planner_model_chain() -> list[str]:
 
 
 def _get_fast_decider_model_chain() -> list[str]:
+    """Strong GUI Vision / Computer-Use model chain (NO weak flash-lite hallucinations!)."""
+    seen: list[str] = []
+    candidates = [
+        os.getenv("GEMINI_GUI_MODEL", "").strip(),
+        "gemini-2.5-flash",
+        os.getenv("GEMINI_COMPLEX_MODEL", "gemini-4-hydrogen").strip(),
+        "gemini-3.8-flash",
+        "gemini-2.5-pro",
+    ]
+    for m in candidates:
+        if m and m not in seen:
+            seen.append(m)
     try:
         from core.agent_runtime.helpers import get_agent_model_chain
 
-        pref = (
-            os.getenv("GEMINI_FAST_DECIDER_MODEL", "").strip()
-            or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
-            or "gemini-2.5-flash-lite"
-        )
-        chain = get_agent_model_chain(pref)
-        if chain:
-            return list(chain[:3])
+        for m in get_agent_model_chain(seen[0])[:3]:
+            if m and m not in seen and "lite" not in m.lower():
+                seen.append(m)
     except Exception:
         pass
-    return ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+    return seen[:4] or ["gemini-2.5-flash", "gemini-4-hydrogen"]
 
 
 _FINAL_SEND_TARGET_RE = re.compile(r"(?:^|\b)(?:send|إرسال|ارسال|ابعت|أرسل|post|نشر|confirm\s+order|place\s+order|تأكيد\s+الطلب)(?:\b|$)", re.IGNORECASE)

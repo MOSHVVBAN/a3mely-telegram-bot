@@ -4,11 +4,13 @@ import unittest
 
 from core.freefall_commands import parse_freefall_lines, check_destructive_step_guard
 from core.freefall_instant import match_instant_command, resolve_site_fallback_url
+from core.som_annotator import parse_screen_elements
 from core.autonomous_brain import (
     build_freefall_system_prompt,
     _parse_decider_reply,
     _default_thinking_config,
     _supports_temperature,
+    _get_fast_decider_model_chain,
     extract_send_signature,
 )
 
@@ -72,6 +74,13 @@ class TestFreefallControl(unittest.TestCase):
         self.assertEqual(resolve_site_fallback_url("جيميناي"), "https://gemini.google.com")
         self.assertEqual(resolve_site_fallback_url("Gemini"), "https://gemini.google.com")
         self.assertEqual(resolve_site_fallback_url("ChatGPT"), "https://chatgpt.com")
+        # Strong GUI Vision model chain must NOT default to weak flash-lite
+        gui_chain = _get_fast_decider_model_chain()
+        self.assertTrue(gui_chain and "lite" not in gui_chain[0].lower())
+        # Set-of-Mark element parser extracts #N + coordinates cleanly
+        som_els = parse_screen_elements("[#12] [BTN] أعجبني @(240,1450)\n[#13] [INPUT] بحث @(500,120)")
+        self.assertEqual(len(som_els), 2)
+        self.assertEqual((som_els[0]["id"], som_els[0]["x"], som_els[0]["y"]), (12, 240, 1450))
         # SafetyGate must refuse clicking 'غير مهتم' / 'Hide' / 'Delete' unless requested
         screen = "[#12] [BTN] غير مهتم @(900,300)\n[#15] [BTN] أعجبني @(200,900)"
         self.assertTrue(check_destructive_step_guard([{"op": "click", "target": "#12"}], screen, "اعمل رياكت على أول بوست"))
@@ -106,6 +115,7 @@ class TestFreefallControl(unittest.TestCase):
         for rel in (
             "desktop-tauri/src-tauri/src/win_uia.rs",
             "desktop-tauri/src-tauri/src/win_uia_com.rs",
+            "core/som_annotator.py",
             "core/freefall_instant.py",
             "core/freefall_commands.py",
             "core/autonomous_brain.py",

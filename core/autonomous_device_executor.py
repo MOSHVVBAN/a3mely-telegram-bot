@@ -22,6 +22,7 @@ from core.autonomous_brain import (
     plan_task_roadmap_sync,
 )
 from core.freefall_commands import OPEN_AGAIN_COOLDOWN_S, STILL_VERBS, check_destructive_step_guard
+from core.som_annotator import annotate_screenshot_with_som
 from core.freefall_instant import (
     is_open_only_goal,
     match_instant_command,
@@ -111,21 +112,17 @@ async def _run_unified_ui_loop(
                 roadmap = fresh_map
                 history.append("Re-planned strategy after stuck screen.")
 
-        # Smart Speed-First Visual Grounding:
-        # - Windows: inline 0-hop GDI screenshot (<25ms) -> ALWAYS attach!
-        # - Android (Firebase): skip heavy screenshot when UI tree is rich -> 5x faster steps (~1.2s)!
-        #   Auto-attach screenshot ONLY when tree is sparse, after long_click (reaction bar), or on stagnation!
+        # Set-of-Mark (SoM) Visual Grounding on EVERY turn (Windows & Android)
         img_b64, img_mime, screen_dims = "", "image/jpeg", (1000, 1000) if is_windows else (0, 0)
-        want_vision = capture_fn is not None and (
-            is_windows or last_was_long_click or _is_ui_tree_sparse(current_screen) or stagnant_count >= 1
-        )
-        if want_vision:
+        if capture_fn is not None:
             try:
                 cap_ok, cap_b64, cap_mime, cap_dims = await capture_fn()
                 if cap_ok and cap_b64:
                     img_b64, img_mime, screen_dims = cap_b64, cap_mime or "image/jpeg", cap_dims
+                    if current_screen:
+                        img_b64, _ = annotate_screenshot_with_som(img_b64, current_screen, platform=platform, screen_dims=screen_dims)
             except Exception as exc:
-                logger.debug("hybrid vision capture failed: %s", exc)
+                logger.debug("SoM visual capture failed: %s", exc)
 
         recovery_note = ""
         if stagnant_count >= 1:
