@@ -21,7 +21,7 @@ from core.autonomous_brain import (
     extract_send_signature,
     plan_task_roadmap_sync,
 )
-from core.freefall_commands import OPEN_AGAIN_COOLDOWN_S, STILL_VERBS
+from core.freefall_commands import OPEN_AGAIN_COOLDOWN_S, STILL_VERBS, check_destructive_step_guard
 from core.freefall_instant import (
     is_open_only_goal,
     match_instant_command,
@@ -188,6 +188,10 @@ async def _run_unified_ui_loop(
             return False, reason or "لم أتمكن من تحديد الخطوة التالية على الشاشة الحالية."
 
         translated_steps = _translate_vision_steps(steps[:5], platform, screen_dims)
+        safety_refusal = check_destructive_step_guard(translated_steps, current_screen, goal)
+        if safety_refusal:
+            history.append(f"Step {step_idx}: {safety_refusal}")
+            stagnant_count += 1; continue
 
         # Freefall inline `open "AppName"` handling + 30s anti-reopen cooldown
         if (

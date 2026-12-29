@@ -42,6 +42,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
     private static volatile boolean automationRunning = false;
     private static volatile boolean userAborted = false;
     private static volatile long lastAgentActionMs = 0L;
+    private static volatile List<NodeEntry> lastSnapshotEntries = new ArrayList<>();
 
     public static void requestEmergencyStop() {
         userAborted = true;
@@ -365,6 +366,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
             }
         } catch (Exception ignored) {}
         collectVisibleNodes(root, entries, 0);
+        lastSnapshotEntries = new ArrayList<>(entries);
 
         StringBuilder sb = new StringBuilder();
         sb.append("APP: ").append(pkg).append("\nELEMENTS:\n");
@@ -549,19 +551,86 @@ public class A3melyScreenAgentService extends AccessibilityService {
     }
 
     private static boolean clickMatchingNode(A3melyScreenAgentService svc, String query, boolean longClick) {
-        AccessibilityNodeInfo root = getTargetAppRoot(svc);
-        if (root == null) return false;
-        List<NodeEntry> entries = new ArrayList<>();
-        collectVisibleNodes(root, entries, 0);
+        String q = query == null ? "" : query.trim();
+        NodeEntry match = null;
 
-        NodeEntry match = findBestEntry(entries, query, false);
+        // 1. Freefall-grade Handle Cache + stale_target check for #N references:
+        //    NEVER click a random shifted button when the live feed changes!
+        if (q.startsWith("#") || q.matches("\\d{1,4}")) {
+            int idx = -1;
+            try {
+                idx = Integer.parseInt(q.startsWith("#") ? q.substring(1) : q);
+            } catch (Exception ignored) {}
+            if (idx > 0) {
+                List<NodeEntry> cached = lastSnapshotEntries;
+                for (NodeEntry ce : cached) {
+                    if (ce.index == idx) {
+                        boolean stillValid = false;
+                        try {
+                            if (ce.node != null && ce.node.refresh()) {
+                                CharSequence t = ce.node.getText();
+                                CharSequence d = ce.node.getContentDescription();
+                                String liveLbl = (t != null && t.length() > 0) ? t.toString().trim()
+                                        : (d != null ? d.toString().trim() : "");
+                                stillValid = ce.label.isEmpty() || liveLbl.isEmpty()
+                                        || liveLbl.equalsIgnoreCase(ce.label)
+                                        || liveLbl.contains(ce.label)
+                                        || ce.label.contains(liveLbl);
+                            }
+                        } catch (Exception ignored) {}
+                        if (stillValid) {
+                            match = ce;
+                        } else {
+                            // Node shifted! Fallback ONLY by exact label match in fresh tree, NEVER by index!
+                            if (!ce.label.isEmpty()) {
+                                AccessibilityNodeInfo freshRoot = getTargetAppRoot(svc);
+                                if (freshRoot != null) {
+                                    List<NodeEntry> fresh = new ArrayList<>();
+                                    collectVisibleNodes(freshRoot, fresh, 0);
+                                    for (NodeEntry fe : fresh) {
+                                        if (fe.label.equalsIgnoreCase(ce.label)) {
+                                            match = fe;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 2. Label-based lookup (includes popup windows first)
+        if (match == null && !(q.startsWith("#") || q.matches("\\d{1,4}"))) {
+            AccessibilityNodeInfo root = getTargetAppRoot(svc);
+            if (root == null) return false;
+            List<NodeEntry> entries = new ArrayList<>();
+            try {
+                String pkg = root.getPackageName() != null ? root.getPackageName().toString() : "";
+                List<AccessibilityWindowInfo> wins = svc.getWindows();
+                if (wins != null) {
+                    for (AccessibilityWindowInfo w : wins) {
+                        if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                        AccessibilityNodeInfo wr = w.getRoot();
+                        if (wr == null || wr.equals(root)) continue;
+                        String wpkg = wr.getPackageName() != null ? wr.getPackageName().toString() : "";
+                        if (pkg.equals(wpkg)) collectVisibleNodes(wr, entries, 0);
+                    }
+                }
+            } catch (Exception ignored) {}
+            collectVisibleNodes(root, entries, 0);
+            match = findBestEntry(entries, q, false);
+        }
+
         if (match == null) return false;
         AccessibilityNodeInfo target = findClickableAncestor(match.node);
         if (target == null) target = match.node;
         int act = longClick ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK;
         boolean ok = target.performAction(act);
         if (!ok && (match.cx > 0 || match.cy > 0)) {
-            ok = dispatchTapGesture(svc, match.cx, match.cy, longClick ? 650 : 80);
+            ok = dispatchTapGesture(svc, match.cx, match.cy, longClick ? 600 : 70);
         }
         return ok;
     }

@@ -287,3 +287,35 @@ def parse_freefall_lines(
         return {"status": "continue", "steps": steps, "finish_after": True, "reason": reason, "say": say_msg}
 
     return {"status": status, "reason": reason, "steps": steps, "say": say_msg}
+
+
+_DESTRUCTIVE_LABEL_RE = re.compile(
+    r"(?:غير مهتم|not interested|إخفاء|اخفاء|hide post|hide ad|حذف|delete|remove|إبلاغ|ابلاغ|report|حظر|block|إلغاء المتابعة|unfollow|buy now|place order|تأكيد الشراء|ادفع الآن|pay now)",
+    re.IGNORECASE,
+)
+
+
+def check_destructive_step_guard(steps: list[dict[str, Any]], current_screen: str, goal: str) -> str:
+    """Freefall SafetyGate: refuse clicking destructive/negative controls unless explicitly requested in `goal`."""
+    if not steps or not current_screen:
+        return ""
+    goal_low = (goal or "").lower()
+    for st in steps:
+        if not isinstance(st, dict):
+            continue
+        op = str(st.get("op") or "").lower()
+        if op not in ("click", "double_click", "long_click"):
+            continue
+        target = str(st.get("target") or "").strip()
+        if not target:
+            continue
+        label_to_check = target
+        if target.startswith("#") and target[1:].isdigit():
+            m = re.search(rf"\[{re.escape(target)}\]\s+\[[^\]]+\]\s+([^\n@]+)", current_screen)
+            if m:
+                label_to_check = m.group(1).strip()
+        dm = _DESTRUCTIVE_LABEL_RE.search(label_to_check)
+        if dm and dm.group(0).lower() not in goal_low:
+            return f"REFUSED_SAFETY: الزر «{label_to_check[:40]}» ({target}) يطابق إجراء سلبي/حساس لم يطلبه المستخدم."
+    return ""
+

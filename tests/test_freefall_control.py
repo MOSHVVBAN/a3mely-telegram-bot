@@ -2,7 +2,7 @@
 from pathlib import Path
 import unittest
 
-from core.freefall_commands import parse_freefall_lines
+from core.freefall_commands import parse_freefall_lines, check_destructive_step_guard
 from core.freefall_instant import match_instant_command, resolve_site_fallback_url
 from core.autonomous_brain import (
     build_freefall_system_prompt,
@@ -72,6 +72,11 @@ class TestFreefallControl(unittest.TestCase):
         self.assertEqual(resolve_site_fallback_url("جيميناي"), "https://gemini.google.com")
         self.assertEqual(resolve_site_fallback_url("Gemini"), "https://gemini.google.com")
         self.assertEqual(resolve_site_fallback_url("ChatGPT"), "https://chatgpt.com")
+        # SafetyGate must refuse clicking 'غير مهتم' / 'Hide' / 'Delete' unless requested
+        screen = "[#12] [BTN] غير مهتم @(900,300)\n[#15] [BTN] أعجبني @(200,900)"
+        self.assertTrue(check_destructive_step_guard([{"op": "click", "target": "#12"}], screen, "اعمل رياكت على أول بوست"))
+        self.assertEqual(check_destructive_step_guard([{"op": "click", "target": "#15"}], screen, "اعمل رياكت على أول بوست"), "")
+        self.assertEqual(check_destructive_step_guard([{"op": "click", "target": "#12"}], screen, "اضغط غير مهتم"), "")
         # Search submit must NEVER be mistaken for a final message send
         _, is_search_send = extract_send_signature([{"op": "type", "target": "#2 Search", "text": "earbuds", "submit": True}])
         self.assertFalse(is_search_send)
