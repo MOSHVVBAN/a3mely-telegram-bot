@@ -579,9 +579,14 @@ public class FloatingVoiceService extends Service {
                 float dy = Math.abs(event.getRawY() - touchY);
                 if (action == MotionEvent.ACTION_UP && !holdTriggered && dx < 16f && dy < 16f && (System.currentTimeMillis() - downTimeMs) < 380L) {
                     try { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
-                    Intent i = new Intent(svc, VoiceCommandActivity.class)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    svc.startActivity(i);
+                    if (svc.callCapsuleMode) {
+                        // Never launch VoiceCommandActivity or pull the user back into A3MELY!
+                        svc.callMuted = !svc.callMuted;
+                        if (svc.liveInputView != null && svc.liveInputView.getText().length() == 0) {
+                            svc.liveInputView.setHint(svc.callMuted ? "المايك مكتوم" : "بيسمعك...");
+                        }
+                        A3melyWebAppActivity.triggerCallToggleMute();
+                    }
                 } else {
                     DisplayMetrics dm = svc.getResources().getDisplayMetrics();
                     int maxRightX = Math.max(edgeMarginPx, dm.widthPixels - sizePx - edgeMarginPx);
