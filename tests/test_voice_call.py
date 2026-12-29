@@ -61,7 +61,7 @@ class TestVoiceCall(unittest.TestCase):
             await asyncio.sleep(0.08)
             return {"type": "call_action", "action": "badge", "label": "مهمة #1"}, "تم إضافة المهمة."
 
-        async def _slow_ctrl(user_id: int, args: dict):
+        async def _slow_ctrl(user_id: int, args: dict, **_kw):
             await asyncio.sleep(0.08)
             return {"type": "call_action", "action": "toggle_theme", "label": "تم تبديل المظهر"}, "تم التبديل."
 
@@ -119,7 +119,7 @@ class TestVoiceCall(unittest.TestCase):
         self.assertEqual(action["phone_download"], "/download/a3mely-companion.apk")
         self.assertEqual(action["pc_code"], "123456")
         self.assertEqual(action["phone_code"], "654321")
-        self.assertIn("مش محتاج تيليجرام", reply)
+        self.assertIn("تلقائياً", reply)
 
     def test_strict_modularity_under_500_lines(self) -> None:
         root = Path(__file__).resolve().parent.parent

@@ -403,10 +403,7 @@ def build_voice_call_router() -> APIRouter:
                                     if failed_msgs:
                                         await websocket.send_json({"type": "call_feedback", "ok": False, "message": failed_msgs[0][:160]})
                                     elif all_control:
-                                        ok_summary = next(
-                                            (r.split("\n")[0].strip() for fr in fn_resps if (r := str((fr.get("response") or {}).get("result") or "").strip()) and not r.startswith("APP:")),
-                                            "",
-                                        )
+                                        ok_summary = next((r.split("\n")[0].strip() for fr in fn_resps if (r := str((fr.get("response") or {}).get("result") or "").strip()) and not r.startswith(("APP:", "STEPS_EXECUTED", "ELEMENTS:"))), "")
                                         if ok_summary:
                                             await websocket.send_json({"type": "call_feedback", "ok": True, "message": ok_summary[:120]})
                                     if all_control and not failed_msgs and not session_state.get("last_user_wants_voice") and session_state.get("call_mode") != "guide":

@@ -158,7 +158,6 @@ function connectSocket() {
     }
     if (msg.type === 'call_feedback' && msg.message) {
       showCallFeedback(overlay, msg.message, !msg.ok);
-      if (!msg.ok) setCallStatus(overlay, msg.message.slice(0, 32), true);
       syncDesktopPillHeight();
       return;
     }
