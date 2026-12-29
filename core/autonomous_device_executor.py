@@ -15,7 +15,7 @@ from core.autonomous_brain import (
     decide_next_ui_action_sync,
     stream_next_ui_action_chunks,
 )
-from core.control_telemetry import ControlTrace
+from core.control_telemetry import ControlTrace, TaskState
 from core.freefall_instant import (
     is_open_only_goal,
     match_instant_command,
@@ -71,10 +71,10 @@ async def run_autonomous_mobile_task(
                 user_id, "screen_automate", {"steps_json": json.dumps(instant[0], ensure_ascii=False)}, timeout_sec=10.0
             )
             if ok_i:
-                trace.finish(True)
+                trace.finish(TaskState.COMPLETED, instant[1])
                 return True, f"{instant[1]} ✅"
             if "ACCESSIBILITY_REQUIRED" in res_i:
-                trace.finish(False)
+                trace.finish(TaskState.FAILED, res_i)
                 return False, res_i
 
     prefetched_screen = ""
@@ -93,7 +93,7 @@ async def run_autonomous_mobile_task(
                     history.append(f"Opened website on mobile: {fallback_url}")
                     await asyncio.sleep(0.7)
             if not ok_open:
-                trace.finish(False)
+                trace.finish(TaskState.FAILED, open_msg)
                 return False, open_msg or f"تعذر فتح {target_app} على الموبايل."
         else:
             history.append(f"Opened mobile app: {target_app}")
@@ -101,7 +101,7 @@ async def run_autonomous_mobile_task(
                 prefetched_screen = open_msg
         if want_open_only:
             await _emit_progress(user_id, "")
-            trace.finish(True)
+            trace.finish(TaskState.COMPLETED, f"Opened {target_app}")
             return True, f"تم فتح {target_app} ✅"
 
     async def _read_mobile() -> tuple[bool, str]:
@@ -124,7 +124,7 @@ async def run_autonomous_mobile_task(
             _read_mobile, "APP: ai.vora.a3mely" if (app_name or "").strip() else "", abort_ev, max_wait_sec=2.0
         )
     if not ok_read or "ACCESSIBILITY_REQUIRED" in screen_text:
-        trace.finish(False)
+        trace.finish(TaskState.FAILED, screen_text)
         return False, screen_text or "تعذر قراءة شاشة الموبايل."
 
     async def _open_mobile(target: str) -> tuple[bool, str]:
@@ -132,7 +132,7 @@ async def run_autonomous_mobile_task(
             return await send_command_to_phone(user_id, "open_url", {"url": target}, timeout_sec=10.0)
         return await _open_app_smart(user_id, target)
 
-    ok_final, msg_final = await run_streaming_ui_loop(
+    ok_final, msg_final, final_state = await run_streaming_ui_loop(
         platform="Android", goal=clean_goal, read_fn=_read_mobile, automate_fn=_auto_mobile,
         capture_fn=_cap_mobile, open_fn=_open_mobile, emit_progress=lambda t: _emit_progress(user_id, t),
         decide_sync_fn=decide_next_ui_action_sync, stream_chunks_fn=stream_next_ui_action_chunks,
@@ -140,7 +140,7 @@ async def run_autonomous_mobile_task(
         initial_screen=screen_text, history=history, abort_ev=abort_ev, trace=trace,
         max_steps=max_steps, budget_sec=budget_sec,
     )
-    trace.finish(ok_final)
+    trace.finish(final_state, msg_final)
     return ok_final, msg_final
 
 
@@ -176,7 +176,7 @@ async def run_autonomous_pc_task(
                 "ui_automate", {"steps_json": json.dumps(instant[0], ensure_ascii=False), "include_screenshot": False}, 8.0
             )
             if ok_i:
-                trace.finish(True)
+                trace.finish(TaskState.COMPLETED, instant[1])
                 return True, f"{instant[1]} ✅"
 
     if (app_name or "").strip():
@@ -193,13 +193,13 @@ async def run_autonomous_pc_task(
                     history.append(f"Opened website in browser: {fallback_url}")
                     await asyncio.sleep(1.0)
             if not ok_open:
-                trace.finish(False)
+                trace.finish(TaskState.FAILED, open_msg)
                 return False, open_msg or f"تعذر فتح {target_app} على الكمبيوتر."
         else:
             history.append(f"Opened Windows app: {target_app}")
         if is_open_only_goal(clean_goal, target_app):
             await _emit_progress(user_id, "")
-            trace.finish(True)
+            trace.finish(TaskState.COMPLETED, f"Opened {target_app}")
             return True, f"تم فتح {target_app} ✅"
 
     def _stash_inline(pay: dict[str, Any]) -> None:
@@ -208,12 +208,12 @@ async def run_autonomous_pc_task(
             inline_frame[0], inline_frame[1] = b64, str((pay or {}).get("mime") or "image/jpeg")
 
     async def _read_pc() -> tuple[bool, str]:
-        ok, msg, pay = await _pc_exec("ui_read", {"include_screenshot": False}, 10.0)
+        ok, msg, pay = await _pc_exec("ui_read", {"include_screenshot": True}, 10.0)
         _stash_inline(pay)
         return ok, msg
 
     async def _auto_pc(steps_json: str) -> tuple[bool, str]:
-        ok, msg, pay = await _pc_exec("ui_automate", {"steps_json": steps_json, "include_screenshot": False}, 16.0)
+        ok, msg, pay = await _pc_exec("ui_automate", {"steps_json": steps_json, "include_screenshot": True}, 16.0)
         _stash_inline(pay)
         return ok, msg
 
@@ -240,10 +240,10 @@ async def run_autonomous_pc_task(
 
     ok_read, screen_text = await wait_until_settled(_read_pc, "", abort_ev, max_wait_sec=1.6, poll_interval_sec=0.14)
     if not ok_read:
-        trace.finish(False)
+        trace.finish(TaskState.FAILED, screen_text)
         return False, screen_text or "تعذر قراءة عناصر النافذة على الكمبيوتر."
 
-    ok_final, msg_final = await run_streaming_ui_loop(
+    ok_final, msg_final, final_state = await run_streaming_ui_loop(
         platform="Windows Desktop (UIA)", goal=clean_goal, read_fn=_read_pc, automate_fn=_auto_pc,
         capture_fn=_cap_pc, open_fn=_open_pc, emit_progress=lambda t: _emit_progress(user_id, t),
         decide_sync_fn=decide_next_ui_action_sync, stream_chunks_fn=stream_next_ui_action_chunks,
@@ -251,5 +251,5 @@ async def run_autonomous_pc_task(
         initial_screen=screen_text, history=history, abort_ev=abort_ev, trace=trace,
         max_steps=max_steps, budget_sec=budget_sec,
     )
-    trace.finish(ok_final)
+    trace.finish(final_state, msg_final)
     return ok_final, msg_final

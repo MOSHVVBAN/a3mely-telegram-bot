@@ -323,14 +323,16 @@ public class DeviceExecutor {
                     if (!openRes.ok) {
                         return openRes;
                     }
-                    // Local 80ms settle poll inside Android (ZERO Firebase round-trips!)
-                    long deadline = System.currentTimeMillis() + 1800L;
+                    // Local settle poll inside Android: wait until target app renders >=4 real elements (not splash!)
+                    long deadline = System.currentTimeMillis() + 2400L;
                     ExecResult snap = A3melyScreenAgentService.readScreenSnapshot();
                     while (System.currentTimeMillis() < deadline) {
-                        if (snap.ok && snap.message != null && !snap.message.contains("APP: ai.vora.a3mely") && snap.message.contains("[#")) {
+                        if (snap.ok && snap.message != null
+                                && !snap.message.contains("APP: ai.vora.a3mely")
+                                && snap.message.contains("[#4]")) {
                             break;
                         }
-                        try { Thread.sleep(90L); } catch (InterruptedException ignored) { break; }
+                        try { Thread.sleep(100L); } catch (InterruptedException ignored) { break; }
                         snap = A3melyScreenAgentService.readScreenSnapshot();
                     }
                     return snap.ok ? snap : openRes;

@@ -860,11 +860,11 @@ public class A3melyScreenAgentService extends AccessibilityService {
     }
 
     private static void collectVisibleNodes(AccessibilityNodeInfo node, List<NodeEntry> out, int depth) {
-        if (node == null || depth > 28 || out.size() >= 120) return;
+        if (node == null || depth > 28 || out.size() >= 110) return;
         if (!node.isVisibleToUser()) return;
 
         boolean editable = node.isEditable();
-        boolean clickable = node.isClickable();
+        boolean clickable = node.isClickable() || node.isCheckable();
         boolean isPwd = node.isPassword();
 
         String text = isPwd ? "[PASSWORD_REDACTED]" : safeStr(node.getText());
@@ -889,22 +889,25 @@ public class A3melyScreenAgentService extends AccessibilityService {
             label = label.substring(0, 90) + "…";
         }
 
-        if (editable || (clickable && (!label.isEmpty() || !shortId.isEmpty())) || !label.isEmpty()) {
+        // Prioritize interactive controls (EDIT/BTN) over static TXT so feed buttons (e.g. Like/Comment) are never truncated!
+        boolean isInteractive = editable || clickable;
+        boolean allowStaticTxt = !isInteractive && !label.isEmpty() && out.size() < 45;
+        if (isInteractive && (!label.isEmpty() || !shortId.isEmpty() || editable) || allowStaticTxt) {
             String tag = editable ? "EDIT" : (clickable ? "BTN" : "TXT");
             String finalLabel = label.isEmpty() ? shortId : label;
-            if (!finalLabel.isEmpty()) {
+            if (!finalLabel.isEmpty() || editable) {
                 Rect r = new Rect();
                 node.getBoundsInScreen(r);
                 int cx = r.isEmpty() ? 0 : r.centerX();
                 int cy = r.isEmpty() ? 0 : r.centerY();
-                out.add(new NodeEntry(out.size() + 1, node, tag, finalLabel, shortId, editable, clickable, cx, cy));
+                out.add(new NodeEntry(out.size() + 1, node, tag, finalLabel.isEmpty() ? "input" : finalLabel, shortId, editable, clickable, cx, cy));
             }
         }
 
         int count = node.getChildCount();
         for (int i = 0; i < count; i++) {
             collectVisibleNodes(node.getChild(i), out, depth + 1);
-            if (out.size() >= 100) break;
+            if (out.size() >= 110) break;
         }
     }
 

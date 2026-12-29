@@ -1,14 +1,14 @@
-"""Fast Deterministic Decision Layer (Tier 1) for A3MELY Computer & Phone Control.
+"""Fast Deterministic Decision, Visual Gating & Action-Outcome Verification Layer.
 
-Answers bounded execution decisions in <2ms with ZERO LLM calls and ZERO screenshots:
-1. Direct UI target resolution (`resolve_direct_ui_action`): resolves unambiguous
-   click / focus / type instructions directly against the live UIA / Accessibility tree.
-2. Adaptive visual gating (`needs_visual_grounding`): decides whether a turn genuinely
-   requires a screenshot + SoM or if the live Accessibility/UIA tree is sufficient.
-3. Structural screen-change detection (`compute_screen_diff`): compares parsed UI trees
-   (ignoring cosmetic noise) to verify whether an action actually changed state.
-4. Done-claim verification (`verify_done_claim`, adapted from Freefall `brain/done_recheck.py`,
-   MIT License): rejects premature `done` on search-results lists or failed actions.
+Handles bounded execution decisions in <2ms without wasting LLM calls while NEVER
+sacrificing screen understanding or verification accuracy:
+1. Tier 1 Direct UI Target Resolution (`resolve_direct_ui_action`): unambiguous single-step
+   click / focus / type against live UIA / Accessibility tree (refuses compound/ambiguous).
+2. Honest Visual Gating (`needs_visual_grounding`): keeps vision ON for Tier 2 multi-step,
+   feed/dynamic/unfamiliar screens, sparse trees, or recovery so the model is NEVER blind.
+3. Loading-State Detection (`is_screen_loading`): spots loading shells/spinners before acting.
+4. Structural Screen Diff (`compute_screen_diff`) & Evidence-Based Action Outcome Verification
+   (`verify_action_outcome`, `verify_done_claim`, adapted from Freefall `brain/done_recheck.py`, MIT).
 """
 from __future__ import annotations
 
@@ -18,9 +18,7 @@ from typing import Any
 from core.freefall_commands import check_destructive_step_guard
 from core.freefall_instant import _POLITE_PREFIX_RE, _TASKY_RE
 
-_ELEM_FULL_RE = re.compile(
-    r"^\[#(\d+)\]\s+\[([^\]]+)\]\s+(.+?)\s+@\((\d+),(\d+)\)\s*$"
-)
+_ELEM_FULL_RE = re.compile(r"^\[#(\d+)\]\s+\[([^\]]+)\]\s+(.+?)\s+@\((\d+),(\d+)\)\s*$")
 _APP_LINE_RE = re.compile(r"^APP:\s*(.+)$", re.IGNORECASE)
 
 _CLICK_INTENT_RE = re.compile(
@@ -31,10 +29,15 @@ _TYPE_INTENT_RE = re.compile(
     r"^(?:type|write|enter|input|اكتب)\s+[\"'\u201c]?(.+?)[\"'\u201d]?(?:\s+(?:in|into|inside|في)\s+(?:the\s+)?(.+))?$",
     re.IGNORECASE,
 )
-_VISUAL_CUE_RE = re.compile(
-    r"(?:\b(?:image|photo|picture|icon|color|colour|red|blue|green|yellow|emoji|react|reaction|love|haha|wow|sad|angry|"
-    r"video|thumbnail|map|chart|graph|canvas|game|captcha|logo|avatar|profile\s+pic|first\s+post|second\s+post)\b|"
-    r"صورة|صور|أيقونة|ايقونة|لون|رياكت|إيموجي|ايموجي|فيديو|خريطة|بوست|منشور|كابتشا)",
+_VISUAL_OR_FEED_CUE_RE = re.compile(
+    r"(?:\b(?:image|photo|picture|icon|color|colour|red|blue|green|yellow|emoji|react|reaction|like|love|haha|wow|sad|angry|"
+    r"video|thumbnail|map|chart|graph|canvas|game|captcha|logo|avatar|post|feed|story|reel|comment|first|second|top|latest|"
+    r"facebook|instagram|youtube|tiktok|twitter|whatsapp|linkedin|amazon|shop|product|cart)\b|"
+    r"صورة|صور|أيقونة|ايقونة|لون|رياكت|لايك|أعجبني|اعجبني|إيموجي|ايموجي|فيديو|خريطة|بوست|منشور|أول|اول|ثاني|تاني|كابتشا|فيس|فيسبوك|انستا|يوتيوب)",
+    re.IGNORECASE,
+)
+_LOADING_RE = re.compile(
+    r"(?:\b(?:loading|please\s+wait|progressbar|progress\s+bar|spinner|fetching|connecting)\b|جاري\s+التحميل|انتظر)",
     re.IGNORECASE,
 )
 _RESULTS_ONLY_RE = re.compile(
@@ -48,6 +51,8 @@ _ONE_THING_GOAL_RE = re.compile(
     re.IGNORECASE,
 )
 _SEARCH_ONLY_GOAL_RE = re.compile(r"\b(?:search\s+only|list\s+all|results)\b", re.IGNORECASE)
+_LIKE_GOAL_RE = re.compile(r"(?:\b(?:like|react|upvote|heart)\b|لايك|رياكت|أعجبني|اعجبني|تفاعل)", re.IGNORECASE)
+_LIKED_STATE_RE = re.compile(r"(?:\b(?:liked|unlike|reacted|remove\s+like)\b|تم\s+الإعجاب|إلغاء\s+الإعجاب|\[checked\])", re.IGNORECASE)
 
 _INTERACTIVE_ROLES = frozenset({
     "btn", "button", "link", "edit", "field", "input", "combobox", "tab",
@@ -117,6 +122,18 @@ def parse_structured_screen(screen_text: str) -> tuple[str, list[dict[str, Any]]
     return app_name, elements
 
 
+def is_screen_loading(screen_text: str) -> bool:
+    """Detect whether the current screen is still loading (empty shell / spinner / progress bar)."""
+    _, elements = parse_structured_screen(screen_text)
+    if not elements:
+        return True
+    if len(elements) <= 2 and _LOADING_RE.search(screen_text or ""):
+        return True
+    if any(_LOADING_RE.search(e["label"]) and e["role"] in ("text", "txt", "group", "progress") for e in elements) and len(elements) <= 4:
+        return True
+    return False
+
+
 def _score_element_match(query_norm: str, el: dict[str, Any], *, prefer_input: bool = False) -> float:
     lbl = el["label_norm"]
     role = el["role"]
@@ -137,7 +154,7 @@ def _score_element_match(query_norm: str, el: dict[str, Any], *, prefer_input: b
             if overlap >= 0.5:
                 score = 0.72 * overlap + 0.2
         if score < 0.7:
-            for key, syns in _ROLE_SYNONYMS.items():
+            for syns in _ROLE_SYNONYMS.values():
                 if any(s in query_norm for s in syns) and any(s in lbl for s in syns):
                     score = max(score, 0.86)
                     break
@@ -158,24 +175,17 @@ def _score_element_match(query_norm: str, el: dict[str, Any], *, prefer_input: b
 
 
 def resolve_direct_ui_action(goal: str, screen_text: str) -> tuple[list[dict[str, Any]], str] | None:
-    """Resolve an unambiguous single-step click/focus/type goal directly against the live UI tree.
-
-    Returns `(steps, reason)` with ZERO LLM calls when a single unambiguous match scores >= 0.88,
-    otherwise returns `None` so the Streaming LLM Brain handles it.
-    """
+    """Resolve an unambiguous single-step click/focus/type goal directly against the live UI tree."""
     clean = _POLITE_PREFIX_RE.sub("", (goal or "").strip()).strip().rstrip(".!?؟")
     if not clean or len(clean) > 90:
         return None
-    # Never shortcut multi-step / compound goals (unless pure "type X in Y")
     _, elements = parse_structured_screen(screen_text)
     if not elements:
         return None
-    # If an unexpected dialog is blocking the screen, let the full brain decide unless user explicitly asks to dismiss/close
     has_dialog = any(e["in_dialog"] for e in elements)
     if has_dialog and not any(k in clean.lower() for k in ("close", "dismiss", "cancel", "allow", "ok", "إغلاق", "إلغاء", "موافق")):
         return None
 
-    # 1. Direct TYPE intent: `type Hello from A3MELY in the note` / `اكتب ...`
     tm = _TYPE_INTENT_RE.match(clean)
     if tm:
         text_to_type = tm.group(1).strip()
@@ -204,7 +214,6 @@ def resolve_direct_ui_action(goal: str, screen_text: str) -> tuple[list[dict[str
             return steps, f"تمت الكتابة في «{chosen['label']}» ✅"
         return None
 
-    # 2. Direct CLICK / FOCUS intent (must NOT be compound/tasky)
     if _TASKY_RE.search(clean):
         return None
     cm = _CLICK_INTENT_RE.match(clean)
@@ -222,7 +231,6 @@ def resolve_direct_ui_action(goal: str, screen_text: str) -> tuple[list[dict[str
     )
     if not scored or scored[0][0] < 0.88:
         return None
-    # Require clear winner (margin >= 0.08 over runner-up) to avoid misclicks!
     if len(scored) >= 2 and (scored[0][0] - scored[1][0]) < 0.08:
         return None
     best = scored[0][1]
@@ -239,11 +247,11 @@ def needs_visual_grounding(
     stagnant_count: int = 0,
     turn_idx: int = 1,
 ) -> bool:
-    """Decide deterministically whether this turn needs a screenshot + SoM.
+    """Decide whether Tier 2 LLM reasoning needs a screenshot + SoM badges.
 
-    Skips expensive screenshot capture/upload/SoM when the live Accessibility/UIA tree
-    is already rich and structured, and turns vision ON automatically for sparse trees,
-    visual goals, or recovery turns.
+    NEVER starves the LLM of visual context on feeds, social apps, dense/unfamiliar UIs,
+    or recovery turns. Skips vision ONLY on clean, simple, well-labeled structured screens
+    (2..12 labeled interactive elements, no visual/feed cues, zero stagnation).
     """
     if stagnant_count >= 1:
         return True
@@ -251,10 +259,12 @@ def needs_visual_grounding(
     interactive = [e for e in elements if e["role"] in _INTERACTIVE_ROLES]
     if len(interactive) < 2:
         return True
-    if _VISUAL_CUE_RE.search(goal or ""):
+    # Dense or complex real-world UIs (feeds, browsers, unfamiliar apps) need visual layout!
+    if len(interactive) > 12:
         return True
-    # Periodic visual sanity check on long multi-step runs (every 4th turn)
-    if turn_idx >= 4 and turn_idx % 4 == 0:
+    if _VISUAL_OR_FEED_CUE_RE.search(goal or ""):
+        return True
+    if turn_idx >= 3:
         return True
     return False
 
@@ -277,7 +287,71 @@ def compute_screen_diff(before_screen: str, after_screen: str) -> dict[str, Any]
         "added": added,
         "removed": removed,
         "front_app": app_a or app_b,
+        "elements_after": len(els_a),
     }
+
+
+def infer_expected_transition(step: dict[str, Any], goal: str) -> str:
+    """Describe the expected observable state transition for a dispatched action."""
+    op = str(step.get("op") or "").lower()
+    tgt = str(step.get("target") or "")
+    if op == "open":
+        return f"foreground app changes to {tgt}"
+    if op == "type":
+        txt = str(step.get("text") or "")[:30]
+        return f"text '{txt}' entered" + (" and submitted" if step.get("submit") else "")
+    if op in ("click", "tap_xy", "double_click"):
+        if _LIKE_GOAL_RE.search(goal or ""):
+            return "Like/reaction control toggles to liked/checked state"
+        return f"UI state changes after interacting with {tgt or 'target'}"
+    if op in ("scroll_down", "scroll_up", "scroll_xy"):
+        return "viewport scrolls and reveals new elements"
+    if op in ("back", "home"):
+        return f"navigation {op} changes active screen"
+    return "screen reflects requested action"
+
+
+def verify_action_outcome(
+    step: dict[str, Any],
+    goal: str,
+    *,
+    exec_ok: bool,
+    before_screen: str,
+    after_screen: str,
+    raw_exec_result: str,
+) -> tuple[bool, str]:
+    """Verify with concrete evidence whether `step` actually achieved its expected effect."""
+    if not exec_ok or (": NOT_FOUND" in raw_exec_result) or (": FAIL" in raw_exec_result):
+        return False, "Action execution failed or target was not found on device."
+    op = str(step.get("op") or "").lower()
+    diff = compute_screen_diff(before_screen, after_screen)
+    changed = diff["changed"] or ("SCREEN_CHANGED: true" in raw_exec_result)
+
+    if op == "type":
+        typed = _norm_text(str(step.get("text") or ""))
+        if typed and len(typed) >= 2 and typed in _norm_text(after_screen):
+            return True, "Typed text verified visible in UI state."
+        if changed:
+            return True, "Screen changed after typing."
+        return False, "Typed text did not appear and screen state did not change."
+
+    if op in ("click", "tap_xy", "double_click", "long_click"):
+        if _LIKE_GOAL_RE.search(goal or ""):
+            had_liked = bool(_LIKED_STATE_RE.search(before_screen or ""))
+            now_liked = bool(_LIKED_STATE_RE.search(after_screen or ""))
+            if now_liked and not had_liked:
+                return True, "Reaction/Like state change verified on screen."
+            if changed:
+                return True, "UI state changed after reaction click."
+            return False, "Clicked target, but reaction/Like state did NOT change on screen."
+        if changed:
+            return True, f"UI state changed (added={diff['added']}, removed={diff['removed']})."
+        return False, "Click was dispatched, but screen and UI elements did NOT change."
+
+    if op in ("scroll_down", "scroll_up", "scroll_xy", "back", "home"):
+        return (True, "Navigation/scroll changed visible UI.") if changed else (False, f"{op} did not change the visible UI.")
+
+    return True, "Action acknowledged."
 
 
 def verify_done_claim(
@@ -285,21 +359,23 @@ def verify_done_claim(
     reason: str,
     *,
     last_turn_succeeded: bool,
+    last_turn_verified: bool = True,
     rechecks_used: int = 0,
 ) -> str | None:
-    """Reject premature `done` claims (adapted from Freefall `brain/done_recheck.py`, MIT License).
-
-    Returns a diagnostic feedback string if `done` should be sent back to the planner,
-    or `None` if the done claim is acceptable.
-    """
+    """Reject premature or unverified `done` claims (adapted from Freefall `brain/done_recheck.py`, MIT)."""
     if not last_turn_succeeded:
-        return "You wrote done, but the previous action did NOT succeed on the device. Verify the screen and complete the task."
+        return "You wrote done, but the previous action FAILED on the device. Inspect the screen and recover."
+    if not last_turn_verified:
+        return (
+            "You wrote done, but post-action verification found NO evidence that the expected outcome occurred. "
+            "Check the live screen: if the task is not actually complete, take the next action; otherwise explain honestly."
+        )
     if rechecks_used >= 1:
         return None
     if _ONE_THING_GOAL_RE.search(goal or "") and not _SEARCH_ONLY_GOAL_RE.search(goal or ""):
         if _RESULTS_ONLY_RE.search(reason or ""):
             return (
                 "You wrote done, but only search results are showing. "
-                "The user asked to open/show the item itself: click the matching result, verify it opened, then write done."
+                "Open the matching item itself, verify it opened, then write done."
             )
     return None

@@ -282,24 +282,16 @@ def _parse_decider_reply(raw_text: str, platform: str, screen_dims: tuple[int, i
 
 
 def plan_task_roadmap_sync(
-    *,
-    platform: str,
-    goal: str,
-    screen_text: str,
-    history: list[str] | None = None,
-    is_replan: bool = False,
+    *, platform: str, goal: str, screen_text: str, history: list[str] | None = None, is_replan: bool = False
 ) -> str:
     """Recovery Strategic Planner (smart model): returns a compact numbered roadmap string or ''."""
     from core.voice_call_vision import _extract_json_dict
 
     prompt = (
-        f"PLATFORM: {platform}\n"
-        f"MODE: {'REPLAN_RECOVERY' if is_replan else 'INITIAL_PLAN'}\n"
-        f"GOAL: {goal}\n"
-        f"HISTORY:\n" + ("\n".join((history or [])[-5:]) if history else "(none)") + "\n"
+        f"PLATFORM: {platform}\nMODE: {'REPLAN_RECOVERY' if is_replan else 'INITIAL_PLAN'}\n"
+        f"GOAL: {goal}\nHISTORY:\n" + ("\n".join((history or [])[-5:]) if history else "(none)") + "\n"
         f"CURRENT_SCREEN:\n{(screen_text or '')[:3200]}"
     )
-
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if api_key:
         try:
@@ -308,20 +300,9 @@ def plan_task_roadmap_sync(
             client = _get_genai_client(api_key)
             for model_name in _get_planner_model_chain():
                 try:
-                    cfg = _build_gemini_config(
-                        types,
-                        model_name,
-                        system_instruction=_PLANNER_ROADMAP_SYSTEM,
-                        max_tokens=200,
-                        json_mode=True,
-                    )
-                    resp = client.models.generate_content(
-                        model=model_name,
-                        contents=prompt,
-                        config=cfg,
-                    )
-                    parsed = _extract_json_dict(getattr(resp, "text", "") or "")
-                    steps = parsed.get("roadmap")
+                    cfg = _build_gemini_config(types, model_name, system_instruction=_PLANNER_ROADMAP_SYSTEM, max_tokens=200, json_mode=True)
+                    resp = client.models.generate_content(model=model_name, contents=prompt, config=cfg)
+                    steps = _extract_json_dict(_extract_chunk_text(resp)).get("roadmap")
                     if isinstance(steps, list) and steps:
                         lines = [str(s).strip() for s in steps[:5] if str(s).strip()]
                         if lines:
@@ -330,18 +311,11 @@ def plan_task_roadmap_sync(
                     logger.debug("strategic planner %s failed: %s", model_name, exc)
         except Exception as exc:
             logger.debug("strategic planner genai init failed: %s", exc)
-
     try:
         from core.groq_client import groq_chat_sync
 
-        raw = groq_chat_sync(
-            system_prompt=_PLANNER_ROADMAP_SYSTEM,
-            user_prompt=prompt,
-            max_tokens=200,
-            temperature=0.1,
-        )
-        parsed = _extract_json_dict(raw or "")
-        steps = parsed.get("roadmap")
+        raw = groq_chat_sync(system_prompt=_PLANNER_ROADMAP_SYSTEM, user_prompt=prompt, max_tokens=200, temperature=0.1)
+        steps = _extract_json_dict(raw or "").get("roadmap")
         if isinstance(steps, list) and steps:
             lines = [str(s).strip() for s in steps[:5] if str(s).strip()]
             if lines:
@@ -436,8 +410,30 @@ def decide_next_ui_action_sync(
     return {}
 
 
+def _extract_chunk_text(chunk: Any) -> str:
+    """Safely extract non-thought text from a google-genai chunk/response."""
+    cands = getattr(chunk, "candidates", None)
+    if cands:
+        out: list[str] = []
+        for cand in cands:
+            content = getattr(cand, "content", None)
+            parts = getattr(content, "parts", None) or []
+            for p in parts:
+                if getattr(p, "thought", False):
+                    continue
+                t = getattr(p, "text", None)
+                if t:
+                    out.append(str(t))
+        if out:
+            return "".join(out)
+    try:
+        return str(getattr(chunk, "text", "") or "")
+    except Exception:
+        return ""
+
+
 def stream_next_ui_action_chunks(prompt: str, *, image_b64: str = "", mime: str = "image/jpeg", platform: str = "Windows"):
-    """Yield raw text deltas from Gemini `generate_content_stream` for incremental line execution."""
+    """Yield raw text deltas from Gemini `generate_content_stream` with HTTP 400 thinking retry."""
     global _LAST_GOOD_DECIDER_MODEL
     sys_prompt = build_freefall_system_prompt(platform)
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -459,24 +455,30 @@ def stream_next_ui_action_chunks(prompt: str, *, image_b64: str = "", mime: str 
                 chain.insert(0, _LAST_GOOD_DECIDER_MODEL)
             for model_name in chain:
                 yielded = False
-                try:
-                    cfg = _build_gemini_config(types, model_name, system_instruction=sys_prompt, max_tokens=180)
-                    stream_fn = getattr(client.models, "generate_content_stream", None)
-                    it = stream_fn(model=model_name, contents=contents, config=cfg) if stream_fn else [client.models.generate_content(model=model_name, contents=contents, config=cfg)]
-                    for chunk in it:
-                        txt = getattr(chunk, "text", "") or ""
-                        if txt:
-                            yielded = True
-                            yield txt
-                    if yielded:
-                        _LAST_GOOD_DECIDER_MODEL = model_name
-                        return
-                except Exception as exc:
-                    if yielded:
-                        return
-                    logger.debug("stream decider %s failed: %s", model_name, exc)
+                cfg = _build_gemini_config(types, model_name, system_instruction=sys_prompt, max_tokens=200)
+                stream_fn = getattr(client.models, "generate_content_stream", None)
+                for attempt in range(2):
+                    try:
+                        cur_cfg = cfg if attempt == 0 else types.GenerateContentConfig(system_instruction=sys_prompt, max_output_tokens=200)
+                        it = stream_fn(model=model_name, contents=contents, config=cur_cfg) if stream_fn else [client.models.generate_content(model=model_name, contents=contents, config=cur_cfg)]
+                        for chunk in it:
+                            txt = _extract_chunk_text(chunk)
+                            if txt:
+                                yielded = True
+                                yield txt
+                        if yielded:
+                            _LAST_GOOD_DECIDER_MODEL = model_name
+                            return
+                        break
+                    except Exception as exc:
+                        if yielded:
+                            return
+                        if attempt == 0 and "400" in str(exc) and getattr(cfg, "thinking_config", None) is not None:
+                            continue
+                        logger.warning("stream decider %s failed: %s", model_name, exc)
+                        break
         except Exception as exc:
-            logger.debug("stream decider genai init failed: %s", exc)
+            logger.warning("stream decider genai init failed: %s", exc)
     if os.getenv("GROQ_API_KEY", "").strip():
         try:
             from core.groq_client import groq_chat_sync
@@ -485,5 +487,5 @@ def stream_next_ui_action_chunks(prompt: str, *, image_b64: str = "", mime: str 
             if raw:
                 yield raw
         except Exception as exc:
-            logger.debug("stream decider groq fallback failed: %s", exc)
+            logger.warning("stream decider groq fallback failed: %s", exc)
 

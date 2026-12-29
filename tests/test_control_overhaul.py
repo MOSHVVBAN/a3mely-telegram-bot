@@ -196,6 +196,106 @@ class TestControlOverhaul(unittest.TestCase):
         self.assertIn("ui_read_opts", win_uia)
         self.assertIn("ui_automate_opts", win_uia)
 
+    def test_facebook_open_scroll_like_verify_and_no_false_success(self):
+        """Test F: Open Facebook -> feed loading -> scroll to first post -> Like -> verify [checked] -> COMPLETED.
+        Also proves that clicking an unrelated button that does NOT change state is REJECTED (never false success!)."""
+        from core.autonomous_device_executor import run_autonomous_mobile_task
+        from core.control_telemetry import get_last_control_trace, TaskState
+
+        state = {"phase": "loading", "liked": False, "captures": 0}
+        fake_img = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+        async def _fake_phone(uid, cmd, params, timeout_sec=10.0):
+            if cmd == "open_and_read":
+                state["phase"] = "top_bar"
+                return True, (
+                    "APP: com.facebook.katana\nELEMENTS:\n"
+                    "[#1] [BTN] Home @(100,120)\n[#2] [BTN] Reels @(300,120)\n"
+                    "[#3] [BTN] Friends @(500,120)\n[#4] [BTN] Create post @(500,300)\n"
+                    "[#5] [BTN] Add to story @(200,500)"
+                )
+            if cmd == "screen_capture":
+                state["captures"] += 1
+                return True, f"SCREENSHOT_B64:1080x2400:{fake_img}"
+            if cmd == "screen_automate":
+                st = json.loads(params.get("steps_json") or "[]")[0]
+                op = st.get("op")
+                if op == "scroll_down":
+                    state["phase"] = "first_post"
+                    return True, (
+                        "STEPS_EXECUTED (1/1) | SCREEN_CHANGED: true\n• scroll_down: OK\n\nCURRENT_SCREEN:\n"
+                        "APP: com.facebook.katana\nELEMENTS:\n"
+                        "[#1] [TXT] Ahmed posted a photo @(400,400)\n"
+                        "[#2] [BTN] Like @(200,1200)\n[#3] [BTN] Comment @(540,1200)\n[#4] [BTN] Share @(880,1200)"
+                    )
+                if op == "click" and st.get("target") == "#2" and state["phase"] == "first_post":
+                    state["liked"] = True
+                    return True, (
+                        "STEPS_EXECUTED (1/1) | SCREEN_CHANGED: true\n• click(#2): OK\n\nCURRENT_SCREEN:\n"
+                        "APP: com.facebook.katana\nELEMENTS:\n"
+                        "[#1] [TXT] Ahmed posted a photo @(400,400)\n"
+                        "[#2] [BTN] Like [checked] @(200,1200)\n[#3] [BTN] Comment @(540,1200)"
+                    )
+                return False, "STEPS_EXECUTED (0/1) | SCREEN_CHANGED: false\n• click: NOT_FOUND"
+            return True, "OK"
+
+        def _stream_fb(prompt, **kwargs):
+            if "Like @(200,1200)" not in prompt:
+                yield "scroll down\n"
+            else:
+                yield "press #2\n"
+                yield 'done "تم الإعجاب بأول منشور ✅"\n'
+
+        fake_bridge = types.SimpleNamespace(send_command_to_phone=_fake_phone)
+        with (
+            patch.dict(sys.modules, {"phone.android_bridge": fake_bridge}),
+            patch("core.autonomous_device_executor.stream_next_ui_action_chunks", side_effect=_stream_fb),
+        ):
+            ok, msg = asyncio.run(run_autonomous_mobile_task(888, "Open Facebook and Like the first post", app_name="Facebook"))
+
+        self.assertTrue(ok)
+        self.assertTrue(state["liked"])
+        self.assertGreaterEqual(state["captures"], 1)  # Vision WAS active (not blind!)
+        tr = get_last_control_trace()
+        self.assertEqual(tr["state"], TaskState.COMPLETED.value)
+        self.assertTrue(any(s["verified"] for s in tr["steps"]))
+
+    def test_false_success_impossible_on_unverified_click_or_max_steps(self):
+        """Proves the agent NEVER returns True when clicks don't change state or max_steps is exhausted."""
+        from core.autonomous_device_executor import (
+            register_pc_local_runner,
+            run_autonomous_pc_task,
+            unregister_pc_local_runner,
+        )
+        from core.control_telemetry import get_last_control_trace, TaskState
+
+        async def _stuck_pc(act, params, timeout_sec):
+            if act == "ui_read":
+                return True, "APP: UnknownApp\nELEMENTS:\n[#1] [button] Widget A @(200,200)\n[#2] [button] Widget B @(400,200)", {}
+            if act == "ui_automate":
+                # Action returns OK but screen DOES NOT CHANGE at all!
+                return True, (
+                    "STEPS_EXECUTED (1/1) | SCREEN_CHANGED: false\n• click(#1): OK\n\nCURRENT_SCREEN:\n"
+                    "APP: UnknownApp\nELEMENTS:\n[#1] [button] Widget A @(200,200)\n[#2] [button] Widget B @(400,200)"
+                ), {}
+            return True, "OK", {}
+
+        def _lying_model(prompt, **kwargs):
+            yield "press #1\n"
+            yield 'done "تم بنجاح"\n'
+
+        register_pc_local_runner(889, _stuck_pc)
+        try:
+            with patch("core.autonomous_device_executor.stream_next_ui_action_chunks", side_effect=_lying_model):
+                ok, msg = asyncio.run(run_autonomous_pc_task(889, "complete unknown workflow", max_steps=3))
+        finally:
+            unregister_pc_local_runner(889)
+
+        self.assertFalse(ok)  # MUST NOT falsely report success!
+        tr = get_last_control_trace()
+        self.assertEqual(tr["state"], TaskState.FAILED.value)
+        self.assertGreaterEqual(tr["verification_failures"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
