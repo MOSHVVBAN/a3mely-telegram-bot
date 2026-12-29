@@ -1,8 +1,8 @@
 {
-  "version_code": 77,
-  "version_name": "77.0",
+  "version_code": 78,
+  "version_name": "78.0",
   "size_bytes": 234443,
-  "sha256": "dd5f2a772875d8f25153d74457e2177c5819ecd06bcb3ef2c8d4563b273a2711",
+  "sha256": "95188361677f306ea78a5803d0520e1427396a433424e0c0a475da864af279e5",
   "cert_sha256": "2be1089ef8bcccce2a2d75cb859e3f7ff0829252261058decc7054deed0158a9",
-  "built_at": 1798530856
+  "built_at": 1798531051
 }
