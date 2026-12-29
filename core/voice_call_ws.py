@@ -270,8 +270,10 @@ def build_voice_call_router() -> APIRouter:
                                 if session_state.get("suppress_audio"):
                                     continue
                             elif ev_type == "interrupted":
-                                from core.autonomous_device_executor import request_abort_autonomous_task
-                                request_abort_autonomous_task(uid)
+                                # Do NOT abort an active autonomous task on ambient room/app-video noise;
+                                # user can stop explicitly via Stop button or touching screen/moving mouse.
+                                if session_state.get("tool_busy"):
+                                    continue
                             elif ev_type == "turn_complete":
                                 session_state["suppress_audio"] = False
                                 if session_state.get("go_away"):

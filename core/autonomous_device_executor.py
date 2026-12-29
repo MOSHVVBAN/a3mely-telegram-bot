@@ -91,8 +91,8 @@ async def _run_unified_ui_loop(
 ) -> tuple[bool, str]:
     deadline = time.monotonic() + max(15.0, min(budget_sec, 95.0))
     current_screen = _extract_current_screen(initial_screen)
-    stagnant_count, replan_used, last_typed_text, send_completed, last_was_long_click = 0, False, "", False, False
-    succeeded_step_sigs: set[str] = set()
+    stagnant_count, replan_used, last_typed_text, send_completed = 0, False, "", False
+    succeeded_step_sigs: set[tuple[int, str]] = set()
     submitted_texts: set[str] = set()
     recent_opens: dict[str, float] = {}
     is_windows = "windows" in platform.lower()
@@ -141,7 +141,7 @@ async def _run_unified_ui_loop(
             f"{recovery_note}\n"
             f"CURRENT_SCREEN:\n{current_screen[:4500]}"
         )
-        # Tier B — Freefall Ultra-Fast Line-Command Decider
+        # Tier B — Freefall Strong Vision Line-Command Decider
         try:
             plan = await asyncio.wait_for(
                 asyncio.to_thread(
@@ -152,7 +152,7 @@ async def _run_unified_ui_loop(
                     platform=platform,
                     screen_dims=screen_dims,
                 ),
-                timeout=8.5 if img_b64 else 5.5,
+                timeout=14.0 if img_b64 else 8.0,
             )
         except Exception:
             plan = {}
@@ -182,6 +182,10 @@ async def _run_unified_ui_loop(
 
         steps = plan.get("steps")
         if not isinstance(steps, list) or not steps:
+            stagnant_count += 1
+            if stagnant_count < 2:
+                history.append(f"Step {step_idx}: Empty decider reply — retrying with fresh screen.")
+                continue
             return False, reason or "لم أتمكن من تحديد الخطوة التالية على الشاشة الحالية."
 
         translated_steps = _translate_vision_steps(steps[:5], platform, screen_dims)
@@ -227,7 +231,8 @@ async def _run_unified_ui_loop(
                 if not translated_steps:
                     continue
 
-        step_sig = json.dumps(translated_steps, sort_keys=True, ensure_ascii=False)
+        screen_key = hash(current_screen[:600])
+        step_sig = (screen_key, json.dumps(translated_steps, sort_keys=True, ensure_ascii=False))
         first_op = str((translated_steps[0] or {}).get("op") or "").lower() if isinstance(translated_steps[0], dict) else ""
         typed_now, is_send_now = extract_send_signature(translated_steps)
         if (
@@ -264,10 +269,6 @@ async def _run_unified_ui_loop(
         changed = "SCREEN_CHANGED: true" in act_res
         acted_pointer = any(
             isinstance(st, dict) and str(st.get("op") or "").lower() in STILL_VERBS
-            for st in translated_steps
-        )
-        last_was_long_click = any(
-            isinstance(st, dict) and str(st.get("op") or "").lower() in ("long_click", "long_xy")
             for st in translated_steps
         )
         stagnant_count = 0 if (ok_act and (changed or not acted_pointer)) else (stagnant_count + 1)

@@ -13,10 +13,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
-# Multi-step / tasky cues -> NEVER match as an instant command; let the LLM handle them
+# Multi-step / tasky cues (including Arabic attached `و` + verb like `واعمل`, `وافتح`, `وابعت`, `واطلب`)
 _TASKY_RE = re.compile(
     r"(?:\b(?:and|then|into|to|with|for|from|about|after|before|until)\b|"
-    r"(?:^|\s)(?:و|وبعد|وبعدين|ثم|في|على|لـ|ل|إلى|عشان|علشان)(?:\s|$)|[,;!?])",
+    r"(?:^|\s)(?:و|وبعد|وبعدين|ثم|في|على|لـ|ل|إلى|عشان|علشان)(?:\s|$)|"
+    r"(?:^|\s)و(?:اعمل|ابحث|ابعت|أرسل|ارسل|اكتب|اطلب|اضغط|دوس|افتح|شغل|شغّل|دور|دوّر|اختار|اختر|اقفل|امسح|احذف|سجل|احفظ|شارك|علق|علّق|انشر|رد|تفاعل|انزل|اطلع|هات|جيب|شوف)|"
+    r"[,;!?])",
     re.IGNORECASE,
 )
 
@@ -217,13 +219,17 @@ _WEB_APP_URLS: dict[str, str] = {
 
 
 def is_open_only_goal(goal: str, app_name: str) -> bool:
-    """True when the user ONLY asked to open the app/site (no follow-up steps inside it)."""
+    """True ONLY when the user strictly asked to open the app/site with ZERO follow-up actions."""
     g = _POLITE_PREFIX_RE.sub("", (goal or "").strip()).strip().rstrip(".!?؟")
-    if not g or not (app_name or "").strip():
+    app = (app_name or "").strip().lower()
+    if not g or not app or _TASKY_RE.search(g):
         return False
-    if _TASKY_RE.search(g):
+    m = re.match(r"^(?:open|launch|start|افتح(?:لي)?|شغّل(?:لي)?|شغل(?:لي)?)\s+(.+)$", g, re.I)
+    if not m:
         return False
-    return bool(re.match(r"^(?:open|launch|start|افتح(?:لي)?|شغّل(?:لي)?|شغل(?:لي)?)\s+.+$", g, re.I)) and len(g.split()) <= 4
+    rest = m.group(1).strip().lower()
+    # Must ONLY be the app name (at most 2 words, no extra action words)
+    return len(rest.split()) <= 2 and (rest in app or app in rest or rest.replace("ال", "", 1) in app)
 
 
 def resolve_site_fallback_url(target_name: str) -> str:
