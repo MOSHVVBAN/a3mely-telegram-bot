@@ -40,14 +40,7 @@ public class BridgeService extends Service {
     private volatile boolean running = false;
     private volatile long lastActivityMs = 0L;
     private volatile HttpURLConnection activeConn;
-    private final java.util.Set<String> seenCmdIds = java.util.Collections.newSetFromMap(
-            new java.util.LinkedHashMap<String, Boolean>(128, 0.75f, false) {
-                @Override
-                protected boolean removeEldestEntry(java.util.Map.Entry<String, Boolean> eldest) {
-                    return size() > 128;
-                }
-            }
-    );
+    private final java.util.LinkedHashSet<String> seenCmdIds = new java.util.LinkedHashSet<String>(128);
     private final java.util.concurrent.ExecutorService asyncNetExec =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private Thread pollThread;
@@ -427,6 +420,13 @@ public class BridgeService extends Service {
             synchronized (seenCmdIds) {
                 if (!seenCmdIds.add(cmdId)) {
                     return;
+                }
+                if (seenCmdIds.size() > 128) {
+                    java.util.Iterator<String> it = seenCmdIds.iterator();
+                    if (it.hasNext()) {
+                        it.next();
+                        it.remove();
+                    }
                 }
             }
             // Non-blocking async DELETE so command execution starts immediately (saves 150-400ms/cmd!)
