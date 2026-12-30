@@ -106,7 +106,7 @@ public final class TapRippleOverlay {
         }
     }
 
-    private static class CursorView extends View {
+    private static class CursorView extends View implements Runnable {
         private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint arrowFill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -162,58 +162,56 @@ public final class TapRippleOverlay {
             this.rippleProgress = 0f;
             this.clickScale = 1f;
             this.running = true;
-            removeCallbacks(frameTick);
-            postOnAnimation(frameTick);
+            removeCallbacks(this);
+            postOnAnimation(this);
         }
 
         void stopAnim() {
             running = false;
-            removeCallbacks(frameTick);
+            removeCallbacks(this);
         }
 
-        private final Runnable frameTick = new Runnable() {
-            @Override
-            public void run() {
-                if (!running) return;
-                long elapsed = SystemClock.uptimeMillis() - animStartMs;
+        @Override
+        public void run() {
+            if (!running) return;
+            long elapsed = SystemClock.uptimeMillis() - animStartMs;
 
-                // Phase 1: Smooth cubic ease-out glide to target
-                float gt = Math.min(1f, (float) elapsed / (float) GLIDE_MS);
-                float ease = 1f - (1f - gt) * (1f - gt) * (1f - gt);
-                float nx = fromX + (toX - fromX) * ease;
-                float ny = fromY + (toY - fromY) * ease;
-                curX = nx;
-                curY = ny;
-                if (boundWm != null && boundLp != null) {
-                    boundLp.x = Math.round(nx) - tipOffsetPx;
-                    boundLp.y = Math.round(ny) - tipOffsetPx;
-                    try {
-                        boundWm.updateViewLayout(CursorView.this, boundLp);
-                    } catch (Throwable ignored) {}
-                }
-
-                // Phase 2: Subtle click press bounce + expanding ripple at pointer tip
-                long rElapsed = elapsed - Math.round(GLIDE_MS * 0.65f);
-                if (rElapsed > 0) {
-                    float rt = Math.min(1f, (float) rElapsed / (float) RIPPLE_MS);
-                    rippleProgress = 1f - (1f - rt) * (1f - rt);
-                    clickScale = rt < 0.25f ? (1f - 0.14f * (rt / 0.25f)) : (0.86f + 0.14f * Math.min(1f, (rt - 0.25f) / 0.35f));
-                } else {
-                    rippleProgress = 0f;
-                    clickScale = 1f;
-                }
-
-                invalidate();
-                if (elapsed < GLIDE_MS + RIPPLE_MS + 60L) {
-                    postOnAnimation(this);
-                } else {
-                    rippleProgress = 1f;
-                    clickScale = 1f;
-                    running = false;
-                    invalidate();
-                }
+            // Phase 1: Smooth cubic ease-out glide to target
+            float gt = Math.min(1f, (float) elapsed / (float) GLIDE_MS);
+            float ease = 1f - (1f - gt) * (1f - gt) * (1f - gt);
+            float nx = fromX + (toX - fromX) * ease;
+            float ny = fromY + (toY - fromY) * ease;
+            curX = nx;
+            curY = ny;
+            if (boundWm != null && boundLp != null) {
+                boundLp.x = Math.round(nx) - tipOffsetPx;
+                boundLp.y = Math.round(ny) - tipOffsetPx;
+                try {
+                    boundWm.updateViewLayout(this, boundLp);
+                } catch (Throwable ignored) {}
             }
-        };
+
+            // Phase 2: Subtle click press bounce + expanding ripple at pointer tip
+            long rElapsed = elapsed - Math.round(GLIDE_MS * 0.65f);
+            if (rElapsed > 0) {
+                float rt = Math.min(1f, (float) rElapsed / (float) RIPPLE_MS);
+                rippleProgress = 1f - (1f - rt) * (1f - rt);
+                clickScale = rt < 0.25f ? (1f - 0.14f * (rt / 0.25f)) : (0.86f + 0.14f * Math.min(1f, (rt - 0.25f) / 0.35f));
+            } else {
+                rippleProgress = 0f;
+                clickScale = 1f;
+            }
+
+            invalidate();
+            if (elapsed < GLIDE_MS + RIPPLE_MS + 60L) {
+                postOnAnimation(this);
+            } else {
+                rippleProgress = 1f;
+                clickScale = 1f;
+                running = false;
+                invalidate();
+            }
+        }
 
         @Override
         protected void onDraw(Canvas canvas) {
