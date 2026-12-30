@@ -45,9 +45,9 @@ def build_voice_call_setup(
             "automaticActivityDetection": {
                 "disabled": False,
                 "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
-                "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
-                "prefixPaddingMs": 250,
-                "silenceDurationMs": 550,
+                "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+                "prefixPaddingMs": 180,
+                "silenceDurationMs": 350,
             },
         },
         "outputAudioTranscription": {},

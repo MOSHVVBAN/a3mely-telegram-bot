@@ -19,9 +19,9 @@ class TestVoiceCall(unittest.TestCase):
         setup = payload["setup"]
         vad = setup["realtimeInputConfig"]["automaticActivityDetection"]
         self.assertEqual(vad["startOfSpeechSensitivity"], "START_SENSITIVITY_HIGH")
-        self.assertEqual(vad["endOfSpeechSensitivity"], "END_SENSITIVITY_LOW")
-        self.assertEqual(vad["silenceDurationMs"], 550)
-        self.assertEqual(vad["prefixPaddingMs"], 250)
+        self.assertEqual(vad["endOfSpeechSensitivity"], "END_SENSITIVITY_HIGH")
+        self.assertEqual(vad["silenceDurationMs"], 350)
+        self.assertEqual(vad["prefixPaddingMs"], 180)
         self.assertIn("tools", setup)
         names = {d["name"] for d in setup["tools"][0]["functionDeclarations"]}
         self.assertTrue({"open_website", "open_app", "play_media_or_video", "manage_alarm_or_timer", "manage_tasks_and_notes", "device_quick_control", "see_screen"}.issubset(names))

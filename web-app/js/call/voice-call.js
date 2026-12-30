@@ -296,7 +296,7 @@ async function openVoiceCall() {
   }
 
   audioEngine = new StudyAudioEngine({
-    silenceGate: false,
+    silenceGate: true,
     onPcmChunk: (b64) => {
       if (ws && ws.readyState === WebSocket.OPEN && isReady && !isMuted) {
         ws.send(JSON.stringify({ type: 'audio', data: b64 }));

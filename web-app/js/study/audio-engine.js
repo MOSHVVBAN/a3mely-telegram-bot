@@ -122,11 +122,20 @@ export class StudyAudioEngine {
       for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
       const rms = Math.sqrt(sum / Math.max(1, input.length));
       this.onLevel?.(rms, 'user');
-      // Client-side silence gate (optional; disabled in Voice Call so even quiet laptop mics work 100%)
+      // Smart noise-floor squelch + clean digital silence tail:
+      // Sends pure zeros right after speech stops so Gemini Live VAD triggers end-of-speech
+      // immediately (~350ms) instead of hanging on ambient room hum, then idles cleanly.
       if (this.silenceGate) {
         const now = performance.now();
-        if (rms >= 0.0025) this.lastVoiceAt = now;
-        if (now - this.lastVoiceAt > 1800) return;
+        if (rms >= 0.0055) {
+          this.lastVoiceAt = now;
+        } else {
+          const silentMs = now - this.lastVoiceAt;
+          if (!this.lastVoiceAt || silentMs > 950) return;
+          const zeroPcm = new Int16Array(input.length);
+          this.onPcmChunk?.(int16ToBase64(zeroPcm));
+          return;
+        }
       }
       const pcm = floatTo16BitPCM(input);
       this.onPcmChunk?.(int16ToBase64(pcm));
