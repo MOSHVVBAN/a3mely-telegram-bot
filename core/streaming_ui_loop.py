@@ -114,7 +114,7 @@ async def run_streaming_ui_loop(
     deadline = time.monotonic() + max(15.0, min(budget_sec, 85.0))
     current_screen = extract_current_screen(initial_screen)
     stagnant_count, replan_used, last_typed_text, send_completed = 0, False, "", False
-    done_rechecks, last_turn_ok, last_turn_verified = 0, True, False
+    done_rechecks, last_turn_ok, last_turn_verified, ever_verified = 0, True, False, False
     submitted_texts: set[str] = set()
     recent_opens: dict[str, float] = {}
     recovery = RecoveryTracker()
@@ -470,8 +470,9 @@ async def run_streaming_ui_loop(
 
         # Strict Verification Gate: NEVER enter COMPLETED without verified evidence!
         if status == "done" or (finish_after and any_ok):
-            check_ok = last_turn_ok if (status == "done" and not turn_acts) else any_ok
-            check_ver = last_turn_verified if (status == "done" and not turn_acts) else any_verified
+            visually_confirmed_after_work = bool(status == "done" and not turn_acts and img_b64 and ever_verified)
+            check_ok = (last_turn_ok or visually_confirmed_after_work) if (status == "done" and not turn_acts) else any_ok
+            check_ver = (last_turn_verified or visually_confirmed_after_work) if (status == "done" and not turn_acts) else any_verified
             recheck_msg = verify_done_claim(
                 goal, reason, last_turn_succeeded=check_ok, last_turn_verified=check_ver, rechecks_used=done_rechecks
             )
@@ -495,6 +496,8 @@ async def run_streaming_ui_loop(
             return False, reason or "لم أتمكن من تحديد الخطوة التالية على الشاشة الحالية.", TaskState.FAILED
 
         last_turn_ok, last_turn_verified = any_ok, any_verified
+        if any_ok and any_verified:
+            ever_verified = True
         diff_turn = compute_screen_diff(before_turn_screen, current_screen)
         turn_changed = any_changed or diff_turn["changed"]
         stagnant_count = 0 if (any_ok and turn_changed) else (stagnant_count + 1)

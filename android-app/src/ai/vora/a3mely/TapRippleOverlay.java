@@ -224,48 +224,56 @@ public final class TapRippleOverlay {
             float tipX = getWidth() * 0.5f;
             float tipY = getHeight() * 0.5f;
 
-            // 1. Expanding click ripple centered right at the pointer tip
+            // 1. Sleek dual-ring click wave centered at pointer tip
             if (rippleProgress > 0f && rippleProgress < 1f) {
-                float maxR = 26f * density;
-                float r = (5f * density) + (maxR - 5f * density) * rippleProgress;
+                float maxR = 28f * density;
+                float r = (4f * density) + (maxR - 4f * density) * rippleProgress;
                 float alpha = Math.max(0f, 1f - rippleProgress);
                 int red = Color.red(accentColor);
                 int grn = Color.green(accentColor);
                 int blu = Color.blue(accentColor);
-                fillPaint.setColor(Color.argb(Math.round(alpha * 54f), red, grn, blu));
+                fillPaint.setColor(Color.argb(Math.round(alpha * 44f), red, grn, blu));
                 canvas.drawCircle(tipX, tipY, r, fillPaint);
-                ringPaint.setColor(Color.argb(Math.round(alpha * 235f), red, grn, blu));
+                ringPaint.setStrokeWidth(2.0f * density);
+                ringPaint.setColor(Color.argb(Math.round(alpha * 225f), red, grn, blu));
                 canvas.drawCircle(tipX, tipY, r, ringPaint);
+                float innerR = r * 0.55f;
+                ringPaint.setStrokeWidth(1.2f * density);
+                ringPaint.setColor(Color.argb(Math.round(alpha * 130f), red, grn, blu));
+                canvas.drawCircle(tipX, tipY, innerR, ringPaint);
             }
 
-            // 2. Sleek modern vector mouse arrow anchored at (tipX, tipY)
+            // 2. Modern Figma/Skydive curved aerodynamic pointer (no 90s boxy stem)
             canvas.save();
             canvas.translate(tipX, tipY);
             canvas.scale(clickScale, clickScale);
 
-            float s = 1.45f * density;
+            float s = 1.25f * density;
             arrowPath.reset();
             arrowPath.moveTo(0f, 0f);
-            arrowPath.lineTo(0f, 20f * s);
-            arrowPath.lineTo(5.2f * s, 15.2f * s);
-            arrowPath.lineTo(9.2f * s, 23f * s);
-            arrowPath.lineTo(12.2f * s, 21.5f * s);
-            arrowPath.lineTo(8.3f * s, 13.8f * s);
-            arrowPath.lineTo(14.8f * s, 13.6f * s);
+            arrowPath.cubicTo(1.2f * s, 6.5f * s, 3.4f * s, 14.5f * s, 6.2f * s, 20.5f * s);
+            arrowPath.quadTo(8.8f * s, 14.6f * s, 11.4f * s, 12.2f * s);
+            arrowPath.quadTo(14.0f * s, 9.8f * s, 20.2f * s, 7.6f * s);
+            arrowPath.cubicTo(14.2f * s, 4.4f * s, 6.5f * s, 1.8f * s, 0f, 0f);
             arrowPath.close();
 
-            // Soft drop shadow
+            // Soft layered ambient shadow
             canvas.save();
-            canvas.translate(1.4f * density, 2.0f * density);
+            canvas.translate(1.2f * density, 2.2f * density);
+            shadowPaint.setColor(Color.argb(52, 0, 0, 0));
             canvas.drawPath(arrowPath, shadowPaint);
             canvas.restore();
 
+            arrowFill.setColor(Color.parseColor("#18181B"));
             canvas.drawPath(arrowPath, arrowFill);
+
+            arrowStroke.setStrokeWidth(1.75f * density);
+            arrowStroke.setColor(Color.WHITE);
             canvas.drawPath(arrowPath, arrowStroke);
 
-            // Tiny live accent dot near arrow base so action type is immediately clear
+            // Subtle glowing live-status core dot
             fillPaint.setColor(accentColor);
-            canvas.drawCircle(3.6f * s, 10.2f * s, 2.0f * density, fillPaint);
+            canvas.drawCircle(7.2f * s, 7.6f * s, 2.1f * density, fillPaint);
             canvas.restore();
         }
     }
