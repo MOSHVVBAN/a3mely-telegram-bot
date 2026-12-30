@@ -1,6 +1,5 @@
 // Instant client-side action executor for A3MELY Normal Voice Call.
 // Runs browser-level actions (`open_url`, `toggle_theme`, `badge`, `device_setup`) pushed over WS.
-import { getApiBase } from '../config.js';
 import { showToast } from '../ui.js';
 
 const SILENT_INTERNAL_ACTIONS = new Set([

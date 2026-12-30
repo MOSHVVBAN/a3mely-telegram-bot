@@ -290,7 +290,7 @@ export function formatTimerSeconds(sec) {
 }
 
 export function buildStudyWsUrl(apiBase, token, mode, topic) {
-  const base = String(apiBase || '').replace(/^http/i, 'ws');
+  const base = String(apiBase || window.location.origin).replace(/\/+$/, '').replace(/^http/i, 'ws');
   const params = new URLSearchParams({
     token: token || '',
     mode: mode || 'explain',

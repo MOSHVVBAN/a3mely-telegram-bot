@@ -25,6 +25,7 @@ from core.web_security import (
     client_ip,
     enforce_rate_limit,
     issue_web_session_token,
+    require_authenticated_user,
     verify_web_session_token,
 )
 
@@ -84,6 +85,15 @@ class EmailAuthRequest(BaseModel):
     user_name: str = ""
 
 
+class ProfileUpdateRequest(BaseModel):
+    user_name: str = ""
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = ""
+    new_password: str = ""
+
+
 def build_web_auth_router() -> APIRouter:
     router = APIRouter(prefix="/api/web/auth", tags=["web-auth"])
 
@@ -121,7 +131,7 @@ def build_web_auth_router() -> APIRouter:
                     detail="هذا البريد محجوز لإدارة النظام — اربط حسابك بتيليجرام أولاً أو استخدم تسجيل الدخول",
                 )
 
-        uid = existing_uid if existing_uid and existing_uid > 0 else (800_000_000_000 + secrets.randbelow(89_999_999_999))
+        uid = 800_000_000_000 + secrets.randbelow(89_999_999_999)
         uname = (req.user_name or "").strip()[:40] or email.split("@")[0][:30]
         salt_hex, hash_hex = hash_password(password)
 
@@ -129,6 +139,13 @@ def build_web_auth_router() -> APIRouter:
             taken = conn.execute("SELECT user_id FROM web_accounts WHERE email = ?", (email,)).fetchone()
             if taken:
                 raise HTTPException(status_code=409, detail="هذا البريد مسجّل بالفعل — جرّب تسجيل الدخول")
+            if existing_uid and existing_uid > 0:
+                uid_already_has_email = conn.execute(
+                    "SELECT 1 FROM web_accounts WHERE user_id = ? LIMIT 1",
+                    (int(existing_uid),),
+                ).fetchone()
+                if not uid_already_has_email:
+                    uid = int(existing_uid)
             conn.execute(
                 "INSERT INTO web_accounts (email, user_id, user_name, pwd_salt, pwd_hash, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
@@ -170,5 +187,45 @@ def build_web_auth_router() -> APIRouter:
             "email": email,
             "session_token": token,
         }
+
+    @router.post("/profile")
+    async def web_auth_update_profile(req: ProfileUpdateRequest, request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"auth_prof:{auth_uid}", max_hits=15, window_sec=60)
+        uname = re.sub(r"\s+", " ", (req.user_name or "")).strip()[:40]
+        if not uname:
+            raise HTTPException(status_code=400, detail="الاسم غير صالح")
+        with _auth_db() as conn:
+            conn.execute(
+                "UPDATE web_accounts SET user_name = ? WHERE user_id = ?",
+                (uname, int(auth_uid)),
+            )
+            conn.commit()
+        return {"ok": True, "user_name": uname}
+
+    @router.post("/change-password")
+    async def web_auth_change_password(req: ChangePasswordRequest, request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"auth_chpwd:{auth_uid}", max_hits=10, window_sec=300)
+        cur_pwd = req.current_password or ""
+        new_pwd = req.new_password or ""
+        if len(new_pwd) < 6:
+            raise HTTPException(status_code=400, detail="كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل")
+        with _auth_db() as conn:
+            row = conn.execute(
+                "SELECT email, pwd_salt, pwd_hash FROM web_accounts WHERE user_id = ? LIMIT 1",
+                (int(auth_uid),),
+            ).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="لا يوجد حساب بريد إلكتروني مرتبط بهذه الجلسة")
+            if not verify_password(cur_pwd, str(row[1]), str(row[2])):
+                raise HTTPException(status_code=401, detail="كلمة المرور الحالية غير صحيحة")
+            salt_hex, hash_hex = hash_password(new_pwd)
+            conn.execute(
+                "UPDATE web_accounts SET pwd_salt = ?, pwd_hash = ? WHERE email = ?",
+                (salt_hex, hash_hex, str(row[0])),
+            )
+            conn.commit()
+        return {"ok": True}
 
     return router

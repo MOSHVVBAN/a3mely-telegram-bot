@@ -1,6 +1,7 @@
 // Main controller for the A3MELY Live Meeting Room (Google Meet / Zoom / Webex style).
 // Orchestrates participant tiles, screen/slide presentation, collapsible chat drawer,
 // circular bottom dock, StudyAudioEngine, StudyBoardController, and end-of-call recap.
+import { ensureSessionToken } from '../api.js';
 import { getSessionToken, getUserName, getWsBase } from '../config.js';
 import { applyFeatureFlagsToDom } from '../telemetry.js';
 import { showToast } from '../ui.js';
@@ -147,10 +148,14 @@ function openBlankNotebookBoard() {
   idleGuard?.touch();
 }
 
+function hasStudentSpoken() {
+  return (boardCtrl?.transcript || []).some((m) => m.role === 'user' && String(m.text || '').trim().length >= 2);
+}
+
 function bindEvents(el) {
   bindStudyRoomEvents(el, {
     switchSideTab,
-    canGenerateRecap: () => Boolean(hasStudentTurn && (boardCtrl?.getTranscriptText?.()?.length || 0) >= 180),
+    canGenerateRecap: () => Boolean(hasStudentSpoken() && (boardCtrl?.getTranscriptText?.()?.length || 0) >= 180),
     getWhiteboard: () => whiteboard,
     getCameraFeed: () => cameraFeed,
     getBoardCtrl: () => boardCtrl,
@@ -333,7 +338,7 @@ function connectLive() {
 
 async function finishAndShowRecap() {
   const transcript = boardCtrl?.getTranscriptText() || '';
-  const hasStudentTurn = (boardCtrl?.transcript || []).some((m) => m.role === 'user' && String(m.text || '').trim().length >= 2);
+  const hasStudentTurn = hasStudentSpoken();
   const topic = (currentTopic || 'جلسة مذاكرة').trim();
   const savedCards = (whiteboard?.items || []).slice();
   const presentArea = document.getElementById('sr-present-area');
@@ -366,6 +371,11 @@ export function closeStudyRoom() {
 }
 
 export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
+  if (!getSessionToken()) {
+    try {
+      await ensureSessionToken();
+    } catch (_) {}
+  }
   if (!getSessionToken()) {
     showToast('سجّل أو ابدأ الجلسة الأول عشان تنضم للمكالمة');
     return;

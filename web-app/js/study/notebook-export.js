@@ -275,16 +275,14 @@ export function buildNotebookHtml({ topic, dateStr, boardDataUrl, cards = [], re
 
 export function openNotebookSheetPrintView(payload) {
   const html = buildNotebookHtml(payload);
-  const win = window.open('', '_blank', 'noopener,noreferrer');
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const win = window.open(url, '_blank');
   if (win) {
-    win.document.open();
-    win.document.write(html);
-    win.document.close();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
     return true;
   }
   // Fallback when popups are blocked: download standalone HTML notebook
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = `a3mely-notebook-${Date.now()}.html`;

@@ -1,6 +1,6 @@
 // Universal Proactive Alerts, OS Notifications, Opt-In Banner & Daily Digest controller
 import { ackProactiveAlert, fetchDigestPrefs, fetchProactiveAlerts, saveDigestPrefs } from './api.js';
-import { getSessionToken } from './config.js';
+import { getApiBase, getSessionToken } from './config.js';
 import { triggerSend } from './chat.js';
 import { detectUserTimeZone } from './timefmt.js';
 import { showToast, switchView } from './ui.js';

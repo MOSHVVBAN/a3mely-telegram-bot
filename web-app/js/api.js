@@ -4,12 +4,26 @@ import {
   getSessionToken,
   getUserId,
   getUserName,
+  isEmailLinked,
+  isTelegramLinked,
   setGuestSession,
   setSessionToken,
 } from './config.js';
 import { trackPerf } from './telemetry.js';
 
 let guestInitPromise = null;
+let lastExpiredEventAt = 0;
+
+function isAuthenticatedAccount() {
+  return isEmailLinked() || isTelegramLinked();
+}
+
+function notifySessionExpired() {
+  const now = Date.now();
+  if (now - lastExpiredEventAt < 4000) return;
+  lastExpiredEventAt = now;
+  window.dispatchEvent(new CustomEvent('a3mely:session-expired'));
+}
 
 export async function ensureSessionToken() {
   const existing = getSessionToken();
@@ -40,7 +54,11 @@ async function requestJson(path, options = {}, { requireAuth = true } = {}) {
   }
   let resp = await fetch(url, { ...options, headers });
   if (resp.status === 401 && requireAuth) {
-    // Token expired or rotated: transparently refresh guest session once
+    if (isAuthenticatedAccount()) {
+      notifySessionExpired();
+      throw new Error('انتهت صلاحية جلستك — يرجى إعادة تسجيل الدخول');
+    }
+    // Guest token expired or rotated: transparently refresh guest session once
     setSessionToken('');
     const freshTok = await ensureSessionToken();
     if (freshTok) {
@@ -93,32 +111,69 @@ export async function uploadAttachmentFile({
   fileMime = '',
   fileName = 'file',
   onUploadProgress = null,
+  signal = null,
 }) {
-  const tok = await ensureSessionToken();
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${getApiBase()}/api/web/upload`);
-    xhr.setRequestHeader('Content-Type', 'application/json');
-    if (tok) xhr.setRequestHeader('Authorization', `Bearer ${tok}`);
-    xhr.upload.onprogress = (e) => {
-      if (typeof onUploadProgress === 'function' && e.lengthComputable && e.total > 0) {
-        onUploadProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+  const sendOnce = (tok) =>
+    new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException('Upload aborted', 'AbortError'));
+        return;
       }
-    };
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try {
-          resolve(JSON.parse(xhr.responseText));
-        } catch (err) {
+      const xhr = new XMLHttpRequest();
+      const onAbort = () => {
+        try { xhr.abort(); } catch (_) {}
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      const cleanup = () => signal?.removeEventListener('abort', onAbort);
+
+      xhr.open('POST', `${getApiBase()}/api/web/upload`);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      if (tok) xhr.setRequestHeader('Authorization', `Bearer ${tok}`);
+      xhr.upload.onprogress = (e) => {
+        if (typeof onUploadProgress === 'function' && e.lengthComputable && e.total > 0) {
+          onUploadProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+        }
+      };
+      xhr.onload = () => {
+        cleanup();
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText));
+          } catch (err) {
+            reject(err);
+          }
+        } else {
+          const err = new Error(`HTTP ${xhr.status}`);
+          err.status = xhr.status;
           reject(err);
         }
-      } else {
-        reject(new Error(`HTTP ${xhr.status}`));
+      };
+      xhr.onabort = () => {
+        cleanup();
+        reject(new DOMException('Upload aborted', 'AbortError'));
+      };
+      xhr.onerror = () => {
+        cleanup();
+        reject(new Error('Network error'));
+      };
+      xhr.send(JSON.stringify({ file_base64: fileBase64, file_mime: fileMime, file_name: fileName }));
+    });
+
+  const tok = await ensureSessionToken();
+  try {
+    return await sendOnce(tok);
+  } catch (err) {
+    if (err?.status === 401) {
+      if (isAuthenticatedAccount()) {
+        notifySessionExpired();
+        throw new Error('انتهت صلاحية جلستك — يرجى إعادة تسجيل الدخول');
       }
-    };
-    xhr.onerror = () => reject(new Error('Network error'));
-    xhr.send(JSON.stringify({ file_base64: fileBase64, file_mime: fileMime, file_name: fileName }));
-  });
+      setSessionToken('');
+      const freshTok = await ensureSessionToken();
+      if (freshTok) return sendOnce(freshTok);
+    }
+    throw err;
+  }
 }
 
 export async function sendChatMessage({
@@ -135,11 +190,13 @@ export async function sendChatMessage({
   audioMime = null,
   history = null,
   wantTitle = false,
+  signal = null,
 }) {
   const t0 = performance.now();
   try {
     const res = await requestJson('/api/web/chat', {
       method: 'POST',
+      ...(signal ? { signal } : {}),
       body: JSON.stringify({
         user_id: getUserId(),
         user_name: getUserName(),
@@ -189,28 +246,47 @@ export async function streamChatMessage(
   const headers = { 'Content-Type': 'application/json' };
   if (tok) headers.Authorization = `Bearer ${tok}`;
 
-  const resp = await fetch(`${getApiBase()}/api/web/chat/stream`, {
+  const bodyStr = JSON.stringify({
+    user_id: getUserId(),
+    user_name: getUserName(),
+    message,
+    thread_id: threadId,
+    file_id: fileId,
+    file_ids: fileIds,
+    image_base64: imageBase64,
+    image_mime: imageMime,
+    file_base64: fileBase64,
+    file_mime: fileMime,
+    file_name: fileName,
+    audio_base64: audioBase64,
+    audio_mime: audioMime,
+    history,
+    want_title: wantTitle,
+  });
+
+  let resp = await fetch(`${getApiBase()}/api/web/chat/stream`, {
     method: 'POST',
     headers,
     signal,
-    body: JSON.stringify({
-      user_id: getUserId(),
-      user_name: getUserName(),
-      message,
-      thread_id: threadId,
-      file_id: fileId,
-      file_ids: fileIds,
-      image_base64: imageBase64,
-      image_mime: imageMime,
-      file_base64: fileBase64,
-      file_mime: fileMime,
-      file_name: fileName,
-      audio_base64: audioBase64,
-      audio_mime: audioMime,
-      history,
-      want_title: wantTitle,
-    }),
+    body: bodyStr,
   });
+  if (resp.status === 401) {
+    if (isAuthenticatedAccount()) {
+      notifySessionExpired();
+      throw new Error('انتهت صلاحية جلستك — يرجى إعادة تسجيل الدخول');
+    }
+    setSessionToken('');
+    const freshTok = await ensureSessionToken();
+    if (freshTok) {
+      headers.Authorization = `Bearer ${freshTok}`;
+      resp = await fetch(`${getApiBase()}/api/web/chat/stream`, {
+        method: 'POST',
+        headers,
+        signal,
+        body: bodyStr,
+      });
+    }
+  }
   if (!resp.ok || !resp.body) {
     throw new Error(`HTTP ${resp.status}`);
   }
@@ -220,6 +296,16 @@ export async function streamChatMessage(
   let buffer = '';
   let finalDone = null;
 
+  const processPart = (part) => {
+    const line = part.split('\n').find((l) => l.startsWith('data:'));
+    if (!line) return;
+    try {
+      const ev = JSON.parse(line.slice(5).trim());
+      if (typeof onEvent === 'function') onEvent(ev);
+      if (ev?.type === 'done') finalDone = ev;
+    } catch (_) {}
+  };
+
   try {
     while (true) {
       const { value, done } = await reader.read();
@@ -227,17 +313,11 @@ export async function streamChatMessage(
       buffer += decoder.decode(value, { stream: true });
       const parts = buffer.split('\n\n');
       buffer = parts.pop() || '';
-      for (const part of parts) {
-        const line = part.split('\n').find((l) => l.startsWith('data:'));
-        if (!line) continue;
-        try {
-          const ev = JSON.parse(line.slice(5).trim());
-          if (typeof onEvent === 'function') onEvent(ev);
-          if (ev?.type === 'done') finalDone = ev;
-        } catch (_) {}
-      }
+      for (const part of parts) processPart(part);
     }
-    trackPerf('web_chat_stream', performance.now() - t0, Boolean(finalDone?.ok !== false));
+    buffer += decoder.decode();
+    if (buffer.trim()) processPart(buffer);
+    trackPerf('web_chat_stream', performance.now() - t0, Boolean(finalDone && finalDone.ok !== false));
     return finalDone;
   } catch (err) {
     trackPerf('web_chat_stream', performance.now() - t0, false);
@@ -256,13 +336,6 @@ export async function mutateTask({ action, title = '', dueDate = '', priority = 
       priority,
       task_id: taskId,
     }),
-  });
-}
-
-export async function deleteReminder(reminderId) {
-  return requestJson('/api/web/reminders', {
-    method: 'POST',
-    body: JSON.stringify({ action: 'delete', reminder_id: reminderId }),
   });
 }
 
@@ -310,7 +383,7 @@ export async function registerWithEmail({ email, password, userName = '' }) {
       method: 'POST',
       body: JSON.stringify({ email, password, user_name: userName }),
     },
-    { requireAuth: Boolean(getSessionToken()) }
+    { requireAuth: Boolean(getSessionToken()) && !isEmailLinked() }
   );
 }
 
@@ -325,18 +398,17 @@ export async function loginWithEmail({ email, password }) {
   );
 }
 
-export async function mutateMonitor({ action, url = '', label = '', condition = '', intervalMin = 15, monitorId = 0 }) {
-  return requestJson('/api/web/monitors', {
+export async function updateProfileName(userName) {
+  return requestJson('/api/web/auth/profile', {
     method: 'POST',
-    body: JSON.stringify({
-      user_id: getUserId(),
-      action,
-      url,
-      label,
-      condition,
-      interval_min: intervalMin,
-      monitor_id: monitorId,
-    }),
+    body: JSON.stringify({ user_name: String(userName || '').trim().slice(0, 40) }),
+  });
+}
+
+export async function changeEmailPassword({ currentPassword, newPassword }) {
+  return requestJson('/api/web/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
   });
 }
 

@@ -299,10 +299,6 @@ export function renderFormattedText(container, text) {
   }
 }
 
-function openFilePreview(dataUrl, mime, filename = 'document.pdf') {
-  openPreviewModal({ title: filename, dataUrl, mime });
-}
-
 function extractSources(rawText) {
   const re = /https?:\/\/[^\s<>)\]]+/gi;
   const seen = new Set();
@@ -323,6 +319,19 @@ function extractSources(rawText) {
 
 export function renderAttachments(bubble, text, { images = [], files = [], polls = [], cards = [], onUpdatePdf = null } = {}) {
   images.forEach((img) => {
+    if (!img?.data_url) {
+      const chip = document.createElement('div');
+      chip.className = 'user-file-chip';
+      const badge = document.createElement('span');
+      badge.className = 'file-badge';
+      badge.textContent = 'IMG';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'file-name';
+      nameEl.textContent = img?.caption || 'صورة محفوظة للجلسة السابقة';
+      chip.append(badge, nameEl);
+      bubble.appendChild(chip);
+      return;
+    }
     const im = document.createElement('img');
     im.className = 'msg-shot is-clickable';
     im.src = img.data_url;
@@ -410,14 +419,17 @@ export function renderAttachments(bubble, text, { images = [], files = [], polls
           onUpdatePdf,
         });
 
-      const dl = document.createElement('a');
-      dl.className = 'file-card-btn primary';
-      dl.textContent = 'تحميل';
-      if (String(f.data_url || '').startsWith('data:')) {
+      const hasDataUrl = String(f.data_url || '').startsWith('data:');
+      if (hasDataUrl) {
+        const dl = document.createElement('a');
+        dl.className = 'file-card-btn primary';
+        dl.textContent = 'تحميل';
         dl.href = f.data_url;
+        dl.download = fname;
+        actions.append(prevBtn, dl);
+      } else {
+        actions.append(prevBtn);
       }
-      dl.download = fname;
-      actions.append(prevBtn, dl);
 
       infoRow.append(info, actions);
       card.appendChild(infoRow);

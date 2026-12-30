@@ -9,7 +9,9 @@ import {
   renderAttachments,
   renderFormattedText,
 } from './renderers.js';
-import { deleteMessageAt, getActiveThread, truncateActiveThreadFrom } from './threads.js';
+import { deleteMessageAt, getActiveThread, setThreadMessageFeedbackAt, truncateActiveThreadFrom } from './threads.js';
+import { trackEvent } from './telemetry.js';
+import { formatClockTime } from './timefmt.js';
 import { confirmDialog, showToast } from './ui.js';
 import { bindPersonaChip, renderSuggestionsBar } from './chat-suggestions.js';
 
@@ -160,6 +162,8 @@ export function renderWelcomeAndHistory(messages = []) {
       polls: m.polls || [],
       cards: m.cards || [],
       reaction: m.reaction || '',
+      feedback: m.feedback || '',
+      ts: m.ts || 0,
       msgIndex: idx,
       autoScroll: false,
       targetWrap: frag,
@@ -234,15 +238,31 @@ export function appendBubble(role, text, attachments = {}) {
     nameEl.className = 'msg-model-name';
     nameEl.textContent = 'A3MELY | اعملي';
     head.appendChild(nameEl);
+    if (attachments.ts) {
+      const d = new Date(Number(attachments.ts));
+      if (!Number.isNaN(d.getTime())) {
+        const tmEl = document.createElement('span');
+        tmEl.className = 'msg-time-label';
+        tmEl.dataset.ts = String(attachments.ts);
+        tmEl.textContent = formatClockTime(d.getHours(), d.getMinutes());
+        head.appendChild(tmEl);
+      }
+    }
     modelWrap.append(head, bubble);
 
     if (typeof attachments.msgIndex === 'number') {
       const idx = attachments.msgIndex;
       const listItems = extractListItems(text);
+      const alreadyVoted = Boolean(attachments.feedback);
+      const snippet = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 120);
       const bar = buildModelActionBar({
-        onCopy: () => {
-          navigator.clipboard?.writeText(text || textBox.innerText || '');
-          showToast('تم نسخ الرد');
+        onCopy: async () => {
+          try {
+            await navigator.clipboard.writeText(text || textBox.innerText || '');
+            showToast('تم نسخ الرد');
+          } catch (_) {
+            showToast('تعذّر نسخ الرد');
+          }
         },
         onExportPdf: () => {
           const content = String(text || textBox.innerText || '').trim();
@@ -275,8 +295,22 @@ export function appendBubble(role, text, attachments = {}) {
               }
             : null,
         onSpeak: () => toggleSpeakText(textBox.innerText || ''),
-        onLike: () => showToast('شكراً لتقييمك'),
-        onDislike: () => showToast('تم تسجيل ملاحظتك لتحسين الرد'),
+        onLike: alreadyVoted
+          ? null
+          : () => {
+              const tid = getActiveThread()?.id || '';
+              setThreadMessageFeedbackAt(tid, idx, 'like');
+              trackEvent('feedback', 'reply_like', snippet);
+              showToast('شكراً لتقييمك');
+            },
+        onDislike: alreadyVoted
+          ? null
+          : () => {
+              const tid = getActiveThread()?.id || '';
+              setThreadMessageFeedbackAt(tid, idx, 'dislike');
+              trackEvent('feedback', 'reply_dislike', snippet);
+              showToast('تم تسجيل ملاحظتك لتحسين الرد');
+            },
         onRegenerate: async () => {
           if (bubbleHooks.isSending()) return;
           const msgs = getActiveThread()?.messages || [];
@@ -308,9 +342,13 @@ export function appendBubble(role, text, attachments = {}) {
             onResend: bubbleHooks.onSendWithAttachment,
             onRenderHistory: renderWelcomeAndHistory,
           }),
-        onCopy: () => {
-          navigator.clipboard?.writeText(textBox.innerText || '');
-          showToast('تم نسخ الرسالة');
+        onCopy: async () => {
+          try {
+            await navigator.clipboard.writeText(textBox.innerText || '');
+            showToast('تم نسخ الرسالة');
+          } catch (_) {
+            showToast('تعذّر نسخ الرسالة');
+          }
         },
         onDelete: async () => {
           const ok = await confirmDialog({

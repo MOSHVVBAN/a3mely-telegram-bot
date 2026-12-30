@@ -148,7 +148,11 @@ export class StudyAudioEngine {
   ensureOutputCtx() {
     if (!this.outputCtx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      this.outputCtx = new AudioCtx({ sampleRate: 24000 });
+      try {
+        this.outputCtx = new AudioCtx({ sampleRate: 24000 });
+      } catch (_) {
+        this.outputCtx = new AudioCtx();
+      }
     }
     if (this.outputCtx.state === 'suspended') this.outputCtx.resume();
     return this.outputCtx;

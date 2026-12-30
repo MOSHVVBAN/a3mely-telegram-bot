@@ -77,7 +77,25 @@ export function isEmailLinked() {
   return Boolean(getLinkedEmail()) && Boolean(getSessionToken());
 }
 
+function clearLocalAccountCachesIfSwitching(nextUserId) {
+  const nextNum = Number(String(nextUserId || '').replace(/\D+/g, ''));
+  const prevRaw = localStorage.getItem('a3mely_user_id');
+  const prevNum = Number(prevRaw || 0);
+  const wasAuthenticated = Boolean(localStorage.getItem('a3mely_email') || localStorage.getItem('a3mely_tg_linked') === '1');
+  if (wasAuthenticated && prevNum > 0 && nextNum > 0 && prevNum !== nextNum) {
+    [
+      'a3mely_web_threads_v1',
+      'a3mely_active_thread_id',
+      'a3mely_deleted_thread_ids_v1',
+      'a3mely_admin_panel_cache_v1',
+    ].forEach((k) => {
+      try { localStorage.removeItem(k); } catch (_) {}
+    });
+  }
+}
+
 export function setTelegramLinked(userId, userName, sessionToken = '') {
+  clearLocalAccountCachesIfSwitching(userId);
   setUserId(userId);
   setUserName(userName);
   if (sessionToken) setSessionToken(sessionToken);
@@ -85,6 +103,7 @@ export function setTelegramLinked(userId, userName, sessionToken = '') {
 }
 
 export function setEmailLinked(userId, userName, email, sessionToken = '') {
+  clearLocalAccountCachesIfSwitching(userId);
   setUserId(userId);
   setUserName(userName);
   if (sessionToken) setSessionToken(sessionToken);

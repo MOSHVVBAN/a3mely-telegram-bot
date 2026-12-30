@@ -1,7 +1,8 @@
 // Lightweight Client Telemetry, Global Error Catcher, Perf Metrics & Live Feature Flags
 import { formatApiLabel, formatButtonLabel, groupFeatureFlags } from './admin-labels.js';
-import { getApiBase, getSessionToken } from './config.js';
-import { showToast } from './ui.js';
+import { getApiBase, getSessionToken, getUserId } from './config.js';
+import { formatClockTime } from './timefmt.js';
+import { confirmDialog, showToast } from './ui.js';
 
 const ADMIN_CACHE_KEY = 'a3mely_admin_panel_cache_v1';
 
@@ -10,6 +11,7 @@ let isAdminUser = false;
 const eventQueue = [];
 let flushTimer = null;
 let adminBtnsBound = false;
+let adminPanelLoading = false;
 
 export function isCurrentUserAdmin() {
   return isAdminUser;
@@ -80,7 +82,7 @@ export function applyFeatureFlagsToDom() {
   document.querySelectorAll('[data-feature]').forEach((el) => {
     const key = el.dataset.feature;
     if (!key) return;
-    el.style.display = isFeatureEnabled(key) ? '' : 'none';
+    el.classList.toggle('is-feature-hidden', !isFeatureEnabled(key));
   });
 }
 
@@ -152,7 +154,6 @@ export async function initTelemetryAndFlags() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') flushTelemetry();
   });
-  loadAdminTelemetryPanel();
 }
 
 function makeKpiCard(label, value) {
@@ -176,20 +177,33 @@ function bindAdminActions() {
   document.getElementById('admin-clear-errors-btn')?.addEventListener('click', async () => {
     const tok = getSessionToken();
     if (!tok) return;
+    const ok = await confirmDialog({
+      title: 'مسح سجل الأخطاء؟',
+      message: 'سيتم حذف جميع الأخطاء المسجّلة في لوحة التتبع.',
+      confirmText: 'مسح الأخطاء',
+    });
+    if (!ok) return;
     try {
       const resp = await fetch(`${getApiBase()}/api/web/telemetry/errors/clear`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${tok}` },
       });
-      if (resp.ok) loadAdminTelemetryPanel();
-    } catch (_) {}
+      if (resp.ok) {
+        showToast('تم مسح سجل الأخطاء');
+        loadAdminTelemetryPanel();
+      } else {
+        showToast('تعذّر مسح سجل الأخطاء');
+      }
+    } catch (_) {
+      showToast('تعذّر مسح سجل الأخطاء');
+    }
   });
 }
 
 function formatErrTime(tsSec) {
   const d = new Date((Number(tsSec) || 0) * 1000);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return formatClockTime(d.getHours(), d.getMinutes());
 }
 
 function renderAdminPanelData(data, tok, { card, kpiHost, flagsHost, statsHost, emailBadge }) {
@@ -245,10 +259,11 @@ function renderAdminPanelData(data, tok, { card, kpiHost, flagsHost, statsHost, 
         applyFeatureFlagsToDom();
         try { localStorage.setItem(ADMIN_CACHE_KEY, JSON.stringify(data)); } catch (_) {}
         try {
+          const liveTok = getSessionToken() || tok;
           const res = await fetch(`${getApiBase()}/api/web/telemetry/flag`, {
             method: 'POST',
             keepalive: true,
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${liveTok}` },
             body: JSON.stringify({ key: f.key, enabled: nextVal }),
           });
           const j = await res.json().catch(() => ({}));
@@ -369,6 +384,7 @@ function renderAdminPanelData(data, tok, { card, kpiHost, flagsHost, statsHost, 
 }
 
 export async function loadAdminTelemetryPanel() {
+  if (adminPanelLoading) return;
   const card = document.getElementById('admin-telemetry-card');
   const kpiHost = document.getElementById('admin-kpi-grid');
   const flagsHost = document.getElementById('admin-flags-list');
@@ -382,13 +398,17 @@ export async function loadAdminTelemetryPanel() {
     card.style.display = 'none';
     return;
   }
+  adminPanelLoading = true;
 
   const els = { card, kpiHost, flagsHost, statsHost, emailBadge };
-  // Instant 0ms paint from local cache while live data refreshes in parallel
+  // Instant 0ms paint from local cache ONLY when cached admin_uid matches the active user
   try {
     const cached = JSON.parse(localStorage.getItem(ADMIN_CACHE_KEY) || 'null');
-    if (cached?.ok && Array.isArray(cached.flags)) {
+    const curUid = Number(getUserId() || 0);
+    if (cached?.ok && Array.isArray(cached.flags) && curUid > 0 && Number(cached.admin_uid || 0) === curUid) {
       renderAdminPanelData(cached, tok, els);
+    } else if (cached) {
+      localStorage.removeItem(ADMIN_CACHE_KEY);
     }
   } catch (_) {}
 
@@ -431,5 +451,7 @@ export async function loadAdminTelemetryPanel() {
   } catch (_) {
     if (!card.style.display) return;
     card.style.display = 'none';
+  } finally {
+    adminPanelLoading = false;
   }
 }

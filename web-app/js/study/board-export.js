@@ -35,8 +35,8 @@ export function captureAnnotatedBoardDataUrl({ hostEl, drawCanvas }) {
     }
   }
 
-  // 2) Draw underlying slide media (PDF canvas, image, or video frame)
-  const media = hostEl.querySelector('#sr-board-media > canvas, #sr-board-media > img, #sr-board-media > video');
+  // 2) Draw underlying slide media (PDF canvas inside .sr-pdf-scroll, image, or video frame)
+  const media = hostEl.querySelector('#sr-board-media canvas, #sr-board-media img, #sr-board-media video');
   if (media) {
     const mRect = media.getBoundingClientRect();
     const dx = mRect.left - rect.left;

@@ -11,11 +11,14 @@ import { initInlineCamera } from './camera.js';
 import { renderDashboardData } from './dashboard.js';
 import { startThinkingIndicator } from './thinking.js';
 import {
-  appendMessageToActiveThread,
+  appendMessageToThread,
   createNewThread,
+  ensureActiveThread,
   getActiveThread,
-  setActiveThreadTitle,
-  setMessageReactionAt,
+  getThreadById,
+  setThreadMessageReactionAt,
+  setThreadTitle,
+  updateThreadMessageContentAt,
 } from './threads.js';
 import { showToast, switchView } from './ui.js';
 import { initNetworkResilience, isLikelyNetworkError, queueAutoResumeOnOnline } from './net-resilience.js';
@@ -76,7 +79,11 @@ function setSendButtonMode(mode) {
   }
 }
 
-function finishModelResponse(thinkingBubble, res) {
+function isViewingThread(threadId) {
+  return Boolean(threadId && getActiveThread()?.id === threadId);
+}
+
+function finishModelResponse(thinkingBubble, res, originThreadId) {
   thinkingBubble?.closest('.msg-row')?.remove();
   const payload = {
     images: res.images || [],
@@ -93,11 +100,14 @@ function finishModelResponse(thinkingBubble, res) {
         : payload.polls.length
           ? 'جهزتلك الأسئلة — اختار إجابتك:'
           : 'تم.');
-  const msgIndex = (getActiveThread()?.messages || []).length;
-  appendBubble('model', replyText, { ...payload, msgIndex });
-  appendMessageToActiveThread('model', replyText, payload);
-  if (res.suggested_title) setActiveThreadTitle(res.suggested_title);
-  renderSuggestionsBar(getActiveThread()?.messages || []);
+  const targetThread = getThreadById(originThreadId) || getActiveThread();
+  const msgIndex = (targetThread?.messages || []).length;
+  appendMessageToThread(originThreadId, 'model', replyText, payload);
+  if (res.suggested_title) setThreadTitle(originThreadId, res.suggested_title);
+  if (isViewingThread(originThreadId)) {
+    appendBubble('model', replyText, { ...payload, msgIndex, ts: Date.now() });
+    renderSuggestionsBar(getActiveThread()?.messages || []);
+  }
   fetchDashboard().then(renderDashboardData).catch(() => {});
 }
 
@@ -110,7 +120,7 @@ function getActiveThreadHistory(limit = 12) {
     .map((m) => ({ role: m.role === 'user' ? 'user' : 'model', content: m.content.slice(0, 3500) }));
 }
 
-async function runStreamingTurn({ payload, thinkingBubble, thinkingCtx, userBubble, msgIndex, retry }) {
+async function runStreamingTurn({ payload, thinkingBubble, thinkingCtx, userBubble, msgIndex, originThreadId, retry }) {
   const stopThinking = startThinkingIndicator(thinkingBubble, thinkingCtx);
   const controller = new AbortController();
   activeAbort = controller;
@@ -131,20 +141,22 @@ async function runStreamingTurn({ payload, thinkingBubble, thinkingCtx, userBubb
 
   const paintStream = () => {
     rafPending = false;
-    if (!streamBox) return;
+    if (!streamBox || !streamBox.isConnected) return;
     streamBox.textContent = streamedText;
-    if (scrollWrap) scrollWrap.scrollTop = scrollWrap.scrollHeight;
+    if (scrollWrap && isViewingThread(originThreadId)) scrollWrap.scrollTop = scrollWrap.scrollHeight;
   };
 
   const onEvent = (ev) => {
     sawAnyEvent = true;
     if (ev.type === 'reaction' && ev.reaction) {
-      applyReactionToBubble(userBubble, ev.reaction);
-      setMessageReactionAt(msgIndex, ev.reaction);
-    } else if (ev.type === 'status' && ev.text) {
-      stopThinking?.pushStep?.(ev.text);
+      if (userBubble?.isConnected && isViewingThread(originThreadId)) {
+        applyReactionToBubble(userBubble, ev.reaction);
+      }
+      setThreadMessageReactionAt(originThreadId, msgIndex, ev.reaction);
+    } else if (ev.type === 'status' && (ev.label || ev.text)) {
+      stopThinking?.pushStep?.(ev.label || ev.text);
     } else if (ev.type === 'delta' && ev.text) {
-      if (!streamBox) {
+      if (!streamBox && thinkingBubble?.isConnected) {
         endThinking();
         thinkingBubble.innerHTML = '';
         streamBox = document.createElement('div');
@@ -152,7 +164,7 @@ async function runStreamingTurn({ payload, thinkingBubble, thinkingCtx, userBubb
         thinkingBubble.appendChild(streamBox);
       }
       streamedText += ev.text;
-      if (!rafPending) {
+      if (streamBox && !rafPending) {
         rafPending = true;
         requestAnimationFrame(paintStream);
       }
@@ -163,31 +175,43 @@ async function runStreamingTurn({ payload, thinkingBubble, thinkingCtx, userBubb
     const done = await streamChatMessage(payload, { signal: controller.signal, onEvent });
     if (!done) throw new Error('stream ended without result');
     endThinking();
-    if (done.reaction && !userBubble?.querySelector('.msg-reaction-pill')) {
-      applyReactionToBubble(userBubble, done.reaction);
-      setMessageReactionAt(msgIndex, done.reaction);
+    if (done.reaction) {
+      if (userBubble?.isConnected && isViewingThread(originThreadId) && !userBubble.querySelector('.msg-reaction-pill')) {
+        applyReactionToBubble(userBubble, done.reaction);
+      }
+      setThreadMessageReactionAt(originThreadId, msgIndex, done.reaction);
     }
-    finishModelResponse(thinkingBubble, done);
+    finishModelResponse(thinkingBubble, done, originThreadId);
   } catch (err) {
     endThinking();
     if (controller.signal.aborted) {
       thinkingBubble?.closest('.msg-row')?.remove();
       const partial = streamedText.trim();
       const stoppedText = partial ? `${partial}\n\n— تم إيقاف الرد —` : 'تم إيقاف الرد.';
-      const idx = (getActiveThread()?.messages || []).length;
-      appendBubble('model', stoppedText, { msgIndex: idx });
-      appendMessageToActiveThread('model', stoppedText);
+      const targetThread = getThreadById(originThreadId) || getActiveThread();
+      const idx = (targetThread?.messages || []).length;
+      appendMessageToThread(originThreadId, 'model', stoppedText);
+      if (isViewingThread(originThreadId)) {
+        appendBubble('model', stoppedText, { msgIndex: idx });
+      }
     } else if (!sawAnyEvent) {
       try {
-        const res = await sendChatMessage(payload);
+        const res = await sendChatMessage({ ...payload, signal: controller.signal });
         if (res.reaction) {
-          applyReactionToBubble(userBubble, res.reaction);
-          setMessageReactionAt(msgIndex, res.reaction);
+          if (userBubble?.isConnected && isViewingThread(originThreadId)) {
+            applyReactionToBubble(userBubble, res.reaction);
+          }
+          setThreadMessageReactionAt(originThreadId, msgIndex, res.reaction);
         }
-        finishModelResponse(thinkingBubble, res);
+        finishModelResponse(thinkingBubble, res, originThreadId);
       } catch (fallbackErr) {
-        if (isLikelyNetworkError(fallbackErr)) queueAutoResumeOnOnline(retry, thinkingBubble);
-        else renderFriendlyErrorBubble(thinkingBubble, retry);
+        if (controller.signal.aborted) {
+          thinkingBubble?.closest('.msg-row')?.remove();
+        } else if (isLikelyNetworkError(fallbackErr)) {
+          queueAutoResumeOnOnline(retry, thinkingBubble);
+        } else {
+          renderFriendlyErrorBubble(thinkingBubble, retry);
+        }
       }
     } else if (isLikelyNetworkError(err)) {
       queueAutoResumeOnOnline(retry, thinkingBubble);
@@ -205,9 +229,7 @@ async function sendTextWithAttachment(rawText, filesList = []) {
   if (!rawText && !list.length) return;
   const input = document.getElementById('chat-input');
 
-  sending = true;
   const historyPayload = getActiveThreadHistory(12);
-  const msgIndex = (getActiveThread()?.messages || []).length;
   const userImages = list
     .filter((f) => f.mime?.startsWith('image/') && f.base64)
     .map((f) => ({ data_url: f.base64, caption: f.name }));
@@ -218,66 +240,87 @@ async function sendTextWithAttachment(rawText, filesList = []) {
   const firstObj = list[0] || null;
   const firstIsImg = Boolean(firstObj?.mime?.startsWith('image/'));
   const uploadedIds = list.map((f) => f.fileId).filter(Boolean);
-  const isFirstTurn = !getActiveThread()?.messages?.length;
+  const fallbackLabel = list.map((f) => f.name).join(' + ');
+  const originThread = ensureActiveThread(rawText || `[مرفق: ${fallbackLabel}]`);
+  const originThreadId = originThread.id;
+  const isFirstTurn = !originThread.messages?.length;
+  const msgIndex = (originThread.messages || []).length;
 
   const userBubble = appendBubble('user', rawText, { msgIndex, images: userImages, files: userFiles });
-  const fallbackLabel = list.map((f) => f.name).join(' + ');
-  appendMessageToActiveThread('user', rawText || `[مرفق: ${fallbackLabel}]`, { images: userImages, files: userFiles });
-  const thinkingBubble = appendBubble('model', '');
+  appendMessageToThread(originThreadId, 'user', rawText || `[مرفق: ${fallbackLabel}]`, { images: userImages, files: userFiles });
 
   const prefix = getActivePersonaPrefix();
   const outgoingMessage = rawText && prefix ? `${prefix}${rawText}` : rawText;
+  const payload = {
+    message: outgoingMessage,
+    threadId: originThreadId,
+    fileId: uploadedIds.length === 1 ? uploadedIds[0] : null,
+    fileIds: uploadedIds.length ? uploadedIds : null,
+    imageBase64: !uploadedIds.length && firstIsImg ? firstObj.base64 : null,
+    imageMime: !uploadedIds.length && firstIsImg ? firstObj.mime : null,
+    fileBase64: !uploadedIds.length && firstObj ? firstObj.base64 : null,
+    fileMime: firstObj ? firstObj.mime : null,
+    fileName: firstObj ? firstObj.name : null,
+    history: historyPayload,
+    wantTitle: isFirstTurn,
+  };
+  const thinkingCtx = { text: rawText, fileCount: list.length, hasImage: userImages.length > 0, hasDoc: userFiles.length > 0 };
 
-  try {
-    await runStreamingTurn({
-      payload: {
-        message: outgoingMessage,
-        threadId: getActiveThread()?.id || null,
-        fileId: uploadedIds.length === 1 ? uploadedIds[0] : null,
-        fileIds: uploadedIds.length ? uploadedIds : null,
-        imageBase64: !uploadedIds.length && firstIsImg ? firstObj.base64 : null,
-        imageMime: !uploadedIds.length && firstIsImg ? firstObj.mime : null,
-        fileBase64: !uploadedIds.length && firstObj ? firstObj.base64 : null,
-        fileMime: firstObj ? firstObj.mime : null,
-        fileName: firstObj ? firstObj.name : null,
-        history: historyPayload,
-        wantTitle: isFirstTurn,
-      },
-      thinkingBubble,
-      thinkingCtx: { text: rawText, fileCount: list.length, hasImage: userImages.length > 0, hasDoc: userFiles.length > 0 },
-      userBubble,
-      msgIndex,
-      retry: () => sendTextWithAttachment(rawText, list),
-    });
-  } finally {
-    sending = false;
-    setSendButtonMode('send');
-    input?.focus();
-    chatQueue.drainIfReady();
-  }
+  const executeAttempt = async () => {
+    if (sending) return;
+    sending = true;
+    const thinkingBubble = isViewingThread(originThreadId) ? appendBubble('model', '') : null;
+    try {
+      await runStreamingTurn({
+        payload,
+        thinkingBubble,
+        thinkingCtx,
+        userBubble,
+        msgIndex,
+        originThreadId,
+        retry: () => executeAttempt(),
+      });
+    } finally {
+      sending = false;
+      setSendButtonMode('send');
+      input?.focus();
+      chatQueue.drainIfReady();
+    }
+  };
+
+  await executeAttempt();
 }
 
 async function resendOrphanUserMessage(rawText) {
   const clean = String(rawText || '').trim();
   if (!clean || sending) return;
-  sending = true;
+  const originThread = ensureActiveThread(clean);
+  const originThreadId = originThread.id;
   const historyPayload = getActiveThreadHistory(12).slice(0, -1);
-  const msgIndex = Math.max(0, (getActiveThread()?.messages || []).length - 1);
-  const thinkingBubble = appendBubble('model', '');
-  try {
-    await runStreamingTurn({
-      payload: { message: clean, threadId: getActiveThread()?.id || null, history: historyPayload },
-      thinkingBubble,
-      thinkingCtx: { text: clean },
-      userBubble: null,
-      msgIndex,
-      retry: () => resendOrphanUserMessage(clean),
-    });
-  } finally {
-    sending = false;
-    setSendButtonMode('send');
-    chatQueue.drainIfReady();
-  }
+  const msgIndex = Math.max(0, (originThread.messages || []).length - 1);
+
+  const executeAttempt = async () => {
+    if (sending) return;
+    sending = true;
+    const thinkingBubble = isViewingThread(originThreadId) ? appendBubble('model', '') : null;
+    try {
+      await runStreamingTurn({
+        payload: { message: clean, threadId: originThreadId, history: historyPayload },
+        thinkingBubble,
+        thinkingCtx: { text: clean },
+        userBubble: null,
+        msgIndex,
+        originThreadId,
+        retry: () => executeAttempt(),
+      });
+    } finally {
+      sending = false;
+      setSendButtonMode('send');
+      chatQueue.drainIfReady();
+    }
+  };
+
+  await executeAttempt();
 }
 
 export async function triggerSend(overrideText = null, { mode = 'auto' } = {}) {
@@ -285,6 +328,11 @@ export async function triggerSend(overrideText = null, { mode = 'auto' } = {}) {
   let rawText = (overrideText !== null ? overrideText : input?.value || '').trim();
   const files = getPendingFiles();
   if (!rawText && !files.length) return;
+  if (typeof window.__a3melyPendingShareFork === 'function') {
+    const forkFn = window.__a3melyPendingShareFork;
+    window.__a3melyPendingShareFork = null;
+    forkFn();
+  }
   const quoted = overrideText === null ? consumeActiveQuote() : '';
   if (quoted) {
     rawText = `بخصوص الجزء ده:\n«${quoted}»\n\n${rawText}`;
@@ -309,41 +357,68 @@ export async function triggerSend(overrideText = null, { mode = 'auto' } = {}) {
 
 export async function sendVoiceNote(audioBase64, audioMime = 'audio/webm') {
   if (sending || !audioBase64) return;
-  const sendBtn = document.getElementById('send-btn');
-  sending = true;
-  if (sendBtn) sendBtn.disabled = true;
-  const historyPayload = getActiveThreadHistory(12);
-  const msgIndex = (getActiveThread()?.messages || []).length;
-  const userBubble = appendBubble('user', 'رسالة صوتية', { msgIndex });
-  appendMessageToActiveThread('user', 'رسالة صوتية');
-  const thinkingBubble = appendBubble('model', '');
-  const stopThinking = startThinkingIndicator(thinkingBubble, { isVoice: true });
-  try {
-    const res = await sendChatMessage({
-      message: '',
-      threadId: getActiveThread()?.id || null,
-      audioBase64,
-      audioMime,
-      history: historyPayload,
-    });
-    stopThinking?.();
-    if (res.transcript && userBubble) {
-      const tb = userBubble.querySelector('.msg-text');
-      if (tb) tb.textContent = res.transcript;
-    }
-    if (res.reaction) {
-      applyReactionToBubble(userBubble, res.reaction);
-      setMessageReactionAt(msgIndex, res.reaction);
-    }
-    finishModelResponse(thinkingBubble, res);
-  } catch (_) {
-    stopThinking?.();
-    renderFriendlyErrorBubble(thinkingBubble, () => sendVoiceNote(audioBase64, audioMime));
-  } finally {
-    sending = false;
-    if (sendBtn) sendBtn.disabled = false;
-    chatQueue.drainIfReady();
+  if (typeof window.__a3melyPendingShareFork === 'function') {
+    const forkFn = window.__a3melyPendingShareFork;
+    window.__a3melyPendingShareFork = null;
+    forkFn();
   }
+  const historyPayload = getActiveThreadHistory(12);
+  const originThread = ensureActiveThread('رسالة صوتية');
+  const originThreadId = originThread.id;
+  const msgIndex = (originThread.messages || []).length;
+  const userBubble = appendBubble('user', 'رسالة صوتية', { msgIndex });
+  appendMessageToThread(originThreadId, 'user', 'رسالة صوتية');
+
+  const executeVoiceAttempt = async () => {
+    if (sending) return;
+    sending = true;
+    const controller = new AbortController();
+    activeAbort = controller;
+    setSendButtonMode('stop');
+    const thinkingBubble = isViewingThread(originThreadId) ? appendBubble('model', '') : null;
+    const stopThinking = startThinkingIndicator(thinkingBubble, { isVoice: true });
+    try {
+      const res = await sendChatMessage({
+        message: '',
+        threadId: originThreadId,
+        audioBase64,
+        audioMime,
+        history: historyPayload,
+        signal: controller.signal,
+      });
+      stopThinking?.();
+      if (res.transcript) {
+        updateThreadMessageContentAt(originThreadId, msgIndex, res.transcript);
+        if (userBubble?.isConnected && isViewingThread(originThreadId)) {
+          const tb = userBubble.querySelector('.msg-text');
+          if (tb) tb.textContent = res.transcript;
+        }
+      }
+      if (res.reaction) {
+        if (userBubble?.isConnected && isViewingThread(originThreadId)) {
+          applyReactionToBubble(userBubble, res.reaction);
+        }
+        setThreadMessageReactionAt(originThreadId, msgIndex, res.reaction);
+      }
+      finishModelResponse(thinkingBubble, res, originThreadId);
+    } catch (err) {
+      stopThinking?.();
+      if (controller.signal.aborted) {
+        thinkingBubble?.closest('.msg-row')?.remove();
+      } else if (isLikelyNetworkError(err)) {
+        queueAutoResumeOnOnline(() => executeVoiceAttempt(), thinkingBubble);
+      } else {
+        renderFriendlyErrorBubble(thinkingBubble, () => executeVoiceAttempt());
+      }
+    } finally {
+      activeAbort = null;
+      sending = false;
+      setSendButtonMode('send');
+      chatQueue.drainIfReady();
+    }
+  };
+
+  await executeVoiceAttempt();
 }
 
 export function bindChatComposer() {
@@ -354,7 +429,6 @@ export function bindChatComposer() {
   const cameraInput = document.getElementById('camera-file-input');
   const galleryInput = document.getElementById('gallery-file-input');
   const docInput = document.getElementById('image-file-input');
-  const clearBtn = document.getElementById('clear-attach-btn');
   const cardEl = document.getElementById('composer-card');
   const isSending = () => sending;
 
@@ -362,6 +436,7 @@ export function bindChatComposer() {
   initChatExtras();
 
   document.getElementById('new-chat-btn')?.addEventListener('click', () => {
+    window.__a3melyPendingShareFork = null;
     chatQueue.clearAll();
     clearActiveQuote();
     activeAbort?.abort();
@@ -417,7 +492,6 @@ export function bindChatComposer() {
     }
   });
 
-  clearBtn?.addEventListener('click', clearAttachment);
   [cameraInput, galleryInput, docInput].forEach((inp) => {
     inp?.addEventListener('change', () => {
       const files = Array.from(inp.files || []).slice(0, MAX_ATTACH_FILES - getPendingFiles().length);

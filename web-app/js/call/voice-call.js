@@ -1,5 +1,6 @@
 // Floating "Talk or type" Voice Call controller (non-blocking HUD over the app).
 // Reuses StudyAudioEngine for 16kHz PCM mic capture + 24kHz gapless playback + instant barge-in.
+import { ensureSessionToken } from '../api.js';
 import { getSessionToken, getUserName, getWsBase } from '../config.js';
 import { StudyAudioEngine } from '../study/audio-engine.js';
 import { showToast } from '../ui.js';
@@ -255,6 +256,11 @@ async function openVoiceCall() {
     return;
   }
   if (!getSessionToken()) {
+    try {
+      await ensureSessionToken();
+    } catch (_) {}
+  }
+  if (!getSessionToken()) {
     showToast('سجّل دخولك أولاً لبدء المكالمة');
     return;
   }
@@ -262,6 +268,7 @@ async function openVoiceCall() {
   isClosing = false;
   isMuted = false;
   isReady = false;
+  callMode = 'drive';
   usingNativeMic = false;
   let micReady = false;
   reconnectAttempts = 0;
@@ -375,7 +382,7 @@ async function openVoiceCall() {
     let dragging = false;
     let sx = 0, sy = 0, ox = 0, oy = 0;
     pillStack.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('input, #vc-hangup-btn, #vc-size-btn, #vc-mode-btn')) return;
+      if (e.target.closest('input, #vc-hangup-btn, #vc-mode-btn')) return;
       dragging = true;
       didDrag = false;
       sx = e.clientX;
@@ -412,12 +419,6 @@ async function openVoiceCall() {
       ws.send(JSON.stringify({ type: 'set_mode', mode: callMode }));
     }
     showCallFeedback(overlay, callMode === 'guide' ? 'وضع وجّهني: سأشرح لك بدون لمس الجهاز' : 'وضع نفّذ: التحكم التلقائي مفعّل', false);
-  });
-
-  overlay.querySelector('#vc-size-btn')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    pillStack?.classList.toggle('is-mini');
-    syncDesktopPillHeight();
   });
 
   overlay.querySelector('#vc-mic-btn')?.addEventListener('click', () => {

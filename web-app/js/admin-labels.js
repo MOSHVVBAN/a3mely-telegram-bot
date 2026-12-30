@@ -22,7 +22,7 @@ export const BUTTON_LABELS = {
   'send-btn': 'إرسال رسالة',
   'attach-btn': 'إرفاق ملف أو صورة',
   'voice-btn': 'إدخال صوتي (الشات)',
-  'open-settings-btn': 'فتح الإعدادات',
+  'sidebar-settings-btn': 'فتح الإعدادات',
   'enable-notifs-btn': 'تفعيل/اختبار الإشعارات',
   'digest-save-btn': 'حفظ إعدادات الملخص اليومي',
   'tg-link-btn': 'ربط تيليجرام',

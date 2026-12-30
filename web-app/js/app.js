@@ -1,5 +1,6 @@
 // Main entrypoint wiring navigation, theme, 1-click Telegram link, voice, chat & dashboard
 import {
+  changeEmailPassword,
   checkHealth,
   fetchCloudThreads,
   fetchDashboard,
@@ -8,6 +9,7 @@ import {
   pollTelegramLink,
   registerWithEmail,
   startTelegramLink,
+  updateProfileName,
 } from './api.js';
 import { logoutCurrentAccount, openAuthModal } from './auth-modal.js';
 import { bindChatComposer, renderWelcomeAndHistory, setDynamicSuggestions } from './chat.js';
@@ -30,7 +32,8 @@ import {
 import { bindShareAndExportMenu, renderPublicShareBanner } from './chat-share-export.js';
 import { initProactiveFeatures, checkProactiveAlerts } from './proactive.js';
 import { initTelemetryAndFlags, loadAdminTelemetryPanel } from './telemetry.js';
-import { closeDrawer, initTheme, setConnectionStatus, showToast, switchView, toggleDrawer } from './ui.js';
+import { closeDrawer, initTheme, setConnectionStatus, setTheme, showToast, switchView, toggleDrawer } from './ui.js';
+import { formatClockTime } from './timefmt.js';
 import { startAutoUpdateWatcher } from './updater.js';
 import { initVoiceCallButton } from './call/voice-call.js';
 import { initStudyRoomButton } from './study/room.js';
@@ -94,8 +97,12 @@ function syncUserBadge() {
   }
   const emailForm = document.getElementById('email-auth-form');
   const emailSwitchBtn = document.getElementById('email-switch-btn');
+  const changePassBtn = document.getElementById('change-pass-toggle-btn');
+  const changePassForm = document.getElementById('change-pass-form');
   const logoutBtn = document.getElementById('account-logout-btn');
   if (emailForm) emailForm.style.display = emailLinked ? 'none' : '';
+  if (changePassBtn) changePassBtn.style.display = emailLinked ? '' : 'none';
+  if (changePassForm && !emailLinked) changePassForm.style.display = 'none';
   if (emailSwitchBtn) {
     emailSwitchBtn.style.display = emailLinked ? '' : 'none';
     emailSwitchBtn.textContent = 'تبديل الحساب';
@@ -110,20 +117,43 @@ function bindEmailAuthAndPrefs() {
   const submitBtn = document.getElementById('auth-submit-btn');
   const feedbackEl = document.getElementById('email-auth-feedback');
   const switchBtn = document.getElementById('email-switch-btn');
+  const changePassBtn = document.getElementById('change-pass-toggle-btn');
+  const changePassForm = document.getElementById('change-pass-form');
+  const cpSubmitBtn = document.getElementById('cp-submit-btn');
+  const cpFeedback = document.getElementById('cp-feedback');
   document.getElementById('account-logout-btn')?.addEventListener('click', () => logoutCurrentAccount());
 
-  // Clicking the sidebar user pill when guest opens the clean Email Login/Sign-up modal immediately
-  document.querySelector('.sidebar-footer .user-pill')?.addEventListener('click', (e) => {
-    if (!isEmailLinked() && !isTelegramLinked()) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      openAuthModal('login', {
-        onSuccess: () => loadInitialState(),
-        onTelegram: () => {
-          switchView('settings');
-          document.getElementById('tg-link-btn')?.click();
-        },
-      });
+  changePassBtn?.addEventListener('click', () => {
+    if (!changePassForm) return;
+    const isHidden = changePassForm.style.display === 'none';
+    changePassForm.style.display = isHidden ? '' : 'none';
+    if (cpFeedback) cpFeedback.textContent = '';
+  });
+
+  changePassForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const curInp = document.getElementById('cp-current-input');
+    const newInp = document.getElementById('cp-new-input');
+    const currentPassword = curInp?.value || '';
+    const newPassword = newInp?.value || '';
+    if (!currentPassword || newPassword.length < 6) return;
+    if (cpSubmitBtn) cpSubmitBtn.disabled = true;
+    if (cpFeedback) cpFeedback.textContent = 'جاري التحديث...';
+    try {
+      const res = await changeEmailPassword({ currentPassword, newPassword });
+      if (res?.ok) {
+        if (curInp) curInp.value = '';
+        if (newInp) newInp.value = '';
+        if (cpFeedback) cpFeedback.textContent = 'تم تغيير كلمة المرور ✓';
+        showToast('تم تغيير كلمة المرور بنجاح');
+        setTimeout(() => {
+          if (changePassForm) changePassForm.style.display = 'none';
+        }, 900);
+      }
+    } catch (err) {
+      if (cpFeedback) cpFeedback.textContent = err?.message || 'تعذّر تغيير كلمة المرور';
+    } finally {
+      if (cpSubmitBtn) cpSubmitBtn.disabled = false;
     }
   });
 
@@ -178,19 +208,9 @@ function bindEmailAuthAndPrefs() {
     }
   });
 
-  const syncThemeSeg = () => {
-    const cur = document.documentElement.dataset.theme || 'light';
-    document.querySelectorAll('[data-theme-choice]').forEach((b) =>
-      b.classList.toggle('active', b.dataset.themeChoice === cur)
-    );
-  };
-  syncThemeSeg();
   document.querySelectorAll('[data-theme-choice]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const next = btn.dataset.themeChoice || 'light';
-      document.documentElement.dataset.theme = next;
-      localStorage.setItem('a3mely_theme', next);
-      syncThemeSeg();
+      setTheme(btn.dataset.themeChoice || 'light');
     });
   });
 
@@ -205,40 +225,55 @@ function bindEmailAuthAndPrefs() {
     btn.addEventListener('click', () => {
       localStorage.setItem('a3mely_clock_mode', btn.dataset.clockChoice || 'auto');
       syncClockSeg();
+      document.querySelectorAll('.msg-time-label[data-ts]').forEach((el) => {
+        const d = new Date(Number(el.dataset.ts));
+        if (!Number.isNaN(d.getTime())) {
+          el.textContent = formatClockTime(d.getHours(), d.getMinutes());
+        }
+      });
       showToast('تم تحديث نظام الوقت');
     });
   });
 }
 
 async function loadInitialState() {
+  initThreads();
+  renderThreadsSidebar();
   syncUserBadge();
   loadAdminTelemetryPanel();
   const shareId = new URLSearchParams(window.location.search).get('share');
+  window.__a3melyPendingShareFork = null;
   if (shareId) {
     try {
       const shared = await fetchSharedConversation(shareId);
       if (shared?.ok && Array.isArray(shared.messages)) {
-        renderWelcomeAndHistory(shared.messages);
-        renderPublicShareBanner(shared, {
-          onForkThread: (s) => {
-            createNewThread();
-            (s.messages || []).forEach((m) => {
-              appendMessageToActiveThread(m.role === 'user' ? 'user' : 'model', m.content || '', {
-                images: m.images || [],
-                files: m.files || [],
-                polls: m.polls || [],
-                cards: m.cards || [],
-              });
+        const forkSharedIntoThread = (s, { focusInput = true, toast = true } = {}) => {
+          window.__a3melyPendingShareFork = null;
+          document.querySelector('.public-share-banner')?.remove();
+          createNewThread();
+          (s.messages || []).forEach((m) => {
+            appendMessageToActiveThread(m.role === 'user' ? 'user' : 'model', m.content || '', {
+              images: m.images || [],
+              files: m.files || [],
+              polls: m.polls || [],
+              cards: m.cards || [],
             });
-            if (s.title) setActiveThreadTitle(s.title);
-            renderThreadsSidebar();
-            const cur = getActiveThread();
-            renderWelcomeAndHistory(cur?.messages || []);
-            try { window.history.replaceState({}, '', '/'); } catch (_) {}
-            showToast('تم حفظ المحادثة في محادثاتك — تقدر تكمّل عليها دلوقتي');
-            document.getElementById('chat-input')?.focus();
-          },
+          });
+          if (s.title) setActiveThreadTitle(s.title);
+          renderThreadsSidebar();
+          const cur = getActiveThread();
+          renderWelcomeAndHistory(cur?.messages || []);
+          try { window.history.replaceState({}, '', '/'); } catch (_) {}
+          if (toast) showToast('تم حفظ المحادثة في محادثاتك — تقدر تكمّل عليها دلوقتي');
+          if (focusInput) document.getElementById('chat-input')?.focus();
+        };
+
+        renderWelcomeAndHistory(shared.messages);
+        window.__a3melyPendingShareFork = () => forkSharedIntoThread(shared, { focusInput: false, toast: false });
+        renderPublicShareBanner(shared, {
+          onForkThread: (s) => forkSharedIntoThread(s, { focusInput: true, toast: true }),
           onStartFresh: () => {
+            window.__a3melyPendingShareFork = null;
             try { window.history.replaceState({}, '', '/'); } catch (_) {}
             createNewThread();
             renderWelcomeAndHistory([]);
@@ -247,7 +282,10 @@ async function loadInitialState() {
         });
         return;
       }
-    } catch (_) {}
+      showToast('تعذّر تحميل المحادثة المشتركة — قد يكون الرابط غير صالح');
+    } catch (_) {
+      showToast('تعذّر تحميل المحادثة المشتركة — تأكد من الرابط أو الاتصال');
+    }
   }
 
   // Render cached local thread IMMEDIATELY so mobile UI opens with zero network wait
@@ -378,13 +416,36 @@ document.addEventListener('DOMContentLoaded', () => {
   initTheme();
   initThreads();
   setThreadSelectHandler((thread) => {
+    window.__a3melyPendingShareFork = null;
     switchView('chat');
     renderWelcomeAndHistory(thread?.messages || []);
+  });
+  window.addEventListener('a3mely:session-expired', () => {
+    showToast('انتهت صلاحية جلستك — يرجى إعادة تسجيل الدخول');
+    if (!document.getElementById('a3mely-auth-modal')) {
+      openAuthModal('login', {
+        onSuccess: () => loadInitialState(),
+        onTelegram: () => {
+          switchView('settings');
+          document.getElementById('tg-link-btn')?.click();
+        },
+      });
+    }
   });
   renderThreadsSidebar();
   document.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.preventDefault();
+      if (btn.classList.contains('user-pill') && !isEmailLinked() && !isTelegramLinked()) {
+        openAuthModal('login', {
+          onSuccess: () => loadInitialState(),
+          onTelegram: () => {
+            switchView('settings');
+            document.getElementById('tg-link-btn')?.click();
+          },
+        });
+        return;
+      }
       switchView(btn.dataset.nav);
     });
   });
@@ -423,6 +484,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (clean) {
           setUserName(clean);
           syncUserBadge();
+          updateProfileName(clean).catch(() => {});
           const cur = getActiveThread();
           if (!cur?.messages?.length) renderWelcomeAndHistory([]);
           showToast('تم تحديث الاسم');

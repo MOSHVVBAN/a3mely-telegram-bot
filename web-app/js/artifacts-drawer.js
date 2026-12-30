@@ -83,7 +83,9 @@ function ensureDrawer() {
     const a = document.createElement('a');
     a.href = url;
     a.download = `a3mely-artifact.${ext}`;
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
@@ -141,6 +143,8 @@ export function openArtifactDrawer({ code = '', lang = 'text', title = '' } = {}
 }
 
 export function closeArtifactDrawer() {
+  const iframe = drawerEl?.querySelector('#art-iframe');
+  if (iframe) iframe.srcdoc = '';
   drawerEl?.classList.remove('open', 'is-fullscreen');
   backdropEl?.classList.remove('open');
 }

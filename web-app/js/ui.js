@@ -24,6 +24,9 @@ export function confirmDialog({ title = 'تأكيد الحذف', message = '', c
 
     const card = document.createElement('div');
     card.className = 'modal-card';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-label', title);
 
     const h3 = document.createElement('h3');
     h3.textContent = title;
@@ -43,10 +46,15 @@ export function confirmDialog({ title = 'تأكيد الحذف', message = '', c
     okBtn.className = 'modal-danger-btn';
     okBtn.textContent = confirmText;
 
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') close(false);
+    };
     const close = (val) => {
+      document.removeEventListener('keydown', onKeyDown);
       backdrop.remove();
       resolve(val);
     };
+    document.addEventListener('keydown', onKeyDown);
     cancelBtn.onclick = () => close(false);
     okBtn.onclick = () => close(true);
     backdrop.onclick = (e) => {
@@ -87,13 +95,27 @@ export function closeDrawer() {
   document.getElementById('drawer-backdrop')?.classList.remove('open');
 }
 
+const MOON_ICO_HTML = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+const SUN_ICO_HTML =
+  '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>';
+
+export function setTheme(mode) {
+  const next = mode === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('a3mely_theme', next); } catch (_) {}
+  document.querySelectorAll('[data-theme-choice]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.themeChoice === next);
+  });
+  const ico = document.getElementById('theme-ico');
+  if (ico) ico.innerHTML = next === 'dark' ? SUN_ICO_HTML : MOON_ICO_HTML;
+}
+
 export function initTheme() {
   const saved = localStorage.getItem('a3mely_theme') || 'light';
-  document.documentElement.dataset.theme = saved;
+  setTheme(saved);
   document.getElementById('theme-toggle-btn')?.addEventListener('click', () => {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    localStorage.setItem('a3mely_theme', next);
+    setTheme(next);
   });
 }
 
@@ -103,4 +125,9 @@ export function setConnectionStatus(online) {
   if (!dot || !txt) return;
   dot.className = `status-dot ${online ? 'online' : 'offline'}`;
   txt.textContent = online ? 'متصل' : 'غير متصل';
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => setConnectionStatus(true));
+  window.addEventListener('offline', () => setConnectionStatus(false));
 }

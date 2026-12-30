@@ -563,3 +563,49 @@
 @keyframes streamBlink {
   to { opacity: 0; }
 }
+
+.is-feature-hidden {
+  display: none !important;
+}
+
+.conn-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-inline-start: 6px;
+}
+.conn-status-text:empty {
+  display: none;
+}
+
+.persona-mode-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.persona-mode-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.persona-mode-btn.is-active {
+  background: rgba(10, 132, 255, 0.12);
+  border-color: rgba(10, 132, 255, 0.45);
+  color: var(--brand-primary, #0a84ff);
+}
+
+.msg-time-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-inline-start: 6px;
+  font-weight: 400;
+}

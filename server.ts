@@ -15,6 +15,17 @@ const APK_PATH = path.join(__dirname, 'static', 'a3mely-companion.apk');
 
 const app = express();
 
+app.use((_req, res, next) => {
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src https://zatona-503dc49d-default-rtdb.firebaseio.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none';"
+  );
+  next();
+});
+
 app.get('/health', (_req: Request, res: Response) => {
   res.json({ status: 'running', service: 'A3MELY' });
 });

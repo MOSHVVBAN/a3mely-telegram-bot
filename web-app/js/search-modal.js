@@ -67,7 +67,7 @@ function getQuickCommands(close) {
       run: () => {
         close();
         switchView('settings');
-        document.querySelector('.settings-tab-btn[data-stab="devices"]')?.click();
+        document.querySelector('#settings-tabs [data-settings-tab="devices"]')?.click();
       },
     },
     {

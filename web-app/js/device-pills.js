@@ -91,7 +91,14 @@ function openUnifiedPopover(anchorEl) {
   const appendSection = (name, online, actions) => {
     const head = document.createElement('div');
     head.className = 'dev-qp-head';
-    head.innerHTML = `<span class="dev-qp-dot ${online ? 'on' : ''}"></span><strong>${name}</strong><span class="dev-qp-state">${online ? 'متصل' : 'غير متصل'}</span>`;
+    const dot = document.createElement('span');
+    dot.className = `dev-qp-dot ${online ? 'on' : ''}`.trim();
+    const strong = document.createElement('strong');
+    strong.textContent = String(name || '');
+    const state = document.createElement('span');
+    state.className = 'dev-qp-state';
+    state.textContent = online ? 'متصل' : 'غير متصل';
+    head.append(dot, strong, state);
     pop.appendChild(head);
     const list = document.createElement('div');
     list.className = 'dev-qp-list';
@@ -125,7 +132,7 @@ function openUnifiedPopover(anchorEl) {
   settingsBtn.onclick = () => {
     closePopover();
     switchView('settings');
-    document.querySelector('.settings-tab-btn[data-stab="devices"]')?.click();
+    document.querySelector('#settings-tabs [data-settings-tab="devices"]')?.click();
   };
   pop.appendChild(settingsBtn);
 

@@ -13,6 +13,10 @@ export function logoutCurrentAccount() {
     'a3mely_email_linked',
     'a3mely_email',
     'a3mely_is_admin',
+    'a3mely_web_threads_v1',
+    'a3mely_active_thread_id',
+    'a3mely_deleted_thread_ids_v1',
+    'a3mely_admin_panel_cache_v1',
   ];
   keys.forEach((k) => {
     try { localStorage.removeItem(k); } catch (_) {}
@@ -31,7 +35,7 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
     'display:flex;align-items:center;justify-content:center;padding:16px;';
 
   backdrop.innerHTML = `
-    <div style="width:min(400px,100%);background:var(--bg-surface,#fff);color:var(--text-primary,#111827);border:1px solid var(--border,#e5e7eb);border-radius:16px;padding:22px;box-shadow:0 20px 50px rgba(0,0,0,0.2);">
+    <div role="dialog" aria-modal="true" aria-label="حساب A3MELY" style="width:min(400px,100%);background:var(--bg-surface,#fff);color:var(--text-primary,#111827);border:1px solid var(--border,#e5e7eb);border-radius:16px;padding:22px;box-shadow:0 20px 50px rgba(0,0,0,0.2);">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
         <div style="display:flex;align-items:center;gap:8px;">
           <img src="/assets/icon.png" alt="A3MELY" width="26" height="26" style="border-radius:6px;" />
@@ -55,7 +59,10 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
         </button>
       </form>
 
-      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border,#e5e7eb);text-align:center;">
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border,#e5e7eb);display:flex;flex-direction:column;gap:8px;align-items:center;">
+        <button type="button" id="am-forgot-btn" style="background:none;border:none;color:var(--text-muted,#6b7280);font-family:inherit;font-size:12px;cursor:pointer;text-decoration:underline;${mode === 'register' ? 'display:none;' : ''}">
+          نسيت كلمة المرور؟
+        </button>
         <button type="button" id="am-tg-opt" style="background:none;border:none;color:var(--text-muted,#6b7280);font-family:inherit;font-size:12px;cursor:pointer;text-decoration:underline;">
           أو المتابعة عبر تيليجرام (اختياري)
         </button>
@@ -65,7 +72,14 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
 
   document.body.appendChild(backdrop);
 
-  const close = () => backdrop.remove();
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  const close = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    backdrop.remove();
+  };
+  document.addEventListener('keydown', onKeyDown);
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
   backdrop.querySelector('#am-close')?.addEventListener('click', close);
 
@@ -76,17 +90,25 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
   const subBtn = backdrop.querySelector('#am-submit');
   const tabLogin = backdrop.querySelector('#am-tab-login');
   const tabReg = backdrop.querySelector('#am-tab-reg');
+  const forgotBtn = backdrop.querySelector('#am-forgot-btn');
 
   const setMode = (next) => {
     mode = next;
     tabLogin?.classList.toggle('active', mode === 'login');
     tabReg?.classList.toggle('active', mode === 'register');
     if (nameEl) nameEl.style.display = mode === 'login' ? 'none' : '';
+    if (forgotBtn) forgotBtn.style.display = mode === 'login' ? '' : 'none';
     if (subBtn) subBtn.textContent = mode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب';
     if (msgEl) msgEl.textContent = '';
   };
   tabLogin?.addEventListener('click', () => setMode('login'));
   tabReg?.addEventListener('click', () => setMode('register'));
+  forgotBtn?.addEventListener('click', () => {
+    if (msgEl) {
+      msgEl.style.color = 'var(--text-secondary,#4b5563)';
+      msgEl.textContent = 'لو حسابك مربوط بتيليجرام، سجّل الدخول عبر تيليجرام بالأسفل لاسترجاع الوصول لحسابك.';
+    }
+  });
 
   backdrop.querySelector('#am-tg-opt')?.addEventListener('click', () => {
     close();

@@ -7,25 +7,36 @@ export const FILE_ACCEPT = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.js
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 export const MAX_ATTACH_FILES = 3;
 
-let pendingFiles = []; // [{ id, base64, mime, name, size, fileId, statusText, pct }]
-let pendingUploadsCount = 0;
+let pendingFiles = []; // [{ id, base64, mime, name, size, fileId, statusText, pct, uploading, abortCtrl }]
 
 export function getPendingFiles() {
   return [...pendingFiles];
 }
 
 export function hasPendingUploads() {
-  return pendingUploadsCount > 0;
+  return pendingFiles.some((f) => Boolean(f.uploading));
+}
+
+function syncSendBtnForUploads(isSendingFn = null) {
+  const sendBtn = document.getElementById('send-btn');
+  if (!sendBtn) return;
+  const currentlySending = typeof isSendingFn === 'function' ? isSendingFn() : sendBtn.classList.contains('is-streaming');
+  if (!currentlySending) {
+    sendBtn.disabled = hasPendingUploads();
+  }
 }
 
 export function clearAttachment() {
+  pendingFiles.forEach((pf) => {
+    try { pf.abortCtrl?.abort(); } catch (_) {}
+  });
   pendingFiles = [];
-  pendingUploadsCount = 0;
   const fileInput = document.getElementById('image-file-input');
   if (fileInput) fileInput.value = '';
   const chipsHost = document.getElementById('attach-chips');
   if (chipsHost) chipsHost.innerHTML = '';
   document.getElementById('attach-preview')?.classList.remove('show');
+  syncSendBtnForUploads();
 }
 
 export function compressImageIfNeeded(file, maxDim = 1280, quality = 0.78) {
@@ -134,8 +145,10 @@ export function renderAttachChips() {
     rm.textContent = '✕';
     rm.onclick = (e) => {
       e.stopPropagation();
+      try { pf.abortCtrl?.abort(); } catch (_) {}
       pendingFiles = pendingFiles.filter((x) => x.id !== pf.id);
       renderAttachChips();
+      syncSendBtnForUploads();
     };
     top.append(nm, st, rm);
     chip.appendChild(top);
@@ -165,9 +178,9 @@ export async function handleSelectedFile(rawFile, { suggestedPrompt = '', isSend
     return;
   }
   document.getElementById('attach-popover')?.classList.remove('open');
-  const sendBtn = document.getElementById('send-btn');
   const input = document.getElementById('chat-input');
   const tempId = `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const abortCtrl = new AbortController();
   const entry = {
     id: tempId,
     name: rawFile.name || 'ملف مرفق',
@@ -177,19 +190,24 @@ export async function handleSelectedFile(rawFile, { suggestedPrompt = '', isSend
     fileId: '',
     pct: 0,
     statusText: '0%',
+    uploading: true,
+    abortCtrl,
   };
+  const isStillPending = () => !abortCtrl.signal.aborted && pendingFiles.some((x) => x.id === tempId);
   pendingFiles.push(entry);
-  pendingUploadsCount += 1;
-  if (sendBtn && !isSending()) sendBtn.disabled = true;
+  syncSendBtnForUploads(isSending);
   renderAttachChips();
 
   try {
     const file = await compressImageIfNeeded(rawFile);
+    if (!isStillPending()) return;
     const localObj = await readFileAsDataUrl(file, (pct) => {
+      if (!isStillPending()) return;
       entry.pct = Math.round(pct * 0.25);
       entry.statusText = `${entry.pct}%`;
       renderAttachChips();
     });
+    if (!isStillPending()) return;
     entry.base64 = localObj.base64;
     entry.mime = localObj.mime;
     entry.size = localObj.size;
@@ -197,15 +215,19 @@ export async function handleSelectedFile(rawFile, { suggestedPrompt = '', isSend
       fileBase64: localObj.base64,
       fileMime: localObj.mime,
       fileName: localObj.name,
+      signal: abortCtrl.signal,
       onUploadProgress: (pct) => {
+        if (!isStillPending()) return;
         const totalPct = 25 + Math.round(pct * 0.75);
         entry.pct = totalPct;
         entry.statusText = totalPct < 100 ? `${totalPct}%` : 'جاهز';
         renderAttachChips();
       },
     });
+    if (!isStillPending()) return;
     entry.fileId = up.file_id;
     entry.pct = 100;
+    entry.uploading = false;
     const kb = Math.max(1, Math.round((localObj.size || 0) / 1024));
     const sizeTxt = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
     entry.statusText = `${sizeTxt} ✓`;
@@ -216,12 +238,15 @@ export async function handleSelectedFile(rawFile, { suggestedPrompt = '', isSend
     if (suggestedPrompt || rawFile.name?.startsWith('lens_')) {
       input?.focus();
     }
-  } catch (_) {
-    showToast('تعذّر رفع الملف — حاول مرة أخرى');
-    pendingFiles = pendingFiles.filter((x) => x.id !== tempId);
-    renderAttachChips();
+  } catch (err) {
+    entry.uploading = false;
+    if (err?.name !== 'AbortError' && isStillPending()) {
+      showToast('تعذّر رفع الملف — حاول مرة أخرى');
+      pendingFiles = pendingFiles.filter((x) => x.id !== tempId);
+      renderAttachChips();
+    }
   } finally {
-    pendingUploadsCount = Math.max(0, pendingUploadsCount - 1);
-    if (sendBtn && !isSending() && pendingUploadsCount === 0) sendBtn.disabled = false;
+    entry.uploading = false;
+    syncSendBtnForUploads(isSending);
   }
 }

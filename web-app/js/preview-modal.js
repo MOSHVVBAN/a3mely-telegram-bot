@@ -135,6 +135,18 @@ export async function openPreviewModal({
   const tabEl = backdrop.querySelector('#preview-open-tab');
   if (titleEl) titleEl.textContent = title || 'معاينة';
 
+  // Reset header controls so stale links/buttons from a previous preview never leak
+  activeEditCtx = null;
+  if (editBtn) editBtn.style.display = 'none';
+  if (dlEl) {
+    dlEl.removeAttribute('href');
+    dlEl.style.display = 'none';
+  }
+  if (tabEl) {
+    tabEl.removeAttribute('href');
+    tabEl.style.display = 'none';
+  }
+
   // If dataUrl was stripped from localStorage after refresh, regenerate on the fly when possible
   if (!dataUrl && sourceText && typeof onUpdatePdf === 'function') {
     backdrop.classList.add('open');
@@ -174,6 +186,7 @@ export async function openPreviewModal({
   if (dlEl) {
     dlEl.href = dataUrl;
     dlEl.download = title || 'file';
+    dlEl.style.display = '';
   }
   if (tabEl) {
     tabEl.href = viewUrl;

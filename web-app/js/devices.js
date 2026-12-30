@@ -169,50 +169,6 @@ export async function refreshWebDevicesStatus(opts = {}) {
   } catch (_) {}
 }
 
-async function generatePairCode(device, boxId) {
-  const base = getApiBase();
-  const box = document.getElementById(boxId);
-  if (box) {
-    box.style.display = 'flex';
-    box.textContent = 'جاري إنشاء كود الربط...';
-  }
-  try {
-    const resp = await fetch(`${base}/api/web/devices/pair`, {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({ device, force_new: false }),
-    });
-    const data = await resp.json();
-    if (!resp.ok || !data?.code) {
-      if (box) box.textContent = 'تعذر إنشاء الكود، جرب مرة أخرى.';
-      return;
-    }
-    const code = String(data.code);
-    if (box) {
-      box.innerHTML = '';
-      const label = document.createElement('span');
-      label.textContent = 'كود الربط (صالح 10 دقائق): ';
-      const strong = document.createElement('strong');
-      strong.dir = 'ltr';
-      strong.style.letterSpacing = '2px';
-      strong.textContent = code;
-      const copyBtn = document.createElement('button');
-      copyBtn.type = 'button';
-      copyBtn.className = 'small-btn';
-      copyBtn.textContent = 'نسخ';
-      copyBtn.onclick = async () => {
-        try {
-          await navigator.clipboard?.writeText(code);
-          showToast(`تم نسخ الكود: ${code}`);
-        } catch (_) {}
-      };
-      box.append(label, strong, copyBtn);
-    }
-  } catch (_) {
-    if (box) box.textContent = 'تعذر الاتصال بالسيرفر.';
-  }
-}
-
 export async function runLocalPcAction(action, params = {}) {
   const api = window.pywebview?.api;
   if (!api?.execute_local_command) {
@@ -374,8 +330,6 @@ export function initAndroidNativeFeel() {
     const info = JSON.parse(window.A3melyAndroid.getDeviceInfo?.() || '{}');
     const verEl = document.getElementById('android-app-version-label');
     if (verEl && info.ver) verEl.textContent = `تطبيق A3MELY للأندرويد v${info.ver}.0`;
-    const ovToggle = document.getElementById('android-overlay-toggle');
-    if (ovToggle) ovToggle.checked = !!info.overlay_enabled;
     const accSt = document.getElementById('android-accessibility-status');
     const accBtn = document.getElementById('android-accessibility-btn');
     if (accSt) {
@@ -403,10 +357,6 @@ export function initAndroidNativeFeel() {
       accBtn?.addEventListener('click', () => {
         window.A3melyAndroid.openAccessibilitySettings?.();
         setTimeout(initAndroidNativeFeel, 2000);
-      });
-      ovToggle?.addEventListener('change', () => {
-        window.A3melyAndroid.toggleFloatingOverlay?.(!!ovToggle.checked);
-        setTimeout(initAndroidNativeFeel, 800);
       });
       pairBtn?.addEventListener('click', () => triggerAndroidAutoPair(false));
       document.getElementById('android-permissions-btn')?.addEventListener('click', () => {
@@ -467,6 +417,7 @@ export function initWebDevicesSettings() {
     applySettingsTab(_activeSettingsTab);
   });
   setTimeout(() => {
+    if (!window.pywebview?.api && !hasAndroidAppBridge()) return;
     initDesktopNativeFeel();
     initAndroidNativeFeel();
     refreshWebDevicesStatus();

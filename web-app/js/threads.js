@@ -199,6 +199,11 @@ export function getActiveThread() {
   return threads.find((t) => t.id === activeThreadId) || null;
 }
 
+export function getThreadById(id) {
+  if (!id) return null;
+  return threads.find((t) => t.id === id) || null;
+}
+
 export function createNewThread() {
   persistActiveId(null);
   renderThreadsSidebar();
@@ -230,17 +235,23 @@ export function ensureActiveThread(firstUserMsg = '') {
   return cur;
 }
 
-export function appendMessageToActiveThread(role, content, { images = [], files = [], polls = [], cards = [] } = {}) {
-  const cur = ensureActiveThread(role === 'user' ? content : '');
-  cur.messages.push({ role, content, images, files, polls, cards, ts: Date.now() });
-  if (cur.messages.length === 1 && role === 'user' && content) {
-    cur.title = makeCleanInitialTitle(content);
+export function appendMessageToThread(threadId, role, content, { images = [], files = [], polls = [], cards = [] } = {}) {
+  const target = (threadId && getThreadById(threadId)) || ensureActiveThread(role === 'user' ? content : '');
+  target.messages.push({ role, content, images, files, polls, cards, ts: Date.now() });
+  if (target.messages.length === 1 && role === 'user' && content) {
+    target.title = makeCleanInitialTitle(content);
   }
-  cur.updatedAt = Date.now();
-  threads = [cur, ...threads.filter((t) => t.id !== cur.id)];
+  target.updatedAt = Date.now();
+  threads = [target, ...threads.filter((t) => t.id !== target.id)];
   saveAll();
   renderThreadsSidebar();
-  pushThreadToCloud(cur);
+  pushThreadToCloud(target);
+  return target;
+}
+
+export function appendMessageToActiveThread(role, content, attachments = {}) {
+  const cur = ensureActiveThread(role === 'user' ? content : '');
+  return appendMessageToThread(cur.id, role, content, attachments);
 }
 
 export function renameThread(id, newTitle) {
@@ -255,24 +266,55 @@ export function renameThread(id, newTitle) {
   return true;
 }
 
-export function setActiveThreadTitle(newTitle) {
-  const cur = getActiveThread();
+export function setThreadTitle(threadId, newTitle) {
+  const target = threadId ? getThreadById(threadId) : getActiveThread();
   const clean = String(newTitle || '').replace(/\s+/g, ' ').trim().slice(0, 32);
-  if (!cur || !clean) return;
-  cur.title = clean;
-  cur.updatedAt = Date.now();
+  if (!target || !clean) return;
+  target.title = clean;
+  target.updatedAt = Date.now();
   saveAll();
   renderThreadsSidebar();
-  pushThreadToCloud(cur);
+  pushThreadToCloud(target);
+}
+
+export function setActiveThreadTitle(newTitle) {
+  setThreadTitle(activeThreadId, newTitle);
+}
+
+export function setThreadMessageReactionAt(threadId, msgIndex, reaction) {
+  const target = threadId ? getThreadById(threadId) : getActiveThread();
+  if (!target || !Array.isArray(target.messages) || !reaction) return;
+  if (typeof msgIndex === 'number' && msgIndex >= 0 && msgIndex < target.messages.length) {
+    target.messages[msgIndex].reaction = reaction;
+    saveAll();
+    pushThreadToCloud(target);
+  }
 }
 
 export function setMessageReactionAt(msgIndex, reaction) {
-  const cur = getActiveThread();
-  if (!cur || !Array.isArray(cur.messages) || !reaction) return;
-  if (typeof msgIndex === 'number' && msgIndex >= 0 && msgIndex < cur.messages.length) {
-    cur.messages[msgIndex].reaction = reaction;
+  setThreadMessageReactionAt(activeThreadId, msgIndex, reaction);
+}
+
+export function setThreadMessageFeedbackAt(threadId, msgIndex, feedback) {
+  const target = threadId ? getThreadById(threadId) : getActiveThread();
+  if (!target || !Array.isArray(target.messages) || !feedback) return;
+  if (typeof msgIndex === 'number' && msgIndex >= 0 && msgIndex < target.messages.length) {
+    target.messages[msgIndex].feedback = feedback;
     saveAll();
-    pushThreadToCloud(cur);
+    pushThreadToCloud(target);
+  }
+}
+
+export function updateThreadMessageContentAt(threadId, msgIndex, newContent) {
+  const target = threadId ? getThreadById(threadId) : getActiveThread();
+  const clean = String(newContent || '').trim();
+  if (!target || !Array.isArray(target.messages) || !clean) return;
+  if (typeof msgIndex === 'number' && msgIndex >= 0 && msgIndex < target.messages.length) {
+    target.messages[msgIndex].content = clean;
+    target.updatedAt = Date.now();
+    saveAll();
+    renderThreadsSidebar();
+    pushThreadToCloud(target);
   }
 }
 
