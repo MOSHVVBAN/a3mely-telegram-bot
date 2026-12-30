@@ -262,6 +262,7 @@
 9. **100% Private & Zero Paid Relays:** GitHub repo, HF Space, HF Dataset, HF LoRA model, and Kaggle trainer remain strictly private.
 10. **Zero Bare Login Portal Links in Prompts/Chat:** NEVER put the raw Vercel Secure Login Portal URL (`a3mely-telegram-bot-web-secure-logi.vercel.app`) inside LLM system prompts — the LLM must ALWAYS invoke `secure_website_login_and_read(...)` (or `mode='login'`) so the server sends a real 1-time AES-256-GCM `#s=...&k=...` Telegram inline button non-blockingly (`PORTAL_BUTTON_ALREADY_SENT`).
 11. **Zero Hardcoded Examples / Subject or Site Anchoring Rule:** NEVER put specific sites, subjects, or user-mentioned examples (e.g. `Probability / Statistics`, a specific domain, or a single form name) inside LLM prompts or production logic! When the owner gives an example, always treat it as **one instance of a general class of problems** and build a universal solution that works across ALL websites, subjects, and users — never hardcode or anchor the AI to that single example.
+12. **Zero Emoji Stickers in UI:** NEVER use raw Unicode emoji stickers (`🔗`, `📄`, `📝`, `📸`, `🖼️`, `🔒`, etc.) in Web App, Desktop, or Android UI buttons, menus, badges, or headings — ALWAYS use crisp, minimal SVG icons (`<svg class="ico">`) so the UI looks genuinely crafted rather than generic AI-generated.
 
 ---
 

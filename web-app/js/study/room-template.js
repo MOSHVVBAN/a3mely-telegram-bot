@@ -136,9 +136,9 @@ export function buildStudyRoomHtml(rawUserName) {
         <input type="file" id="sr-file-cam" accept="image/*" capture="environment" hidden />
         <input type="file" id="sr-file-pdf" accept="application/pdf,.pdf" hidden />
         <div class="sr-attach-menu" id="sr-attach-menu" hidden>
-          <button type="button" data-pick="cam">📸 تصوير بكاميرا</button>
-          <button type="button" data-pick="img">🖼️ معرض الصور</button>
-          <button type="button" data-pick="pdf">📄 ملف PDF</button>
+          <button type="button" data-pick="cam">تصوير بكاميرا</button>
+          <button type="button" data-pick="img">معرض الصور</button>
+          <button type="button" data-pick="pdf">ملف PDF</button>
         </div>
       </div>
 

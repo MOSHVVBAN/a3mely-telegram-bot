@@ -287,9 +287,10 @@
 
 .hero-greeting {
   width: 100%;
-  text-align: right;
-  align-items: flex-start;
-  padding: 2px 4px;
+  text-align: center !important;
+  align-items: center !important;
+  gap: 8px;
+  padding: 6px 8px 10px;
   animation: heroEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -298,46 +299,21 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-.hero-top-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.hero-logo-badge {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  object-fit: cover;
-  padding: 2px;
-  flex-shrink: 0;
-  background: var(--brand-gradient);
-  box-shadow:
-    0 8px 22px rgba(0, 112, 243, 0.24),
-    0 0 0 4px rgba(0, 112, 243, 0.08);
-}
-
-.hero-text-col {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
 .hero-greeting h2 {
-  font-size: clamp(22px, 3vw, 30px);
-  font-weight: 800;
-  letter-spacing: -0.3px;
+  font-size: clamp(27px, 3.8vw, 38px) !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.5px;
   line-height: 1.25;
-  background: linear-gradient(135deg, var(--text-primary) 35%, var(--brand-blue) 100%);
+  background: linear-gradient(135deg, var(--text-primary) 30%, var(--brand-blue) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
 
 .hero-greeting p {
-  font-size: 14px;
+  font-size: 15px !important;
   color: var(--text-secondary);
+  max-width: 540px;
 }
 
 /* 5. Wide Composer Card & Suggestions (Hero below, Contextual ABOVE composer) */
@@ -399,72 +375,71 @@
   box-shadow: 0 6px 18px rgba(0, 112, 243, 0.38);
 }
 
-/* 5B. Sleek Horizontal 3-Tile Attach Popover */
+/* 5B. Ultra-Compact Inline Attach Pill Strip (opens beside '+' — NEVER covers input or suggestions!) */
 .attach-popover {
-  min-width: 246px !important;
-  padding: 8px !important;
-  border-radius: 16px !important;
+  top: 50% !important;
+  bottom: auto !important;
+  right: auto !important;
+  inset-inline-start: calc(100% + 8px) !important;
+  transform: translateY(-50%);
+  min-width: auto !important;
+  padding: 4px !important;
+  border-radius: 12px !important;
   border: 1px solid var(--border-strong) !important;
   background: var(--bg-surface) !important;
-  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.14) !important;
-  gap: 6px !important;
-}
-
-.chat-view-body.is-empty .attach-popover {
-  top: calc(100% + 8px) !important;
-  bottom: auto !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12) !important;
+  gap: 4px !important;
+  white-space: nowrap;
 }
 
 .attach-popover.open {
-  display: grid !important;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  animation: attachPopIn 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  display: inline-flex !important;
+  align-items: center;
+  flex-direction: row !important;
+  animation: attachInlineIn 0.13s ease;
 }
 
-@keyframes attachPopIn {
-  from { opacity: 0; transform: translateY(6px) scale(0.97); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+@keyframes attachInlineIn {
+  from { opacity: 0; transform: translateY(-50%) scale(0.96); }
+  to { opacity: 1; transform: translateY(-50%) scale(1); }
 }
 
 .attach-opt {
-  flex-direction: column !important;
+  flex-direction: row !important;
   justify-content: center;
   align-items: center;
-  gap: 6px !important;
-  padding: 10px 6px !important;
-  border-radius: 12px !important;
+  width: auto !important;
+  gap: 5px !important;
+  padding: 5px 10px !important;
+  border-radius: 8px !important;
   text-align: center !important;
   font-size: 12px !important;
   font-weight: 700 !important;
   border: 1px solid transparent !important;
-  transition: background 0.14s ease, border-color 0.14s ease, transform 0.14s ease !important;
+  transition: background 0.13s ease, color 0.13s ease !important;
 }
 
 .attach-opt svg.ico {
-  width: 20px !important;
-  height: 20px !important;
-  padding: 7px;
-  box-sizing: content-box;
-  border-radius: 10px;
+  width: 15px !important;
+  height: 15px !important;
+  padding: 0;
+  border-radius: 0;
+  background: transparent !important;
 }
 
 .attach-opt[data-pick="camera"] svg.ico {
-  background: rgba(0, 112, 243, 0.12);
   color: var(--brand-blue);
 }
 .attach-opt[data-pick="gallery"] svg.ico {
-  background: rgba(20, 184, 166, 0.14);
   color: var(--brand-teal-deep);
 }
 .attach-opt[data-pick="doc"] svg.ico {
-  background: rgba(99, 102, 241, 0.12);
   color: #6366f1;
 }
 
 .attach-opt:hover {
-  background: var(--bg-subtle) !important;
-  border-color: var(--border) !important;
-  transform: translateY(-1px);
+  background: var(--bg-active) !important;
+  color: var(--brand-blue) !important;
 }
 
 .chat-view-body.is-empty .hero-suggestions {
