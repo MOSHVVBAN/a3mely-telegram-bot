@@ -141,10 +141,10 @@ export async function runStudyRecapFlow({
     }
     const text = (data?.recap || '').trim();
     const rawTitle = (data?.title || '').trim();
-    const displayTitle = (
-      rawTitle ||
-      (topic && topic !== 'جلسة مذاكرة' ? topic : 'ملخص مذاكرة')
-    ).slice(0, 54);
+    const baseTitle = rawTitle || (topic && topic !== 'جلسة مذاكرة' ? topic : 'ملخص مذاكرة');
+    const displayTitle = baseTitle.length <= 28
+      ? baseTitle
+      : (baseTitle.slice(0, 28).replace(/\s+\S*$/, '').trim() || baseTitle.slice(0, 28).trim());
     if (!resp.ok || !text) {
       const errMsg = data?.detail || 'تعذر إنشاء ملخص الجلسة حالياً.';
       body.innerHTML = `

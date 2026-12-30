@@ -17,18 +17,34 @@ _DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 _URL_RE = re.compile(r"https?://\S+", re.I)
 
 
+_TITLE_FILLER_RE = re.compile(
+    r"^(?:أنا|انا)?\s*(?:عايزك|عايز|محتاجك|محتاج|ممكن|لو سمحت|من فضلك|يا اعملي|اعملي|اعمل|قولي|قوللي|ابعتلي|هاتلي|اشرحلي|لخصلي)\s+",
+    re.I,
+)
+
+
+def _trim_title_clean(text: str, max_len: int = 28) -> str:
+    s = re.sub(r"\s+", " ", str(text or "")).strip('"\'«».:،-؟?! ')
+    if len(s) <= max_len:
+        return s
+    cut = s[:max_len].rsplit(" ", 1)[0].strip('"\'«».:،-؟?! ')
+    return cut if len(cut) >= 8 else s[:max_len].strip()
+
+
 def _fallback_thread_title(user_msg: str, attached_label: str = "") -> str:
     if attached_label:
-        stem = Path(attached_label).stem.replace("_", " ").replace("-", " ").strip()[:30]
+        stem = Path(attached_label).stem.replace("_", " ").replace("-", " ").strip()
         if stem:
-            return f"ملف {stem}"
+            return _trim_title_clean(f"ملف {stem}", 28)
     raw = _URL_RE.sub("", (user_msg or "").strip())
     raw = re.sub(r"\[محتوى الملف المرفق:[^\]]*\]", "", raw)
     raw = re.sub(r"\s+", " ", raw).strip(" .,:-؟?!")
+    for _ in range(2):
+        raw = _TITLE_FILLER_RE.sub("", raw).strip()
     if not raw:
         return "محادثة جديدة"
-    words = raw.split()[:5]
-    return " ".join(words)[:42]
+    words = raw.split()[:4]
+    return _trim_title_clean(" ".join(words), 28) or "محادثة جديدة"
 
 
 def _generate_title_groq_sync(user_msg: str, reply: str, attached_label: str = "") -> str:
@@ -44,19 +60,21 @@ def _generate_title_groq_sync(user_msg: str, reply: str, attached_label: str = "
             groq_chat_sync(
                 user_prompt=ctx,
                 system_prompt=(
-                    "Write a crisp, descriptive conversation title (3 to 5 words max) matching the user's language "
-                    "(natural Arabic for Arabic/bilingual study chats). "
+                    "Write an ultra-concise, meaningful conversation title (2 to 4 words MAX, strictly under 26 characters) "
+                    "matching the user's language (natural Arabic for Arabic/bilingual chats). "
+                    "NEVER copy conversational filler like 'أنا عايزك' or 'ممكن'. "
                     "NO quotes, NO emojis, NO URLs, NO trailing punctuation, NO prefixes like 'Title:'. "
-                    "Focus on the real topic (e.g. 'شرح محاضرة المحددات والمصفوفات', 'جدول امتحانات الفاينل', 'لقطة شاشة متجر elaser')."
+                    "Summarize the core subject cleanly so it fits inside a narrow sidebar without truncation."
                 ),
                 model=None,
                 temperature=0.2,
-                max_tokens=24,
+                max_tokens=20,
                 record_trace=False,
             )
             or ""
-        ).strip().strip('"\'«».:،- ')
-        if 2 <= len(ans) <= 55:
+        ).strip().strip('"\'«».:،-؟?! ')
+        ans = _trim_title_clean(ans, 28)
+        if 2 <= len(ans) <= 28:
             return ans
     except Exception:
         pass
@@ -67,7 +85,7 @@ async def generate_smart_thread_title(user_msg: str, reply: str = "", attached_l
     try:
         return await asyncio.wait_for(
             asyncio.to_thread(_generate_title_groq_sync, user_msg, reply, attached_label),
-            timeout=2.5,
+            timeout=3.5,
         )
     except Exception:
         return _fallback_thread_title(user_msg, attached_label)

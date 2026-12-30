@@ -204,12 +204,21 @@ export function createNewThread() {
   renderThreadsSidebar();
 }
 
+function makeCleanInitialTitle(rawMsg) {
+  let s = String(rawMsg || '').replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^(?:أنا|انا)?\s*(?:عايزك|عايز|محتاجك|محتاج|ممكن|لو سمحت|من فضلك|يا اعملي|اعملي|اعمل|قولي|قوللي|ابعتلي|هاتلي)\s+/i, '').trim();
+  if (!s) return 'محادثة جديدة';
+  if (s.length <= 28) return s;
+  const cut = s.slice(0, 28).replace(/\s+\S*$/, '').trim();
+  return cut.length >= 8 ? cut : s.slice(0, 28).trim();
+}
+
 export function ensureActiveThread(firstUserMsg = '') {
   let cur = getActiveThread();
   if (!cur) {
     cur = {
       id: `t_${Date.now()}`,
-      title: (firstUserMsg || 'محادثة جديدة').trim().slice(0, 42),
+      title: makeCleanInitialTitle(firstUserMsg),
       messages: [],
       updatedAt: Date.now(),
     };
@@ -225,7 +234,7 @@ export function appendMessageToActiveThread(role, content, { images = [], files 
   const cur = ensureActiveThread(role === 'user' ? content : '');
   cur.messages.push({ role, content, images, files, polls, cards, ts: Date.now() });
   if (cur.messages.length === 1 && role === 'user' && content) {
-    cur.title = content.trim().slice(0, 42);
+    cur.title = makeCleanInitialTitle(content);
   }
   cur.updatedAt = Date.now();
   threads = [cur, ...threads.filter((t) => t.id !== cur.id)];
@@ -234,9 +243,21 @@ export function appendMessageToActiveThread(role, content, { images = [], files 
   pushThreadToCloud(cur);
 }
 
+export function renameThread(id, newTitle) {
+  const t = threads.find((x) => x.id === id);
+  const clean = String(newTitle || '').replace(/\s+/g, ' ').trim().slice(0, 48);
+  if (!t || !clean || clean === t.title) return false;
+  t.title = clean;
+  t.updatedAt = Date.now();
+  saveAll();
+  renderThreadsSidebar();
+  pushThreadToCloud(t);
+  return true;
+}
+
 export function setActiveThreadTitle(newTitle) {
   const cur = getActiveThread();
-  const clean = String(newTitle || '').trim().slice(0, 60);
+  const clean = String(newTitle || '').replace(/\s+/g, ' ').trim().slice(0, 32);
   if (!cur || !clean) return;
   cur.title = clean;
   cur.updatedAt = Date.now();
@@ -371,7 +392,9 @@ export function renderThreadsSidebar() {
       btn.className = 'thread-title-btn';
       const titleSpan = document.createElement('span');
       titleSpan.className = 'thread-title-text';
+      titleSpan.setAttribute('dir', 'auto');
       titleSpan.textContent = t.title || 'محادثة';
+      titleSpan.title = t.title || 'محادثة';
       btn.appendChild(titleSpan);
       if (snippet) {
         const sn = document.createElement('span');
@@ -379,13 +402,57 @@ export function renderThreadsSidebar() {
         sn.textContent = snippet;
         btn.appendChild(sn);
       }
+
+      const startInlineRename = () => {
+        if (row.classList.contains('is-renaming')) return;
+        row.classList.add('is-renaming');
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'thread-rename-input';
+        input.value = t.title || '';
+        input.maxLength = 48;
+        input.setAttribute('dir', 'auto');
+        let finished = false;
+        const finish = (commit) => {
+          if (finished) return;
+          finished = true;
+          row.classList.remove('is-renaming');
+          if (commit) renameThread(t.id, input.value);
+          else renderThreadsSidebar();
+        };
+        input.onkeydown = (ev) => {
+          if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+          else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+        };
+        input.onblur = () => finish(true);
+        btn.replaceWith(input);
+        input.focus();
+        input.select();
+      };
+
       btn.onclick = () => {
         const chosen = selectThread(t.id);
         if (onSelectCb) onSelectCb(chosen);
       };
+      btn.ondblclick = (e) => {
+        e.stopPropagation();
+        startInlineRename();
+      };
 
       const actions = document.createElement('div');
       actions.className = 'thread-row-actions';
+
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'thread-act-btn';
+      renameBtn.title = 'تغيير الاسم';
+      renameBtn.innerHTML =
+        '<svg class="ico" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
+      renameBtn.onclick = (e) => {
+        e.stopPropagation();
+        startInlineRename();
+      };
+      actions.appendChild(renameBtn);
 
       if (!t.archived) {
         const pinBtn = document.createElement('button');

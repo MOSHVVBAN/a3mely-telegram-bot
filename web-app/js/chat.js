@@ -83,11 +83,75 @@ export function setDynamicSuggestions(list) {
   }
 }
 
-function renderSuggestionsBar() {
+function buildContextualSuggestions(messages = []) {
+  const recent = (messages || []).slice(-4).map((m) => String(m?.content || '')).join('\n');
+  const lower = recent.toLowerCase();
+  const hasCode = /```|`[^`]+`|\b(java|python|class|function|const|def |sql|html|css|c\+\+|react|oop|polymorphism|abstraction)\b/i.test(recent);
+  const hasStudy = /(ملخص مذاكرة|أهم اللي اتشرح|مراجعة سريعة|امتحان|محاضرة|كويز|سؤال|معادلة|قانون)/.test(recent);
+  const hasPdfOrFile = /(\.pdf|ملف pdf|تقرير|ملخص|سلايد|مذكرة)/i.test(recent);
+  const hasDevice = /(موبايل|واتساب|بطارية|لقطة شاشة|كمبيوتر|اللاب|منبه|تطبيق|شاشة)/.test(recent);
+  const hasSearch = /(أخبار|مصادر|أسعار|دولار|الطقس|بحث|أحدث)/.test(recent);
+
+  if (hasStudy && hasCode) {
+    return [
+      'اعمل مثال كود تطبيقي جديد على اللي اتشرح',
+      'اختبرني بـ 3 أسئلة امتحان على النقط دي',
+      'بسّط أصعب نقطة هنا بفرق عملي واضح',
+    ];
+  }
+  if (hasCode) {
+    return [
+      'اشرح الكود ده سطر بسطر ببساطة',
+      'اديني مثال عملي تاني أو حالة edge case',
+      'إيه الأخطاء الشائعة في الموضوع ده؟',
+    ];
+  }
+  if (hasStudy) {
+    return [
+      'اختبرني بكويز سريع من 4 أسئلة على الملخص',
+      'بسّط النقط اللي كانت محتاجة إعادة',
+      'لخّص أهم القواعد في نقط سريعة قبل الامتحان',
+    ];
+  }
+  if (hasPdfOrFile) {
+    return [
+      'لخّص المحتوى ده في نقط مركزة',
+      'طلّع أهم الأسئلة المتوقعة من الملف',
+      'حوّل الكلام ده لجدول مقارنة منظم',
+    ];
+  }
+  if (hasDevice) {
+    return [
+      'افحص حالة الجهاز والبطارية دلوقتي',
+      'خد لقطة شاشة جديدة للتأكد',
+      'اعملي الخطوة اللي بعدها على الجهاز',
+    ];
+  }
+  if (hasSearch || lower.includes('http')) {
+    return [
+      'هات تفاصيل أكتر عن آخر نقطة',
+      'لخّص الخلاصة في 3 نقط سريعة',
+      'قارن بين الخيارات المتاحة هنا',
+    ];
+  }
+  return [
+    'فصّل النقطة الأخيرة بمثال عملي',
+    'لخّص كلامنا في نقط مختصرة',
+    'إيه الخطوة العملية اللي أعملها دلوقتي؟',
+  ];
+}
+
+function renderSuggestionsBar(messages = null) {
   const sugWrap = document.getElementById('hero-suggestions');
   if (!sugWrap) return;
+  const body = document.getElementById('chat-view-body');
+  const isEmpty = body ? body.classList.contains('is-empty') : !(messages && messages.length);
+  const items = isEmpty
+    ? activeSuggestions
+    : buildContextualSuggestions(messages || getActiveThread()?.messages || []);
   sugWrap.innerHTML = '';
-  activeSuggestions.forEach((raw) => {
+  sugWrap.classList.toggle('is-contextual', !isEmpty);
+  items.forEach((raw) => {
     const clean = String(raw || '').replace(/^[^\u0600-\u06FFa-zA-Z0-9]+/, '').trim();
     if (!clean) return;
     const btn = document.createElement('button');
@@ -181,11 +245,13 @@ export function renderWelcomeAndHistory(messages = []) {
     topRow.append(logoImg, textCol);
     hero.appendChild(topRow);
     wrap.appendChild(hero);
+    renderSuggestionsBar([]);
     return;
   }
 
   cachedHeroGreeting = null;
   body.classList.remove('is-empty');
+  renderSuggestionsBar(messages);
   const frag = document.createDocumentFragment();
   messages.forEach((m, idx) => {
     appendBubble(m.role === 'user' ? 'user' : 'model', m.content, {
@@ -476,6 +542,7 @@ function finishModelResponse(thinkingBubble, res, { alreadyStreamed = false } = 
   appendBubble('model', replyText, { ...payload, msgIndex });
   appendMessageToActiveThread('model', replyText, payload);
   if (res.suggested_title) setActiveThreadTitle(res.suggested_title);
+  renderSuggestionsBar(getActiveThread()?.messages || []);
   fetchDashboard().then(renderDashboardData).catch(() => {});
   void alreadyStreamed;
 }
