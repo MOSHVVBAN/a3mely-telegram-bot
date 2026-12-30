@@ -1,8 +1,8 @@
 {
-  "version_code": 81,
-  "version_name": "81.0",
+  "version_code": 82,
+  "version_name": "82.0",
   "size_bytes": 234443,
-  "sha256": "edaf39a6c40ae6283dd73417820b85f0fb4d5c794f702c6ee284d0df7ddec92f",
+  "sha256": "45974924584492128a28f0e11d73ffc14b4fbd789773293cd6a57eb68ba3150e",
   "cert_sha256": "2be1089ef8bcccce2a2d75cb859e3f7ff0829252261058decc7054deed0158a9",
-  "built_at": 1798538477
+  "built_at": 1798637150
 }
