@@ -150,7 +150,7 @@ function openBlankNotebookBoard() {
 function bindEvents(el) {
   bindStudyRoomEvents(el, {
     switchSideTab,
-    canGenerateRecap: () => Boolean(hasStudentTurn && (boardCtrl?.getTranscript()?.length || 0) >= 180),
+    canGenerateRecap: () => Boolean(hasStudentTurn && (boardCtrl?.getTranscriptText?.()?.length || 0) >= 180),
     getWhiteboard: () => whiteboard,
     getCameraFeed: () => cameraFeed,
     getBoardCtrl: () => boardCtrl,

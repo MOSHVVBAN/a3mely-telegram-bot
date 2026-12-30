@@ -111,6 +111,50 @@ export async function refreshWebDevicesStatus(opts = {}) {
     } else {
       setBadge('dev-pc-badge', d.pc_paired, d.pc_online, pcNameFinal);
     }
+    const pcPairedFinal = Boolean(d.pc_paired || hasDesktopBridge);
+    const phonePairedFinal = Boolean(d.phone_paired || window.A3melyAndroid?.executeLocalAction);
+
+    // Logical Download/Update button visibility:
+    // - Not installed/paired -> show Download
+    // - Installed & update available -> show Update + one-time alert
+    // - Installed & up-to-date -> hide Download completely
+    if (pcDl) {
+      if (!pcPairedFinal) {
+        pcDl.style.display = '';
+        pcDl.className = 'small-btn';
+        pcDl.textContent = 'تحميل للويندوز';
+      } else if (d.pc_update_available) {
+        pcDl.style.display = '';
+        pcDl.className = 'primary-btn';
+        pcDl.textContent = `تحديث للويندوز (v${d.latest_pc_version})`;
+        const k = `a3mely_pc_upd_seen_${d.latest_pc_version}`;
+        if (!localStorage.getItem(k)) {
+          localStorage.setItem(k, '1');
+          showToast(`يتوفر تحديث جديد لتطبيق الكمبيوتر — يمكنك التحديث من الإعدادات`);
+        }
+      } else {
+        pcDl.style.display = 'none';
+      }
+    }
+    if (phDl) {
+      if (!phonePairedFinal) {
+        phDl.style.display = '';
+        phDl.className = 'small-btn';
+        phDl.textContent = 'تحميل للأندرويد';
+      } else if (d.phone_update_available) {
+        phDl.style.display = '';
+        phDl.className = 'primary-btn';
+        phDl.textContent = `تحديث للأندرويد (v${d.latest_phone_version}.0)`;
+        const k = `a3mely_ph_upd_seen_${d.latest_phone_version}`;
+        if (!localStorage.getItem(k)) {
+          localStorage.setItem(k, '1');
+          showToast(`يتوفر تحديث جديد لتطبيق الموبايل (v${d.latest_phone_version}.0) — اضغط تحديث من الإعدادات`);
+        }
+      } else {
+        phDl.style.display = 'none';
+      }
+    }
+
     setBadge('dev-phone-badge', d.phone_paired, phoneOnlineFinal, phoneNameFinal);
     window.dispatchEvent(new CustomEvent('a3mely:devices-status', {
       detail: {
@@ -118,8 +162,8 @@ export async function refreshWebDevicesStatus(opts = {}) {
         phoneOnline: phoneOnlineFinal,
         pcName: pcNameFinal,
         phoneName: phoneNameFinal,
-        pcPaired: Boolean(d.pc_paired || hasDesktopBridge),
-        phonePaired: Boolean(d.phone_paired || window.A3melyAndroid?.executeLocalAction),
+        pcPaired: pcPairedFinal,
+        phonePaired: phonePairedFinal,
       },
     }));
   } catch (_) {}

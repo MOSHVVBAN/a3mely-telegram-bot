@@ -19,12 +19,22 @@ function esc(str) {
   }[ch]));
 }
 
-function buildConversationMarkdown(title, messages) {
+function stripEmojisForPdf(text) {
+  return String(text || '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function buildConversationMarkdown(title, messages, { forPdf = false } = {}) {
   const cleanTitle = (title || 'محادثة A3MELY').trim();
-  const lines = [`# ${cleanTitle}`, ''];
+  const lines = forPdf ? [] : [`# ${cleanTitle}`, ''];
   (messages || []).forEach((m) => {
-    const who = m.role === 'user' ? 'أنت' : 'A3MELY';
-    lines.push(`## ${who}`, '', String(m.content || '').trim(), '', '---', '');
+    const isUser = m.role === 'user';
+    const who = isUser ? 'رسالتك' : 'رد اعملي (A3MELY)';
+    const rawBody = String(m.content || '').trim();
+    const body = forPdf ? stripEmojisForPdf(rawBody) : rawBody;
+    lines.push(`## ${who}`, '', body, '', '---', '');
   });
   return lines.join('\n');
 }
@@ -54,7 +64,7 @@ export async function exportConversationPdf(title, messages) {
     return;
   }
   const cleanTitle = (title || 'محادثة A3MELY').trim();
-  const content = buildConversationMarkdown(cleanTitle, messages);
+  const content = buildConversationMarkdown(cleanTitle, messages, { forPdf: true });
   showToast('جاري تجهيز ملف الـ PDF...');
   try {
     const res = await exportReplyPdf({ title: cleanTitle, content });

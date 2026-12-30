@@ -219,9 +219,8 @@ function bindNotificationToggle() {
     }
     if (window.A3melyAndroid?.executeLocalAction) {
       document.getElementById('notif-optin-banner')?.remove();
-      localStorage.setItem('a3mely_notifs_enabled', '1');
       if (badge) {
-        badge.textContent = 'مفعّلة (تطبيق الموبايل)';
+        badge.textContent = 'تطبيق الموبايل';
         badge.classList.add('is-linked');
       }
       btn.style.display = '';
@@ -279,17 +278,15 @@ function bindNotificationToggle() {
       return;
     }
     if (window.A3melyAndroid?.executeLocalAction) {
-      try {
-        window.A3melyAndroid.executeLocalAction(
-          'notify',
-          JSON.stringify({
-            title: 'A3MELY | اعملي',
-            body: 'إشعارات الموبايل شغّالة تمام وهتوصلك حتى لو التطبيق مقفول.',
-          })
-        );
-      } catch (_) {}
+      showToast('جاري إرسال إشعار تجريبي...');
       const sent = await pushToPairedDevices();
-      showToast(sent?.pc ? 'تم إرسال إشعار للموبايل والكمبيوتر' : 'تم إرسال إشعار تجريبي للموبايل');
+      if (sent?.phone && sent?.pc) {
+        showToast('وصل الإشعار للموبايل والكمبيوتر بنجاح');
+      } else if (sent?.phone) {
+        showToast('وصل الإشعار للموبايل بنجاح');
+      } else {
+        showToast('لم يصل الإشعار — تأكد من تحديث تطبيق الموبايل (v82+) والسماح بالإشعارات من إعدادات الهاتف');
+      }
       return;
     }
     if (!('Notification' in window)) {

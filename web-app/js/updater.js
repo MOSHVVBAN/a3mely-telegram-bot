@@ -10,9 +10,27 @@ function isUserBusy() {
   if (document.querySelector('.edit-box')) return true;
   if (document.getElementById('composer-card')?.classList.contains('is-recording')) return true;
   if (document.getElementById('camera-drawer')?.classList.contains('open')) return true;
-  if (document.getElementById('send-btn')?.disabled) return true;
+  const sendBtn = document.getElementById('send-btn');
+  if (sendBtn?.disabled || sendBtn?.classList.contains('is-streaming')) return true;
+  const queueTray = document.getElementById('chat-queue-tray');
+  if (queueTray && !queueTray.hidden) return true;
   const inputVal = (document.getElementById('chat-input')?.value || '').trim();
   return Boolean(inputVal);
+}
+
+function initBeforeUnloadGuard() {
+  if (window.__a3melyUnloadBound) return;
+  window.__a3melyUnloadBound = true;
+  window.addEventListener('beforeunload', (e) => {
+    const hasCriticalWork =
+      Boolean(document.getElementById('vc-overlay')) ||
+      Boolean(document.getElementById('study-room-overlay')) ||
+      Boolean(document.getElementById('send-btn')?.classList.contains('is-streaming')) ||
+      Boolean(document.getElementById('chat-queue-tray') && !document.getElementById('chat-queue-tray').hidden);
+    if (!hasCriticalWork) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
 }
 
 async function fetchPageSignature() {
@@ -158,6 +176,7 @@ function initPullToRefresh() {
 }
 
 export function startAutoUpdateWatcher() {
+  initBeforeUnloadGuard();
   initPullToRefresh();
   checkForNewDeploy();
   setInterval(checkForNewDeploy, 300000);

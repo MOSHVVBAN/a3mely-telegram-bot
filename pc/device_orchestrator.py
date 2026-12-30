@@ -66,13 +66,27 @@ async def get_devices_availability(user_id: int) -> dict[str, Any]:
     ):
         raw_pc_name = "الكمبيوتر"
 
+    from pc.pc_bridge import LATEST_PC_AGENT_VERSION
+    from phone.android_bridge import LATEST_APK_VERSION
+
+    pc_ver = int(pc.get("agent_version") or 0) if (pc and not token_collision) else 0
+    ph_ver = int(ph.get("app_version") or 0) if ph else 0
+    pc_update = bool(pc_paired and pc_ver > 0 and pc_ver < LATEST_PC_AGENT_VERSION)
+    ph_update = bool(ph_paired and ph_ver > 0 and ph_ver < LATEST_APK_VERSION)
+
     return {
         "pc_paired": pc_paired,
         "pc_online": pc_online,
         "pc_name": raw_pc_name or "الكمبيوتر",
+        "pc_version": pc_ver,
+        "latest_pc_version": LATEST_PC_AGENT_VERSION,
+        "pc_update_available": pc_update,
         "phone_paired": ph_paired,
         "phone_online": ph_online,
         "phone_name": ph_name or "الموبايل",
+        "phone_version": ph_ver,
+        "latest_phone_version": LATEST_APK_VERSION,
+        "phone_update_available": ph_update,
     }
 
 
