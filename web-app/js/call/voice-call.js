@@ -3,7 +3,7 @@
 import { ensureSessionToken } from '../api.js';
 import { getSessionToken, getUserName, getWsBase } from '../config.js';
 import { StudyAudioEngine } from '../study/audio-engine.js';
-import { showToast } from '../ui.js';
+import { setConnectionStatus, showToast } from '../ui.js';
 import { executeVoiceCallAction } from './call-actions.js';
 import {
   appendCallCaption,
@@ -24,6 +24,7 @@ let isClosing = false;
 let isReady = false;
 let reconnectAttempts = 0;
 let pingInterval = null;
+let runningWatchdog = null;
 let pillResizeObserver = null;
 let usingNativeMic = false;
 let aiSpeakingUntil = 0;
@@ -34,10 +35,22 @@ let onOfflineHandler = null;
 const SILENT_TEXT_REPLY = true;
 
 function stopPing() {
-  if (pingInterval) {
-    clearInterval(pingInterval);
-    pingInterval = null;
-  }
+  if (pingInterval) { clearInterval(pingInterval); pingInterval = null; }
+  if (runningWatchdog) { clearTimeout(runningWatchdog); runningWatchdog = null; }
+}
+function armRunningWatchdog(ms = 18000) {
+  if (runningWatchdog) clearTimeout(runningWatchdog);
+  runningWatchdog = setTimeout(() => {
+    runningWatchdog = null;
+    const bar = overlay?.querySelector('#vc-pill-bar');
+    if (bar?.classList.contains('is-running')) {
+      bar.classList.remove('is-running');
+      setCallStatus(overlay, isMuted ? 'المايك مكتوم' : '');
+    }
+  }, ms);
+}
+function clearRunningWatchdog() {
+  if (runningWatchdog) { clearTimeout(runningWatchdog); runningWatchdog = null; }
 }
 
 function updateMicUi() {
@@ -46,15 +59,11 @@ function updateMicUi() {
   btn.classList.toggle('is-muted', isMuted);
   btn.title = isMuted ? 'تشغيل المايك' : 'كتم المايك';
 }
-
 function syncDesktopPillHeight() {
   if (!overlay || !window.pywebview?.api?.resize_call_pill) return;
   requestAnimationFrame(() => {
     if (!overlay) return;
-    try {
-      const h = Math.ceil(Math.max(overlay.scrollHeight, overlay.getBoundingClientRect().height)) + 22;
-      window.pywebview.api.resize_call_pill(h);
-    } catch (_) {}
+    try { window.pywebview.api.resize_call_pill(Math.ceil(Math.max(overlay.scrollHeight, overlay.getBoundingClientRect().height)) + 22); } catch (_) {}
   });
 }
 
@@ -80,6 +89,7 @@ function connectSocket() {
   socket.onopen = () => {
     if (socket !== ws) return;
     reconnectAttempts = 0;
+    setConnectionStatus(true);
     stopPing();
     pingInterval = setInterval(() => {
       if (ws === socket && socket.readyState === WebSocket.OPEN) {
@@ -100,6 +110,9 @@ function connectSocket() {
 
     if (msg.type === 'ready') {
       isReady = true;
+      setConnectionStatus(true);
+      clearRunningWatchdog();
+      bar?.classList.remove('is-running');
       setCallStatus(overlay, '');
       if (pendingCallText && ws && ws.readyState === WebSocket.OPEN) {
         const queued = pendingCallText;
@@ -143,10 +156,12 @@ function connectSocket() {
     if (msg.type === 'tools_running') {
       bar?.classList.add('is-running');
       setCallStatus(overlay, 'جاري التنفيذ...');
+      armRunningWatchdog(22000);
       syncDesktopPillHeight();
       return;
     }
     if (msg.type === 'tools_done') {
+      clearRunningWatchdog();
       bar?.classList.remove('is-running');
       setCallStatus(overlay, isMuted ? 'المايك مكتوم' : '');
       syncDesktopPillHeight();
@@ -157,7 +172,9 @@ function connectSocket() {
       if (txt) {
         bar?.classList.add('is-running');
         setCallStatus(overlay, txt.slice(0, 42));
+        armRunningWatchdog(22000);
       } else {
+        clearRunningWatchdog();
         bar?.classList.remove('is-running');
         setCallStatus(overlay, isMuted ? 'المايك مكتوم' : '');
       }
@@ -179,6 +196,7 @@ function connectSocket() {
       return;
     }
     if (msg.type === 'turn_complete') {
+      clearRunningWatchdog();
       bar?.classList.remove('is-running');
       finishCallCaptionTurn(overlay);
       if (aiTurnText) {
@@ -379,59 +397,39 @@ async function openVoiceCall() {
   const pillStack = overlay.querySelector('#vc-pill-bar');
   let didDrag = false;
   if (pillStack && !window.pywebview?.api?.set_call_mode) {
-    let dragging = false;
-    let sx = 0, sy = 0, ox = 0, oy = 0;
+    let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
     pillStack.addEventListener('pointerdown', (e) => {
       if (e.target.closest('input, #vc-hangup-btn, #vc-mode-btn')) return;
-      dragging = true;
-      didDrag = false;
-      sx = e.clientX;
-      sy = e.clientY;
-      const rect = overlay.getBoundingClientRect();
-      ox = rect.left;
-      oy = rect.top;
+      dragging = true; didDrag = false; sx = e.clientX; sy = e.clientY;
+      const rect = overlay.getBoundingClientRect(); ox = rect.left; oy = rect.top;
       pillStack.setPointerCapture?.(e.pointerId);
     });
     pillStack.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      const dx = e.clientX - sx;
-      const dy = e.clientY - sy;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
       if (Math.hypot(dx, dy) > 6) didDrag = true;
       if (!didDrag) return;
-      const nx = Math.max(8, Math.min(window.innerWidth - 60, ox + dx));
-      const ny = Math.max(8, Math.min(window.innerHeight - 60, oy + dy));
-      overlay.style.left = `${nx}px`;
-      overlay.style.top = `${ny}px`;
+      overlay.style.left = `${Math.max(8, Math.min(window.innerWidth - 60, ox + dx))}px`;
+      overlay.style.top = `${Math.max(8, Math.min(window.innerHeight - 60, oy + dy))}px`;
       overlay.style.transform = 'none';
     });
     const endDrag = () => { dragging = false; };
     pillStack.addEventListener('pointerup', endDrag);
     pillStack.addEventListener('pointercancel', endDrag);
   }
-
   overlay.querySelector('#vc-mode-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     callMode = callMode === 'drive' ? 'guide' : 'drive';
     const btn = e.currentTarget;
     btn.textContent = callMode === 'guide' ? 'وجّهني' : 'نفّذ';
     btn.classList.toggle('is-guide', callMode === 'guide');
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'set_mode', mode: callMode }));
-    }
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'set_mode', mode: callMode }));
     showCallFeedback(overlay, callMode === 'guide' ? 'وضع وجّهني: سأشرح لك بدون لمس الجهاز' : 'وضع نفّذ: التحكم التلقائي مفعّل', false);
   });
-
   overlay.querySelector('#vc-mic-btn')?.addEventListener('click', () => {
     if (didDrag) { didDrag = false; return; }
-    if (pillStack?.classList.contains('is-mini')) {
-      pillStack.classList.remove('is-mini');
-      syncDesktopPillHeight();
-      return;
-    }
-    if (!micReady) {
-      tryStartMic();
-      return;
-    }
+    if (pillStack?.classList.contains('is-mini')) { pillStack.classList.remove('is-mini'); syncDesktopPillHeight(); return; }
+    if (!micReady) { tryStartMic(); return; }
     isMuted = !isMuted;
     if (usingNativeMic) {
       window.pywebview?.api?.set_native_mic_muted?.(isMuted);
@@ -457,6 +455,7 @@ async function openVoiceCall() {
     audioEngine?.interruptPlayback();
     overlay?.querySelector('#vc-pill-bar')?.classList.add('is-running');
     setCallStatus(overlay, 'جاري التنفيذ...');
+    armRunningWatchdog(18000);
     ws.send(JSON.stringify({ type: 'text', text: clean }));
     appendCallCaption(overlay, 'user', clean);
     syncDesktopPillHeight();

@@ -119,6 +119,9 @@ export function initTheme() {
   });
 }
 
+let _healthRetryTimer = null;
+let _healthRetryCount = 0;
+
 export function setConnectionStatus(online) {
   const dot = document.getElementById('status-dot');
   const txt = document.getElementById('status-text');
@@ -126,6 +129,20 @@ export function setConnectionStatus(online) {
   dot.className = `status-dot ${online ? 'online' : 'offline'}`;
   txt.textContent = online ? 'متصل' : 'غير متصل';
   dot.closest('.conn-status-pill')?.classList.toggle('is-offline', !online);
+  if (online) {
+    _healthRetryCount = 0;
+    if (_healthRetryTimer) { clearTimeout(_healthRetryTimer); _healthRetryTimer = null; }
+  } else if (typeof navigator !== 'undefined' && navigator.onLine !== false && _healthRetryCount < 8 && !_healthRetryTimer) {
+    _healthRetryTimer = setTimeout(async () => {
+      _healthRetryTimer = null;
+      _healthRetryCount += 1;
+      try {
+        const res = await fetch('/health', { cache: 'no-store' });
+        if (res.ok) { setConnectionStatus(true); return; }
+      } catch (_) {}
+      setConnectionStatus(false);
+    }, 6000);
+  }
 }
 
 if (typeof window !== 'undefined') {

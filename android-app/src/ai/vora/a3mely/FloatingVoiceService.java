@@ -167,6 +167,14 @@ public class FloatingVoiceService extends Service {
         pill.setBackground(bg);
         pill.setElevation(10f * d);
 
+        android.widget.TextView dragGrip = new android.widget.TextView(this);
+        dragGrip.setText("⋮⋮");
+        dragGrip.setTextColor(Color.parseColor("#9CA3AF"));
+        dragGrip.setTextSize(13f);
+        dragGrip.setGravity(Gravity.CENTER);
+        dragGrip.setPadding(Math.round(4 * d), 0, Math.round(4 * d), 0);
+        pill.addView(dragGrip);
+
         int orbPx = Math.round(32 * d);
         MicBubbleView orb = new MicBubbleView(this);
         orb.setMutedVisual(callMuted);
@@ -243,6 +251,7 @@ public class FloatingVoiceService extends Service {
 
         miniBtn.setOnClickListener(v -> {
             callCollapsed = true;
+            dragGrip.setVisibility(View.GONE);
             input.setVisibility(View.GONE);
             miniBtn.setVisibility(View.GONE);
             stopBtn.setVisibility(View.GONE);
@@ -250,19 +259,6 @@ public class FloatingVoiceService extends Service {
             try { wm.updateViewLayout(container, lp); } catch (Exception ignored) {}
         });
 
-        orb.setOnClickListener(v -> {
-            if (callCollapsed) {
-                callCollapsed = false;
-                input.setVisibility(View.VISIBLE);
-                miniBtn.setVisibility(View.VISIBLE);
-                stopBtn.setVisibility(View.VISIBLE);
-                return;
-            }
-            callMuted = !callMuted;
-            orb.setMutedVisual(callMuted);
-            input.setHint(callMuted ? "المايك مكتوم" : "اتكلم أو اكتب أمر...");
-            A3melyWebAppActivity.triggerCallToggleMute();
-        });
         stopBtn.setOnClickListener(v -> {
             A3melyScreenAgentService.requestEmergencyStop();
             A3melyWebAppActivity.triggerCallStop();
@@ -285,7 +281,11 @@ public class FloatingVoiceService extends Service {
         blp.topMargin = Math.round(5 * d);
         container.addView(banner, blp);
 
-        container.setOnTouchListener(new BubbleTouchListener(this, wm, lp, Math.round(44 * d), d));
+        BubbleTouchListener dragListener = new BubbleTouchListener(this, wm, lp, Math.round(44 * d), d, container, dragGrip, input, miniBtn, stopBtn);
+        container.setOnTouchListener(dragListener);
+        pill.setOnTouchListener(dragListener);
+        dragGrip.setOnTouchListener(dragListener);
+        orb.setOnTouchListener(dragListener);
         bubbleView = container;
         try {
             wm.addView(container, lp);
@@ -574,6 +574,8 @@ public class FloatingVoiceService extends Service {
         private final int sizePx;
         private final float density;
         private final int edgeMarginPx;
+        private final View windowRoot;
+        private final View[] expandViews;
         private final Handler handler = new Handler(Looper.getMainLooper());
         private final Runnable showOnHoldRunnable;
 
@@ -592,12 +594,26 @@ public class FloatingVoiceService extends Service {
                 int sizePx,
                 float density
         ) {
+            this(svc, wm, lp, sizePx, density, null);
+        }
+
+        BubbleTouchListener(
+                FloatingVoiceService svc,
+                WindowManager wm,
+                WindowManager.LayoutParams lp,
+                int sizePx,
+                float density,
+                View windowRoot,
+                View... expandViews
+        ) {
             this.svc = svc;
             this.wm = wm;
             this.lp = lp;
             this.sizePx = sizePx;
             this.density = density;
             this.edgeMarginPx = Math.round(12 * density);
+            this.windowRoot = windowRoot;
+            this.expandViews = expandViews;
             this.showOnHoldRunnable = () -> {
                 holdTriggered = true;
                 svc.showDismissTarget();
@@ -646,7 +662,8 @@ public class FloatingVoiceService extends Service {
                     lp.x = initX - Math.round(event.getRawX() - touchX);
                 }
                 lp.y = initY + Math.round(event.getRawY() - touchY);
-                try { wm.updateViewLayout(v, lp); } catch (Exception ignored) {}
+                View winTargetMove = windowRoot != null ? windowRoot : v;
+                try { wm.updateViewLayout(winTargetMove, lp); } catch (Exception ignored) {}
 
                 boolean nowOver = isNearDismissZone(event.getRawX(), event.getRawY());
                 if (nowOver != isOverDismiss) {
@@ -679,6 +696,15 @@ public class FloatingVoiceService extends Service {
                 if (action == MotionEvent.ACTION_UP && !holdTriggered && dx < 16f && dy < 16f && (System.currentTimeMillis() - downTimeMs) < 380L) {
                     try { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); } catch (Exception ignored) {}
                     if (svc.callCapsuleMode) {
+                        if (svc.callCollapsed) {
+                            svc.callCollapsed = false;
+                            if (expandViews != null) {
+                                for (View ev : expandViews) {
+                                    if (ev != null) ev.setVisibility(View.VISIBLE);
+                                }
+                            }
+                            return true;
+                        }
                         // Never launch VoiceCommandActivity or pull the user back into A3MELY!
                         svc.callMuted = !svc.callMuted;
                         if (svc.liveOrbView != null) {
@@ -690,9 +716,10 @@ public class FloatingVoiceService extends Service {
                         A3melyWebAppActivity.triggerCallToggleMute();
                     }
                 } else {
+                    View winTarget = windowRoot != null ? windowRoot : v;
                     DisplayMetrics dm = svc.getResources().getDisplayMetrics();
                     if (svc.callCapsuleMode) {
-                        int maxOffset = Math.max(0, (dm.widthPixels - Math.max(v.getWidth(), sizePx)) / 2 - edgeMarginPx);
+                        int maxOffset = Math.max(0, (dm.widthPixels - Math.max(winTarget.getWidth(), sizePx)) / 2 - edgeMarginPx);
                         if (lp.x > maxOffset) lp.x = maxOffset;
                         if (lp.x < -maxOffset) lp.x = -maxOffset;
                     } else {
@@ -704,7 +731,7 @@ public class FloatingVoiceService extends Service {
                     int maxY = Math.max(minY, dm.heightPixels - sizePx - Math.round(80 * dm.density));
                     if (lp.y < minY) lp.y = minY;
                     if (lp.y > maxY) lp.y = maxY;
-                    try { wm.updateViewLayout(v, lp); } catch (Exception ignored) {}
+                    try { wm.updateViewLayout(winTarget, lp); } catch (Exception ignored) {}
                 }
                 return true;
             }
