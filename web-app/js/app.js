@@ -7,17 +7,27 @@ import {
   loginWithEmail,
   pollTelegramLink,
   registerWithEmail,
-  shareConversation,
   startTelegramLink,
 } from './api.js';
 import { logoutCurrentAccount, openAuthModal } from './auth-modal.js';
 import { bindChatComposer, renderWelcomeAndHistory, setDynamicSuggestions } from './chat.js';
-import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailLinked, setTelegramLinked } from './config.js';
+import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailLinked, setTelegramLinked, setUserName } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
 import { initWebDevicesSettings, syncDesktopAppAutoPair } from './devices.js';
 import { initSearchModal } from './search-modal.js';
 import { initLiveDevicePills } from './device-pills.js';
-import { getActiveThread, initThreads, mergeCloudThreads, renderThreadsSidebar, setThreadSelectHandler, toggleShowArchived } from './threads.js';
+import {
+  appendMessageToActiveThread,
+  createNewThread,
+  getActiveThread,
+  initThreads,
+  mergeCloudThreads,
+  renderThreadsSidebar,
+  setActiveThreadTitle,
+  setThreadSelectHandler,
+  toggleShowArchived,
+} from './threads.js';
+import { bindShareAndExportMenu, renderPublicShareBanner } from './chat-share-export.js';
 import { initProactiveFeatures, checkProactiveAlerts } from './proactive.js';
 import { initTelemetryAndFlags, loadAdminTelemetryPanel } from './telemetry.js';
 import { closeDrawer, initTheme, setConnectionStatus, showToast, switchView, toggleDrawer } from './ui.js';
@@ -209,7 +219,32 @@ async function loadInitialState() {
       const shared = await fetchSharedConversation(shareId);
       if (shared?.ok && Array.isArray(shared.messages)) {
         renderWelcomeAndHistory(shared.messages);
-        showToast(`عرض محادثة مشتركة: ${shared.title || ''}`);
+        renderPublicShareBanner(shared, {
+          onForkThread: (s) => {
+            createNewThread();
+            (s.messages || []).forEach((m) => {
+              appendMessageToActiveThread(m.role === 'user' ? 'user' : 'model', m.content || '', {
+                images: m.images || [],
+                files: m.files || [],
+                polls: m.polls || [],
+                cards: m.cards || [],
+              });
+            });
+            if (s.title) setActiveThreadTitle(s.title);
+            renderThreadsSidebar();
+            const cur = getActiveThread();
+            renderWelcomeAndHistory(cur?.messages || []);
+            try { window.history.replaceState({}, '', '/'); } catch (_) {}
+            showToast('تم حفظ المحادثة في محادثاتك — تقدر تكمّل عليها دلوقتي');
+            document.getElementById('chat-input')?.focus();
+          },
+          onStartFresh: () => {
+            try { window.history.replaceState({}, '', '/'); } catch (_) {}
+            createNewThread();
+            renderWelcomeAndHistory([]);
+            document.getElementById('chat-input')?.focus();
+          },
+        });
         return;
       }
     } catch (_) {}
@@ -365,22 +400,44 @@ document.addEventListener('DOMContentLoaded', () => {
     toggleShowArchived();
   });
 
-  document.getElementById('share-chat-btn')?.addEventListener('click', async () => {
-    const cur = getActiveThread();
-    if (!cur || !cur.messages?.length) {
-      showToast('ابدأ محادثة أولاً لمشاركتها');
-      return;
-    }
-    try {
-      const res = await shareConversation({ title: cur.title || 'محادثة A3MELY', messages: cur.messages });
-      if (res?.ok && res.share_id) {
-        const shareUrl = `${window.location.origin}/?share=${res.share_id}`;
-        await navigator.clipboard?.writeText(shareUrl);
-        showToast('تم نسخ رابط مشاركة المحادثة');
+  bindShareAndExportMenu();
+
+  document.getElementById('edit-user-name-btn')?.addEventListener('click', () => {
+    const h2 = document.getElementById('settings-user-name');
+    if (!h2 || h2.dataset.editing === '1') return;
+    h2.dataset.editing = '1';
+    const current = getUserName() || '';
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'settings-name-input';
+    inp.value = current;
+    inp.maxLength = 36;
+    inp.placeholder = 'اكتب اسمك...';
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      h2.dataset.editing = '0';
+      if (commit) {
+        const clean = inp.value.replace(/\s+/g, ' ').trim().slice(0, 36);
+        if (clean) {
+          setUserName(clean);
+          syncUserBadge();
+          const cur = getActiveThread();
+          if (!cur?.messages?.length) renderWelcomeAndHistory([]);
+          showToast('تم تحديث الاسم');
+        }
       }
-    } catch (_) {
-      showToast('تعذّر إنشاء رابط المشاركة');
-    }
+      inp.replaceWith(h2);
+    };
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    inp.addEventListener('blur', () => finish(true));
+    h2.replaceWith(inp);
+    inp.focus();
+    inp.select();
   });
 
   bindEmailAuthAndPrefs();

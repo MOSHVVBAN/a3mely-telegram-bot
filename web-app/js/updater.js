@@ -65,6 +65,7 @@ function initPullToRefresh() {
   if (window.__a3melyPtrBound) return;
   window.__a3melyPtrBound = true;
 
+  let startX = 0;
   let startY = 0;
   let pulling = false;
   let triggered = false;
@@ -74,48 +75,71 @@ function initPullToRefresh() {
   badge.style.cssText = [
     'position:fixed', 'top:10px', 'left:50%', 'transform:translate(-50%,-60px)',
     'z-index:9999', 'padding:6px 14px', 'border-radius:999px',
-    'background:rgba(24,24,27,0.92)', 'color:#fff', 'font-size:12px', 'font-weight:700',
+    'background:rgba(15,23,42,0.92)', 'color:#fff', 'font-size:12px', 'font-weight:700',
     'box-shadow:0 6px 20px rgba(0,0,0,0.22)', 'pointer-events:none',
     'transition:transform 0.16s ease,opacity 0.16s ease', 'opacity:0',
   ].join(';');
-  badge.textContent = '↓ اسحب للتحديث';
+  badge.textContent = '↓ اسحب للأسفل للتحديث';
   document.body.appendChild(badge);
 
-  const atTop = () => {
-    const scroller = document.getElementById('chat-messages') || document.querySelector('.chat-messages');
-    const innerTop = scroller ? scroller.scrollTop <= 2 : true;
+  const isTargetAtTop = (target) => {
+    let el = target && target.nodeType === 1 ? target : null;
+    while (el && el !== document.body) {
+      if (el.scrollHeight > el.clientHeight + 2 && el.scrollTop > 2) return false;
+      el = el.parentElement;
+    }
     const winTop = (window.scrollY || document.documentElement.scrollTop || 0) <= 2;
-    return innerTop && winTop;
+    return winTop;
   };
 
   document.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1 || isUserBusy() || !atTop()) {
+    const t = e.touches[0];
+    if (
+      e.touches.length !== 1 ||
+      isUserBusy() ||
+      !t ||
+      t.clientY > 220 ||
+      e.target?.closest?.('.sidebar, .composer-card, .modal-card, .search-modal, .sr-recap-box, .dev-quick-popover') ||
+      !isTargetAtTop(e.target)
+    ) {
       pulling = false;
       return;
     }
-    startY = e.touches[0].clientY;
+    startX = t.clientX;
+    startY = t.clientY;
     pulling = true;
     triggered = false;
   }, { passive: true });
 
   document.addEventListener('touchmove', (e) => {
     if (!pulling || e.touches.length !== 1) return;
-    const dy = e.touches[0].clientY - startY;
-    if (dy <= 14) {
+    const t = e.touches[0];
+    const dy = t.clientY - startY;
+    const dx = Math.abs(t.clientX - startX);
+    if (dy <= 0 || dx > dy * 0.45) {
+      if (dx > 24 || dy < -10) pulling = false;
       badge.style.opacity = '0';
       badge.style.transform = 'translate(-50%,-60px)';
+      triggered = false;
       return;
     }
-    if (!atTop()) {
+    if (dy < 45) {
+      badge.style.opacity = '0';
+      badge.style.transform = 'translate(-50%,-60px)';
+      triggered = false;
+      return;
+    }
+    if (!isTargetAtTop(e.target)) {
       pulling = false;
+      triggered = false;
       badge.style.opacity = '0';
       return;
     }
-    const clamped = Math.min(dy, 110);
-    badge.style.opacity = String(Math.min(1, clamped / 65));
-    badge.style.transform = `translate(-50%, ${Math.round(clamped * 0.45 - 12)}px)`;
-    triggered = dy >= 78;
-    badge.textContent = triggered ? '↻ اترك للتحديث الآن' : '↓ اسحب للتحديث';
+    const progress = Math.min(1, (dy - 45) / 110);
+    badge.style.opacity = String(progress);
+    badge.style.transform = `translate(-50%, ${Math.round(progress * 42 - 12)}px)`;
+    triggered = dy >= 155;
+    badge.textContent = triggered ? '↻ اترك للتحديث الآن' : '↓ اسحب أكتر للتحديث';
   }, { passive: true });
 
   document.addEventListener('touchend', () => {
@@ -124,7 +148,7 @@ function initPullToRefresh() {
     if (triggered) {
       badge.textContent = '↻ جاري التحديث...';
       badge.style.opacity = '1';
-      badge.style.transform = 'translate(-50%, 10px)';
+      badge.style.transform = 'translate(-50%, 14px)';
       setTimeout(() => performCleanReload(), 220);
     } else {
       badge.style.opacity = '0';

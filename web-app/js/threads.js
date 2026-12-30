@@ -390,12 +390,16 @@ export function renderThreadsSidebar() {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'thread-title-btn';
+      const titleRow = document.createElement('span');
+      titleRow.className = 'thread-title-row';
+      titleRow.innerHTML = '<svg class="ico thread-ico" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
       const titleSpan = document.createElement('span');
       titleSpan.className = 'thread-title-text';
       titleSpan.setAttribute('dir', 'auto');
       titleSpan.textContent = t.title || 'محادثة';
       titleSpan.title = t.title || 'محادثة';
-      btn.appendChild(titleSpan);
+      titleRow.appendChild(titleSpan);
+      btn.appendChild(titleRow);
       if (snippet) {
         const sn = document.createElement('span');
         sn.className = 'thread-snippet';

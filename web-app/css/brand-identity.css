@@ -54,11 +54,18 @@
   box-shadow: var(--card-shadow);
   position: relative;
   overflow: hidden;
+  padding: 9px 11px !important;
+  border-radius: 13px !important;
   transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
 
 .new-chat-btn svg.ico {
-  color: var(--brand-blue);
+  width: 22px !important;
+  height: 22px !important;
+  padding: 4px;
+  border-radius: 7px;
+  background: var(--brand-gradient);
+  color: #ffffff !important;
 }
 
 .new-chat-btn:hover {
@@ -66,6 +73,37 @@
   background: var(--bg-surface);
   box-shadow: 0 6px 18px rgba(0, 112, 243, 0.12);
   transform: translateY(-1px);
+}
+
+.threads-head-row {
+  margin-top: 4px;
+  padding-top: 10px !important;
+  border-top: 1px solid var(--border);
+}
+
+.thread-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.thread-ico {
+  width: 14px !important;
+  height: 14px !important;
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.thread-item.active .thread-ico {
+  opacity: 1;
+  color: var(--brand-blue);
+}
+
+.thread-item {
+  border-radius: 10px !important;
+  padding: 2px 6px 2px 6px !important;
 }
 
 .thread-item.active {
@@ -370,6 +408,11 @@
   background: var(--bg-surface) !important;
   box-shadow: 0 14px 34px rgba(15, 23, 42, 0.14) !important;
   gap: 6px !important;
+}
+
+.chat-view-body.is-empty .attach-popover {
+  top: calc(100% + 8px) !important;
+  bottom: auto !important;
 }
 
 .attach-popover.open {
@@ -937,29 +980,43 @@
 
 @media (max-width: 600px) {
   .topbar {
-    height: 52px;
-    gap: 6px;
+    height: 48px !important;
+    padding: 0 8px !important;
+    gap: 4px !important;
   }
   .topbar > div:last-child {
-    gap: 5px !important;
+    gap: 4px !important;
   }
   .topbar-title {
-    max-width: 112px;
+    font-size: 13px !important;
+    max-width: 96px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .vc-header-btn,
   .study-header-btn {
-    height: 32px !important;
-    padding: 0 9px !important;
-    font-size: 11.5px !important;
+    height: 29px !important;
+    padding: 0 8px !important;
+    border-radius: 8px !important;
+    font-size: 11px !important;
     gap: 4px !important;
+  }
+  .vc-header-btn svg,
+  .study-header-btn svg {
+    width: 13px !important;
+    height: 13px !important;
   }
   .hdr-dev-pill,
   #share-chat-btn {
-    width: 32px !important;
-    height: 32px !important;
+    width: 29px !important;
+    height: 29px !important;
+    border-radius: 8px !important;
+  }
+  .hdr-dev-pill .ico,
+  #share-chat-btn .ico {
+    width: 14px !important;
+    height: 14px !important;
   }
   .chat-view-body.is-empty {
     padding: 12px 12px calc(14px + env(safe-area-inset-bottom)) !important;
@@ -1019,4 +1076,227 @@
   .dev-quick-popover {
     width: min(240px, calc(100vw - 24px)) !important;
   }
+}
+
+@media (max-width: 400px) {
+  .vc-header-btn,
+  .study-header-btn {
+    height: 27px !important;
+    padding: 0 6px !important;
+    font-size: 10.5px !important;
+    gap: 3px !important;
+  }
+  .hdr-dev-pill,
+  #share-chat-btn {
+    width: 27px !important;
+    height: 27px !important;
+  }
+}
+
+/* 10. Select-to-Quote, Scroll-to-Bottom, Share/Export Menu & Public Share Banner */
+.select-quote-pop {
+  position: fixed;
+  z-index: 1150;
+  border: none;
+  border-radius: 999px;
+  padding: 6px 13px;
+  background: var(--brand-gradient);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(0, 112, 243, 0.34);
+  animation: attachPopIn 0.14s ease;
+}
+
+.select-quote-pop[hidden] {
+  display: none !important;
+}
+
+.chat-quote-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 11px;
+  background: var(--bg-subtle);
+  border: 1px solid rgba(0, 112, 243, 0.24);
+  border-inline-start: 3px solid var(--brand-blue);
+  font-size: 12.5px;
+}
+
+.chat-quote-bar[hidden] {
+  display: none !important;
+}
+
+.chat-quote-ico {
+  color: var(--brand-blue);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.chat-quote-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.chat-view-body {
+  position: relative;
+}
+
+.scroll-bottom-btn {
+  position: absolute;
+  bottom: 124px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
+  z-index: 25;
+  transition: transform 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.scroll-bottom-btn:hover {
+  transform: translateX(-50%) translateY(-2px);
+  border-color: var(--brand-blue);
+  color: var(--brand-blue);
+}
+
+.scroll-bottom-btn[hidden] {
+  display: none !important;
+}
+
+.share-export-popover {
+  position: fixed;
+  z-index: 1120;
+  min-width: 215px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  animation: attachPopIn 0.14s ease;
+}
+
+.share-export-popover[hidden] {
+  display: none !important;
+}
+
+.share-export-popover button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 11px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: right;
+  cursor: pointer;
+  transition: background 0.13s ease, color 0.13s ease;
+}
+
+.share-export-popover button:hover {
+  background: var(--bg-active);
+  color: var(--brand-blue);
+}
+
+.public-share-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  margin-bottom: 6px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(0, 112, 243, 0.08) 0%, rgba(20, 184, 166, 0.08) 100%);
+  border: 1px solid rgba(0, 112, 243, 0.24);
+  box-shadow: var(--card-shadow);
+}
+
+.psb-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.psb-logo {
+  border-radius: 11px;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(0, 112, 243, 0.22);
+}
+
+.psb-info h3 {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.psb-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--brand-blue);
+}
+
+.psb-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.psb-actions .primary-btn,
+.psb-actions .small-btn {
+  padding: 7px 13px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.edit-name-btn {
+  width: 28px !important;
+  height: 28px !important;
+  border-radius: 8px !important;
+}
+
+.edit-name-btn .ico {
+  width: 14px !important;
+  height: 14px !important;
+}
+
+.settings-name-input {
+  padding: 4px 10px;
+  border-radius: 9px;
+  border: 1.5px solid var(--brand-blue);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 800;
+  outline: none;
+  max-width: 210px;
+  box-shadow: 0 0 0 3px rgba(0, 112, 243, 0.14);
 }

@@ -176,9 +176,11 @@ export function bindStudyRoomEvents(el, ctx) {
   el.querySelector('#sr-retry-btn')?.addEventListener('click', () => ctx.onRetry());
   el.querySelector('#sr-end-btn')?.addEventListener('click', () => {
     if (el.querySelector('.sr-confirm-backdrop')) return;
+    const canRecap = Boolean(ctx.canGenerateRecap?.());
     const modal = document.createElement('div');
     modal.className = 'sr-confirm-backdrop';
-    modal.innerHTML = `
+    modal.innerHTML = canRecap
+      ? `
       <div class="sr-confirm-card" role="dialog" aria-modal="true">
         <h4>إنهاء جلسة المذاكرة؟</h4>
         <p>تقدر تحفظ ملخص باللي اتشرح فعلاً أو تخرج فوراً بدون حفظ.</p>
@@ -186,6 +188,15 @@ export function bindStudyRoomEvents(el, ctx) {
           <button type="button" class="sr-confirm-cancel">كمّل مذاكرة</button>
           <button type="button" class="sr-confirm-cancel" data-act="quick-exit">خروج بدون ملخص</button>
           <button type="button" class="sr-confirm-end">إنهاء وحفظ الملخص</button>
+        </div>
+      </div>`
+      : `
+      <div class="sr-confirm-card" role="dialog" aria-modal="true">
+        <h4>إنهاء جلسة المذاكرة؟</h4>
+        <p>لسه متشرحش محتوى كافي لحفظ ملخص — تحب تقفل الجلسة؟</p>
+        <div class="sr-confirm-actions" style="flex-wrap:wrap">
+          <button type="button" class="sr-confirm-cancel">كمّل مذاكرة</button>
+          <button type="button" class="sr-confirm-cancel" data-act="quick-exit">إنهاء الجلسة</button>
         </div>
       </div>`;
     modal.querySelector('.sr-confirm-cancel:not([data-act])')?.addEventListener('click', () => modal.remove());

@@ -20,6 +20,7 @@ import {
 import { showToast, switchView } from './ui.js';
 import { initNetworkResilience, isLikelyNetworkError, queueAutoResumeOnOnline } from './net-resilience.js';
 import { createChatQueue } from './chat-queue.js';
+import { clearActiveQuote, consumeActiveQuote, initChatExtras } from './chat-extras.js';
 import {
   getActivePersonaPrefix,
   renderSuggestionsBar,
@@ -281,9 +282,13 @@ async function resendOrphanUserMessage(rawText) {
 
 export async function triggerSend(overrideText = null, { mode = 'auto' } = {}) {
   const input = document.getElementById('chat-input');
-  const rawText = (overrideText !== null ? overrideText : input?.value || '').trim();
+  let rawText = (overrideText !== null ? overrideText : input?.value || '').trim();
   const files = getPendingFiles();
   if (!rawText && !files.length) return;
+  const quoted = overrideText === null ? consumeActiveQuote() : '';
+  if (quoted) {
+    rawText = `بخصوص الجزء ده:\n«${quoted}»\n\n${rawText}`;
+  }
   if (input && overrideText === null) input.value = '';
   clearAttachment();
   if (sending) {
@@ -354,9 +359,11 @@ export function bindChatComposer() {
   const isSending = () => sending;
 
   chatQueue.bindChoiceControls(input);
+  initChatExtras();
 
   document.getElementById('new-chat-btn')?.addEventListener('click', () => {
     chatQueue.clearAll();
+    clearActiveQuote();
     activeAbort?.abort();
     createNewThread();
     switchView('chat');

@@ -217,6 +217,17 @@ function bindNotificationToggle() {
       btn.textContent = 'اختبار الإشعارات';
       return;
     }
+    if (window.A3melyAndroid?.executeLocalAction) {
+      document.getElementById('notif-optin-banner')?.remove();
+      localStorage.setItem('a3mely_notifs_enabled', '1');
+      if (badge) {
+        badge.textContent = 'مفعّلة (تطبيق الموبايل)';
+        badge.classList.add('is-linked');
+      }
+      btn.style.display = '';
+      btn.textContent = 'اختبار الإشعارات';
+      return;
+    }
     if (!('Notification' in window)) {
       btn.style.display = 'none';
       if (badge) badge.textContent = 'غير مدعوم';
@@ -265,6 +276,20 @@ function bindNotificationToggle() {
       window.pywebview.api.show_notification('A3MELY | اعملي', 'إشعارات ويندوز شغّالة تمام وهتوصلك أول بأول.');
       const sent = await pushToPairedDevices();
       showToast(sent?.phone ? 'تم إرسال إشعار للكمبيوتر والموبايل' : 'تم إرسال إشعار ويندوز تجريبي');
+      return;
+    }
+    if (window.A3melyAndroid?.executeLocalAction) {
+      try {
+        window.A3melyAndroid.executeLocalAction(
+          'notify',
+          JSON.stringify({
+            title: 'A3MELY | اعملي',
+            body: 'إشعارات الموبايل شغّالة تمام وهتوصلك حتى لو التطبيق مقفول.',
+          })
+        );
+      } catch (_) {}
+      const sent = await pushToPairedDevices();
+      showToast(sent?.pc ? 'تم إرسال إشعار للموبايل والكمبيوتر' : 'تم إرسال إشعار تجريبي للموبايل');
       return;
     }
     if (!('Notification' in window)) {

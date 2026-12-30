@@ -139,26 +139,11 @@ export function renderWelcomeAndHistory(messages = []) {
     }
     const hero = document.createElement('div');
     hero.className = 'hero-greeting';
-
-    const topRow = document.createElement('div');
-    topRow.className = 'hero-top-row';
-    const logoImg = document.createElement('img');
-    logoImg.src = '/assets/icon.png';
-    logoImg.alt = 'A3MELY';
-    logoImg.className = 'hero-logo-badge';
-    logoImg.width = 46;
-    logoImg.height = 46;
-
-    const textCol = document.createElement('div');
-    textCol.className = 'hero-text-col';
     const h2 = document.createElement('h2');
     h2.textContent = cachedHeroGreeting.headline;
     const p = document.createElement('p');
     p.textContent = cachedHeroGreeting.subtitle;
-    textCol.append(h2, p);
-
-    topRow.append(logoImg, textCol);
-    hero.appendChild(topRow);
+    hero.append(h2, p);
     wrap.appendChild(hero);
     renderSuggestionsBar([]);
     return;
