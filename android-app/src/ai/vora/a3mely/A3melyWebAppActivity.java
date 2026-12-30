@@ -55,7 +55,7 @@ public class A3melyWebAppActivity extends Activity {
 
     private static final String APP_URL = "https://a3mely-ai.vercel.app/";
     private static final String TRUSTED_HOST = "a3mely-ai.vercel.app";
-    private static final int APP_VERSION_CODE = 87;
+    private static final int APP_VERSION_CODE = 88;
     private static final int REQ_MEDIA_PERMS = 4091;
     private static final int REQ_FILE_CHOOSER = 4092;
     private static final String KEY_OVERLAY_ENABLED = FloatingVoiceService.KEY_BUBBLE_ENABLED;
@@ -156,6 +156,7 @@ public class A3melyWebAppActivity extends Activity {
         webView.addJavascriptInterface(new AndroidJsBridge(this), "A3melyAndroid");
         webView.setWebViewClient(new TrustedWebViewClient(this));
         webView.setWebChromeClient(new TrustedWebChromeClient(this));
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> openExternalSafe(url));
     }
 
     static boolean isTrustedAppUrl(String rawUrl) {
@@ -623,6 +624,14 @@ public class A3melyWebAppActivity extends Activity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             String url = request != null && request.getUrl() != null ? request.getUrl().toString() : "";
+            String lowerNoQuery = url.toLowerCase(java.util.Locale.ROOT).split("\\?", 2)[0];
+            if (lowerNoQuery.contains("/download/")
+                    || lowerNoQuery.endsWith(".apk")
+                    || lowerNoQuery.endsWith(".exe")
+                    || lowerNoQuery.endsWith(".zip")) {
+                host.openExternalSafe(url);
+                return true;
+            }
             if (isTrustedAppUrl(url)) {
                 host.onUrlUpdated(url);
                 return false;
