@@ -332,9 +332,11 @@ export function appendBubble(role, text, attachments = {}) {
   const wrap = document.getElementById('chat-messages');
   if (!wrap) return null;
 
+  const wasEmpty = body?.classList.contains('is-empty');
   body?.classList.remove('is-empty');
   wrap.querySelector('.hero-greeting')?.remove();
   cachedHeroGreeting = null;
+  if (wasEmpty) renderSuggestionsBar([{ role, content: text }]);
 
   const row = document.createElement('div');
   row.className = `msg-row ${role}`;
