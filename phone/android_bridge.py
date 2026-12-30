@@ -262,7 +262,7 @@ async def get_paired_device(user_id: int) -> dict | None:
                 (dev_name[:60], bat, last_seen, app_ver, 1 if armed else 0, user_id),
             )
             await db.commit()
-    online = (now - last_seen) < 180
+    online = (now - last_seen) < 75
     return {
         "device_token": row["device_token"],
         "device_name": dev_name,

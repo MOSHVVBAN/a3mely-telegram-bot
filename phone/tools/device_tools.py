@@ -231,7 +231,22 @@ def build_device_control_tools(user_id: int, _mark, bot=None, chat_id: int = 0, 
         if action not in mapping:
             return "Unsupported action."
         act, params = mapping[action]
-        _, msg = await send_command_to_phone(user_id, act, params)
+        ok, msg = await send_command_to_phone(user_id, act, params)
+        if not ok and act == "status":
+            try:
+                from phone.android_bridge import get_paired_device
+                import time as _t
+
+                dev = await get_paired_device(user_id)
+                bat = int(dev.get("battery_pct", -1)) if dev else -1
+                last_seen = int(dev.get("last_seen", 0)) if dev else 0
+                age_sec = max(0, int(_t.time()) - last_seen) if last_seen else 99999
+                if dev and 0 <= bat <= 100 and age_sec < 900:
+                    mins = max(1, age_sec // 60)
+                    name = dev.get("device_name") or "الموبايل"
+                    return f"🔋 آخر قراءة مسجّلة لبطارية {name}: {bat}% (منذ {mins} د — الموبايل في وضع السكون حالياً)."
+            except Exception:
+                pass
         return msg
 
     async def find_installed_phone_apps(
