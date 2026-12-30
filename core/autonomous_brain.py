@@ -30,6 +30,7 @@ THINKING_HEADROOM = 512
 def _mark_model_issue(model_name: str, exc: Exception) -> None:
     msg, low = str(exc), str(exc).lower()
     if "404" in msg or "not found" in low: _DEAD_DECIDER_MODELS.add(model_name)
+    elif "perday" in low or "per day" in low or "daily" in low: _COOLDOWN_MODELS[model_name] = time.monotonic() + 21600.0
     elif "503" in msg or "unavailable" in low or "429" in msg or "resource_exhausted" in low: _COOLDOWN_MODELS[model_name] = time.monotonic() + _COOLDOWN_SEC
 
 def _get_genai_client(api_key: str) -> Any:
