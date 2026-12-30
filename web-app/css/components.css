@@ -186,6 +186,8 @@
   line-height: 1.6;
   outline: none;
   padding: 2px 4px;
+  unicode-bidi: plaintext;
+  text-align: start;
 }
 .composer-input::placeholder { color: var(--text-muted); }
 
