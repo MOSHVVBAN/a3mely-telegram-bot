@@ -1,0 +1,345 @@
+/* A3MELY | اعملي — Signature Brand Identity Layer (Navy + Electric Blue + Mint Teal) */
+
+/* 1. Ambient Brand Canvas (safe for desktop-pill-mode which hides .app-shell) */
+.main-area {
+  background: var(--bg-canvas);
+  background-image: var(--ambient-glow);
+  background-attachment: fixed;
+}
+
+/* 2. Sidebar Brand Presence & Active Thread Accent */
+.sidebar {
+  background: var(--bg-sidebar);
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.04);
+}
+
+.brand-mark {
+  gap: 10px;
+}
+
+.brand-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  box-shadow: 0 4px 12px rgba(0, 112, 243, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.brand-title-col {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.brand-name {
+  font-size: 15.5px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  background: var(--brand-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.brand-sub {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+
+.new-chat-btn {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-shadow);
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.new-chat-btn svg.ico {
+  color: var(--brand-blue);
+}
+
+.new-chat-btn:hover {
+  border-color: rgba(0, 112, 243, 0.38);
+  background: var(--bg-surface);
+  box-shadow: 0 6px 18px rgba(0, 112, 243, 0.12);
+  transform: translateY(-1px);
+}
+
+.thread-item.active {
+  background: var(--brand-gradient-soft) !important;
+  color: var(--text-primary) !important;
+  font-weight: 700;
+  position: relative;
+}
+
+.thread-item.active::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 99px;
+  background: var(--brand-gradient);
+}
+
+.user-avatar {
+  background: var(--brand-gradient) !important;
+  color: #ffffff !important;
+  font-weight: 800;
+  box-shadow: 0 3px 10px rgba(0, 112, 243, 0.25);
+}
+
+/* 3. Frosted Topbar & Signature Action Pills */
+.topbar {
+  background: rgba(248, 250, 252, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border);
+}
+
+[data-theme="dark"] .topbar {
+  background: rgba(11, 17, 32, 0.78);
+}
+
+.topbar-title {
+  font-weight: 800;
+  letter-spacing: -0.1px;
+}
+
+.vc-header-btn {
+  background: var(--brand-gradient) !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: 0 4px 14px rgba(0, 112, 243, 0.28);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+}
+
+.vc-header-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(0, 112, 243, 0.36);
+  filter: brightness(1.06);
+}
+
+.study-header-btn {
+  background: rgba(15, 23, 42, 0.92) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(20, 184, 166, 0.42) !important;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.16);
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.study-header-btn:hover {
+  background: #1e293b !important;
+  border-color: var(--brand-teal) !important;
+  transform: translateY(-1px);
+}
+
+[data-theme="dark"] .study-header-btn {
+  background: rgba(20, 184, 166, 0.14) !important;
+  color: #5eead4 !important;
+  border-color: rgba(45, 212, 191, 0.35) !important;
+}
+
+[data-theme="dark"] .study-header-btn:hover {
+  background: rgba(20, 184, 166, 0.24) !important;
+  color: #ffffff !important;
+}
+
+/* 4. Elevated Hero Greeting & Emblem */
+.hero-greeting {
+  gap: 12px;
+  padding: 6px 12px;
+  animation: heroEnter 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes heroEnter {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.hero-emblem-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 2px;
+}
+
+.hero-logo-badge {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  object-fit: cover;
+  padding: 2px;
+  background: var(--brand-gradient);
+  box-shadow:
+    0 10px 28px rgba(0, 112, 243, 0.26),
+    0 0 0 5px rgba(0, 112, 243, 0.08);
+}
+
+.hero-brand-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  background: var(--brand-gradient-soft);
+  color: var(--brand-blue);
+  border: 1px solid rgba(0, 112, 243, 0.22);
+}
+
+.hero-greeting h2 {
+  font-size: clamp(25px, 3.8vw, 36px);
+  font-weight: 800;
+  letter-spacing: -0.4px;
+  background: linear-gradient(135deg, var(--text-primary) 35%, var(--brand-blue) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hero-greeting p {
+  font-size: 15px;
+  color: var(--text-secondary);
+  max-width: 520px;
+}
+
+/* 5. Signature Composer Card & Suggestions */
+.composer-card {
+  border-radius: 24px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  box-shadow: var(--composer-shadow);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.composer-card:focus-within {
+  border-color: var(--brand-blue);
+  box-shadow: var(--composer-focus-ring);
+}
+
+.send-circle-btn {
+  background: var(--brand-gradient) !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 14px rgba(0, 112, 243, 0.30);
+}
+
+.send-circle-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+  transform: translateY(-1px) scale(1.02);
+  box-shadow: 0 6px 18px rgba(0, 112, 243, 0.38);
+}
+
+.suggest-pill {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-shadow);
+  padding: 8px 15px;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
+}
+
+.suggest-pill:hover {
+  transform: translateY(-2px);
+  border-color: rgba(0, 112, 243, 0.45);
+  color: var(--brand-blue);
+  background: var(--bg-surface);
+  box-shadow: 0 6px 16px rgba(0, 112, 243, 0.12);
+}
+
+/* 6. Chat Bubbles, AI Header, Inline Code & Code Blocks */
+.msg-row.user .msg-bubble {
+  background: linear-gradient(135deg, rgba(0, 112, 243, 0.09) 0%, rgba(20, 184, 166, 0.07) 100%);
+  border: 1px solid rgba(0, 112, 243, 0.16);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+[data-theme="dark"] .msg-row.user .msg-bubble {
+  background: linear-gradient(135deg, rgba(10, 132, 255, 0.18) 0%, rgba(20, 184, 166, 0.12) 100%);
+  border-color: rgba(56, 189, 248, 0.24);
+}
+
+.model-avatar {
+  border-radius: 10px;
+  border: 1px solid rgba(0, 112, 243, 0.25);
+  box-shadow: 0 3px 10px rgba(0, 112, 243, 0.18);
+}
+
+.msg-model-name {
+  background: var(--brand-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  font-weight: 800;
+}
+
+.msg-inline-code {
+  background: rgba(0, 112, 243, 0.08);
+  border-color: rgba(0, 112, 243, 0.2);
+  color: #075985;
+}
+
+[data-theme="dark"] .msg-inline-code {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+}
+
+.msg-code-wrap {
+  background: #0b1120 !important;
+  border-color: rgba(56, 189, 248, 0.22) !important;
+  box-shadow: 0 6px 20px rgba(2, 6, 23, 0.18);
+}
+
+.msg-code-wrap .msg-code {
+  background: #0b1120 !important;
+  color: #e2e8f0 !important;
+}
+
+.msg-code-bar {
+  background: #111b30 !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16) !important;
+}
+
+.msg-code-lang {
+  color: #38bdf8 !important;
+}
+
+/* 7. Settings & Unified Accent Surfaces */
+.settings-header-card {
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.03) 0%, rgba(0, 112, 243, 0.07) 60%, rgba(20, 184, 166, 0.08) 100%) !important;
+  border: 1px solid rgba(0, 112, 243, 0.2) !important;
+}
+
+[data-theme="dark"] .settings-header-card {
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.9) 0%, rgba(0, 112, 243, 0.16) 65%, rgba(20, 184, 166, 0.14) 100%) !important;
+  border-color: rgba(56, 189, 248, 0.24) !important;
+}
+
+.settings-avatar {
+  background: var(--brand-gradient) !important;
+  color: #ffffff !important;
+  box-shadow: 0 6px 18px rgba(0, 112, 243, 0.28);
+}
+
+.prio-segmented button.active {
+  background: var(--brand-gradient) !important;
+  color: #ffffff !important;
+  box-shadow: 0 3px 10px rgba(0, 112, 243, 0.25);
+}
+
+.sr-recap-box {
+  border-top: 3px solid var(--brand-blue) !important;
+}
+
+.sr-recap-btn.primary {
+  background: var(--brand-gradient) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}

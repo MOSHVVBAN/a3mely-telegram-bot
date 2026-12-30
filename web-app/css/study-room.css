@@ -706,6 +706,55 @@
   border-radius: 50%;
   background: #18181b;
 }
+.sr-recap-bullet.is-nested {
+  margin-right: 16px;
+}
+.sr-recap-bullet.is-nested::before {
+  background: transparent;
+  border: 1.5px solid #52525b;
+}
+.sr-recap-inline-code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+  background: #f4f4f5;
+  border: 1px solid #e4e4e7;
+  padding: 0 6px;
+  margin: 0 2px;
+  border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #18181b;
+}
+.sr-recap-code-wrap {
+  direction: ltr;
+  text-align: left;
+  margin: 10px 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #27272a;
+  background: #18181b;
+}
+.sr-recap-code-lang {
+  padding: 5px 12px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #a1a1aa;
+  background: #111215;
+  border-bottom: 1px solid #27272a;
+}
+.sr-recap-code {
+  margin: 0;
+  padding: 10px 14px;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #f4f4f5;
+  white-space: pre;
+}
 .sr-recap-num {
   margin: 10px 0 4px;
   font-weight: 600;

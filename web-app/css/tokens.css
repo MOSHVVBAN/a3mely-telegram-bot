@@ -1,55 +1,70 @@
-/* A3MELY | VORA — Modern Airy Light (default, Gemini/Claude feel) + Midnight Dark Theme */
+/* A3MELY | VORA — Signature Navy + Electric Blue + Mint Teal Brand System (Light & Midnight Navy Dark) */
 :root {
-  --bg-canvas: #FFFFFF;
-  --bg-sidebar: #F9F9FB;
+  --bg-canvas: #F8FAFC;
+  --bg-sidebar: #F1F5F9;
   --bg-surface: #FFFFFF;
-  --bg-subtle: #F3F4F6;
-  --bg-hover: #ECEEF2;
-  --bg-active: #E8EAEE;
+  --bg-subtle: #EFF4FA;
+  --bg-hover: #E6EEF8;
+  --bg-active: rgba(0, 112, 243, 0.10);
 
-  --border: #E5E7EB;
-  --border-strong: #D1D5DB;
+  --border: #E2E8F0;
+  --border-strong: #CBD5E1;
 
-  --brand-blue: #18181B;
-  --brand-blue-hover: #27272A;
+  --brand-navy: #0F172A;
+  --brand-blue: #0070F3;
+  --brand-blue-hover: #0058CC;
   --brand-on-primary: #FFFFFF;
-  --brand-teal: #10B981;
+  --brand-teal: #14B8A6;
+  --brand-teal-deep: #0D9488;
+  --brand-gradient: linear-gradient(135deg, #0070F3 0%, #14B8A6 100%);
+  --brand-gradient-soft: linear-gradient(135deg, rgba(0, 112, 243, 0.12) 0%, rgba(20, 184, 166, 0.12) 100%);
   --brand-danger: #EF4444;
 
-  --text-primary: #111827;
-  --text-secondary: #4B5563;
-  --text-muted: #6B7280;
+  --text-primary: #0F172A;
+  --text-secondary: #334155;
+  --text-muted: #64748B;
 
-  --ambient-glow: none;
-  --composer-shadow: 0 4px 24px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
-  --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  --ambient-glow:
+    radial-gradient(640px circle at 82% 10%, rgba(0, 112, 243, 0.085), transparent 62%),
+    radial-gradient(560px circle at 16% 24%, rgba(20, 184, 166, 0.08), transparent 60%);
+  --composer-shadow: 0 12px 34px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(0, 112, 243, 0.06);
+  --composer-focus-ring: 0 0 0 3px rgba(0, 112, 243, 0.14), 0 14px 36px rgba(0, 112, 243, 0.12);
+  --card-shadow: 0 2px 10px rgba(15, 23, 42, 0.045);
 
-  --sidebar-w: 268px;
+  --sidebar-w: 272px;
   --font-main: 'Cairo', system-ui, -apple-system, sans-serif;
 }
 
 [data-theme="dark"] {
-  --bg-canvas: #111214;
-  --bg-sidebar: #16171A;
-  --bg-surface: #1B1C20;
-  --bg-subtle: #222429;
-  --bg-hover: #282A30;
-  --bg-active: rgba(255, 255, 255, 0.09);
+  --bg-canvas: #0B1120;
+  --bg-sidebar: #0F172A;
+  --bg-surface: #131D33;
+  --bg-subtle: #1A2640;
+  --bg-hover: #213050;
+  --bg-active: rgba(56, 189, 248, 0.14);
 
-  --border: #2A2C33;
-  --border-strong: #383B44;
+  --border: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(148, 163, 184, 0.28);
 
-  --brand-blue: #F4F4F5;
-  --brand-blue-hover: #E4E4E7;
-  --brand-on-primary: #09090B;
+  --brand-navy: #E2E8F0;
+  --brand-blue: #38BDF8;
+  --brand-blue-hover: #0EA5E9;
+  --brand-on-primary: #061325;
+  --brand-teal: #2DD4BF;
+  --brand-teal-deep: #14B8A6;
+  --brand-gradient: linear-gradient(135deg, #0A84FF 0%, #2DD4BF 100%);
+  --brand-gradient-soft: linear-gradient(135deg, rgba(10, 132, 255, 0.18) 0%, rgba(45, 212, 191, 0.16) 100%);
 
-  --text-primary: #F4F4F5;
+  --text-primary: #F1F5F9;
   --text-secondary: #CBD5E1;
-  --text-muted: #9CA3AF;
+  --text-muted: #94A3B8;
 
-  --ambient-glow: none;
-  --composer-shadow: 0 10px 32px rgba(0, 0, 0, 0.35);
-  --card-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+  --ambient-glow:
+    radial-gradient(680px circle at 80% 10%, rgba(10, 132, 255, 0.14), transparent 62%),
+    radial-gradient(600px circle at 18% 28%, rgba(20, 184, 166, 0.11), transparent 60%);
+  --composer-shadow: 0 14px 40px rgba(2, 6, 23, 0.55), 0 1px 0 rgba(148, 163, 184, 0.08) inset;
+  --composer-focus-ring: 0 0 0 3px rgba(56, 189, 248, 0.18), 0 16px 42px rgba(2, 6, 23, 0.65);
+  --card-shadow: 0 4px 18px rgba(2, 6, 23, 0.35);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }

@@ -39,14 +39,31 @@ function normalizeLatexDelimiters(raw) {
 }
 
 export function formatRecapHtml(raw) {
-  const mathTokens = [];
-  const stashMath = (tex, displayMode) => {
-    const idx = mathTokens.length;
-    mathTokens.push(renderLatexToHtml(tex, displayMode));
-    return `@@SRMATH${idx}@@`;
+  const tokens = [];
+  const stash = (htmlStr) => {
+    const idx = tokens.length;
+    tokens.push(htmlStr);
+    return `@@SRTOK${idx}@@`;
   };
+  const stashMath = (tex, displayMode) => stash(renderLatexToHtml(tex, displayMode));
 
-  let src = String(raw || '').replace(/<br\s*\/?>/gi, '\n');
+  let src = String(raw || '').replace(/\r\n/g, '\n').replace(/<br\s*\/?>/gi, '\n');
+
+  // 1. Stash fenced code blocks FIRST so their contents are never mangled by math/markdown regexes
+  src = src.replace(/```([a-zA-Z0-9_+#.-]*)[ \t]*\n([\s\S]*?)```/g, (_, lang, code) => {
+    const label = escapeHtml((lang || 'code').trim() || 'code').toUpperCase();
+    const body = escapeHtml(String(code || '').replace(/\n$/, ''));
+    return `\n${stash(
+      `<div class="sr-recap-code-wrap" dir="ltr"><div class="sr-recap-code-lang">${label}</div><pre class="sr-recap-code"><code>${body}</code></pre></div>`
+    )}\n`;
+  });
+
+  // 2. Stash inline code BEFORE math & bold/italic so `*`, `$`, `<T>` inside backticks stay intact & LTR-isolated
+  src = src.replace(/`([^`\n]+)`/g, (_, code) =>
+    stash(`<code class="sr-recap-inline-code" dir="ltr">${escapeHtml(code)}</code>`)
+  );
+
+  // 3. Stash LaTeX math
   src = src
     .replace(/\\\[([\s\S]+?)\\\]/g, (_, m) => stashMath(m, true))
     .replace(/\$\$([\s\S]+?)\$\$/g, (_, m) => stashMath(m, true))
@@ -63,15 +80,21 @@ export function formatRecapHtml(raw) {
     .map((line) => {
       const t = line.trim();
       if (!t || /^-{3,}$/.test(t)) return '';
-      if (/^#{1,4}\s+/.test(t)) {
-        return `<h4 style="margin:14px 0 6px;font-size:15px;color:#111827">${t.replace(/^#{1,4}\s+/, '')}</h4>`;
-      }
+      if (/^@@SRTOK\d+@@$/.test(t)) return t;
       const styled = t
-        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>')
-        .replace(/`([^`]+)`/g, '<code style="background:#f3f4f6;padding:1px 6px;border-radius:5px;font-size:12.5px;direction:ltr;display:inline-block">$1</code>');
-      if (/^[-•*]\s+/.test(t)) {
-        return `<div class="sr-recap-bullet">${styled.replace(/^[-•*]\s+/, '')}</div>`;
+        .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+      if (/^#{1,4}\s+/.test(t)) {
+        return `<h4 class="sr-recap-heading">${styled.replace(/^#{1,4}\s+/, '')}</h4>`;
+      }
+      const bulletMatch = line.match(/^(\s*)[-•*]\s+(.+)$/);
+      if (bulletMatch) {
+        const isNested = bulletMatch[1].length >= 2;
+        const bodyStyled = bulletMatch[2]
+          .trim()
+          .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+        return `<div class="sr-recap-bullet${isNested ? ' is-nested' : ''}">${bodyStyled}</div>`;
       }
       if (/^\d+\.\s+/.test(t)) {
         return `<div class="sr-recap-num">${styled}</div>`;
@@ -81,7 +104,7 @@ export function formatRecapHtml(raw) {
     .filter(Boolean)
     .join('');
 
-  return html.replace(/@@SRMATH(\d+)@@/g, (_, i) => mathTokens[Number(i)] || '');
+  return html.replace(/@@SRTOK(\d+)@@/g, (_, i) => tokens[Number(i)] || '');
 }
 
 export async function runStudyRecapFlow({

@@ -18,6 +18,51 @@ function esc(str) {
   }[ch]));
 }
 
+function formatRecapPrintHtml(raw) {
+  const tokens = [];
+  const stash = (htmlStr) => {
+    const idx = tokens.length;
+    tokens.push(htmlStr);
+    return `@@NBTOK${idx}@@`;
+  };
+  let src = String(raw || '').replace(/\r\n/g, '\n').replace(/<br\s*\/?>/gi, '\n');
+  src = src.replace(/```([a-zA-Z0-9_+#.-]*)[ \t]*\n([\s\S]*?)```/g, (_, lang, code) => {
+    const label = esc((lang || 'code').trim() || 'code').toUpperCase();
+    const body = esc(String(code || '').replace(/\n$/, ''));
+    return `\n${stash(`<div class="code-wrap" dir="ltr"><div class="code-lang">${label}</div><pre class="code-block"><code>${body}</code></pre></div>`)}\n`;
+  });
+  src = src.replace(/`([^`\n]+)`/g, (_, code) =>
+    stash(`<code class="inline-code" dir="ltr">${esc(code)}</code>`)
+  );
+  const safe = esc(src);
+  const html = safe
+    .split('\n')
+    .map((line) => {
+      const t = line.trim();
+      if (!t || /^-{3,}$/.test(t)) return '';
+      if (/^@@NBTOK\d+@@$/.test(t)) return t;
+      const styled = t
+        .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+      if (/^#{1,4}\s+/.test(t)) {
+        return `<h3 class="recap-h">${styled.replace(/^#{1,4}\s+/, '')}</h3>`;
+      }
+      const bm = line.match(/^(\s*)[-•*]\s+(.+)$/);
+      if (bm) {
+        const nested = bm[1].length >= 2 ? ' nested' : '';
+        const body = bm[2].trim()
+          .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+        return `<div class="recap-li${nested}">${body}</div>`;
+      }
+      if (/^\d+\.\s+/.test(t)) return `<div class="recap-num">${styled}</div>`;
+      return `<p class="recap-p">${styled}</p>`;
+    })
+    .filter(Boolean)
+    .join('');
+  return html.replace(/@@NBTOK(\d+)@@/g, (_, i) => tokens[Number(i)] || '');
+}
+
 export function buildNotebookHtml({ topic, dateStr, boardDataUrl, cards = [], recap = '' }) {
   const cardsHtml = cards.length
     ? cards
@@ -105,13 +150,62 @@ export function buildNotebookHtml({ topic, dateStr, boardDataUrl, cards = [], re
     .card p { margin: 4px 0 0; white-space: pre-wrap; font-size: 13.5px; }
     .math { margin: 6px 0; text-align: center; font-size: 14px; }
     .recap {
-      white-space: pre-wrap;
       font-size: 14px;
-      line-height: 1.85;
+      line-height: 1.8;
       background: #f8fafc;
       border: 1px solid #e2e8f0;
       border-radius: 10px;
       padding: 14px 16px;
+    }
+    .recap-h { margin: 14px 0 6px; font-size: 15px; color: #0f172a; }
+    .recap-p { margin: 6px 0; }
+    .recap-num { margin: 10px 0 4px; font-weight: 700; color: #0f172a; }
+    .recap-li { position: relative; padding-right: 14px; margin: 4px 0; }
+    .recap-li::before {
+      content: '•';
+      position: absolute;
+      right: 2px;
+      color: #1a73e8;
+      font-weight: 700;
+    }
+    .recap-li.nested { margin-right: 16px; }
+    .inline-code {
+      direction: ltr;
+      unicode-bidi: isolate;
+      display: inline-block;
+      background: #e2e8f0;
+      padding: 0 5px;
+      margin: 0 2px;
+      border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+    }
+    .code-wrap {
+      direction: ltr;
+      text-align: left;
+      margin: 10px 0;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #0f172a;
+      page-break-inside: avoid;
+    }
+    .code-lang {
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #94a3b8;
+      background: #1e293b;
+    }
+    .code-block {
+      margin: 0;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #f8fafc;
+      white-space: pre-wrap;
+      word-break: break-word;
     }
     footer {
       margin-top: 26px;
@@ -137,7 +231,7 @@ export function buildNotebookHtml({ topic, dateStr, boardDataUrl, cards = [], re
   ${cardsSection}
   <section>
     <h2>الملخص والكويز السريع</h2>
-    <div class="recap">${esc(recap || '')}</div>
+    <div class="recap">${formatRecapPrintHtml(recap || '')}</div>
   </section>
   <footer>
     <span>تم إنشاؤه من غرفة المذاكرة اللايف — A3MELY</span>
@@ -160,11 +254,17 @@ export function buildNotebookHtml({ topic, dateStr, boardDataUrl, cards = [], re
             return display ? '<div dir="ltr" style="text-align:center;margin:6px 0">' + out + '</div>' : '<span dir="ltr" style="display:inline-block">' + out + '</span>';
           } catch (_) { return tex; }
         };
-        recapEl.innerHTML = recapEl.innerHTML
+        const codeStash = [];
+        const safeHtml = recapEl.innerHTML.replace(/<(pre|code)\\b[^>]*>[\\s\\S]*?<\\/\\1>/gi, (m) => {
+          codeStash.push(m);
+          return '@@CODESTASH' + (codeStash.length - 1) + '@@';
+        });
+        recapEl.innerHTML = safeHtml
           .replace(/\\\\\\[([\\s\\S]+?)\\\\\\]/g, (_, m) => renderTex(m, true))
           .replace(/\\$\\$([\\s\\S]+?)\\$\\$/g, (_, m) => renderTex(m, true))
           .replace(/\\\\\\(([\\s\\S]+?)\\\\\\)/g, (_, m) => renderTex(m, false))
-          .replace(/\\$(?!\\s)([^$\\n]+?)(?<!\\s)\\$/g, (_, m) => renderTex(m, false));
+          .replace(/\\$(?!\\s)([^$\\n]+?)(?<!\\s)\\$/g, (_, m) => renderTex(m, false))
+          .replace(/@@CODESTASH(\\d+)@@/g, (_, i) => codeStash[Number(i)] || '');
       }
       setTimeout(() => window.print(), 350);
     });

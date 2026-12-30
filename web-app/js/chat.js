@@ -160,11 +160,25 @@ export function renderWelcomeAndHistory(messages = []) {
     }
     const hero = document.createElement('div');
     hero.className = 'hero-greeting';
+
+    const emblem = document.createElement('div');
+    emblem.className = 'hero-emblem-wrap';
+    const logoImg = document.createElement('img');
+    logoImg.src = '/assets/icon.png';
+    logoImg.alt = 'A3MELY';
+    logoImg.className = 'hero-logo-badge';
+    logoImg.width = 52;
+    logoImg.height = 52;
+    const brandPill = document.createElement('span');
+    brandPill.className = 'hero-brand-pill';
+    brandPill.textContent = 'A3MELY · اعملي';
+    emblem.append(logoImg, brandPill);
+
     const h2 = document.createElement('h2');
     h2.textContent = cachedHeroGreeting.headline;
     const p = document.createElement('p');
     p.textContent = cachedHeroGreeting.subtitle;
-    hero.append(h2, p);
+    hero.append(emblem, h2, p);
     wrap.appendChild(hero);
     return;
   }

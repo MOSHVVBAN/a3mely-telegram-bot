@@ -121,38 +121,81 @@ function renderPlainLines(container, textChunk) {
   flushTable();
 }
 
+function appendRichInline(targetEl, rawText) {
+  const parts = String(rawText || '').split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g);
+  parts.forEach((p) => {
+    if (!p) return;
+    if (p.startsWith('`') && p.endsWith('`') && p.length > 2) {
+      const codeEl = document.createElement('code');
+      codeEl.className = 'msg-inline-code';
+      codeEl.setAttribute('dir', 'ltr');
+      codeEl.textContent = p.slice(1, -1);
+      targetEl.appendChild(codeEl);
+    } else if (p.startsWith('**') && p.endsWith('**') && p.length > 4) {
+      const strong = document.createElement('strong');
+      appendRichInline(strong, p.slice(2, -2));
+      targetEl.appendChild(strong);
+    } else if (p.startsWith('*') && p.endsWith('*') && p.length > 2 && !p.startsWith('* ')) {
+      const em = document.createElement('em');
+      appendRichInline(em, p.slice(1, -1));
+      targetEl.appendChild(em);
+    } else {
+      appendBidiInline(targetEl, p);
+    }
+  });
+}
+
 function renderSingleLine(container, line) {
   const trimmed = line.trim();
-  const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+  if (/^-{3,}$/.test(trimmed)) {
+    const hr = document.createElement('hr');
+    hr.className = 'msg-hr';
+    container.appendChild(hr);
+    return;
+  }
+  const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
   if (headingMatch) {
-    const level = headingMatch[1].length;
+    const level = Math.min(headingMatch[1].length, 3);
     const hEl = document.createElement('div');
     hEl.className = `msg-line msg-h${level}`;
     const content = headingMatch[2].trim();
     hEl.setAttribute('dir', detectDir(content));
-    appendBidiInline(hEl, content);
+    appendRichInline(hEl, content);
     container.appendChild(hEl);
     return;
   }
 
   const lineEl = document.createElement('div');
   lineEl.className = 'msg-line';
-  lineEl.setAttribute('dir', detectDir(line));
   if (!trimmed) {
     lineEl.classList.add('is-blank');
     container.appendChild(lineEl);
     return;
   }
-  const parts = line.split(/(\*\*[^*]+\*\*)/g);
-  parts.forEach((p) => {
-    if (p.startsWith('**') && p.endsWith('**') && p.length > 4) {
-      const strong = document.createElement('strong');
-      appendBidiInline(strong, p.slice(2, -2));
-      lineEl.appendChild(strong);
-    } else if (p) {
-      appendBidiInline(lineEl, p);
+
+  const bulletMatch = line.match(/^(\s*)([-•*]|\d+\.)\s+(.+)$/);
+  if (bulletMatch) {
+    const indentSpaces = bulletMatch[1].length;
+    const marker = bulletMatch[2];
+    const body = bulletMatch[3];
+    const isNested = indentSpaces >= 2;
+    const isNum = /^\d+\.$/.test(marker);
+    lineEl.classList.add(isNum ? 'msg-num-item' : 'msg-bullet-item');
+    if (isNested) lineEl.classList.add('is-nested');
+    lineEl.setAttribute('dir', detectDir(body));
+    if (isNum) {
+      const numSpan = document.createElement('span');
+      numSpan.className = 'msg-num-marker';
+      numSpan.textContent = `${marker} `;
+      lineEl.appendChild(numSpan);
     }
-  });
+    appendRichInline(lineEl, body);
+    container.appendChild(lineEl);
+    return;
+  }
+
+  lineEl.setAttribute('dir', detectDir(line));
+  appendRichInline(lineEl, line);
   container.appendChild(lineEl);
 }
 
@@ -191,7 +234,7 @@ function renderLinesAndMathBlocks(container, chunk) {
 export function renderFormattedText(container, text) {
   container.innerHTML = '';
   const raw = String(text || '');
-  const fenceRe = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
+  const fenceRe = /```([a-zA-Z0-9_+#.-]*)[ \t]*\r?\n([\s\S]*?)```/g;
   let lastIdx = 0;
   let match;
   while ((match = fenceRe.exec(raw)) !== null) {
