@@ -250,7 +250,8 @@ async def _run_bot() -> None:
     asyncio.create_task(ensure_hadith_cached())
     await seed_starter_knowledge()
     asyncio.create_task(periodic_backup_loop(240))
-    scheduler.start()
+    if not scheduler.running:
+        scheduler.start()
     register_watchdog_job(scheduler, tg_bot)
     await load_pending_reminders(tg_bot)
     from features.pending_login_store import init_pending_secure_logins_table
@@ -273,7 +274,10 @@ async def _run_bot() -> None:
     register_proactive_monitors_job(scheduler, tg_bot)
     register_episodic_consolidation_job(scheduler, tg_bot)
     register_auto_teacher_job(scheduler)
-    await bot_module._register_commands(tg_bot)
+    try:
+        await bot_module._register_commands(tg_bot)
+    except Exception as exc:
+        logging.warning("Telegram _register_commands skipped on transient error: %s", exc)
     asyncio.create_task(notify_users_of_new_apk_update(tg_bot))
     asyncio.create_task(firebase_inbox_poll_loop(tg_bot))
     asyncio.create_task(pc_firebase_inbox_poll_loop(tg_bot))
@@ -304,6 +308,19 @@ def _bot_thread() -> None:
             STATE["status"] = f"restarting... ({exc})"
             time.sleep(5)
         finally:
+            try:
+                if scheduler.running:
+                    scheduler.shutdown(wait=False)
+            except Exception:
+                pass
+            try:
+                pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+                for t in pending:
+                    t.cancel()
+                if pending:
+                    loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            except Exception:
+                pass
             try:
                 loop.close()
             except Exception:

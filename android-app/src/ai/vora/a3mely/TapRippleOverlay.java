@@ -43,26 +43,32 @@ public final class TapRippleOverlay {
 
     public static void show(final Context ctx, final int targetX, final int targetY, final int kind) {
         if (ctx == null || (targetX <= 0 && targetY <= 0)) return;
-        try {
-            if (!Settings.canDrawOverlays(ctx)) return;
-        } catch (Throwable ignored) {
-            return;
+        final boolean isA11yCtx = ctx instanceof android.accessibilityservice.AccessibilityService;
+        if (!isA11yCtx) {
+            try {
+                if (!Settings.canDrawOverlays(ctx)) return;
+            } catch (Throwable ignored) {
+                return;
+            }
         }
         MAIN.post(() -> {
             try {
                 final WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
                 if (wm == null) return;
                 float d = ctx.getResources().getDisplayMetrics().density;
-                int sizePx = Math.round(76f * d);
+                int sizePx = Math.round(92f * d);
                 tipOffsetPx = sizePx / 2;
 
                 if (activeView == null || activeWm != wm) {
                     removeActiveCursor();
                     CursorView v = new CursorView(ctx, d);
+                    int winType = isA11yCtx
+                            ? WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                            : WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
                     WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                             sizePx,
                             sizePx,
-                            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                            winType,
                             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                                     | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                                     | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -237,7 +243,7 @@ public final class TapRippleOverlay {
             canvas.translate(tipX, tipY);
             canvas.scale(clickScale, clickScale);
 
-            float s = 1.15f * density;
+            float s = 1.45f * density;
             arrowPath.reset();
             arrowPath.moveTo(0f, 0f);
             arrowPath.lineTo(0f, 20f * s);
