@@ -161,24 +161,25 @@ export function renderWelcomeAndHistory(messages = []) {
     const hero = document.createElement('div');
     hero.className = 'hero-greeting';
 
-    const emblem = document.createElement('div');
-    emblem.className = 'hero-emblem-wrap';
+    const topRow = document.createElement('div');
+    topRow.className = 'hero-top-row';
     const logoImg = document.createElement('img');
     logoImg.src = '/assets/icon.png';
     logoImg.alt = 'A3MELY';
     logoImg.className = 'hero-logo-badge';
-    logoImg.width = 52;
-    logoImg.height = 52;
-    const brandPill = document.createElement('span');
-    brandPill.className = 'hero-brand-pill';
-    brandPill.textContent = 'A3MELY · اعملي';
-    emblem.append(logoImg, brandPill);
+    logoImg.width = 46;
+    logoImg.height = 46;
 
+    const textCol = document.createElement('div');
+    textCol.className = 'hero-text-col';
     const h2 = document.createElement('h2');
     h2.textContent = cachedHeroGreeting.headline;
     const p = document.createElement('p');
     p.textContent = cachedHeroGreeting.subtitle;
-    hero.append(emblem, h2, p);
+    textCol.append(h2, p);
+
+    topRow.append(logoImg, textCol);
+    hero.appendChild(topRow);
     wrap.appendChild(hero);
     return;
   }

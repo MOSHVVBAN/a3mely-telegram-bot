@@ -86,6 +86,14 @@
   background: var(--brand-gradient);
 }
 
+.sidebar-footer {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 7px 9px !important;
+  box-shadow: var(--card-shadow);
+}
+
 .user-avatar {
   background: var(--brand-gradient) !important;
   color: #ffffff !important;
@@ -108,6 +116,14 @@
 .topbar-title {
   font-weight: 800;
   letter-spacing: -0.1px;
+  transition: opacity 0.16s ease;
+}
+
+@media (min-width: 901px) {
+  .app-shell:not(.sidebar-collapsed) .topbar-title {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
 .vc-header-btn {
@@ -149,56 +165,64 @@
   color: #ffffff !important;
 }
 
-/* 4. Elevated Hero Greeting & Emblem */
+/* 4. Wide Horizontal Hero Greeting & Compact Composer */
+.chat-view-body.is-empty {
+  padding: 20px 28px 36px !important;
+}
+
+.chat-view-body.is-empty .chat-scroll {
+  max-width: 1080px !important;
+  padding: 0 0 18px !important;
+}
+
+.chat-view-body.is-empty .composer-wrap {
+  max-width: 1080px !important;
+}
+
 .hero-greeting {
-  gap: 12px;
-  padding: 6px 12px;
-  animation: heroEnter 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  width: 100%;
+  text-align: right;
+  align-items: flex-start;
+  padding: 2px 4px;
+  animation: heroEnter 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes heroEnter {
-  from { opacity: 0; transform: translateY(10px); }
+  from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
-.hero-emblem-wrap {
-  display: inline-flex;
-  flex-direction: column;
+.hero-top-row {
+  display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 2px;
+  gap: 14px;
 }
 
 .hero-logo-badge {
-  width: 54px;
-  height: 54px;
-  border-radius: 16px;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
   object-fit: cover;
   padding: 2px;
+  flex-shrink: 0;
   background: var(--brand-gradient);
   box-shadow:
-    0 10px 28px rgba(0, 112, 243, 0.26),
-    0 0 0 5px rgba(0, 112, 243, 0.08);
+    0 8px 22px rgba(0, 112, 243, 0.24),
+    0 0 0 4px rgba(0, 112, 243, 0.08);
 }
 
-.hero-brand-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 12px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 800;
-  letter-spacing: 0.4px;
-  background: var(--brand-gradient-soft);
-  color: var(--brand-blue);
-  border: 1px solid rgba(0, 112, 243, 0.22);
+.hero-text-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .hero-greeting h2 {
-  font-size: clamp(25px, 3.8vw, 36px);
+  font-size: clamp(22px, 3vw, 30px);
   font-weight: 800;
-  letter-spacing: -0.4px;
+  letter-spacing: -0.3px;
+  line-height: 1.25;
   background: linear-gradient(135deg, var(--text-primary) 35%, var(--brand-blue) 100%);
   -webkit-background-clip: text;
   background-clip: text;
@@ -206,14 +230,15 @@
 }
 
 .hero-greeting p {
-  font-size: 15px;
+  font-size: 14px;
   color: var(--text-secondary);
-  max-width: 520px;
 }
 
-/* 5. Signature Composer Card & Suggestions */
+/* 5. Wide Composer Card & 4-Column Horizontal Suggestion Cards */
 .composer-card {
-  border-radius: 24px;
+  max-width: 1080px !important;
+  border-radius: 20px;
+  padding: 12px 16px 10px;
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
   box-shadow: var(--composer-shadow);
@@ -223,6 +248,31 @@
 .composer-card:focus-within {
   border-color: var(--brand-blue);
   box-shadow: var(--composer-focus-ring);
+}
+
+.composer-input {
+  min-height: 30px !important;
+}
+
+.composer-toolbar #attach-btn,
+.composer-toolbar #voice-btn {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.composer-toolbar #attach-btn:hover,
+.composer-toolbar #voice-btn:hover {
+  border-color: rgba(0, 112, 243, 0.35);
+  color: var(--brand-blue);
+  background: var(--bg-active);
+}
+
+.persona-chip-btn {
+  background: var(--brand-gradient-soft) !important;
+  border: 1px solid rgba(0, 112, 243, 0.24) !important;
+  color: var(--brand-blue) !important;
+  font-weight: 700 !important;
 }
 
 .send-circle-btn {
@@ -237,11 +287,25 @@
   box-shadow: 0 6px 18px rgba(0, 112, 243, 0.38);
 }
 
+.hero-suggestions {
+  max-width: 1080px !important;
+  margin: 14px auto 0 !important;
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px !important;
+}
+
 .suggest-pill {
   background: var(--bg-surface);
   border: 1px solid var(--border);
+  border-radius: 14px !important;
   box-shadow: var(--card-shadow);
-  padding: 8px 15px;
+  padding: 12px 14px !important;
+  text-align: right;
+  line-height: 1.5;
+  display: flex;
+  align-items: center;
+  min-height: 56px;
   transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
 }
 
@@ -250,7 +314,26 @@
   border-color: rgba(0, 112, 243, 0.45);
   color: var(--brand-blue);
   background: var(--bg-surface);
-  box-shadow: 0 6px 16px rgba(0, 112, 243, 0.12);
+  box-shadow: 0 8px 20px rgba(0, 112, 243, 0.12);
+}
+
+@media (max-width: 960px) {
+  .hero-suggestions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .chat-view-body.is-empty {
+    padding: 14px 14px 24px !important;
+  }
+  .hero-suggestions {
+    grid-template-columns: 1fr;
+  }
+  .suggest-pill {
+    min-height: 44px;
+    padding: 10px 13px !important;
+  }
 }
 
 /* 6. Chat Bubbles, AI Header, Inline Code & Code Blocks */
@@ -312,6 +395,26 @@
 }
 
 /* 7. Settings & Unified Accent Surfaces */
+.panel-scroll {
+  max-width: 980px !important;
+}
+
+.card, .settings-card {
+  border-color: var(--border);
+  box-shadow: var(--card-shadow);
+}
+
+.field-input:focus {
+  border-color: var(--brand-blue) !important;
+  box-shadow: 0 0 0 3px rgba(0, 112, 243, 0.12);
+}
+
+.primary-btn {
+  background: var(--brand-gradient) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+
 .settings-header-card {
   background: linear-gradient(135deg, rgba(15, 23, 42, 0.03) 0%, rgba(0, 112, 243, 0.07) 60%, rgba(20, 184, 166, 0.08) 100%) !important;
   border: 1px solid rgba(0, 112, 243, 0.2) !important;
