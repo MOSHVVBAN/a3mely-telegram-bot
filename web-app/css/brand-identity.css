@@ -733,6 +733,131 @@
   white-space: nowrap;
 }
 
+/* 8C. Smart Chat Queue Tray & Busy Choice Buttons */
+.chat-queue-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid rgba(0, 112, 243, 0.22);
+}
+
+.chat-queue-tray[hidden] {
+  display: none !important;
+}
+
+.queue-tray-head {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--brand-blue);
+}
+
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.queue-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--brand-gradient);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.queue-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.queue-item-btn {
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.queue-item-btn.is-now:hover {
+  background: var(--brand-gradient);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.queue-item-btn.is-rm {
+  padding: 2px 7px;
+  font-size: 14px;
+  line-height: 1.1;
+}
+
+.queue-item-btn.is-rm:hover {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #ef4444;
+}
+
+.busy-send-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.busy-send-actions[hidden] {
+  display: none !important;
+}
+
+.busy-act-btn {
+  border: 1px solid rgba(0, 112, 243, 0.32);
+  background: var(--brand-gradient-soft);
+  color: var(--brand-blue);
+  border-radius: 9px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.12s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.busy-act-btn:hover {
+  transform: translateY(-1px);
+  background: rgba(0, 112, 243, 0.18);
+}
+
+.busy-act-btn.is-interrupt {
+  background: var(--brand-gradient);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.busy-act-btn.is-interrupt:hover {
+  filter: brightness(1.06);
+}
+
 /* 9. Touch Devices & Multi-Device Responsive Polish (Tablet & Mobile) */
 @media (hover: none), (pointer: coarse) {
   .thread-item.active .thread-row-actions {

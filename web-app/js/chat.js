@@ -73,6 +73,97 @@ function bindPersonaChip() {
 
 let sending = false;
 let activeAbort = null;
+const messageQueue = [];
+let pendingInterruptItem = null;
+
+function syncBusySendActions() {
+  const wrap = document.getElementById('busy-send-actions');
+  if (!wrap) return;
+  const input = document.getElementById('chat-input');
+  const hasDraft = Boolean((input?.value || '').trim() || getPendingFiles().length);
+  wrap.hidden = !(sending && hasDraft);
+}
+
+function renderQueueTray() {
+  const tray = document.getElementById('chat-queue-tray');
+  if (!tray) return;
+  if (!messageQueue.length) {
+    tray.hidden = true;
+    tray.innerHTML = '';
+    return;
+  }
+  tray.hidden = false;
+  tray.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'queue-tray-head';
+  head.textContent = `في الطابور (${messageQueue.length}) — هيتبعت بالترتيب أول ما يخلص`;
+  tray.appendChild(head);
+
+  messageQueue.forEach((item, i) => {
+    const row = document.createElement('div');
+    row.className = 'queue-item';
+    const num = document.createElement('span');
+    num.className = 'queue-num';
+    num.textContent = String(i + 1);
+    const txt = document.createElement('span');
+    txt.className = 'queue-text';
+    txt.textContent = item.text || (item.files?.length ? `[مرفق: ${item.files.map((f) => f.name).join(' + ')}]` : 'رسالة');
+
+    const nowBtn = document.createElement('button');
+    nowBtn.type = 'button';
+    nowBtn.className = 'queue-item-btn is-now';
+    nowBtn.textContent = 'وقّف وابعت دلوقتي';
+    nowBtn.onclick = () => {
+      const idx = messageQueue.findIndex((x) => x.id === item.id);
+      if (idx >= 0) messageQueue.splice(idx, 1);
+      renderQueueTray();
+      interruptAndSendItem(item);
+    };
+
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.className = 'queue-item-btn is-rm';
+    rmBtn.title = 'إزالة من الطابور';
+    rmBtn.textContent = '×';
+    rmBtn.onclick = () => {
+      const idx = messageQueue.findIndex((x) => x.id === item.id);
+      if (idx >= 0) messageQueue.splice(idx, 1);
+      renderQueueTray();
+    };
+
+    row.append(num, txt, nowBtn, rmBtn);
+    tray.appendChild(row);
+  });
+}
+
+function enqueueItem(text, files = []) {
+  messageQueue.push({ id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text, files });
+  renderQueueTray();
+  syncBusySendActions();
+  showToast(`أُضيفت للطابور (${messageQueue.length}) — تقدر توقّف وتبعتها فوراً في أي وقت`);
+}
+
+function interruptAndSendItem(item) {
+  if (!item) return;
+  if (sending && activeAbort) {
+    pendingInterruptItem = item;
+    activeAbort.abort();
+    showToast('جاري إيقاف الرد الحالي وإرسال طلبك...');
+    return;
+  }
+  sendTextWithAttachment(item.text, item.files || []);
+}
+
+function drainMessageQueueIfReady() {
+  if (sending) return;
+  const next = pendingInterruptItem || messageQueue.shift() || null;
+  pendingInterruptItem = null;
+  renderQueueTray();
+  syncBusySendActions();
+  if (next) {
+    setTimeout(() => sendTextWithAttachment(next.text, next.files || []), 60);
+  }
+}
 let activeSuggestions = [...QUICK_PROMPTS];
 
 export function setDynamicSuggestions(list) {
@@ -418,16 +509,7 @@ export function appendBubble(role, text, attachments = {}) {
           renderWelcomeAndHistory(remaining);
           await sendTextWithAttachment(prevText, []);
         },
-        onDelete: async () => {
-          const ok = await confirmDialog({
-            title: 'حذف الرد؟',
-            message: 'سيتم حذف هذا الرد من المحادثة.',
-            confirmText: 'حذف',
-          });
-          if (!ok) return;
-          renderWelcomeAndHistory(deleteMessageAt(idx));
-          showToast('تم حذف الرد');
-        },
+        onDelete: null,
       });
       modelWrap.appendChild(bar);
     }
@@ -711,7 +793,9 @@ async function sendTextWithAttachment(rawText, filesList = []) {
   } finally {
     sending = false;
     setSendButtonMode('send');
+    syncBusySendActions();
     input?.focus();
+    drainMessageQueueIfReady();
   }
 }
 
@@ -737,13 +821,21 @@ async function resendOrphanUserMessage(rawText) {
   }
 }
 
-export async function triggerSend(overrideText = null) {
+export async function triggerSend(overrideText = null, { mode = 'auto' } = {}) {
   const input = document.getElementById('chat-input');
   const rawText = (overrideText !== null ? overrideText : input?.value || '').trim();
   const files = getPendingFiles();
   if (!rawText && !files.length) return;
   if (input && overrideText === null) input.value = '';
   clearAttachment();
+  if (sending) {
+    if (mode === 'interrupt') {
+      interruptAndSendItem({ id: `int_${Date.now()}`, text: rawText, files });
+    } else {
+      enqueueItem(rawText, files);
+    }
+    return;
+  }
   await sendTextWithAttachment(rawText, files);
 }
 
@@ -792,16 +884,24 @@ export function bindChatComposer() {
   const isSending = () => sending;
 
   document.getElementById('new-chat-btn')?.addEventListener('click', () => {
+    messageQueue.length = 0;
+    pendingInterruptItem = null;
+    renderQueueTray();
     activeAbort?.abort();
     createNewThread();
     switchView('chat');
     renderWelcomeAndHistory([]);
+    syncBusySendActions();
     input?.focus();
   });
 
   const isTouchMobile =
     window.matchMedia?.('(pointer: coarse)')?.matches ||
     /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+
+  input?.addEventListener('input', syncBusySendActions);
+  document.getElementById('queue-send-btn')?.addEventListener('click', () => triggerSend(null, { mode: 'queue' }));
+  document.getElementById('interrupt-send-btn')?.addEventListener('click', () => triggerSend(null, { mode: 'interrupt' }));
 
   sendBtn?.addEventListener('click', () => {
     if (sending && activeAbort) {
@@ -815,7 +915,7 @@ export function bindChatComposer() {
     if (isTouchMobile || e.isComposing) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (!sending) triggerSend();
+      triggerSend();
     }
   });
 
