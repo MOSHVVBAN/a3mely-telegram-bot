@@ -24,6 +24,7 @@ from core.voice_call_protocol import (
     client_to_voice_call_payload,
     parse_voice_call_event,
 )
+from core.voice_call_steering import MidTaskVoiceListener
 from core.voice_call_tools import execute_voice_call_tools_parallel
 from core.web_security import verify_web_session_token
 
@@ -51,34 +52,26 @@ async def _load_call_context(user_id: int, *, is_desktop: bool = False) -> tuple
     async def _get_devices() -> str:
         try:
             from pc.device_orchestrator import get_devices_availability
-
             av = await asyncio.wait_for(get_devices_availability(user_id), timeout=1.5)
             lines = []
             if is_desktop:
-                pc_name = av.get("pc_name") or "Windows PC"
-                lines.append(f"- كمبيوتر ويندوز ({pc_name}): متصل محلياً وفورياً (<20ms — كل أوامر الكمبيوتر تعمل مباشرة الآن)")
+                lines.append(f"- كمبيوتر ويندوز ({av.get('pc_name') or 'Windows PC'}): متصل محلياً وفورياً (<20ms — كل أوامر الكمبيوتر تعمل مباشرة الآن)")
             elif av.get("pc_paired"):
-                st = "متصل أونلاين" if av.get("pc_online") else "مربوط (أوفلاين)"
-                lines.append(f"- كمبيوتر ({av.get('pc_name', 'PC')}): {st}")
+                lines.append(f"- كمبيوتر ({av.get('pc_name', 'PC')}): {'متصل أونلاين' if av.get('pc_online') else 'مربوط (أوفلاين)'}")
             if av.get("phone_paired"):
-                st = "متصل أونلاين" if av.get("phone_online") else "مربوط (أوفلاين)"
-                lines.append(f"- موبايل ({av.get('phone_name', 'Phone')}): {st}")
+                lines.append(f"- موبايل ({av.get('phone_name', 'Phone')}): {'متصل أونلاين' if av.get('phone_online') else 'مربوط (أوفلاين)'}")
             return "\n".join(lines) if lines else "المتصفح الحالي فقط (لا يوجد كمبيوتر/موبايل متصل حالياً)."
         except Exception:
-            if is_desktop:
-                return "- كمبيوتر ويندوز: متصل محلياً وفورياً (<20ms — كل أوامر الكمبيوتر تعمل مباشرة الآن)."
-            return "المتصفح الحالي."
+            return "- كمبيوتر ويندوز: متصل محلياً وفورياً (<20ms — كل أوامر الكمبيوتر تعمل مباشرة الآن)." if is_desktop else "المتصفح الحالي."
 
     async def _get_dossier() -> str:
         try:
             from features.user_dossier import build_compact_user_dossier
-
             return await asyncio.wait_for(build_compact_user_dossier(user_id), timeout=1.5) or ""
         except Exception:
             return ""
 
-    dev_txt, dos_txt = await asyncio.gather(_get_devices(), _get_dossier())
-    return dev_txt, dos_txt
+    return await asyncio.gather(_get_devices(), _get_dossier())
 
 
 def _ordered_call_models() -> list[str]:
@@ -163,6 +156,7 @@ def build_voice_call_router() -> APIRouter:
             got_ready = False
             ready_ev = asyncio.Event()
             send_lock = asyncio.Lock()
+            voice_listener = MidTaskVoiceListener()
 
             async def _safe_gemini_send(payload: dict[str, Any]) -> None:
                 async with send_lock:
@@ -223,12 +217,17 @@ def build_voice_call_router() -> APIRouter:
                             if fut is not None and not fut.done():
                                 fut.set_result((bool(msg.get("ok")), str(msg.get("message") or ""), msg.get("data") if isinstance(msg.get("data"), dict) else {}))
                             continue
-                        if kind == "audio" and (
-                            not ready_ev.is_set()
-                            or session_state["tool_busy"]
-                            or time.monotonic() < session_state["audio_pause_until"]
-                        ):
-                            continue
+                        if kind == "audio":
+                            if not ready_ev.is_set():
+                                continue
+                            if session_state["tool_busy"] or voice_listener.is_capturing:
+                                started_now, completed_pcm = voice_listener.feed_base64(str(msg.get("data") or ""))
+                                if started_now and session_state["tool_busy"]:
+                                    try: await websocket.send_json({"type": "call_progress", "text": "بيسمعك..."})
+                                    except Exception: pass
+                                if completed_pcm:
+                                    voice_listener.spawn_handle(completed_pcm, uid=uid, recent_turns=recent_turns, websocket=websocket, send_to_gemini_fn=_safe_gemini_send)
+                                continue
                         if kind == "text":
                             user_txt = str(msg.get("text") or "").strip()
                             if user_txt:
@@ -280,9 +279,10 @@ def build_voice_call_router() -> APIRouter:
                                     continue
                             elif ev_type == "interrupted":
                                 # Do NOT abort an active autonomous task on ambient room/app-video noise;
-                                # user can stop explicitly via Stop button or touching screen/moving mouse.
+                                # user can stop explicitly via Stop button, voice stop word, or touching screen.
                                 if session_state.get("tool_busy"):
                                     continue
+                                session_state["suppress_audio"] = False
                             elif ev_type == "turn_complete":
                                 session_state["suppress_audio"] = False
                                 if session_state.get("go_away"):
@@ -376,23 +376,10 @@ def build_voice_call_router() -> APIRouter:
                                                 uid, str(orig_act.get("pc_action") or ""), dict(orig_act.get("params") or {}), loc_ok, loc_msg
                                             )
                                         if loc_ok and isinstance(loc_data, dict) and loc_data.get("image_b64"):
-                                            await _safe_gemini_send({
-                                                "realtimeInput": {
-                                                    "video": {
-                                                        "mimeType": str(loc_data.get("mime") or "image/jpeg"),
-                                                        "data": str(loc_data["image_b64"]),
-                                                    }
-                                                }
-                                            })
-                                        matched_fr = None
-                                        if cid:
-                                            matched_fr = next((fr for fr in fn_resps if str(fr.get("id") or "") == cid), None)
-                                        if matched_fr is None:
-                                            matched_fr = next((fr for fr in fn_resps if fr.get("name") == tool_name), None)
+                                            await _safe_gemini_send({"realtimeInput": {"video": {"mimeType": str(loc_data.get("mime") or "image/jpeg"), "data": str(loc_data["image_b64"])}}})
+                                        matched_fr = next((fr for fr in fn_resps if cid and str(fr.get("id") or "") == cid), None) or next((fr for fr in fn_resps if fr.get("name") == tool_name), None)
                                         if matched_fr is not None and loc_msg:
-                                            matched_fr["response"]["result"] = (
-                                                loc_msg if loc_ok else f"فشل التنفيذ على الكمبيوتر: {loc_msg}"
-                                            )
+                                            matched_fr["response"]["result"] = loc_msg if loc_ok else f"فشل التنفيذ على الكمبيوتر: {loc_msg}"
 
                                 openers = [a for a in client_actions if a.get("action") == "pc_local_exec" and a.get("pc_action") in ("app_launch", "web_open", "file_open")]
                                 comp_acts = [a for a in client_actions if a.get("action") == "pc_local_exec" and a.get("pc_action") in ("type_text", "press_keys", "mouse_action")]
@@ -428,7 +415,7 @@ def build_voice_call_router() -> APIRouter:
                                     await _safe_gemini_send(tool_resp)
                             finally:
                                 session_state["tool_busy"] = False
-                                session_state["audio_pause_until"] = time.monotonic() + 0.35
+                                session_state["audio_pause_until"] = 0.0
                                 try: await websocket.send_json({"type": "tools_done"})
                                 except Exception: pass
                 except Exception as exc:
@@ -452,12 +439,12 @@ def build_voice_call_router() -> APIRouter:
                     p.cancel()
                 await asyncio.gather(*pending, return_exceptions=True)
             finally:
+                voice_listener.cancel_all()
                 if client_closed:
                     from core.autonomous_device_executor import request_abort_autonomous_task
                     request_abort_autonomous_task(uid)
                 for t in (t1, t2):
-                    if not t.done():
-                        t.cancel()
+                    if not t.done(): t.cancel()
             return transient_drop and not client_closed
 
         last_err: Exception | None = None

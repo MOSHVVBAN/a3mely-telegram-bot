@@ -41,13 +41,14 @@ def build_voice_call_setup(
             },
         },
         "realtimeInputConfig": {
+            "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
             "automaticActivityDetection": {
                 "disabled": False,
                 "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
                 "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
                 "prefixPaddingMs": 250,
                 "silenceDurationMs": 550,
-            }
+            },
         },
         "outputAudioTranscription": {},
         "inputAudioTranscription": {},

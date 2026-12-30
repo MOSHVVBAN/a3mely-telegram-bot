@@ -483,13 +483,7 @@ async def exec_full_assistant_task(
 
         adapter = WebBotAdapter()
         res = await asyncio.wait_for(
-            run_agent(
-                bot=adapter,
-                user_id=user_id,
-                chat_id=user_id,
-                user_message=req_text,
-                history_override=history_override or None,
-            ),
+            run_agent(bot=adapter, user_id=user_id, chat_id=user_id, user_message=req_text, history_override=history_override or None),
             timeout=16.0,
         )
         reply = res[0] if isinstance(res, tuple) else str(res or "")

@@ -166,7 +166,7 @@ class StudyPcmVadBuffer:
         return started_now, None
 
 
-def _transcribe_groq_whisper_sync(wav_bytes: bytes) -> str:
+def _transcribe_groq_whisper_sync(wav_bytes: bytes, prompt: str | None = None) -> str:
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
         return ""
@@ -177,7 +177,7 @@ def _transcribe_groq_whisper_sync(wav_bytes: bytes) -> str:
             data={
                 "model": os.getenv("STUDY_STT_GROQ_MODEL", "whisper-large-v3-turbo"),
                 "language": "ar",
-                "prompt": "جلسة مذاكرة باللهجة المصرية مع مصطلحات علمية وإنجليزية.",
+                "prompt": prompt or "جلسة مذاكرة باللهجة المصرية مع مصطلحات علمية وإنجليزية.",
                 "response_format": "json",
                 "temperature": "0",
             },
@@ -239,9 +239,9 @@ def _transcribe_gemini_audio_sync(wav_bytes: bytes) -> str:
     return ""
 
 
-def transcribe_pcm16_sync(pcm_bytes: bytes) -> str:
+def transcribe_pcm16_sync(pcm_bytes: bytes, prompt: str | None = None) -> str:
     """Transcribe a completed 16kHz Int16 PCM utterance (Self-Hosted Whisper if enabled -> Groq -> Gemini -> Local)."""
-    if not pcm_bytes or len(pcm_bytes) < int(_MIN_SPEECH_SEC * _BYTES_PER_SEC):
+    if not pcm_bytes or len(pcm_bytes) < int(0.20 * _BYTES_PER_SEC):
         return ""
     wav_bytes = pcm16_to_wav_bytes(pcm_bytes)
 
@@ -254,7 +254,7 @@ def transcribe_pcm16_sync(pcm_bytes: bytes) -> str:
     except Exception:
         pass
 
-    txt = _transcribe_groq_whisper_sync(wav_bytes)
+    txt = _transcribe_groq_whisper_sync(wav_bytes, prompt=prompt)
     if txt:
         return txt
 

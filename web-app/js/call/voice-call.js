@@ -223,22 +223,16 @@ function closeVoiceCall() {
   isReady = false;
   stopPing();
   try {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'stop' }));
-    }
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'stop' }));
     ws?.close();
   } catch (_) {}
   ws = null;
   try { window.pywebview?.api?.stop_native_mic?.(); } catch (_) {}
   usingNativeMic = false;
   delete window.__a3melyOnNativeMic;
-  try {
-    audioEngine?.destroy();
-  } catch (_) {}
+  try { audioEngine?.destroy(); } catch (_) {}
   audioEngine = null;
-  try {
-    pillResizeObserver?.disconnect();
-  } catch (_) {}
+  try { pillResizeObserver?.disconnect(); } catch (_) {}
   pillResizeObserver = null;
   if (onOnlineHandler) { window.removeEventListener('online', onOnlineHandler); onOnlineHandler = null; }
   if (onOfflineHandler) { window.removeEventListener('offline', onOfflineHandler); onOfflineHandler = null; }
@@ -302,7 +296,7 @@ async function openVoiceCall() {
   }
 
   audioEngine = new StudyAudioEngine({
-    silenceGate: true,
+    silenceGate: false,
     onPcmChunk: (b64) => {
       if (ws && ws.readyState === WebSocket.OPEN && isReady && !isMuted) {
         ws.send(JSON.stringify({ type: 'audio', data: b64 }));

@@ -48,8 +48,11 @@ def inject_user_steering(user_id: int, text: str) -> str:
     clean = (text or "").strip()
     if not clean or uid not in _ACTIVE_TASK_USERS:
         return "idle"
-    low = clean.lower()
-    if low in ("stop", "cancel", "abort", "وقف", "وقّف", "الغي", "ألغي", "كفاية", "استوب", "بلاش"):
+    low = clean.strip(" .،,!؟?…").lower()
+    if low in (
+        "stop", "cancel", "abort", "وقف", "وقّف", "الغي", "ألغي", "كفاية", "استوب", "بلاش",
+        "خلاص وقف", "وقف خلاص", "الغي الامر", "ألغي الأمر", "سيبه خلاص", "استنى وقف",
+    ):
         request_abort_autonomous_task(uid)
         return "abort"
     _STEERING_QUEUES.setdefault(uid, []).append(clean[:300])
