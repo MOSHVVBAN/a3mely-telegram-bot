@@ -1,9 +1,6 @@
 # A3MELY | اعملي — Master Engineering & AI Handoff Guide
 
-> **AI TOKEN-SAVER RULES:**
-> 1. **Jump Direct:** Use the Module Map below + `grep -n` for exact line numbers — NEVER read unrelated files.
-> 2. **Strict Modularity:** Keep every `.py` / `.js` module focused and **`< 500` lines** (`< 400` enforced for `pc/` & `pc-agent/`). Split behind thin facades so imports/tests never break.
-> 3. **Reply Language:** Communicate with the owner (Mohamed) in concise, natural **Egyptian Arabic** (technical terms & code identifiers in English).
+> **AI Quickstart:** Jump directly to the exact file using Section 2 tables + `grep -n`. Keep every `.py` / `.js` module focused and **`< 500` lines** (`< 400` for `pc/` & `pc-agent/`). Communicate with the owner (Mohamed) in concise, natural **Egyptian Arabic** (technical terms & code identifiers in English).
 
 ---
 
@@ -11,61 +8,95 @@
 
 | Component | Current Live State |
 |---|---|
-| **Product** | `A3MELY \| اعملي` (`@A3mely_bot`) — by **VORA** |
-| **Backend Host** | Private HF Space `moshvvban/a3mely-bot` (FastAPI + Gradio 6.33, Python 3.12, ZeroGPU) |
-| **Git & Deploy** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` — push via `env -u GITHUB_TOKEN git push origin main` |
-| **Database** | Async SQLite (`a3mely.db`, WAL) via `core/db.py` -> Private HF Dataset `moshvvban/a3mely-brain-db` |
-| **Web PWA** | `web-app/` (`version.json: 2026-12-30.18`), hosted on Vercel (`https://a3mely-ai.vercel.app/`) |
-| **Android APK** | **`v94.0`** (`versionCode=94`), Pure Java SDK 34 (`minSdk=26`, ZERO `androidx.*`), built by `.github/workflows/build_apk.yml` |
-| **Windows App** | **`v5.19`** (`version_code=52`, Tauri v2 Rust `desktop-tauri/`), built by `.github/workflows/build_desktop_tauri.yml` |
-| **Device Relay** | `$0` Firebase RTDB REST with persistent keep-alive pooling (`phone/firebase_relay.py`, `pc/firebase_relay.py`) |
-| **AI & Key Pool** | Multi-project Round-Robin pool (`core/api_key_pool.py`: `GEMINI_API_KEYS` / `GEMINI_API_KEY_1..15`, `GROQ_API_KEYS`). Fast GUI decider: `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite` -> `gemini-3-flash-preview` -> `gemini-4-hydrogen` -> Groq (`openai/gpt-oss-20b`, `120b`). |
-| **User Quotas** | 5-hour rolling (`USER_5H_TOKEN_LIMIT=60000`) + Weekly (`USER_WEEKLY_TOKEN_LIMIT=500000`) via `core/limiter.py` & `GET /api/web/quota` (Owner exempt). |
+| **Product** | `A3MELY \| اعملي` (`@A3mely_bot` on Telegram) — by **VORA** |
+| **Backend Runtime** | Private HF Space `moshvvban/a3mely-bot` (FastAPI + Gradio 6.33, Python 3.12, ZeroGPU) |
+| **Git & CI/CD** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` — push: `env -u GITHUB_TOKEN git push origin main` |
+| **Database & Backup** | Async SQLite (`a3mely.db`, WAL) via `core/db.py` → Private HF Dataset `moshvvban/a3mely-brain-db` |
+| **Web PWA** | `web-app/` (`version.json: 2026-12-30.18`), Vercel (`https://a3mely-ai.vercel.app/`) |
+| **Android APK** | **`v94.0`** (`versionCode=94`), Pure Java SDK 34 (`minSdk=26`, ZERO `androidx.*`), CI: `build_apk.yml` |
+| **Windows Desktop** | **`v5.19`** (`version_code=52`, Tauri v2 Rust `desktop-tauri/`), CI: `build_desktop_tauri.yml` |
+| **Device Relay ($0)** | Firebase RTDB REST with persistent keep-alive pooling (`phone/firebase_relay.py`, `pc/firebase_relay.py`) |
+| **AI & Key Pool** | 6-project Round-Robin pool (`core/api_key_pool.py`). Fast GUI decider: `gemini-3.5-flash-lite` → `3.1-flash-lite` → `3-flash-preview` → `gemini-4-hydrogen` → Groq (`openai/gpt-oss-20b`, `120b`). |
+| **User Quotas** | 5-hour rolling (`USER_5H_TOKEN_LIMIT=60000`) + Weekly (`USER_WEEKLY_TOKEN_LIMIT=500000`) in `core/limiter.py` & `GET /api/web/quota` (Owner exempt). |
 
 ---
 
-## 2. Fast Module Map
+## 2. Clean Directory & Module Map
 
-### Entrypoints & Core (`app.py`, `core/`)
-- `app.py` — HF Spaces FastAPI + Gradio + Telegram bootstrap (DB init #1, `sys.unraisablehook` GC filter, clean `scheduler.shutdown` on restart).
-- `core/bot.py` — Telegram dispatcher, `/start`, `/phone`, `/pc`, scheduler startup (DB init #2).
-- `core/api_key_pool.py` — Thread-safe Gemini/Groq key rotation + 120s/6h/24h cooldowns (`make_genai_client`, `iter_gemini_api_keys`, `report_key_error`).
-- `core/limiter.py` — Per-minute anti-spam + 5-hour rolling & weekly token/autonomous quotas (`authorize_ai_request`, `check_user_daily_quota`, `get_user_quota_status`).
-- `core/groq_client.py` — Groq failover (`openai/gpt-oss-20b`, `openai/gpt-oss-120b` with `reasoning_effort="low"`, `max_tokens >= 1024`, 404 dead-model cache).
-- `core/agent.py` + `core/agent_runtime/` — Main chat ReAct agent (`helpers.py`, `model_config.py`, `runner.py`, `prompt_modules/core_rules.py`).
-- `core/autonomous_device_executor.py` + `core/streaming_ui_loop.py` + `core/autonomous_brain.py` + `core/fast_decision_layer.py` + `core/freefall_commands.py` + `core/freefall_instant.py` + `core/freefall_recovery.py` + `core/som_annotator.py` — 3-tier Freefall autonomous UI control engine for Android & Windows, with live mid-task steering (`inject_user_steering`), `[AUTO-TURN/LLM/EXEC]` diagnostics, and `ever_verified` visual done confirmation.
-- `core/voice_call_ws.py` + `voice_call_protocol.py` + `voice_call_steering.py` + `voice_call_tools.py` + `voice_call_executors.py` + `voice_call_prompts.py` — Normal Voice Call (`WS /api/web/call/live`), instant 350ms VAD, `MidTaskVoiceListener` (mic steering/abort during `tool_busy`), silent-by-default text replies.
-- `core/study_live_ws.py` + `study_live_protocol.py` + `study_tools.py` + `study_prompts.py` + `study_memory.py` + `study_vision_sync.py` + `study_voice_fallback.py` + `study_voice_stt.py` — Live Study Room & shared `StudyPcmVadBuffer` / multi-tier STT.
-- `core/web_api.py` + `web_chat_stream.py` + `web_auth.py` + `web_security.py` + `web_devices_api.py` + `web_dashboard_api.py` + `web_proactive_api.py` + `web_threads.py` + `web_uploads.py` + `web_share.py` + `web_file_parser.py` + `web_bot_adapter.py` — Standalone Web PWA REST/SSE backend.
-- `voice/local_stt.py` — Local CPU `faster-whisper` (`base`, `int8`, `ar`), decodes RIFF WAV via `wave`+`numpy` directly (bypasses PyAV `metadata_errors`).
+### A. Entrypoints, Core Agent & AI Infrastructure (`app.py`, `core/`)
 
-### Web PWA (`web-app/`)
-- `web-app/index.html` + `version.json` + `server.ts` (CSP `frame-ancestors 'none'`, `X-Frame-Options: DENY`).
-- `web-app/js/app.js` — App bootstrap, view restore across refresh (`a3mely_active_view`), Settings wiring (public Admin panel intentionally removed).
-- `web-app/js/chat.js` + `chat-bubbles.js` + `chat-suggestions.js` + `chat-extras.js` + `chat-share-export.js` + `threads.js` — Thread-bound SSE chat, auto-growing composer (`240px`), BiDi `dir="auto"` + `:placeholder-shown` RTL, welcome-only suggestions.
-- `web-app/js/quota-card.js` — User 5-hour & weekly token progress bars + Arabic reset countdown (`GET /api/web/quota`).
-- `web-app/js/call/voice-call.js` + `call-template.js` + `call-actions.js` — Floating Voice Call HUD (`SILENT_TEXT_REPLY = true`, `runningWatchdog`, Clean Silence Tail via `study/audio-engine.js`).
-- `web-app/js/devices.js` + `device-pills.js` + `auth-modal.js` + `ui.js` + `proactive.js` + `attachments.js` + `study/room.js` — Devices pairing/status, auto-recovering connection pill, auth modal, Study Room UI.
-- `web-app/css/` — `tokens.css`, `layout.css`, `chat.css` (6px arrowless webkit scrollbar), `components.css`, `brand-identity.css`, `voice-call.css`, `study-room.css`.
+| Path | Responsibility |
+|---|---|
+| `app.py` | HF Spaces FastAPI + Gradio + Telegram bootstrap (DB init #1, `sys.unraisablehook` GC filter, clean `scheduler.shutdown`) |
+| `core/bot.py` | Telegram dispatcher, `/start`, `/phone`, `/pc`, scheduler startup (DB init #2) |
+| `core/db.py`, `core/brain_backup.py` | Async SQLite WAL connection + periodic backup/restore to HF Dataset |
+| `core/api_key_pool.py` | Thread-safe Gemini/Groq key rotation (`GEMINI_API_KEYS`, `GEMINI_API_KEY_1..15`, `GROQ_API_KEYS`) + 120s/6h/24h cooldowns |
+| `core/limiter.py` | Anti-spam burst limiter + 5-hour rolling & weekly token/autonomous quotas (`authorize_ai_request`, `get_user_quota_status`) |
+| `core/groq_client.py` | Groq failover (`openai/gpt-oss-20b`, `120b` w/ `reasoning_effort="low"`, `max_tokens >= 1024`, 404 dead-model cache) |
+| `core/agent.py`, `core/agent_runtime/` | Main chat ReAct agent (`runner.py`, `helpers.py`, `model_config.py`, `groq_fallback.py`, `post_processors.py`, `distill_hooks.py`, `prompt_modules/core_rules.py`) |
+| `core/local_brain.py`, `core/tool_router.py`, `core/tools.py` | Tier-1 `$0` NLU, context-aware dynamic tool router, tool builders (`tools_productivity.py`, `tools_web_docs.py`) |
+| `core/skills/`, `core/critic_loop.py`, `core/self_healing_dom.py`, `core/student_model.py` | Voyager `$0` skill replay, Critic quality guard, self-healing DOM store, Student LoRA cascade (`core/student/`) |
+| `core/action_confirm.py`, `core/web_session_memory.py`, `core/web_hygiene.py`, `core/speculative_cache.py` | Action confirmation facade, 2h web session memory, edge-first pacing/cache, pre-warmed radar cache |
+| `core/scheduler.py`, `core/language_policy.py`, `core/api_usage_tracker.py`, `core/self_hosted_models.py` | Proactive scheduler, language guard, API usage counters, self-hosted model toggles |
 
-### Android Companion (`android-app/src/ai/vora/a3mely/`) & Server Bridge (`phone/`)
-- `A3melyWebAppActivity.java` — Main Launcher WebView hosting live PWA, `DownloadListener` + `/download/*.apk` external intent, `onShowFileChooser`, `onPause()` WebView timer freeze when not in call, `notifyApkUpdate` JS bridge.
-- `BridgeService.java` — Foreground service with adaptive low-battery/data polling (`350ms` active -> `4s` screen-on idle -> `15-45s` screen-off/power-save), `isNetworkAvailable()` offline guard, adaptive heartbeat (`90s`/`5m`), 15s idle `focusLockGuardLoop`, and background native APK update notifications (`GET /api/device/apk-version`).
-- `FloatingVoiceService.java` — Native overlay Call Capsule matching `.vc-pill-bar` (vector mic orb with idle/running/muted states, `⋮⋮` drag grip + freely draggable from grip/orb/pill, `FLAG_KEEP_SCREEN_ON`).
-- `A3melyScreenAgentService.java` — Deep Accessibility UI tree, gestures, PIN unlock, `free_ram` (`GLOBAL_ACTION_RECENTS` + clear all), and universal search-bar typing (1.25s `EditText` polling + tap fallback + `Clipboard + ACTION_PASTE`).
-- `TapRippleOverlay.java` — Modern Figma/Skydive curved gliding AI mouse cursor + dual-ring click wave using `TYPE_ACCESSIBILITY_OVERLAY` (`FLAG_NOT_TOUCHABLE`).
-- `DeviceExecutor.java` + `DeviceMediaCalendarHelper.java` + `DeviceFilesHelper.java` + `DeviceSmsContactsHelper.java` + `UiMacroExecutor.java` + `PhoneNotesHelper.java` + `BackgroundTaskRunner.java` — Hardware/media/files/SMS/notes/macros.
-- `phone/android_bridge.py` + `phone/firebase_relay.py` + `phone/tools/` — Device auth, `/api/device/poll`, `/api/device/apk-version`, `LATEST_APK_VERSION`.
+### B. Autonomous Device Control & Real-Time Voice (`core/`, `voice/`)
 
-### Windows PC Companion (`desktop-tauri/`, `pc/`, `pc-agent/`)
-- `desktop-tauri/src-tauri/src/` — Tauri v2 Rust native app (`win_uia_com.rs`, `win_uia.rs`, `win_workspace.rs`, `win_notes_clip.rs`, `win_alarms.rs`, `win_web_edge.rs`, `config.rs`, `lib.rs`).
-- `pc/` — `pc_bridge.py`, `device_orchestrator.py`, `firebase_relay.py`, `pc_ui.py` (`< 400` lines each).
+| Path | Responsibility |
+|---|---|
+| `core/autonomous_device_executor.py` | Unified Android & Windows autonomous task facade + live mid-task steering (`inject_user_steering`) & emergency abort |
+| `core/streaming_ui_loop.py` | Observe → Act → Verify streaming loop, `ever_verified` visual done confirmation, `[AUTO-TURN/LLM/EXEC]` diagnostics |
+| `core/autonomous_brain.py` | Line-command GUI decider (`gemini-3.5-flash-lite` first, `THINKING_HEADROOM=1536`, exact user text & immediate-stop rules) |
+| `core/fast_decision_layer.py`, `core/freefall_commands.py`, `core/freefall_instant.py`, `core/freefall_recovery.py`, `core/som_annotator.py` | Tier-0 instant commands, Tier-1 direct UI resolver, line parser, safety gate, recovery tracker, Set-of-Mark screenshot badges |
+| `core/voice_call_ws.py`, `voice_call_protocol.py`, `voice_call_steering.py` | Normal Voice Call (`WS /api/web/call/live`), 350ms instant VAD, `MidTaskVoiceListener` (live mic steering during `tool_busy`) |
+| `core/voice_call_tools.py`, `voice_call_executors.py`, `voice_call_mobile.py`, `voice_call_media.py`, `voice_call_prompts.py` | Parallel `asyncio.gather` voice tools, device/web/media executors, silent-by-default prompt |
+| `core/study_live_ws.py`, `study_live_protocol.py`, `study_tools.py`, `study_prompts.py`, `study_memory.py`, `study_vision_sync.py`, `study_voice_fallback.py`, `study_voice_stt.py` | Live Study Room WebSocket, whiteboard tools, `StudyPcmVadBuffer` & multi-tier STT (Groq Whisper → Gemini → local) |
+| `voice/local_stt.py` | Local CPU `faster-whisper` (`base`, `int8`, `ar`), decodes RIFF WAV via `wave`+`numpy` directly (bypasses PyAV) |
+
+### C. Web PWA Backend & Frontend (`core/web_*`, `web-app/`)
+
+| Path | Responsibility |
+|---|---|
+| `core/web_api.py`, `core/web_chat_stream.py` | Main `/api/web/*` router (`/chat`, `/chat/stream` SSE, `/quota`, `/threads`, `/upload`) |
+| `core/web_auth.py`, `core/web_security.py`, `core/web_devices_api.py` | Email/password `scrypt` auth, HMAC-SHA256 tokens, rate limiter, Telegram-free device pairing/status |
+| `core/web_threads.py`, `core/web_share.py`, `core/web_uploads.py`, `core/web_file_parser.py`, `core/web_bot_adapter.py` | Cloud-synced threads, public share links, multi-file parser (PDF/DOCX/XLSX/IMG), Telegram-to-Web adapter |
+| `core/web_dashboard_api.py`, `core/web_proactive_api.py`, `core/web_telemetry.py`, `core/web_telemetry_api.py` | Tasks/reminders/monitors API, proactive alerts, internal telemetry & flags |
+| `web-app/index.html`, `web-app/version.json`, `web-app/server.ts` | PWA shell (public Admin panel removed; 5h+weekly Quota card in Settings), version manifest, CSP headers |
+| `web-app/js/app.js`, `ui.js`, `api.js`, `auth-modal.js`, `quota-card.js` | Bootstrap, Settings view persistence across refresh, auto-recovering connection pill, auth modal, token quota bars |
+| `web-app/js/chat.js`, `chat-bubbles.js`, `chat-suggestions.js`, `chat-extras.js`, `chat-share-export.js`, `threads.js`, `attachments.js` | Thread-bound SSE chat, auto-grow BiDi composer (`240px`), welcome-only suggestions, share/export |
+| `web-app/js/call/voice-call.js`, `call-template.js`, `call-actions.js`, `study/audio-engine.js`, `study/room.js` | Floating Voice Call HUD (`SILENT_TEXT_REPLY=true`, `runningWatchdog`), Clean Silence Tail mic engine, Study Room UI |
+| `web-app/js/devices.js`, `device-pills.js`, `proactive.js` | Device status/pairing, persistent Settings tab, Android update bridge trigger |
+| `web-app/css/` | `tokens.css`, `layout.css`, `chat.css` (6px arrowless scrollbar), `components.css`, `brand-identity.css`, `voice-call.css`, `study-room.css` |
+
+### D. Features, Knowledge, Handlers & Training (`features/`, `knowledge/`, `handlers/`, `training/`)
+
+| Path | Responsibility |
+|---|---|
+| `features/` — **Documents & Media** | `publication_pdf_builder.py`, `rich_pdf_maker.py`, `pdf_editor.py`, `pdf_structurer.py`, `pdf_merger.py`, `images_to_pdf.py`, `docx_maker.py`, `cv_builder.py`, `doc_exporter.py`, `doc_scanner.py`, `image_ocr.py`, `video_downloader.py`, `video_montage.py`, `qr_maker.py`, `file_compressor.py`, `format_converter.py` |
+| `features/` — **Web, Search & Automation** | `cloud_web_reader.py`, `live_search_engines.py`, `live_article_reader.py`, `deep_research.py`, `browser_agent.py`, `playwright_navigator.py`, `playwright_interactive.py`, `web_session_agent.py`, `web_hitl_handoff.py`, `web_cookie_store.py`, `secure_login_vault.py`, `lexmount_client.py`, `web_workflows.py`, `proactive_web_monitor.py`, `vision_screen_agent.py`, `vision_macro_engine.py` |
+| `features/` — **Productivity & Life** | `exam_coach.py`, `study_planner.py`, `flashcards.py`, `quiz_maker.py`, `smart_summarizer.py`, `pomodoro.py`, `goal_agent.py`, `freelance_radar.py`, `job_apply_engine.py`, `price_hunter.py`, `price_watchdog.py`, `bills_splitter.py`, `med_tracker.py`, `habits.py`, `daily_negotiator.py`, `islamic_hub.py`, `weather_service.py`, `gold_currency.py`, `user_dossier.py`, `smart_profile.py` |
+| `knowledge/` | `semantic_memory_graph.py`, `custom_personas.py`, `episodic_consolidation.py` (`episodic/`), `fts_store.py`, `style_learner.py`, `feedback_trainer.py`, `intent_miner.py`, `distillation/` (LoRA flywheel & exporter) |
+| `handlers/` | `bot_callbacks.py`, `bot_feature_handlers.py`, `bot_media_handlers.py`, `islamic_habit_handlers.py`, `ui_views.py` |
+| `training/` | `eval_suite.py`, `colab_train_a3mely.ipynb`, `kaggle/` (LoRA training notebooks) |
+
+### E. Android & Windows Companion Apps (`android-app/`, `phone/`, `desktop-tauri/`, `pc/`)
+
+| Path | Responsibility |
+|---|---|
+| `android-app/.../A3melyWebAppActivity.java` | Main Launcher WebView, `DownloadListener` + `/download/*.apk` external intent, `onShowFileChooser`, `onPause()` WebView freeze when idle, `notifyApkUpdate` bridge |
+| `android-app/.../BridgeService.java` | Low-battery/data adaptive polling (`350ms` active → `4s` screen-on → `15-45s` screen-off), `isNetworkAvailable()` guard, adaptive heartbeat (`90s`/`5m`), 15s idle `focusLockGuardLoop`, native APK update notifications |
+| `android-app/.../FloatingVoiceService.java` | Floating Call Capsule matching `.vc-pill-bar` (vector mic orb, `⋮⋮` drag grip + freely draggable, `FLAG_KEEP_SCREEN_ON`) |
+| `android-app/.../A3melyScreenAgentService.java` | Accessibility UI tree, gestures, PIN unlock, `free_ram`, universal search-bar typing (1.25s `EditText` polling + tap + `ACTION_PASTE`) |
+| `android-app/.../TapRippleOverlay.java` | Modern Figma/Skydive curved gliding AI mouse cursor + dual-ring click wave via `TYPE_ACCESSIBILITY_OVERLAY` (`FLAG_NOT_TOUCHABLE`) |
+| `android-app/.../DeviceExecutor.java` + Helpers | `DeviceMediaCalendarHelper`, `DeviceFilesHelper`, `DeviceSmsContactsHelper`, `UiMacroExecutor`, `PhoneNotesHelper`, `BackgroundTaskRunner` |
+| `phone/` | `android_bridge.py` (`LATEST_APK_VERSION`, `/api/device/poll`, `/api/device/apk-version`), `firebase_relay.py`, `tools/` |
+| `desktop-tauri/src-tauri/src/` | Native Rust COM UIA (`win_uia_com.rs`, `win_uia.rs`), workspace/notes/alarms/web (`win_*.rs`), `config.rs`, `lib.rs` |
+| `pc/` | `pc_bridge.py`, `device_orchestrator.py`, `firebase_relay.py`, `pc_ui.py` (all `< 400` lines) |
 
 ---
 
 ## 3. Device Action Catalogs
 
-| Platform | Key Actions |
+| Platform | Supported Actions |
 |---|---|
 | **Android (`DeviceExecutor.java`)** | `screen_read`, `screen_automate`, `screen_capture`, `open_and_read`, `unlock_phone`, `open_app`, `find_apps`, `list_apps`, `open_url`, `web_read`, `web_login`, `web_interact`, `web_hitl_handoff`, `set_alarm`, `dismiss_alarm`, `get_alarms`, `set_timer`, `save_note`/`list_notes`/`read_note`/`delete_note`, `files_*`, `contacts_search`, `sms_read`/`sms_send`, `dial`, `flashlight`, `ringer`, `vol_up`/`vol_down`/`media_control`, `free_ram`, `find_phone`, `lock_phone`, `focus_lock`/`focus_unlock`, `clipboard`, `status`, `ui_macro` |
 | **Windows PC (`desktop-tauri` / `pc`)** | `app_launch`, `app_close`, `apps_list`, `windows_list`, `window_control`, `media_control`, `capture_screen`, `mouse_action`, `type_text`, `press_keys`, `uia_read`, `uia_automate`, `web_open`, `web_read`, `web_hitl_handoff`, `alarm_set`/`timer_set`, `notes_action`, `files_*`, `clipboard_*`, `system_stats`, `lock`/`sleep`/`shutdown`/`restart`, `self_update` |
@@ -82,34 +113,36 @@
 
 ## 5. Non-Negotiable Invariants & Engineering Guardrails
 
-1. **5-Place APK Version Bump (ONLY when editing `android-app/`):** Update ALL 5 together: `android-app/AndroidManifest.xml` (`versionCode`/`versionName`), `BridgeService.java` (`APP_VERSION_CODE`), `A3melyWebAppActivity.java` (`APP_VERSION_CODE`), `MainActivity.java` (`info.put("ver", N)`), and `phone/android_bridge.py` (`LATEST_APK_VERSION`).
-2. **Pure Android SDK 34 Java & D8 Safety:** ZERO `androidx.*` imports. Target `javac -g:none --release 11` + `d8 --min-api 26`. **NEVER put an anonymous inner class (`new Runnable() {}`) inside a `static class`** — D8 8.2.2 crashes with NPE on `$StaticInner$1.class` (have the static class `implements Runnable` instead). Use `TYPE_ACCESSIBILITY_OVERLAY` (NOT `TYPE_APPLICATION_OVERLAY`) from `AccessibilityService` contexts.
-3. **Play Protect & Defender Zero-Risk:** NEVER add `BIND_NOTIFICATION_LISTENER_SERVICE` or `BIND_ACCESSIBILITY_SERVICE` to `AndroidManifest.xml`. On Windows, NEVER use `SetWindowsHookEx`, `WH_KEYBOARD`, `pynput`, `keyboard`, `WriteProcessMemory`, `CreateRemoteThread`, or UPX.
+1. **5-Place APK Version Bump (ONLY when editing `android-app/`):** Update ALL 5 together: `android-app/AndroidManifest.xml`, `BridgeService.java`, `A3melyWebAppActivity.java`, `MainActivity.java`, and `phone/android_bridge.py` (`LATEST_APK_VERSION`).
+2. **Pure Android SDK 34 Java & D8 Safety:** ZERO `androidx.*` imports. Target `javac -g:none --release 11` + `d8 --min-api 26`. **NEVER nest an anonymous class (`new Runnable() {}`) inside a `static class`** (D8 8.2.2 NPE on `$StaticInner$1.class` — have the static class `implements Runnable`). Use `TYPE_ACCESSIBILITY_OVERLAY` (not `TYPE_APPLICATION_OVERLAY`) from `AccessibilityService`.
+3. **Play Protect & Windows Defender Safety:** NEVER add `BIND_NOTIFICATION_LISTENER_SERVICE` or `BIND_ACCESSIBILITY_SERVICE` to `AndroidManifest.xml`. On Windows, NEVER use `SetWindowsHookEx`, `WH_KEYBOARD`, `pynput`, `keyboard`, `WriteProcessMemory`, `CreateRemoteThread`, or UPX.
 4. **4-Place Tauri Desktop Bump & 3-Place ACL (when editing `desktop-tauri/`):** Bump `config.rs`, `build_desktop_tauri.yml`, `pc/pc_bridge.py`, `pc/pc_ui.py`. Register every new `#[tauri::command]` in `lib.rs`, `build.rs`, `permissions/allow-a3mely-commands.json`, and `BRIDGE_INIT_JS`.
-5. **Universal Zero-Anchoring & Clean UI:** NEVER hardcode specific websites, subjects, or user examples in prompts/logic. NEVER use raw emoji stickers in UI (use SVG icons). Never expose internal jargon/paths/URLs in user replies.
-6. **Language Priority (`core_rules.py`):** If a user message contains **ANY Arabic words/question** (even attached to pasted English text/code), reply in natural Egyptian Arabic keeping technical terms in English. Only reply purely in English if the ENTIRE message has zero Arabic or requests an English deliverable.
-7. **AI Keys, Models & Quotas (`api_key_pool.py`, `autonomous_brain.py`, `groq_client.py`):**
-   - `AQ.*` AI Studio keys work with standard `genai.Client(api_key=key)` — **NEVER pass `vertexai=True`** (causes 403 `aiplatform.googleapis.com` disabled).
-   - Keep `gemini-3.5-flash-lite` FIRST in `_get_fast_decider_model_chain()` (sub-second TTFT; `gemini-4-hydrogen` takes >12s and has 20/day Free Tier limit). Keep `THINKING_HEADROOM = 1536`, 6h cooldown on `PerDay`/`limit: 0`, and never retry already-cooled keys in the same loop.
-   - Groq only has `openai/gpt-oss-20b` & `120b` (NOT `llama-3.3-70b-versatile` -> 404); pass `reasoning_effort="low"` and `max_completion_tokens >= 1024` for `gpt-oss-*`.
-8. **Voice Call & Steering (`voice_call_ws.py`, `voice_call_steering.py`, `voice-call.js`, `audio-engine.js`):**
-   - Keep `SILENT_TEXT_REPLY = true`, `END_SENSITIVITY_HIGH`, `silenceDurationMs: 350`, `START_OF_ACTIVITY_INTERRUPTS`, `audio_pause_until = 0.0`, and Clean Digital Silence Tail in `audio-engine.js`.
-   - Route `tool_busy` mic PCM through `MidTaskVoiceListener` (`rms_threshold=920`, `min_speech_sec=0.42s`, filter standalone `"شكراً"`/`"thanks"` knock hallucinations).
-   - Keep `runningWatchdog` in `voice-call.js` and auto-retrying `/health` in `ui.js`.
-9. **Web App Security, CSS & DOM Hygiene:**
-   - Run `node --check` on edited `web-app/js/**/*.js`. Never interpolate untrusted strings into `innerHTML` (use `textContent`). Keep public Admin panel removed from `web-app/index.html`.
-   - Strict logout/account-switch cleanup (`a3mely_web_threads_v1`, `a3mely_active_thread_id`, `a3mely_deleted_thread_ids_v1`), no silent guest downgrade on `401`, thread-bound streaming (`originThreadId`), idempotent retries.
-   - **Chromium Scrollbars:** NEVER set `scrollbar-width` outside `@supports not selector(::-webkit-scrollbar)` (Chrome 121+ ignores `::-webkit-scrollbar` otherwise); hide `::-webkit-scrollbar-button`.
-   - **BiDi Composer:** Keep `dir="auto"` + `unicode-bidi: plaintext` with `.composer-input:placeholder-shown { direction: rtl; text-align: right; }`.
-   - **Strict `< 500` Line Files (test-enforced):** `core/autonomous_brain.py`, `core/voice_call_ws.py`, `core/voice_call_executors.py`, `core/voice_call_protocol.py`, `core/voice_call_tools.py`, `core/voice_call_prompts.py`, `web-app/js/call/voice-call.js`.
-10. **Startup & Runtime Hygiene (`app.py`):** Guard `if not scheduler.running: scheduler.start()`, shut down `scheduler` & cancel pending tasks in `finally:`, wrap `_register_commands` in `try/except`, and keep the `sys.unraisablehook` filter for Python 3.12 `BaseEventLoop.__del__` fd `-1`.
+5. **Facade Dynamic Lookup & Adaptive Fallbacks:** Sub-modules behind facades (`core/agent.py`, `features/freelance_radar.py`, `phone/android_tools.py`) must resolve patchable collaborators dynamically. Always provide multi-source fallbacks; never hardcode brittle single-path assumptions.
+6. **Social Anti-Ban & Privacy:** Never allow `browse_website_via_phone(mode="edit")` on Facebook/Instagram/TikTok/X/Snapchat. Keep all repos/datasets strictly private. Never put bare Secure Login Portal URLs in LLM prompts (always call `secure_website_login_and_read`).
+7. **Universal Solutions & Clean UI:** NEVER anchor prompts/logic to a single user example, site, or subject. NEVER use raw emoji stickers in UI (use SVG icons). Never expose internal filenames/selectors/jargon in user replies.
+8. **Arabic Language Priority (`core_rules.py`):** If a user message contains **ANY Arabic words/question** (even attached to pasted English text/code), reply in natural Egyptian Arabic keeping technical terms in English. Only reply purely in English if the entire message has zero Arabic or requests an English deliverable.
+9. **AI Keys, Models & Quotas (`api_key_pool.py`, `autonomous_brain.py`, `groq_client.py`):**
+   - `AQ.*` AI Studio keys work with standard `genai.Client(api_key=key)` — **NEVER pass `vertexai=True`** (403 `aiplatform.googleapis.com` disabled).
+   - Keep `gemini-3.5-flash-lite` FIRST in `_get_fast_decider_model_chain()`, `THINKING_HEADROOM = 1536`, 6h cooldown on `PerDay`/`limit: 0`, and never retry already-cooled keys in the same loop.
+   - Groq uses `("openai/gpt-oss-20b", "openai/gpt-oss-120b")` (NOT `llama-3.3-70b-versatile` → 404); pass `reasoning_effort="low"` and `max_completion_tokens >= 1024`.
+10. **Voice Call & Steering (`voice_call_ws.py`, `voice_call_steering.py`, `voice-call.js`, `audio-engine.js`):**
+    - Keep `SILENT_TEXT_REPLY = true`, `END_SENSITIVITY_HIGH`, `silenceDurationMs: 350`, `START_OF_ACTIVITY_INTERRUPTS`, `audio_pause_until = 0.0`, and Clean Digital Silence Tail in `audio-engine.js`.
+    - Route `tool_busy` mic PCM through `MidTaskVoiceListener` (`rms_threshold=920`, `min_speech_sec=0.42s`, filter standalone `"شكراً"`/`"thanks"` knock hallucinations).
+    - Keep `runningWatchdog` in `voice-call.js` and auto-retrying `/health` in `ui.js`.
+11. **Web App Security, CSS & DOM Hygiene:**
+    - Run `node --check` on edited JS. Never interpolate untrusted strings into `innerHTML` (use `textContent`). Keep public Admin panel removed from `web-app/index.html`.
+    - Clear all thread/account keys on logout/switch; no silent guest downgrade on `401`; thread-bound streaming (`originThreadId`); idempotent retries.
+    - **Chromium Scrollbars:** Wrap `scrollbar-width` inside `@supports not selector(::-webkit-scrollbar)` and hide `::-webkit-scrollbar-button`.
+    - **BiDi Composer:** Keep `dir="auto"` + `unicode-bidi: plaintext` with `.composer-input:placeholder-shown { direction: rtl; text-align: right; }`.
+    - **Test-Enforced `< 500` Line Files:** `core/autonomous_brain.py`, `core/voice_call_ws.py`, `core/voice_call_executors.py`, `core/voice_call_protocol.py`, `core/voice_call_tools.py`, `core/voice_call_prompts.py`, `web-app/js/call/voice-call.js`.
+12. **Startup & Runtime Hygiene (`app.py`):** Guard `if not scheduler.running: scheduler.start()`, shut down `scheduler` & cancel pending tasks in `finally:`, wrap `_register_commands` in `try/except`, and keep the `sys.unraisablehook` filter for Python 3.12 `BaseEventLoop.__del__` fd `-1`.
 
 ---
 
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Fast Core + Voice + Autonomous + Integrity suite (41 tests, ~4s)
+# 1. Core + Voice + Autonomous + Integrity suite (41 tests, ~4s)
 python3 -m compileall -q app.py core features phone pc voice && \
 python3 -m unittest tests/test_voice_call.py tests/test_control_overhaul.py tests/test_freefall_control.py tests/test_study_live_resilience.py tests/test_study_voice_fallback.py tests/test_repo_integrity.py -v
 
