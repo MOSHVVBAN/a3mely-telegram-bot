@@ -124,11 +124,14 @@ export function renderSuggestionsBar(messages = null) {
   if (!sugWrap) return;
   const body = document.getElementById('chat-view-body');
   const isEmpty = body ? body.classList.contains('is-empty') : !(messages && messages.length);
-  const items = isEmpty
-    ? activeSuggestions
-    : buildContextualSuggestions(messages || getActiveThread()?.messages || []);
   sugWrap.innerHTML = '';
-  sugWrap.classList.toggle('is-contextual', !isEmpty);
+  sugWrap.classList.remove('is-contextual');
+  if (!isEmpty) {
+    sugWrap.style.display = 'none';
+    return;
+  }
+  sugWrap.style.display = '';
+  const items = activeSuggestions;
   items.forEach((raw) => {
     const clean = String(raw || '').replace(/^[^\u0600-\u06FFa-zA-Z0-9]+/, '').trim();
     if (!clean) return;

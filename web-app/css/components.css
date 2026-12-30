@@ -190,6 +190,10 @@
   text-align: start;
 }
 .composer-input::placeholder { color: var(--text-muted); }
+.composer-input:placeholder-shown {
+  direction: rtl;
+  text-align: right;
+}
 
 .composer-toolbar {
   display: flex;
