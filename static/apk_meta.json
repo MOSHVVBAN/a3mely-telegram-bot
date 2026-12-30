@@ -1,8 +1,8 @@
 {
-  "version_code": 93,
-  "version_name": "93.0",
+  "version_code": 94,
+  "version_name": "94.0",
   "size_bytes": 242635,
-  "sha256": "c6800a64d502d1af66ac19bf49e40ca48c1c88614b20f29747a9af60ae161497",
+  "sha256": "bb77d7193cf439e25714da6c1f7c249e56f4035d794da1b3280f6eb2e80e56f7",
   "cert_sha256": "2be1089ef8bcccce2a2d75cb859e3f7ff0829252261058decc7054deed0158a9",
-  "built_at": 1798669036
+  "built_at": 1798669147
 }
