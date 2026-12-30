@@ -75,13 +75,33 @@ let sending = false;
 let activeAbort = null;
 const messageQueue = [];
 let pendingInterruptItem = null;
+let pendingChoiceItem = null;
+
+function hideQueueChoiceBar() {
+  pendingChoiceItem = null;
+  const bar = document.getElementById('queue-choice-bar');
+  if (bar) bar.hidden = true;
+}
+
+function showQueueChoiceBar(item) {
+  pendingChoiceItem = item;
+  const bar = document.getElementById('queue-choice-bar');
+  const lbl = document.getElementById('queue-choice-label');
+  if (!bar) {
+    enqueueItem(item.text, item.files);
+    return;
+  }
+  const preview = (item.text || 'مرفق').slice(0, 38);
+  if (lbl) lbl.textContent = `اعملي شغال حالياً — تحب تعمل إيه في «${preview}»؟`;
+  bar.hidden = false;
+}
 
 function syncBusySendActions() {
-  const wrap = document.getElementById('busy-send-actions');
-  if (!wrap) return;
-  const input = document.getElementById('chat-input');
-  const hasDraft = Boolean((input?.value || '').trim() || getPendingFiles().length);
-  wrap.hidden = !(sending && hasDraft);
+  if (!sending && pendingChoiceItem) {
+    const item = pendingChoiceItem;
+    hideQueueChoiceBar();
+    sendTextWithAttachment(item.text, item.files || []);
+  }
 }
 
 function renderQueueTray() {
@@ -829,10 +849,15 @@ export async function triggerSend(overrideText = null, { mode = 'auto' } = {}) {
   if (input && overrideText === null) input.value = '';
   clearAttachment();
   if (sending) {
+    const item = { id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text: rawText, files };
     if (mode === 'interrupt') {
-      interruptAndSendItem({ id: `int_${Date.now()}`, text: rawText, files });
-    } else {
+      hideQueueChoiceBar();
+      interruptAndSendItem(item);
+    } else if (mode === 'queue') {
+      hideQueueChoiceBar();
       enqueueItem(rawText, files);
+    } else {
+      showQueueChoiceBar(item);
     }
     return;
   }
@@ -886,12 +911,12 @@ export function bindChatComposer() {
   document.getElementById('new-chat-btn')?.addEventListener('click', () => {
     messageQueue.length = 0;
     pendingInterruptItem = null;
+    hideQueueChoiceBar();
     renderQueueTray();
     activeAbort?.abort();
     createNewThread();
     switchView('chat');
     renderWelcomeAndHistory([]);
-    syncBusySendActions();
     input?.focus();
   });
 
@@ -899,9 +924,24 @@ export function bindChatComposer() {
     window.matchMedia?.('(pointer: coarse)')?.matches ||
     /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
 
-  input?.addEventListener('input', syncBusySendActions);
-  document.getElementById('queue-send-btn')?.addEventListener('click', () => triggerSend(null, { mode: 'queue' }));
-  document.getElementById('interrupt-send-btn')?.addEventListener('click', () => triggerSend(null, { mode: 'interrupt' }));
+  document.getElementById('queue-choice-wait')?.addEventListener('click', () => {
+    const item = pendingChoiceItem;
+    hideQueueChoiceBar();
+    if (item) enqueueItem(item.text, item.files || []);
+  });
+  document.getElementById('queue-choice-now')?.addEventListener('click', () => {
+    const item = pendingChoiceItem;
+    hideQueueChoiceBar();
+    if (item) interruptAndSendItem(item);
+  });
+  document.getElementById('queue-choice-cancel')?.addEventListener('click', () => {
+    const item = pendingChoiceItem;
+    hideQueueChoiceBar();
+    if (item?.text && input && !input.value.trim()) {
+      input.value = item.text;
+      input.focus();
+    }
+  });
 
   sendBtn?.addEventListener('click', () => {
     if (sending && activeAbort) {

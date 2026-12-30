@@ -126,6 +126,14 @@
 
           <div class="composer-wrap">
             <div class="composer-card" id="composer-card">
+              <div class="queue-choice-bar" id="queue-choice-bar" hidden>
+                <span class="queue-choice-label" id="queue-choice-label">اعملي شغال حالياً — تحب تعمل إيه؟</span>
+                <div class="queue-choice-btns">
+                  <button type="button" class="busy-act-btn" id="queue-choice-wait">أضف للطابور (استنى يخلص)</button>
+                  <button type="button" class="busy-act-btn is-interrupt" id="queue-choice-now">وقّف وابعت دلوقتي</button>
+                  <button type="button" class="queue-item-btn is-rm" id="queue-choice-cancel" title="إلغاء">×</button>
+                </div>
+              </div>
               <div class="chat-queue-tray" id="chat-queue-tray" hidden></div>
               <div class="attach-preview" id="attach-preview">
                 <div class="attach-chips" id="attach-chips"></div>
@@ -176,10 +184,6 @@
                   <button type="button" class="persona-chip-btn" id="persona-mode-btn" title="تغيير أسلوب الرد (عام / مبرمج / مذاكرة / مختصر)">عام</button>
                 </div>
                 <div class="toolbar-group">
-                  <div class="busy-send-actions" id="busy-send-actions" hidden>
-                    <button type="button" class="busy-act-btn" id="queue-send-btn" title="أضف للطابور ويتبعت أول ما يخلص">+ للطابور</button>
-                    <button type="button" class="busy-act-btn is-interrupt" id="interrupt-send-btn" title="وقّف الرد الحالي وابعت دي فوراً">وقّف وابعت</button>
-                  </div>
                   <button type="button" class="ghost-icon-btn" id="voice-btn" data-feature="voice_input" title="إدخال صوتي">
                     <svg class="ico" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
                   </button>

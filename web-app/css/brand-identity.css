@@ -861,14 +861,34 @@
   color: #ef4444;
 }
 
-.busy-send-actions {
-  display: inline-flex;
+.queue-choice-bar {
+  display: flex;
   align-items: center;
-  gap: 5px;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--brand-gradient-soft);
+  border: 1px solid rgba(0, 112, 243, 0.28);
+  animation: attachPopIn 0.14s ease;
 }
 
-.busy-send-actions[hidden] {
+.queue-choice-bar[hidden] {
   display: none !important;
+}
+
+.queue-choice-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.queue-choice-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .busy-act-btn {
