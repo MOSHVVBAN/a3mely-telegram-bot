@@ -93,7 +93,8 @@ def build_voice_call_router() -> APIRouter:
             await websocket.close(code=4401, reason="Unauthorized")
             return
 
-        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        from core.api_key_pool import get_gemini_api_key
+        api_key = get_gemini_api_key("live")
         if not api_key:
             await websocket.accept()
             await websocket.send_json({"type": "error", "message": "مفتاح Gemini غير متوفر على السيرفر"})

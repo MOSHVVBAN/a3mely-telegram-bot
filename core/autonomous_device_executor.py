@@ -84,6 +84,10 @@ async def run_autonomous_mobile_task(
     clean_goal = (goal or "").strip()
     if not clean_goal:
         return False, "حدد المطلوب تنفيذه على الموبايل."
+    from core.limiter import check_user_daily_quota
+    ok_q, q_msg = check_user_daily_quota(user_id, kind="autonomous", consume=True)
+    if not ok_q:
+        return False, q_msg
     from phone.android_bridge import send_command_to_phone
 
     trace = ControlTrace(platform="Android", goal=clean_goal)
@@ -199,6 +203,10 @@ async def run_autonomous_pc_task(
     clean_goal = (goal or "").strip()
     if not clean_goal:
         return False, "حدد المطلوب تنفيذه على الكمبيوتر."
+    from core.limiter import check_user_daily_quota
+    ok_q, q_msg = check_user_daily_quota(user_id, kind="autonomous", consume=True)
+    if not ok_q:
+        return False, q_msg
     from pc.pc_bridge import send_command_to_pc
 
     trace = ControlTrace(platform="Windows Desktop (UIA)", goal=clean_goal)

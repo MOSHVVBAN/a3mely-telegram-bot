@@ -15,6 +15,7 @@ import re
 import time
 from typing import Any
 
+from core.api_key_pool import get_gemini_api_key, get_groq_api_key, iter_gemini_api_keys, report_key_error
 from core.freefall_commands import parse_freefall_lines
 
 logger = logging.getLogger("a3mely.autonomous_brain")
@@ -297,7 +298,7 @@ def plan_task_roadmap_sync(
         f"GOAL: {goal}\nHISTORY:\n" + ("\n".join((history or [])[-5:]) if history else "(none)") + "\n"
         f"CURRENT_SCREEN:\n{(screen_text or '')[:3200]}"
     )
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    api_key = get_gemini_api_key("planner")
     if api_key:
         try:
             from google.genai import types
@@ -345,7 +346,7 @@ def decide_next_ui_action_sync(
     global _LAST_GOOD_DECIDER_MODEL
     sys_prompt = build_freefall_system_prompt(platform)
 
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    api_key = get_gemini_api_key("decider")
     if api_key:
         try:
             import base64
@@ -398,7 +399,7 @@ def decide_next_ui_action_sync(
         except Exception as exc:
             logger.debug("fast decider genai init failed: %s", exc)
 
-    if os.getenv("GROQ_API_KEY", "").strip():
+    if get_groq_api_key():
         try:
             from core.groq_client import groq_chat_sync
 
@@ -442,51 +443,42 @@ def stream_next_ui_action_chunks(prompt: str, *, image_b64: str = "", mime: str 
     """Yield raw text deltas from Gemini `generate_content_stream` with HTTP 400 thinking retry."""
     global _LAST_GOOD_DECIDER_MODEL
     sys_prompt = build_freefall_system_prompt(platform)
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if api_key:
+    api_keys = iter_gemini_api_keys()
+    if api_keys:
         try:
             import base64
             from google.genai import types
-
-            client = _get_genai_client(api_key)
             contents: Any = prompt
             if image_b64:
-                try:
-                    contents = [types.Part.from_bytes(data=base64.b64decode(image_b64), mime_type=mime or "image/jpeg"), prompt]
-                except Exception:
-                    contents = prompt
+                try: contents = [types.Part.from_bytes(data=base64.b64decode(image_b64), mime_type=mime or "image/jpeg"), prompt]
+                except Exception: contents = prompt
             chain = list(_get_fast_decider_model_chain())
             if _LAST_GOOD_DECIDER_MODEL in chain:
-                chain.remove(_LAST_GOOD_DECIDER_MODEL)
-                chain.insert(0, _LAST_GOOD_DECIDER_MODEL)
+                chain.remove(_LAST_GOOD_DECIDER_MODEL); chain.insert(0, _LAST_GOOD_DECIDER_MODEL)
             for model_name in chain:
-                yielded = False
                 cfg = _build_gemini_config(types, model_name, system_instruction=sys_prompt, max_tokens=200)
-                stream_fn = getattr(client.models, "generate_content_stream", None)
-                for attempt in range(2):
-                    try:
-                        cur_cfg = cfg if attempt == 0 else types.GenerateContentConfig(system_instruction=sys_prompt, max_output_tokens=200)
-                        it = stream_fn(model=model_name, contents=contents, config=cur_cfg) if stream_fn else [client.models.generate_content(model=model_name, contents=contents, config=cur_cfg)]
-                        for chunk in it:
-                            txt = _extract_chunk_text(chunk)
-                            if txt:
-                                yielded = True
-                                yield txt
-                        if yielded:
-                            _LAST_GOOD_DECIDER_MODEL = model_name
-                            return
-                        break
-                    except Exception as exc:
-                        if yielded:
-                            return
-                        if attempt == 0 and "400" in str(exc) and getattr(cfg, "thinking_config", None) is not None:
-                            continue
-                        _mark_model_issue(model_name, exc)
-                        logger.warning("stream decider %s failed: %s", model_name, exc)
-                        break
+                for cur_key in iter_gemini_api_keys(model_name):
+                    yielded, client = False, _get_genai_client(cur_key)
+                    stream_fn = getattr(client.models, "generate_content_stream", None)
+                    for attempt in range(2):
+                        try:
+                            cur_cfg = cfg if attempt == 0 else types.GenerateContentConfig(system_instruction=sys_prompt, max_output_tokens=200)
+                            it = stream_fn(model=model_name, contents=contents, config=cur_cfg) if stream_fn else [client.models.generate_content(model=model_name, contents=contents, config=cur_cfg)]
+                            for chunk in it:
+                                txt = _extract_chunk_text(chunk)
+                                if txt: yielded = True; yield txt
+                            if yielded: _LAST_GOOD_DECIDER_MODEL = model_name; return
+                            break
+                        except Exception as exc:
+                            if yielded: return
+                            if attempt == 0 and "400" in str(exc) and getattr(cfg, "thinking_config", None) is not None: continue
+                            report_key_error("gemini", cur_key, exc, model=model_name)
+                            if len(api_keys) <= 1: _mark_model_issue(model_name, exc)
+                            logger.warning("stream decider %s failed: %s", model_name, exc)
+                            break
         except Exception as exc:
             logger.warning("stream decider genai init failed: %s", exc)
-    if os.getenv("GROQ_API_KEY", "").strip():
+    if get_groq_api_key():
         try:
             from core.groq_client import groq_chat_sync
 

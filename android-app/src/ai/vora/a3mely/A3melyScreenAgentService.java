@@ -680,6 +680,9 @@ public class A3melyScreenAgentService extends AccessibilityService {
         }
 
         if (match == null) return false;
+        if (match.cx > 0 || match.cy > 0) {
+            TapRippleOverlay.show(svc, match.cx, match.cy, longClick ? TapRippleOverlay.KIND_LONG : TapRippleOverlay.KIND_TAP);
+        }
         AccessibilityNodeInfo target = findClickableAncestor(match.node);
         if (target == null) target = match.node;
         int act = longClick ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK;
@@ -692,6 +695,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
 
     private static boolean dispatchTapGesture(A3melyScreenAgentService svc, int x, int y, long durationMs) {
         try {
+            TapRippleOverlay.show(svc, x, y, durationMs >= 350L ? TapRippleOverlay.KIND_LONG : TapRippleOverlay.KIND_TAP);
             Path p = new Path();
             p.moveTo((float) x, (float) y);
             GestureDescription.StrokeDescription stroke =
@@ -769,6 +773,9 @@ public class A3melyScreenAgentService extends AccessibilityService {
             }
         }
         if (match == null) return false;
+        if (match.cx > 0 || match.cy > 0) {
+            TapRippleOverlay.show(svc, match.cx, match.cy, TapRippleOverlay.KIND_TYPE);
+        }
 
         AccessibilityNodeInfo input = match.node;
         if (!match.editable) {

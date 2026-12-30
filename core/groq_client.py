@@ -27,53 +27,58 @@ def groq_chat_sync(
     max_tokens: int = 4096,
     record_trace: bool = True,
 ) -> str | None:
-    api_key = os.getenv("GROQ_API_KEY", "").strip()
-    if not api_key:
+    from core.api_key_pool import iter_groq_api_keys, report_key_error
+
+    if not iter_groq_api_keys():
         return None
     candidates = (model,) if model else _GROQ_MODELS
     now_ts = time.monotonic()
     active_candidates = [m for m in candidates if _MODEL_429_COOLDOWN.get(m, 0.0) <= now_ts] or list(candidates)
     for m in active_candidates:
-        t0 = time.monotonic()
-        try:
-            r = requests.post(
-                _GROQ_URL,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={
-                    "model": m,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    "temperature": temperature,
-                    "max_completion_tokens": max_tokens,
-                },
-                timeout=35,
-            )
-            ms = int((time.monotonic() - t0) * 1000)
-            if r.ok:
-                choices = r.json().get("choices") or []
-                if choices:
-                    txt = (choices[0].get("message", {}).get("content") or "").strip()
-                    if txt:
-                        record_api_call("groq_chat", ok=True, latency_ms=ms)
-                        if record_trace:
-                            try:
-                                from knowledge.distillation import record_groq_trace_sync
+        for api_key in iter_groq_api_keys(m):
+            t0 = time.monotonic()
+            try:
+                r = requests.post(
+                    _GROQ_URL,
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": m,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt},
+                        ],
+                        "temperature": temperature,
+                        "max_completion_tokens": max_tokens,
+                    },
+                    timeout=35,
+                )
+                ms = int((time.monotonic() - t0) * 1000)
+                if r.ok:
+                    choices = r.json().get("choices") or []
+                    if choices:
+                        txt = (choices[0].get("message", {}).get("content") or "").strip()
+                        if txt:
+                            record_api_call("groq_chat", ok=True, latency_ms=ms)
+                            if record_trace:
+                                try:
+                                    from knowledge.distillation import record_groq_trace_sync
 
-                                record_groq_trace_sync(user_prompt, txt, model_name=m, system_prompt=system_prompt)
-                            except Exception:
-                                pass
-                        return txt
-            record_api_call("groq_chat", ok=False, latency_ms=ms, detail=f"status={r.status_code}")
-            if r.status_code == 429:
-                _MODEL_429_COOLDOWN[m] = time.monotonic() + 65.0
-                logging.info("Groq model %s rate-limited (429); cooling down 65s and failing over.", m)
-            else:
+                                    record_groq_trace_sync(user_prompt, txt, model_name=m, system_prompt=system_prompt)
+                                except Exception:
+                                    pass
+                            return txt
+                record_api_call("groq_chat", ok=False, latency_ms=ms, detail=f"status={r.status_code}")
+                if r.status_code in (401, 403, 429, 503):
+                    report_key_error("groq", api_key, f"{r.status_code} {r.text[:120]}", model=m)
+                    continue
                 logging.warning("Groq model %s status %s: %s", m, r.status_code, r.text[:160])
-        except Exception:
-            record_api_call("groq_chat", ok=False, latency_ms=int((time.monotonic() - t0) * 1000))
-            logging.exception("Groq API call failed for %s", m)
+                break
+            except Exception:
+                record_api_call("groq_chat", ok=False, latency_ms=int((time.monotonic() - t0) * 1000))
+                logging.exception("Groq API call failed for %s", m)
+                break
+        else:
+            _MODEL_429_COOLDOWN[m] = time.monotonic() + 65.0
     return None
 
 
@@ -87,7 +92,9 @@ def groq_chat_with_tools_sync(
     """Call Groq `/chat/completions` with OpenAI-compatible function-calling tools.
     Returns `{"content": str, "tool_calls": list[dict], "model": str}` or `None` on failure.
     """
-    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    from core.api_key_pool import get_groq_api_key
+
+    api_key = get_groq_api_key()
     if not api_key:
         return None
 

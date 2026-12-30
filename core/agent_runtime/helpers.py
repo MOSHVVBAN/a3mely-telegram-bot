@@ -130,11 +130,18 @@ def _is_model_not_found_error(exc: Exception) -> bool:
     return "404" in s or "NOT_FOUND" in s or "NOT FOUND" in s
 
 
-def get_genai_client() -> genai.Client:
-    global _genai_client
-    if _genai_client is None:
-        _genai_client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-    return _genai_client
+_genai_clients_by_key: dict[str, genai.Client] = {}
+
+
+def get_genai_client(model: str = "") -> genai.Client:
+    from core.api_key_pool import get_gemini_api_key
+
+    key = get_gemini_api_key(model=model) or os.environ.get("GEMINI_API_KEY", "")
+    cli = _genai_clients_by_key.get(key)
+    if cli is None:
+        cli = genai.Client(api_key=key)
+        _genai_clients_by_key[key] = cli
+    return cli
 
 
 def get_ai_semaphore() -> asyncio.Semaphore:

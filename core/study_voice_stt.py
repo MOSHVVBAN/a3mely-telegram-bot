@@ -167,7 +167,9 @@ class StudyPcmVadBuffer:
 
 
 def _transcribe_groq_whisper_sync(wav_bytes: bytes, prompt: str | None = None) -> str:
-    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    from core.api_key_pool import get_groq_api_key
+
+    api_key = get_groq_api_key()
     if not api_key:
         return ""
     try:
