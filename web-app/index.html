@@ -247,7 +247,6 @@
           <div class="card settings-card" data-settings-panel="general">
             <div class="settings-card-head">
               <h3>الحساب والمزامنة</h3>
-              <span class="settings-sub">سجّل دخولك بالبريد الإلكتروني لمزامنة محادثاتك وأجهزتك تلقائياً — بدون الحاجة لتيليجرام</span>
             </div>
 
             <div class="auth-methods">
@@ -387,11 +386,7 @@
             </div>
           </div>
 
-          <div class="card settings-card" data-settings-panel="general">
-            <div class="settings-card-head">
-              <h3>ملخص حسابك</h3>
-              <span class="settings-sub">المعلومات الأساسية المحفوظة لحسابك</span>
-            </div>
+          <div class="card settings-card" data-settings-panel="general" style="display:none;">
             <div class="dossier-list" id="dossier-list"></div>
           </div>
 
@@ -413,23 +408,40 @@
 
           <div class="card settings-card" data-feature="proactive_alerts" data-settings-panel="general">
             <div class="settings-card-head">
-              <h3>المبادرة والإشعارات</h3>
-              <span class="settings-sub">تنبيهات ذكية ومتابعة تلقائية لمهامك ومواعيدك</span>
+              <h3>التفضيلات والإشعارات</h3>
             </div>
             <div class="pref-row">
               <div>
-                <strong class="pref-title">إشعارات المتصفح والموبايل</strong>
-                <p class="pref-desc">تصلك التنبيهات المهمة حتى لو التبويب في الخلفية</p>
+                <strong class="pref-title">المظهر</strong>
+              </div>
+              <div class="prio-segmented" id="theme-segmented" role="group">
+                <button type="button" data-theme-choice="light">فاتح</button>
+                <button type="button" data-theme-choice="dark">داكن</button>
+              </div>
+            </div>
+            <div class="pref-row settings-divider-row">
+              <div>
+                <strong class="pref-title">نظام الوقت</strong>
+              </div>
+              <div class="prio-segmented" id="clock-segmented" role="group">
+                <button type="button" data-clock-choice="auto">تلقائي</button>
+                <button type="button" data-clock-choice="12">12 س</button>
+                <button type="button" data-clock-choice="24">24 س</button>
+              </div>
+            </div>
+            <div class="pref-row settings-divider-row">
+              <div>
+                <strong class="pref-title">الإشعارات</strong>
+                <p class="pref-desc">تنبيهات للموبايل والكمبيوتر</p>
               </div>
               <div class="auth-row-actions">
                 <span class="status-badge" id="notifs-status-badge">غير مفعّلة</span>
-                <button type="button" class="small-btn" id="enable-notifs-btn">تفعيل الإشعارات</button>
+                <button type="button" class="small-btn" id="enable-notifs-btn">تفعيل</button>
               </div>
             </div>
-            <div class="pref-row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap;">
+            <div class="pref-row settings-divider-row" style="flex-wrap:wrap;">
               <div>
-                <strong class="pref-title">ملخص الصباح الذكي</strong>
-                <p class="pref-desc">بطاقة واحدة يومياً بمهامك حسب الأولوية والتذكيرات والمراقبات</p>
+                <strong class="pref-title">ملخص الصباح</strong>
               </div>
               <div class="digest-controls">
                 <label class="digest-toggle" for="digest-enabled-toggle">
@@ -438,33 +450,6 @@
                 </label>
                 <input type="time" id="digest-time-input" class="field-input digest-time" value="08:00" aria-label="وقت الملخص اليومي" />
                 <button type="button" class="small-btn" id="digest-save-btn">حفظ</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="card settings-card" data-settings-panel="general">
-            <div class="settings-card-head">
-              <h3>المظهر والتوقيت</h3>
-            </div>
-            <div class="pref-row">
-              <div>
-                <strong class="pref-title">مظهر التطبيق</strong>
-                <p class="pref-desc">اختر الوضع المريح للعين</p>
-              </div>
-              <div class="prio-segmented" id="theme-segmented" role="group">
-                <button type="button" data-theme-choice="light">فاتح</button>
-                <button type="button" data-theme-choice="dark">داكن</button>
-              </div>
-            </div>
-            <div class="pref-row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
-              <div>
-                <strong class="pref-title">نظام الوقت</strong>
-                <p class="pref-desc">تلقائي حسب بلدك أو اختر يدوياً</p>
-              </div>
-              <div class="prio-segmented" id="clock-segmented" role="group">
-                <button type="button" data-clock-choice="auto">تلقائي</button>
-                <button type="button" data-clock-choice="12">12 س</button>
-                <button type="button" data-clock-choice="24">24 س</button>
               </div>
             </div>
           </div>

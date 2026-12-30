@@ -550,11 +550,52 @@
   color: #38bdf8 !important;
 }
 
-/* 7. Settings & Unified Accent Surfaces */
+/* 7. Settings & Unified Accent Surfaces (Clean Minimalist 2-Column Layout) */
 .panel-scroll {
-  max-width: 1280px !important;
+  max-width: 1120px !important;
   width: 100%;
-  padding: 20px 28px 36px !important;
+  padding: 18px 24px 32px !important;
+}
+
+.settings-shell {
+  gap: 14px !important;
+}
+
+#settings-tabs {
+  max-width: 460px;
+  padding: 4px !important;
+  border-radius: 12px !important;
+  background: var(--bg-subtle) !important;
+  border: 1px solid var(--border) !important;
+}
+
+.settings-card {
+  padding: 16px 18px !important;
+  border-radius: 16px !important;
+}
+
+.settings-card-head {
+  margin-bottom: 12px !important;
+}
+
+.settings-card-head h3 {
+  font-size: 14.5px !important;
+  margin-bottom: 2px !important;
+}
+
+.settings-divider-row {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.auth-methods {
+  gap: 8px !important;
+}
+
+.auth-row {
+  padding: 10px 12px !important;
+  border-radius: 12px !important;
 }
 
 .admin-groups-wrap {
