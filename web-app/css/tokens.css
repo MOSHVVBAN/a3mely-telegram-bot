@@ -94,8 +94,12 @@ svg.ico {
   flex-shrink: 0;
 }
 
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: none;
+  }
+}
 * {
-  scrollbar-width: none;
   -ms-overflow-style: none;
 }
 *::-webkit-scrollbar {
