@@ -213,9 +213,9 @@ function makeCleanInitialTitle(rawMsg) {
   let s = String(rawMsg || '').replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
   s = s.replace(/^(?:أنا|انا)?\s*(?:عايزك|عايز|محتاجك|محتاج|ممكن|لو سمحت|من فضلك|يا اعملي|اعملي|اعمل|قولي|قوللي|ابعتلي|هاتلي)\s+/i, '').trim();
   if (!s) return 'محادثة جديدة';
-  if (s.length <= 28) return s;
-  const cut = s.slice(0, 28).replace(/\s+\S*$/, '').trim();
-  return cut.length >= 8 ? cut : s.slice(0, 28).trim();
+  if (s.length <= 24) return s;
+  const cut = s.slice(0, 24).replace(/\s+\S*$/, '').trim();
+  return cut.length >= 8 ? cut : s.slice(0, 24).trim();
 }
 
 export function ensureActiveThread(firstUserMsg = '') {

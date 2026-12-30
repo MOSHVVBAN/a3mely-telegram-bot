@@ -571,9 +571,14 @@
 
 /* 7. Settings & Unified Accent Surfaces (Clean Minimalist 2-Column Layout) */
 .panel-scroll {
-  max-width: 1120px !important;
+  max-width: none !important;
   width: 100%;
   padding: 18px 24px 32px !important;
+}
+.panel-scroll > * {
+  max-width: 1120px;
+  width: 100%;
+  margin-inline: auto;
 }
 
 .settings-shell {
@@ -942,6 +947,7 @@
 @media (hover: none), (pointer: coarse) {
   .thread-item.active .thread-row-actions {
     opacity: 1 !important;
+    pointer-events: auto !important;
   }
 }
 

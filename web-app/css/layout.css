@@ -404,11 +404,12 @@
 }
 
 .thread-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
   border-radius: 9px;
-  padding: 2px 4px 2px 6px;
+  padding: 2px 6px;
   transition: background 0.14s;
 }
 .thread-item:hover { background: var(--bg-hover); }
@@ -417,6 +418,7 @@
 .thread-title-btn {
   flex: 1;
   min-width: 0;
+  width: 100%;
   border: none;
   outline: none;
   background: transparent;
@@ -448,16 +450,29 @@
 .thread-item.active .thread-title-btn { color: var(--brand-blue); }
 
 .thread-row-actions {
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 50%;
+  transform: translateY(-50%);
   display: flex;
   align-items: center;
   gap: 1px;
-  flex-shrink: 0;
+  padding: 2px 4px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  box-shadow: -8px 0 12px var(--bg-hover);
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.14s;
 }
+.thread-item.active .thread-row-actions {
+  background: var(--bg-active);
+  box-shadow: -8px 0 12px var(--bg-active);
+}
 .thread-item:hover .thread-row-actions,
-.thread-item.is-pinned .thread-row-actions {
+.thread-item:focus-within .thread-row-actions {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .thread-act-btn {

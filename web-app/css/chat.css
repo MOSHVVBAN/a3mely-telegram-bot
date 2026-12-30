@@ -62,10 +62,61 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  width: 100%;
+  margin: 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
+}
+.chat-scroll > * {
   max-width: 1080px;
   width: 100%;
-  margin: 0 auto;
-  scrollbar-width: none;
+  margin-inline: auto;
+}
+.chat-scroll::-webkit-scrollbar,
+.panel-scroll::-webkit-scrollbar,
+.threads-list::-webkit-scrollbar {
+  display: block;
+  width: 8px;
+  height: 8px;
+}
+.chat-scroll::-webkit-scrollbar-track,
+.panel-scroll::-webkit-scrollbar-track,
+.threads-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.chat-scroll::-webkit-scrollbar-thumb,
+.panel-scroll::-webkit-scrollbar-thumb,
+.threads-list::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.chat-scroll::-webkit-scrollbar-thumb:hover,
+.panel-scroll::-webkit-scrollbar-thumb:hover,
+.threads-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 112, 243, 0.55);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+[data-theme="dark"] .chat-scroll::-webkit-scrollbar-thumb,
+[data-theme="dark"] .panel-scroll::-webkit-scrollbar-thumb,
+[data-theme="dark"] .threads-list::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+[data-theme="dark"] .chat-scroll::-webkit-scrollbar-thumb:hover,
+[data-theme="dark"] .panel-scroll::-webkit-scrollbar-thumb:hover,
+[data-theme="dark"] .threads-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.6);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.panel-scroll,
+.threads-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
 }
 
 .msg-row {
