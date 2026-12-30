@@ -244,6 +244,13 @@ async function loadInitialState() {
   bindUserQuotaCard();
   loadUserQuotaCard();
   const shareId = new URLSearchParams(window.location.search).get('share');
+  if (!shareId) {
+    try {
+      if (sessionStorage.getItem('a3mely_active_view') === 'settings') {
+        switchView('settings');
+      }
+    } catch (_) {}
+  }
   window.__a3melyPendingShareFork = null;
   if (shareId) {
     try {

@@ -150,6 +150,7 @@ export async function refreshWebDevicesStatus(opts = {}) {
           localStorage.setItem(k, '1');
           showToast(`يتوفر تحديث جديد لتطبيق الموبايل (v${d.latest_phone_version}.0) — اضغط تحديث من الإعدادات`);
         }
+        try { window.A3melyAndroid?.notifyApkUpdate?.(Number(d.latest_phone_version || 0)); } catch (_) {}
       } else {
         phDl.style.display = 'none';
       }
@@ -367,9 +368,14 @@ export function initAndroidNativeFeel() {
 }
 
 let _activeSettingsTab = 'general';
+try {
+  const savedTab = sessionStorage.getItem('a3mely_settings_tab');
+  if (savedTab === 'general' || savedTab === 'devices') _activeSettingsTab = savedTab;
+} catch (_) {}
 
 export function applySettingsTab(tabName) {
-  _activeSettingsTab = tabName || 'general';
+  _activeSettingsTab = (tabName === 'devices') ? 'devices' : 'general';
+  try { sessionStorage.setItem('a3mely_settings_tab', _activeSettingsTab); } catch (_) {}
   document.querySelectorAll('#settings-tabs [data-settings-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.settingsTab === _activeSettingsTab);
   });

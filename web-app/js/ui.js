@@ -77,6 +77,7 @@ export function switchView(viewName) {
   });
   const titleEl = document.getElementById('topbar-title');
   if (titleEl) titleEl.textContent = VIEW_TITLES[viewName] || 'A3MELY';
+  try { sessionStorage.setItem('a3mely_active_view', viewName); } catch (_) {}
   window.dispatchEvent(new CustomEvent('a3mely:viewchange', { detail: { view: viewName } }));
   closeDrawer();
 }

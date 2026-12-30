@@ -30,7 +30,8 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 92;
+    private static final int APP_VERSION_CODE = 93;
+    private static volatile long lastUpdateCheckMs = 0L;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
     private long peekFirstTapMs = 0L;
@@ -101,6 +102,7 @@ public class BridgeService extends Service {
                 if (!tok.isEmpty()) sendHeartbeat(tok);
             }, "A3melyQuickBeat").start();
         }
+        maybeCheckAppUpdateAsync();
         return START_STICKY;
     }
 
@@ -349,6 +351,7 @@ public class BridgeService extends Service {
                         }
                     }
                     sleepMs(computeAdaptivePollIntervalMs());
+                    maybeCheckAppUpdateAsync();
                 } else {
                     consecutiveErrors = Math.min(consecutiveErrors + 1, 4);
                     sleepMs(Math.max(4000L, computeAdaptivePollIntervalMs()));
@@ -603,6 +606,63 @@ public class BridgeService extends Service {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    public static void notifyApkUpdateIfNewer(Context ctx, int latestVer) {
+        if (ctx == null || latestVer <= APP_VERSION_CODE) return;
+        try {
+            android.content.SharedPreferences sp = ctx.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+            int lastNotified = sp.getInt("last_notified_apk_ver", 0);
+            if (latestVer <= lastNotified) return;
+            sp.edit().putInt("last_notified_apk_ver", latestVer).apply();
+
+            String chId = "a3mely_updates_ch";
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(chId, "تحديثات اعملي", NotificationManager.IMPORTANCE_DEFAULT);
+                nm.createNotificationChannel(ch);
+            }
+            String dlUrl = "https://moshvvban-a3mely-bot.hf.space/download/a3mely-companion.apk?t=" + System.currentTimeMillis();
+            Intent dlIntent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(dlUrl));
+            dlIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+            PendingIntent pi = PendingIntent.getActivity(ctx, 9091, dlIntent, piFlags);
+            Notification notif = (Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(ctx, chId)
+                    : new Notification.Builder(ctx))
+                    .setContentTitle("تحديث جديد لتطبيق اعملي (v" + latestVer + ".0)")
+                    .setContentText("اضغط هنا لتحميل وتثبيت أحدث إصدار الآن")
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .build();
+            nm.notify(9091, notif);
+        } catch (Exception ignored) {}
+    }
+
+    private void maybeCheckAppUpdateAsync() {
+        long now = System.currentTimeMillis();
+        if (now - lastUpdateCheckMs < 1_800_000L) return;
+        lastUpdateCheckMs = now;
+        new Thread(() -> {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL("https://moshvvban-a3mely-bot.hf.space/api/device/apk-version").openConnection();
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(6000);
+                if (c.getResponseCode() == 200) {
+                    java.util.Scanner sc = new java.util.Scanner(c.getInputStream(), "UTF-8").useDelimiter("\\A");
+                    String body = sc.hasNext() ? sc.next() : "";
+                    sc.close();
+                    int latest = new JSONObject(body).optInt("latest_version", 0);
+                    notifyApkUpdateIfNewer(this, latest);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) try { c.disconnect(); } catch (Exception ignored) {}
+            }
+        }, "A3melyUpdateCheck").start();
     }
 
     @Override

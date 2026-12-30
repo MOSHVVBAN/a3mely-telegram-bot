@@ -24,7 +24,7 @@ from pathlib import Path
 
 from phone.apk_version import read_apk_version_code
 
-LATEST_APK_VERSION = 92
+LATEST_APK_VERSION = 93
 device_router = APIRouter(prefix="/api/device")
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 _apk_info_cache: dict = {"key": None, "info": None}
@@ -447,9 +447,13 @@ def register_device_routes(bot_state: dict) -> APIRouter:
                 items.append(q.popleft())
             await db.execute("UPDATE paired_devices SET last_seen = ? WHERE user_id = ?", (int(time.time()), uid))
             await db.commit()
-            return {"commands": items}
+            return {"commands": items, "latest_apk_version": get_effective_latest_apk_version()}
 
         return asyncio.run_coroutine_threadsafe(_do_poll(), loop).result(timeout=28)
+
+    @device_router.get("/apk-version")
+    def get_apk_version():
+        return {"latest_version": get_effective_latest_apk_version()}
 
     @device_router.post("/result")
     def report_result(req: CommandResultRequest, authorization: str = Header(default="")):
