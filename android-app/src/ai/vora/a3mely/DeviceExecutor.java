@@ -358,6 +358,8 @@ public class DeviceExecutor {
                     return DeviceMediaCalendarHelper.calendarOpen(ctx);
                 case "device_stats":
                     return DeviceMediaCalendarHelper.deviceStats(ctx);
+                case "free_ram":
+                    return A3melyScreenAgentService.clearRecentApps(ctx);
                 case "screen_read":
                 case "ui_read":
                     return A3melyScreenAgentService.readScreenSnapshot();

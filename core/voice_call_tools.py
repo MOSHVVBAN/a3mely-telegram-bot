@@ -146,7 +146,7 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
                         "brightness_up", "brightness_down", "set_brightness",
                         "minimize_all", "minimize", "maximize", "snap_left", "snap_right",
                         "focus_window", "pin_window", "unpin_window", "system_stats",
-                        "flashlight", "ringer", "find_phone", "lock", "sleep", "shutdown", "restart", "cancel_power", "focus_mode", "toggle_theme",
+                        "flashlight", "ringer", "find_phone", "free_ram", "lock", "sleep", "shutdown", "restart", "cancel_power", "focus_mode", "toggle_theme",
                     ],
                 },
                 "value": {"type": "STRING", "description": "Percentage 0-100 for set_volume/set_brightness, window/app name for focus_window, or 'on'/'off'/'silent' for flashlight/ringer."},

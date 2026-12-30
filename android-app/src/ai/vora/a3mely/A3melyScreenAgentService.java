@@ -472,6 +472,14 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 waitForUiSettle(seq0, 60L, 240L);
                 continue;
             }
+            if ("recents".equals(op)) {
+                long seq0 = uiChangeSeq;
+                boolean ok = svc.performGlobalAction(GLOBAL_ACTION_RECENTS);
+                log.append("• recents: ").append(ok ? "OK" : "FAIL").append("\n");
+                if (ok) succeeded++;
+                waitForUiSettle(seq0, 120L, 520L);
+                continue;
+            }
             if ("scroll_down".equals(op) || "scroll_up".equals(op)) {
                 long seq0 = uiChangeSeq;
                 boolean ok = performScroll(svc, "scroll_down".equals(op));
@@ -926,6 +934,68 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 .replace('ة', 'ه')
                 .replace('ى', 'ي')
                 .replaceAll("\\s+", " ");
+    }
+
+    public static DeviceExecutor.ExecResult clearRecentApps(android.content.Context ctx) {
+        A3melyScreenAgentService svc = instance;
+        if (svc == null) {
+            return new DeviceExecutor.ExecResult(false, "فعّل صلاحية التحكم في الشاشة (Accessibility) من إعدادات التطبيق عشان أقدر أقفل التطبيقات المفتوحة وأفضي الرام.");
+        }
+        android.app.ActivityManager am = (android.app.ActivityManager) ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE);
+        long beforeMb = -1L;
+        if (am != null) {
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            beforeMb = mi.availMem / (1024L * 1024L);
+        }
+        long seq0 = uiChangeSeq;
+        boolean opened = svc.performGlobalAction(GLOBAL_ACTION_RECENTS);
+        if (!opened) {
+            return new DeviceExecutor.ExecResult(false, "تعذر فتح قائمة التطبيقات المفتوحة على الهاتف.");
+        }
+        waitForUiSettle(seq0, 260L, 750L);
+        String[] labels = new String[]{
+                "إغلاق الكل", "مسح الكل", "إزالة الكل", "تنظيف", "إغلاق التطبيقات",
+                "Close all", "Clear all", "Dismiss all", "Clean all"
+        };
+        boolean clicked = false;
+        for (String lbl : labels) {
+            if (clickMatchingNode(svc, lbl, false)) {
+                clicked = true;
+                break;
+            }
+        }
+        if (!clicked) {
+            // Stock Android / Pixel keeps "Clear all" at the far left of Recents
+            dispatchSwipeGesture(svc, 150, 900, 950, 900, 240L);
+            sleepQuiet(400L);
+            for (String lbl : labels) {
+                if (clickMatchingNode(svc, lbl, false)) {
+                    clicked = true;
+                    break;
+                }
+            }
+        }
+        if (!clicked) {
+            svc.performGlobalAction(GLOBAL_ACTION_HOME);
+            return new DeviceExecutor.ExecResult(false, "فتحت التطبيقات المفتوحة لكن لم أجد زر «إغلاق الكل» — ربما لا توجد تطبيقات مفتوحة حالياً.");
+        }
+        sleepQuiet(750L);
+        long afterMb = -1L;
+        if (am != null) {
+            android.app.ActivityManager.MemoryInfo mi2 = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi2);
+            afterMb = mi2.availMem / (1024L * 1024L);
+        }
+        if (beforeMb > 0 && afterMb > 0) {
+            long gained = Math.max(0L, afterMb - beforeMb);
+            String afterGb = String.format(java.util.Locale.US, "%.2f", afterMb / 1024.0);
+            if (gained > 20) {
+                return new DeviceExecutor.ExecResult(true, "تم إغلاق التطبيقات المفتوحة وتفريغ " + gained + " ميجابايت — الرام المتاح الآن: " + afterGb + " جيجابايت.");
+            }
+            return new DeviceExecutor.ExecResult(true, "تم إغلاق التطبيقات المفتوحة — الرام المتاح الآن: " + afterGb + " جيجابايت.");
+        }
+        return new DeviceExecutor.ExecResult(true, "تم إغلاق التطبيقات المفتوحة وتنظيف الرام بنجاح.");
     }
 
     public static DeviceExecutor.ExecResult captureScreenSnapshot() {

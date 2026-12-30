@@ -357,14 +357,18 @@ async def exec_device_quick_control(
 
     if action in ("play_pause", "next", "prev", "vol_up", "vol_down", "volume_up", "volume_down", "mute", "unmute", "set_volume"):
         params: dict[str, Any] = {"media_action": action, "steps": 6}
+        phone_action = {"vol_up": "volume_up", "vol_down": "volume_down"}.get(action, action)
+        phone_params: dict[str, Any] = {"media_action": phone_action, "steps": 3}
         if action == "set_volume":
             m_num = re.search(r"\d+", value)
-            params["level"] = max(0, min(100, int(m_num.group(0)) if m_num else 50))
+            lvl = max(0, min(100, int(m_num.group(0)) if m_num else 50))
+            params["level"] = lvl
+            phone_params["level"] = lvl
         lbl = f"الصوت: {params['level']}%" if action == "set_volume" else f"تحكم ميديا: {action}"
         if is_desktop and target in ("auto", "pc"):
             return _local_pc_event("media_control", params, lbl), f"تم تنفيذ {lbl}."
         if (is_android and target in ("auto", "phone")) or target == "phone":
-            return await exec_phone_media_brightness_stats(user_id, "media_control", params, lbl, is_android=is_android)
+            return await exec_phone_media_brightness_stats(user_id, "media_control", phone_params, lbl, is_android=is_android)
         from pc.device_orchestrator import choose_best_device
         chosen = (await choose_best_device(user_id, "media", preferred=target)).get("chosen", "none")
         if chosen in ("pc", "both"):
@@ -372,8 +376,11 @@ async def exec_device_quick_control(
             ok, msg, _ = await send_command_to_pc(user_id, "media_control", params, timeout_sec=_ACTION_TIMEOUT_SEC)
             return ({"type": "call_action", "action": "badge", "label": lbl} if ok else None), (msg or "تم تنفيذ أمر الصوت.")
         if chosen == "phone":
-            return await exec_phone_media_brightness_stats(user_id, "media_control", params, lbl, is_android=is_android)
+            return await exec_phone_media_brightness_stats(user_id, "media_control", phone_params, lbl, is_android=is_android)
         return None, "مفيش جهاز متصل لتنفيذ أمر الصوت."
+
+    if action == "free_ram":
+        return await exec_phone_media_brightness_stats(user_id, "free_ram", {}, "تنظيف الرامات", is_android=is_android)
 
     if action in ("brightness_up", "brightness_down", "set_brightness"):
         b_map = {"brightness_up": "up", "brightness_down": "down", "set_brightness": "set"}

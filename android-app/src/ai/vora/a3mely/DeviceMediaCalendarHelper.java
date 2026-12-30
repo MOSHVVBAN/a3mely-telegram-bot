@@ -48,13 +48,13 @@ public final class DeviceMediaCalendarHelper {
             am.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI);
             return new DeviceExecutor.ExecResult(true, "🔊 تم ضبط صوت الهاتف على " + clamped + "%.");
         }
-        if ("volume_up".equals(action) || "up".equals(action)) {
+        if ("volume_up".equals(action) || "vol_up".equals(action) || "up".equals(action)) {
             int target = Math.min(maxVol, curVol + steps);
             am.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI);
             int pct = Math.round((target * 100f) / maxVol);
             return new DeviceExecutor.ExecResult(true, "🔊 تم رفع صوت الهاتف إلى " + pct + "%.");
         }
-        if ("volume_down".equals(action) || "down".equals(action)) {
+        if ("volume_down".equals(action) || "vol_down".equals(action) || "down".equals(action)) {
             int target = Math.max(0, curVol - steps);
             am.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI);
             int pct = Math.round((target * 100f) / maxVol);

@@ -216,16 +216,22 @@ def build_extended_device_tools(user_id: int, _mark, bot=None, chat_id: int = 0)
         start_ms: int = 0,
         end_ms: int = 0,
     ) -> str:
-        """Control Android phone media/volume, screen brightness, calendar events, and live device stats.
+        """Control Android phone media/volume, screen brightness, calendar events, RAM cleanup, and live device stats.
         - category='media': action='play_pause'|'next'|'prev'|'mute'|'unmute'|'volume_up'|'volume_down'|'set_volume'|'get_volume', optional `level` (0-100).
         - category='brightness': action='get'|'set'|'up'|'down', optional `level` (0-100).
         - category='calendar': action='add' (with `title`, optional `description`, `location`, `start_ms`, `end_ms`) or 'open'.
+        - category='free_ram': close all recent/background apps via Android Accessibility Recents ("Close all") to free RAM immediately.
         - category='stats': get live phone battery, charging state, Wi-Fi, RAM, free storage, and volume."""
         cat = (category or "").strip().lower()
         act = (action or "").strip().lower()
         _mark("control_phone_media_brightness_and_calendar", category=cat, action=act)
 
+        if cat == "free_ram" or act == "free_ram":
+            _, msg = await send_command_to_phone(user_id, "free_ram", {}, timeout_sec=16.0)
+            return msg
+
         if cat == "media":
+            act = {"vol_up": "volume_up", "vol_down": "volume_down"}.get(act, act)
             params: dict = {"media_action": act or "play_pause"}
             if int(level) >= 0:
                 params["level"] = max(0, min(100, int(level)))
