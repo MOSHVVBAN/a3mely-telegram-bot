@@ -636,6 +636,8 @@
   flex-direction: column;
 }
 .view-container.active { display: flex; }
+html[data-initial-view="settings"] .view-container[data-view="chat"] { display: none !important; }
+html[data-initial-view="settings"] .view-container[data-view="settings"] { display: flex !important; }
 
 .drawer-backdrop {
   display: none;

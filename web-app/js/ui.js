@@ -69,6 +69,7 @@ export function confirmDialog({ title = 'تأكيد الحذف', message = '', c
 }
 
 export function switchView(viewName) {
+  delete document.documentElement.dataset.initialView;
   document.querySelectorAll('.view-container').forEach((v) => {
     v.classList.toggle('active', v.dataset.view === viewName);
   });

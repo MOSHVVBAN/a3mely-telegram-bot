@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="/assets/icon.png" />
   <link rel="preload" as="image" href="/assets/icon.png" fetchpriority="high" />
   <script>
-    (function(){try{var t=localStorage.getItem('a3mely_theme');if(t==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(_){}})();
+    (function(){try{var t=localStorage.getItem('a3mely_theme');if(t==='dark')document.documentElement.setAttribute('data-theme','dark');if(!/[?&]share=/.test(location.search)&&sessionStorage.getItem('a3mely_active_view')==='settings'){document.documentElement.setAttribute('data-initial-view','settings');}}catch(_){}})();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
