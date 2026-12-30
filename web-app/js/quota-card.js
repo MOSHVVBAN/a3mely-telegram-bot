@@ -1,5 +1,4 @@
 // User 5-Hour Rolling & Weekly Token Quota Card inside Settings.
-import { authHeaders } from './api.js';
 import { getApiBase, getSessionToken } from './config.js';
 
 function fmtNum(n) {
@@ -41,7 +40,10 @@ export async function loadUserQuotaCard() {
     return;
   }
   try {
-    const resp = await fetch(`${getApiBase()}/api/web/quota`, { headers: authHeaders() });
+    const tok = getSessionToken();
+    const resp = await fetch(`${getApiBase()}/api/web/quota`, {
+      headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+    });
     if (!resp.ok) return;
     const body = await resp.json();
     const q = body?.quota;

@@ -234,6 +234,44 @@ class TestRepoIntegrity(unittest.TestCase):
         self.assertIn("MIXED_CONTENT_NEVER_ALLOW", web_java)
         self.assertIn("ALLOWED_LOCAL_ACTIONS", web_java)
 
+    def test_zero_broken_web_app_es_imports(self) -> None:
+        """Every ES named import in web-app/js/**/*.js MUST resolve to a real export (prevents blank frozen app)."""
+        import re
+
+        js_root = _ROOT / "web-app" / "js"
+        js_files = sorted(js_root.rglob("*.js"))
+        self.assertTrue(js_files)
+        exports_map: dict[Path, set[str]] = {}
+        for jf in js_files:
+            src = jf.read_text(encoding="utf-8")
+            ex: set[str] = set()
+            for m in re.finditer(r"export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z0-9_$]+)", src):
+                ex.add(m.group(1))
+            for m in re.finditer(r"export\s*\{([^}]+)\}", src):
+                for part in m.group(1).split(","):
+                    name = part.strip().split(" as ")[-1].strip()
+                    if name:
+                        ex.add(name)
+            exports_map[jf.resolve()] = ex
+
+        broken: list[str] = []
+        for jf in js_files:
+            src = jf.read_text(encoding="utf-8")
+            for m in re.finditer(r"import\s*\{([^}]+)\}\s*from\s*['\"]([^'\"]+)['\"]", src):
+                rel = m.group(2)
+                if not rel.startswith("."):
+                    continue
+                target = (jf.parent / rel).resolve()
+                ex = exports_map.get(target)
+                if ex is None:
+                    broken.append(f"{jf.relative_to(_ROOT)} -> missing file {rel}")
+                    continue
+                for part in m.group(1).split(","):
+                    orig = part.strip().split(" as ")[0].strip()
+                    if orig and orig not in ex:
+                        broken.append(f"{jf.relative_to(_ROOT)} imports missing '{orig}' from {rel}")
+        self.assertEqual(broken, [], f"Broken Web App ES imports:\n" + "\n".join(broken))
+
 
 if __name__ == "__main__":
     unittest.main()
