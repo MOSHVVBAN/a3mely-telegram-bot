@@ -196,13 +196,14 @@ def _get_fast_decider_model_chain() -> list[str]:
     now, seen = time.monotonic(), []
     for m in (
         os.getenv("GEMINI_GUI_MODEL", "").strip(),
-        os.getenv("GEMINI_COMPLEX_MODEL", "gemini-4-hydrogen").strip(),
         os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").strip(),
-        "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview",
+        os.getenv("GEMINI_COMPLEX_MODEL", "gemini-4-hydrogen").strip(),
     ):
         if m and m not in seen and m not in _DEAD_DECIDER_MODELS and _COOLDOWN_MODELS.get(m, 0.0) <= now:
             seen.append(m)
-    return seen[:6] or ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    return seen[:5] or ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 
 
 _FINAL_SEND_TARGET_RE = re.compile(r"(?:^|\b)(?:send|إرسال|ارسال|ابعت|أرسل|post|نشر|confirm\s+order|place\s+order|تأكيد\s+الطلب)(?:\b|$)", re.IGNORECASE)

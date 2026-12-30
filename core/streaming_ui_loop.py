@@ -87,7 +87,9 @@ async def _iter_stream_chunks(
     try:
         while not abort_ev.is_set():
             rem = deadline - time.monotonic()
-            if rem <= 0: break
+            if rem <= 0:
+                logger.warning("[AUTO-LLM-TIMEOUT] stream decider exceeded %.1fs without finishing", timeout_sec)
+                break
             try:
                 kind, val = await asyncio.wait_for(q.get(), timeout=min(rem, 0.25))
             except asyncio.TimeoutError:
