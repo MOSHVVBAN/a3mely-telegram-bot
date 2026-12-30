@@ -779,29 +779,43 @@ public class A3melyScreenAgentService extends AccessibilityService {
 
         AccessibilityNodeInfo input = match.node;
         if (!match.editable) {
-            // Clicking a search bar/button (e.g. WhatsApp/Facebook) often spawns a NEW EditText!
+            // Clicking a fake search pill/button (Maps/YouTube/WhatsApp/Play Store) spawns a NEW EditText!
             AccessibilityNodeInfo clickTgt = findClickableAncestor(input);
             if (clickTgt == null) clickTgt = input;
             boolean clicked = clickTgt.performAction(AccessibilityNodeInfo.ACTION_CLICK);
             if (!clicked && (match.cx > 0 || match.cy > 0)) {
                 dispatchTapGesture(svc, match.cx, match.cy, 80);
             }
-            sleepQuiet(320);
-            AccessibilityNodeInfo freshRoot = getTargetAppRoot(svc);
-            if (freshRoot != null) {
-                AccessibilityNodeInfo focused = freshRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-                if (focused != null && focused.isEditable()) {
-                    input = focused;
-                } else {
+            AccessibilityNodeInfo spawnedEdit = null;
+            boolean fallbackTapped = !clicked;
+            long waitDeadline = System.currentTimeMillis() + 1250L;
+            while (System.currentTimeMillis() < waitDeadline) {
+                sleepQuiet(150);
+                AccessibilityNodeInfo freshRoot = getTargetAppRoot(svc);
+                if (freshRoot != null) {
+                    AccessibilityNodeInfo focused = freshRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                    if (focused != null && focused.isEditable()) {
+                        spawnedEdit = focused;
+                        break;
+                    }
                     List<NodeEntry> freshEntries = new ArrayList<>();
                     collectVisibleNodes(freshRoot, freshEntries, 0);
                     for (NodeEntry fe : freshEntries) {
                         if (fe.editable) {
-                            input = fe.node;
+                            spawnedEdit = fe.node;
                             break;
                         }
                     }
+                    if (spawnedEdit != null) break;
                 }
+                if (!fallbackTapped && (match.cx > 0 || match.cy > 0) && (waitDeadline - System.currentTimeMillis()) < 650L) {
+                    fallbackTapped = true;
+                    dispatchTapGesture(svc, match.cx, match.cy, 70);
+                }
+            }
+            if (spawnedEdit != null) {
+                input = spawnedEdit;
+                input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
             }
         } else {
             input.performAction(AccessibilityNodeInfo.ACTION_CLICK);
@@ -812,8 +826,25 @@ public class A3melyScreenAgentService extends AccessibilityService {
         Bundle args = new Bundle();
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, textToType);
         boolean ok = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        if (!ok) {
+            // Universal fallback for custom Compose/WebView inputs that ignore ACTION_SET_TEXT: Clipboard + ACTION_PASTE
+            try {
+                final String clipText = textToType == null ? "" : textToType;
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    try {
+                        android.content.ClipboardManager cm = (android.content.ClipboardManager) svc.getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("A3MELY", clipText));
+                        }
+                    } catch (Throwable ignored) {}
+                });
+                sleepQuiet(120);
+                input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                ok = input.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+            } catch (Throwable ignored) {}
+        }
         if (ok && submit && android.os.Build.VERSION.SDK_INT >= 30) {
-            sleepQuiet(180);
+            sleepQuiet(220);
             input.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
         }
         return ok;
