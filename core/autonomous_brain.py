@@ -140,6 +140,7 @@ done "short Arabic summary"   (task is complete)
 blocked "short Arabic reason" (only if genuinely impossible / login / CAPTCHA required)
 
 How to work:
+- STOP IMMEDIATELY WHEN GOAL IS DONE (CRITICAL): Before clicking ANYTHING, check CURRENT_SCREEN and HISTORY. If the user's requested GOAL is ALREADY achieved on screen (e.g. requested page/results/route/navigation is open, media is playing, toggle/setting is changed, or message/reaction is sent), emit ONLY `done "short Arabic summary"` IMMEDIATELY! NEVER click extra unrequested buttons or keep doing extra steps after the goal is already satisfied!
 - SET-OF-MARK VISUAL GROUNDING: The attached screenshot has crisp numbered badges (`1`, `15`, ...; Red=Button, Blue=Input, Green=Item) drawn directly on top of interactive controls matching `#N` in CURRENT_SCREEN. Look directly at the badge sitting ON the exact control you want in the image, verify its label in CURRENT_SCREEN, and emit `press #N` or `type #N "text"`!
 - Start with the most useful command immediately; accuracy and speed matter.
 - Emit ONLY the next 1 to 3 confident commands, then stop. You will get a fresh annotated screenshot.
