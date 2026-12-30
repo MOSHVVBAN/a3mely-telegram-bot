@@ -12,12 +12,12 @@
 | **Backend Runtime** | Private HF Space `moshvvban/a3mely-bot` (FastAPI + Gradio 6.33, Python 3.12, ZeroGPU) |
 | **Git & CI/CD** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` — push: `env -u GITHUB_TOKEN git push origin main` |
 | **Database & Backup** | Async SQLite (`a3mely.db`, WAL) via `core/db.py` → Private HF Dataset `moshvvban/a3mely-brain-db` |
-| **Web PWA** | `web-app/` (`version.json: 2026-12-30.18`), Vercel (`https://a3mely-ai.vercel.app/`) |
+| **Web PWA** | `web-app/` (`version.json: 2026-12-30.21`), Vercel (`https://a3mely-ai.vercel.app/`) |
 | **Android APK** | **`v94.0`** (`versionCode=94`), Pure Java SDK 34 (`minSdk=26`, ZERO `androidx.*`), CI: `build_apk.yml` |
 | **Windows Desktop** | **`v5.19`** (`version_code=52`, Tauri v2 Rust `desktop-tauri/`), CI: `build_desktop_tauri.yml` |
 | **Device Relay ($0)** | Firebase RTDB REST with persistent keep-alive pooling (`phone/firebase_relay.py`, `pc/firebase_relay.py`) |
 | **AI & Key Pool** | 6-project Round-Robin pool (`core/api_key_pool.py`). Fast GUI decider: `gemini-3.5-flash-lite` → `3.1-flash-lite` → `3-flash-preview` → `gemini-4-hydrogen` → Groq (`openai/gpt-oss-20b`, `120b`). |
-| **User Quotas** | 5-hour rolling (`USER_5H_TOKEN_LIMIT=60000`) + Weekly (`USER_WEEKLY_TOKEN_LIMIT=500000`) in `core/limiter.py` & `GET /api/web/quota` (Owner exempt). |
+| **User Quotas** | 5-hour rolling (`USER_5H_TOKEN_LIMIT=60000`) + Weekly (`USER_WEEKLY_TOKEN_LIMIT=500000`) in `core/limiter.py` & `GET /api/web/quota`; Gemini-style percentage-only UI with local renewal clock/date (zero raw token counts shown; Owner exempt). |
 
 ---
 
@@ -57,11 +57,11 @@
 | Path | Responsibility |
 |---|---|
 | `core/web_api.py`, `core/web_chat_stream.py` | Main `/api/web/*` router (`/chat`, `/chat/stream` SSE, `/quota`, `/threads`, `/upload`) |
-| `core/web_auth.py`, `core/web_security.py`, `core/web_devices_api.py` | Email/password `scrypt` auth, HMAC-SHA256 tokens, rate limiter, Telegram-free device pairing/status |
+| `core/web_auth.py`, `core/web_security.py`, `core/web_devices_api.py` | Email/password `scrypt` auth, unified 1-to-1 Email↔Telegram identity (`get_account_identity`, `is_telegram_uid`), HMAC-SHA256 tokens, rate limiter, Telegram-free device pairing/status |
 | `core/web_threads.py`, `core/web_share.py`, `core/web_uploads.py`, `core/web_file_parser.py`, `core/web_bot_adapter.py` | Cloud-synced threads, public share links, multi-file parser (PDF/DOCX/XLSX/IMG), Telegram-to-Web adapter |
 | `core/web_dashboard_api.py`, `core/web_proactive_api.py`, `core/web_telemetry.py`, `core/web_telemetry_api.py` | Tasks/reminders/monitors API, proactive alerts, internal telemetry & flags |
-| `web-app/index.html`, `web-app/version.json`, `web-app/server.ts` | PWA shell (public Admin panel removed; 5h+weekly Quota card in Settings), version manifest, CSP headers |
-| `web-app/js/app.js`, `ui.js`, `api.js`, `auth-modal.js`, `quota-card.js` | Bootstrap, Settings view persistence across refresh, auto-recovering connection pill, auth modal, token quota bars |
+| `web-app/index.html`, `web-app/version.json`, `web-app/server.ts` | PWA shell (pre-paint `data-initial-view="settings"` zero-flash guard, public Admin removed, Gemini-style Usage cards, auto-hidden dossier), version manifest, CSP headers |
+| `web-app/js/app.js`, `ui.js`, `api.js`, `auth-modal.js`, `quota-card.js`, `dashboard.js` | Bootstrap, cross-device `syncAccountIdentityFromServer` (hides `tg-link-btn` once linked), auto-recovering connection pill, percentage-only usage cards, auto-hiding dossier card |
 | `web-app/js/chat.js`, `chat-bubbles.js`, `chat-suggestions.js`, `chat-extras.js`, `chat-share-export.js`, `threads.js`, `attachments.js` | Thread-bound SSE chat, auto-grow BiDi composer (`240px`), welcome-only suggestions, share/export |
 | `web-app/js/call/voice-call.js`, `call-template.js`, `call-actions.js`, `study/audio-engine.js`, `study/room.js` | Floating Voice Call HUD (`SILENT_TEXT_REPLY=true`, `runningWatchdog`), Clean Silence Tail mic engine, Study Room UI |
 | `web-app/js/devices.js`, `device-pills.js`, `proactive.js` | Device status/pairing, persistent Settings tab, Android update bridge trigger |
@@ -130,8 +130,10 @@
     - Route `tool_busy` mic PCM through `MidTaskVoiceListener` (`rms_threshold=920`, `min_speech_sec=0.42s`, filter standalone `"شكراً"`/`"thanks"` knock hallucinations).
     - Keep `runningWatchdog` in `voice-call.js` and auto-retrying `/health` in `ui.js`.
 11. **Web App Security, CSS & DOM Hygiene:**
-    - Run `node --check` on edited JS. Never interpolate untrusted strings into `innerHTML` (use `textContent`). Keep public Admin panel removed from `web-app/index.html`.
+    - Run `node --check` AND `tests/test_repo_integrity.py` (includes `test_zero_broken_web_app_es_imports`, verifying every ES named import resolves to a real export). Never interpolate untrusted strings into `innerHTML` (use `textContent`). Keep public Admin panel removed from `web-app/index.html`.
     - Clear all thread/account keys on logout/switch; no silent guest downgrade on `401`; thread-bound streaming (`originThreadId`); idempotent retries.
+    - **1-to-1 Unified Identity:** Real Telegram UIDs are `1..799_999_999_999`, standalone email accounts are `800B..899B`, guests are `>= 900B`. Always sync `email` + `telegram_linked` + `user_name` from server (`get_account_identity`), hide `tg-link-btn` when linked, and reject cross-email Telegram merges.
+    - **Zero-Flash Settings & Clean Cards:** Keep pre-paint `data-initial-view="settings"` in `index.html` `<head>` + `layout.css`; show only percentages + local renewal clock/date in `quota-card.js`; hide `#dossier-settings-card` when it has no facts beyond the user's name.
     - **Chromium Scrollbars:** Wrap `scrollbar-width` inside `@supports not selector(::-webkit-scrollbar)` and hide `::-webkit-scrollbar-button`.
     - **BiDi Composer:** Keep `dir="auto"` + `unicode-bidi: plaintext` with `.composer-input:placeholder-shown { direction: rtl; text-align: right; }`.
     - **Test-Enforced `< 500` Line Files:** `core/autonomous_brain.py`, `core/voice_call_ws.py`, `core/voice_call_executors.py`, `core/voice_call_protocol.py`, `core/voice_call_tools.py`, `core/voice_call_prompts.py`, `web-app/js/call/voice-call.js`.
