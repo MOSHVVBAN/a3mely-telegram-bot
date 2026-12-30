@@ -1470,44 +1470,82 @@
   transform: translateY(-1px);
 }
 
-/* Presentation Controls: Expand + Close */
+/* Presentation Controls: Dedicated Non-Overlapping Header Bar (ZERO overlap with shared screen!) */
 .sr-present-area {
   background: #080d1a !important;
   border: 1px solid rgba(56, 189, 248, 0.22) !important;
-  border-radius: 18px !important;
+  border-radius: 16px !important;
+  display: none;
+  flex-direction: column !important;
+  overflow: hidden;
+}
+
+.sr-present-area.has-media {
+  display: flex !important;
+}
+
+.sr-present-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #0f172a;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  flex-shrink: 0;
+  z-index: 6;
+}
+
+.sr-present-bar .sr-present-badge {
+  position: static !important;
+  background: rgba(56, 189, 248, 0.12) !important;
+  border: 1px solid rgba(56, 189, 248, 0.26);
+  color: #7dd3fc !important;
+  font-size: 11.5px !important;
+  padding: 3px 10px !important;
 }
 
 .sr-present-actions {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  z-index: 12;
+  position: static !important;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .sr-present-actions .sr-present-close {
   position: static !important;
+  padding: 4px 10px !important;
+  font-size: 11.5px !important;
+  border-radius: 8px !important;
 }
 
 .sr-present-expand {
-  border: 1px solid rgba(56, 189, 248, 0.42);
-  background: rgba(15, 23, 42, 0.86);
-  backdrop-filter: blur(8px);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  background: rgba(0, 112, 243, 0.16);
   color: #e0f2fe;
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease;
 }
 
 .sr-present-expand:hover {
-  background: rgba(0, 112, 243, 0.35);
+  background: rgba(0, 112, 243, 0.34);
   border-color: #38bdf8;
   color: #ffffff;
+}
+
+.sr-board-media {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
 }
 
 /* Expanded Stage: Hide mini tiles rail so screen share / PDF takes full stage! */
@@ -1567,11 +1605,91 @@
 .sr-side-panel {
   background: #0f172a !important;
   border-right: 1px solid rgba(148, 163, 184, 0.16) !important;
+  color: #e2e8f0 !important;
+}
+
+.sr-side-head {
+  background: #0b1120 !important;
+  color: #f1f5f9 !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important;
+}
+
+.sr-side-close {
+  color: #94a3b8 !important;
+}
+
+.sr-side-close:hover {
+  background: rgba(148, 163, 184, 0.14) !important;
+  color: #ffffff !important;
+}
+
+.sr-side-tabs {
+  background: #131d33 !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16) !important;
+}
+
+.sr-side-tab {
+  color: #94a3b8 !important;
+  background: transparent !important;
+}
+
+.sr-side-tab:hover {
+  color: #e2e8f0 !important;
 }
 
 .sr-side-tab.active {
   color: #38bdf8 !important;
   border-bottom-color: #38bdf8 !important;
+  background: rgba(56, 189, 248, 0.08) !important;
+}
+
+.sr-wb-toolbar {
+  color: #94a3b8 !important;
+  border-bottom-color: rgba(148, 163, 184, 0.14) !important;
+}
+
+.sr-wb-clear {
+  background: rgba(148, 163, 184, 0.12) !important;
+  color: #cbd5e1 !important;
+  border: 1px solid rgba(148, 163, 184, 0.2) !important;
+}
+
+.sr-wb-empty {
+  color: #94a3b8 !important;
+  background: rgba(19, 29, 51, 0.6) !important;
+  border: 1px dashed rgba(148, 163, 184, 0.24) !important;
+}
+
+.sr-quick-text-row {
+  background: #0b1120 !important;
+  border-top: 1px solid rgba(148, 163, 184, 0.16) !important;
+  padding: 10px !important;
+  gap: 8px !important;
+}
+
+.sr-quick-text-row input {
+  background: #131d33 !important;
+  color: #f1f5f9 !important;
+  border: 1px solid rgba(148, 163, 184, 0.24) !important;
+  border-radius: 12px !important;
+  padding: 9px 12px !important;
+}
+
+.sr-quick-text-row input::placeholder {
+  color: #64748b !important;
+}
+
+.sr-quick-text-row input:focus {
+  border-color: #38bdf8 !important;
+  outline: none;
+}
+
+.sr-quick-text-row button {
+  background: linear-gradient(135deg, #0070f3 0%, #14b8a6 100%) !important;
+  color: #ffffff !important;
+  border-radius: 12px !important;
+  font-weight: 700 !important;
+  padding: 0 16px !important;
 }
 
 /* Rich Formatted Chat & Notes Cards inside Study Room */
@@ -1609,7 +1727,15 @@
 }
 
 .sr-chat-p {
-  margin: 3px 0;
+  margin: 6px 0;
+}
+
+.sr-chat-p:first-child {
+  margin-top: 0;
+}
+
+.sr-chat-p:last-child {
+  margin-bottom: 0;
 }
 
 .sr-chat-li {

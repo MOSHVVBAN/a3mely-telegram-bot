@@ -36,12 +36,14 @@ export function buildStudyRoomHtml(rawUserName) {
         </div>
 
         <div class="sr-present-area" id="sr-present-area">
-          <span class="sr-present-badge" id="sr-board-label">عرض الشاشة</span>
-          <div class="sr-present-actions">
-            <button type="button" class="sr-present-expand" id="sr-present-expand" title="تكبير العرض">تكبير العرض ⤢</button>
-            <button type="button" class="sr-present-close" id="sr-present-close" title="إغلاق العرض">إغلاق العرض ×</button>
+          <div class="sr-present-bar">
+            <span class="sr-present-badge" id="sr-board-label">عرض الشاشة</span>
+            <div class="sr-present-actions">
+              <button type="button" class="sr-present-expand" id="sr-present-expand" title="تكبير العرض">تكبير العرض ⤢</button>
+              <button type="button" class="sr-present-close" id="sr-present-close" title="إغلاق العرض">إغلاق ×</button>
+            </div>
           </div>
-          <div id="sr-board-media" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;"></div>
+          <div id="sr-board-media" class="sr-board-media"></div>
         </div>
 
         <div class="sr-tiles">
@@ -193,17 +195,34 @@ function formatLiveChatHtml(raw) {
     .replace(/\$(?!\s)([^$\n]+?)(?<!\s)\$/g, (_, m) => stash(renderMath(m, false)));
 
   const safe = escapeHtml(src);
+  const splitLongParagraph = (textLine) => {
+    if (textLine.length < 150 || /@@SRLT\d+@@/.test(textLine)) return [textLine];
+    const sents = textLine.match(/[^.؟!?]+[.؟!?]+(?:\s+|$)|[^.؟!?]+$/g);
+    if (!sents || sents.length <= 2) return [textLine];
+    const chunks = [];
+    for (let i = 0; i < sents.length; i += 2) {
+      chunks.push(sents.slice(i, i + 2).join('').trim());
+    }
+    return chunks.filter(Boolean);
+  };
   const html = safe
     .split('\n')
-    .map((line) => {
+    .flatMap((line) => {
       const t = line.trim();
-      if (!t) return '';
-      if (/^@@SRLT\d+@@$/.test(t)) return t;
-      const styled = t
-        .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
-      if (/^[-•*]\s+/.test(t)) return `<div class="sr-chat-li">${styled.replace(/^[-•*]\s+/, '')}</div>`;
-      return `<div class="sr-chat-p">${styled}</div>`;
+      if (!t) return [];
+      if (/^@@SRLT\d+@@$/.test(t)) return [t];
+      if (/^[-•*]\s+/.test(t)) {
+        const styled = t.replace(/^[-•*]\s+/, '')
+          .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+        return [`<div class="sr-chat-li">${styled}</div>`];
+      }
+      return splitLongParagraph(t).map((para) => {
+        const styled = para
+          .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+        return `<div class="sr-chat-p">${styled}</div>`;
+      });
     })
     .filter(Boolean)
     .join('');
@@ -214,12 +233,19 @@ export function appendRoomCaption(role, text, appendToLast = false) {
   const box = document.getElementById('sr-captions');
   if (!box || !text) return;
   const senderLabel = role === 'user' ? 'أنت' : 'اعملي';
-  if (appendToLast && box.lastElementChild?.dataset.role === role) {
-    const prev = box.lastElementChild.dataset.raw || '';
+  const now = Date.now();
+  const last = box.lastElementChild;
+  const canMerge =
+    appendToLast &&
+    last?.dataset.role === role &&
+    now - Number(last.dataset.ts || 0) < 3500;
+  if (canMerge) {
+    const prev = last.dataset.raw || '';
     const needsSpace = prev && !/[\s\n]$/.test(prev) && !/^[\s\n.,،؟?!:;)]/.test(text);
     const full = prev + (needsSpace ? ' ' : '') + text;
-    box.lastElementChild.dataset.raw = full;
-    const bodyEl = box.lastElementChild.querySelector('.sr-cap-body');
+    last.dataset.raw = full;
+    last.dataset.ts = String(now);
+    const bodyEl = last.querySelector('.sr-cap-body');
     if (bodyEl) bodyEl.innerHTML = formatLiveChatHtml(full);
   } else {
     const clean = text.trimStart();
@@ -227,6 +253,7 @@ export function appendRoomCaption(role, text, appendToLast = false) {
     line.className = `sr-cap-line ${role}`;
     line.dataset.role = role;
     line.dataset.raw = clean;
+    line.dataset.ts = String(now);
     line.innerHTML = `<div class="sr-cap-sender">${senderLabel}</div><div class="sr-cap-body">${formatLiveChatHtml(clean)}</div>`;
     box.appendChild(line);
   }
