@@ -32,12 +32,12 @@ _GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 
 # Common Whisper hallucinations on near-silent/noisy clips
 _HALLUCINATION_PATTERNS = (
-    r"^شكر(?:اً|ا|ً)?\s*(لك|لكم|للمشاهدة|على المشاهدة)[\s.!؟،]*$",
+    r"^شكر(?:اً|ا|ً)?(?:\s*(?:لك|لكم|للمشاهدة|على المشاهدة|جزيلا|جزيلاً))?[\s.!؟،]*$",
     r"^ترجمة\s+.*$",
     r"^اشتركوا?\s+في\s+القناة.*$",
     r"^لا\s+تنسو?ا?\s+الاعجاب.*$",
     r"^thank\s+you(\s+for\s+watching)?[\s.!]*$",
-    r"^thanks\s+for\s+watching[\s.!]*$",
+    r"^thanks?(\s+for\s+watching)?[\s.!]*$",
     r"^subtitles?\s+by.*$",
     r"^[.\s،,!؟?…\-_]+$",
 )

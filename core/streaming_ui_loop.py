@@ -219,6 +219,8 @@ async def run_streaming_ui_loop(
         obs_ms = (time.perf_counter() - t_obs) * 1000.0
         obs_src = ("uia+vision" if img_b64 else "uia_only") if is_windows else ("a11y+vision" if img_b64 else "a11y_only")
         app_now, els_now = parse_structured_screen(current_screen)
+        scr_preview = " | ".join(line.strip() for line in (current_screen or "").splitlines()[:8] if line.strip())[:260]
+        logger.warning("[AUTO-TURN %d/%d] platform=%s src=%s app=%s els=%d goal=%r screen=%s", step_idx, max_steps, platform, obs_src, app_now, len(els_now), goal[:80], scr_preview)
 
         if drain_steering_fn is not None:
             new_notes = drain_steering_fn()
@@ -355,6 +357,7 @@ async def run_streaming_ui_loop(
 
             vis_tag = " [VISION]" if img_b64 else ""
             summary_line = act_res.split("CURRENT_SCREEN:", 1)[0].strip().replace("\n", " | ")[:220]
+            logger.warning("[AUTO-EXEC %d] step=%s -> ok=%s changed=%s verified=%s res=%s", step_idx, akey, ok_act, step_changed, step_verified, summary_line)
             history.append(f"Step {step_idx}{vis_tag}: {summary_line} | VERIFY={ver_detail}")
             current_screen = after_scr
             if step_changed and op in SCREEN_CHANGING_OPS:
@@ -400,10 +403,12 @@ async def run_streaming_ui_loop(
                 trace.llm_stream_calls += 1
             parser = IncrementalLineParser(platform=platform, screen_dims=screen_dims)
             first_chunk, dispatched, stale_stopped, stale_at = True, 0, False, 0.0
+            raw_chunks: list[str] = []
             async for chunk in _iter_stream_chunks(
                 stream_chunks_fn, decider_prompt, image_b64=img_b64, mime=img_mime,
                 platform=platform, abort_ev=abort_ev, timeout_sec=10.0 if img_b64 else 6.5,
             ):
+                raw_chunks.append(chunk)
                 if first_chunk:
                     first_chunk = False
                     if trace:
@@ -440,6 +445,7 @@ async def run_streaming_ui_loop(
                         break
             if trace:
                 trace.llm_total_ms += (time.perf_counter() - t_llm) * 1000.0
+            logger.warning("[AUTO-LLM %d] raw=%r status=%s dispatched=%d", step_idx, "".join(raw_chunks).strip()[:260], parser.status, dispatched)
             status = parser.status or ("continue" if dispatched > 0 else ("clarify" if parser.say else ""))
             reason = parser.reason or parser.say
             say_msg = parser.say

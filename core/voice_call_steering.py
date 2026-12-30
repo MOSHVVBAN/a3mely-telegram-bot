@@ -30,9 +30,9 @@ class MidTaskVoiceListener:
 
     def __init__(self) -> None:
         self._vad = StudyPcmVadBuffer(
-            rms_threshold=560.0,
-            silence_end_sec=0.62,
-            min_speech_sec=0.26,
+            rms_threshold=920.0,
+            silence_end_sec=0.68,
+            min_speech_sec=0.42,
             max_utterance_sec=10.0,
         )
         self._tasks: set[asyncio.Task] = set()
