@@ -115,14 +115,14 @@ async def run_autonomous_mobile_task(
 
     async def _cap_mobile() -> tuple[bool, str, str, tuple[int, int]]:
         trace.device_rtts += 1
-        ok_c, msg_c = await send_command_to_phone(user_id, "screen_capture", {}, timeout_sec=8.0)
+        ok_c, msg_c = await send_command_to_phone(user_id, "screen_capture", {}, timeout_sec=3.5)
         return _parse_mobile_screenshot(msg_c) if ok_c else (False, "", "image/jpeg", (0, 0))
 
     if prefetched_screen:
         ok_read, screen_text = True, prefetched_screen
     else:
         ok_read, screen_text = await wait_until_settled(
-            _read_mobile, "APP: ai.vora.a3mely" if (app_name or "").strip() else "", abort_ev, max_wait_sec=2.0
+            _read_mobile, "APP: ai.vora.a3mely" if (app_name or "").strip() else "", abort_ev, max_wait_sec=1.2
         )
     if not ok_read or "ACCESSIBILITY_REQUIRED" in screen_text:
         await _emit_progress(user_id, "")

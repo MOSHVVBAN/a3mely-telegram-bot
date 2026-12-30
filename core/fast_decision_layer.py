@@ -259,8 +259,9 @@ def needs_visual_grounding(
     interactive = [e for e in elements if e["role"] in _INTERACTIVE_ROLES]
     if len(interactive) < 2:
         return True
-    # Dense or complex real-world UIs (feeds, browsers, unfamiliar apps) need visual layout!
-    if len(interactive) > 12:
+    # Only force upfront vision on ultra-dense screens (>45 interactive nodes);
+    # normal structured apps (2..45 labeled A11y elements) run 5x faster via A11y-first and escalate to vision on turn 3 or stagnation.
+    if len(interactive) > 45:
         return True
     if _VISUAL_OR_FEED_CUE_RE.search(goal or ""):
         return True

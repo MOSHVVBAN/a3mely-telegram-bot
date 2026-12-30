@@ -20,7 +20,8 @@ logger = logging.getLogger("a3mely.autonomous_brain")
 
 _GENAI_CLIENT_CACHE: dict[str, Any] = {}
 _LAST_GOOD_DECIDER_MODEL: str = ""
-THINKING_HEADROOM = 2048
+_DEAD_DECIDER_MODELS: set[str] = set()
+THINKING_HEADROOM = 512
 
 
 def _get_genai_client(api_key: str) -> Any:
@@ -97,8 +98,9 @@ def _build_gemini_config(
     thinking_cfg_cls = getattr(types_mod, "ThinkingConfig", None)
     if thinking_cfg_cls is not None and (is_g4 or "gemini-3" in (model_name or "").lower()):
         try:
+            lvl_name = "LOW" if is_g4 else "MINIMAL"
             kwargs["thinking_config"] = thinking_cfg_cls(
-                thinking_level=_resolve_thinking_level_value(types_mod, "LOW")
+                thinking_level=_resolve_thinking_level_value(types_mod, lvl_name)
             )
         except Exception:
             pass
@@ -191,11 +193,12 @@ def _get_fast_decider_model_chain() -> list[str]:
         os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").strip(),
         "gemini-4-carbon",
         "gemini-3.1-flash-lite",
+        "gemini-2.5-flash",
     ]
     for m in candidates:
-        if m and m not in seen:
+        if m and m not in seen and m not in _DEAD_DECIDER_MODELS:
             seen.append(m)
-    return seen[:4] or ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]
+    return seen[:4] or ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
 
 
 _FINAL_SEND_TARGET_RE = re.compile(r"(?:^|\b)(?:send|إرسال|ارسال|ابعت|أرسل|post|نشر|confirm\s+order|place\s+order|تأكيد\s+الطلب)(?:\b|$)", re.IGNORECASE)
@@ -475,6 +478,8 @@ def stream_next_ui_action_chunks(prompt: str, *, image_b64: str = "", mime: str 
                             return
                         if attempt == 0 and "400" in str(exc) and getattr(cfg, "thinking_config", None) is not None:
                             continue
+                        if "404" in str(exc) or "not found" in str(exc).lower():
+                            _DEAD_DECIDER_MODELS.add(model_name)
                         logger.warning("stream decider %s failed: %s", model_name, exc)
                         break
         except Exception as exc:

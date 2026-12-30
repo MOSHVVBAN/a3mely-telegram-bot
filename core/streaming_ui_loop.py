@@ -349,6 +349,7 @@ async def run_streaming_ui_loop(
             return ok_act, None
 
         _set_state(TaskState.PLANNING)
+        await emit_progress(f"بخطط الخطوة {step_idx}...")
         t_llm = time.perf_counter()
         if use_sync_decider:
             if trace:
@@ -359,7 +360,7 @@ async def run_streaming_ui_loop(
                         decide_sync_fn, decider_prompt,
                         image_b64=img_b64, mime=img_mime, platform=platform, screen_dims=screen_dims,
                     ),
-                    timeout=16.0 if img_b64 else 10.0,
+                    timeout=10.0 if img_b64 else 6.5,
                 )
             except Exception:
                 plan = {}
@@ -388,7 +389,7 @@ async def run_streaming_ui_loop(
             first_chunk, dispatched, stale_stopped = True, 0, False
             async for chunk in _iter_stream_chunks(
                 stream_chunks_fn, decider_prompt, image_b64=img_b64, mime=img_mime,
-                platform=platform, abort_ev=abort_ev, timeout_sec=16.0 if img_b64 else 10.0,
+                platform=platform, abort_ev=abort_ev, timeout_sec=10.0 if img_b64 else 6.5,
             ):
                 if first_chunk:
                     first_chunk = False
