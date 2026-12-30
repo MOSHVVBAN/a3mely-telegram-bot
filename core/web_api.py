@@ -304,16 +304,37 @@ def build_web_api_router() -> APIRouter:
             uid, uname = int(row[0] or 0), str(row[1] or "")
             if uid > 0:
                 conn.execute("DELETE FROM web_link_codes WHERE code = ?", (clean,))
-                # Sync any existing Web Email account & paired PC/Phone onto the unified Telegram user_id
-                # so pairing once from EITHER Web or Telegram works seamlessly on BOTH!
-                auth_hdr = (request.headers.get("authorization") or "").strip()
+                # Strict 1-to-1 sync: link standalone Email account (800B+) -> Telegram uid ONLY if
+                # that Telegram uid is not already bound to a different Email account.
+                from core.web_auth import get_account_identity, is_telegram_uid
+
+                auth_hdr = (request.headers.get("x-user-authorization") or request.headers.get("authorization") or "").strip()
                 if auth_hdr.lower().startswith("bearer "):
                     from core.web_security import verify_web_session_token
 
                     old_uid = verify_web_session_token(auth_hdr[7:].strip())
-                    if old_uid and int(old_uid) != uid:
-                        for tbl in ("web_accounts", "paired_pcs", "paired_devices"):
+                    if old_uid and int(old_uid) != uid and not is_telegram_uid(old_uid):
+                        old_email_row = conn.execute(
+                            "SELECT email FROM web_accounts WHERE user_id = ? LIMIT 1", (int(old_uid),)
+                        ).fetchone()
+                        new_email_row = conn.execute(
+                            "SELECT email FROM web_accounts WHERE user_id = ? LIMIT 1", (uid,)
+                        ).fetchone()
+                        if old_email_row and new_email_row and str(old_email_row[0]).lower() != str(new_email_row[0]).lower():
+                            conn.commit()
+                            return {
+                                "ok": False,
+                                "linked": False,
+                                "error": "حساب تيليجرام ده مربوط ببريد إلكتروني تاني بالفعل — سجّل خروج الأول لو حابب تبدّل الحساب",
+                            }
+                        for tbl in ("web_accounts", "paired_pcs", "paired_devices", "web_threads"):
                             try:
+                                if tbl == "web_threads":
+                                    conn.execute(
+                                        "UPDATE OR IGNORE web_threads SET user_id = ? WHERE user_id = ?",
+                                        (uid, int(old_uid)),
+                                    )
+                                    continue
                                 exists_new = conn.execute(
                                     f"SELECT 1 FROM {tbl} WHERE user_id = ? LIMIT 1", (uid,)
                                 ).fetchone()
@@ -325,12 +346,15 @@ def build_web_api_router() -> APIRouter:
                             except Exception:
                                 pass
                 conn.commit()
+                identity = get_account_identity(uid, fallback_name=uname)
                 token = issue_web_session_token(uid, ttl_seconds=30 * 86400)
                 return {
                     "ok": True,
                     "linked": True,
                     "user_id": uid,
-                    "user_name": uname,
+                    "user_name": identity["user_name"] or uname,
+                    "email": identity["email"],
+                    "telegram_linked": True,
                     "session_token": token,
                 }
         return {"ok": True, "linked": False}

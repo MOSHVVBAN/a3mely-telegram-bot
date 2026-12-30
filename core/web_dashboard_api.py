@@ -168,8 +168,12 @@ def build_web_dashboard_router() -> APIRouter:
                 )
         except Exception:
             pass
+        from core.web_auth import get_account_identity
+
+        account = get_account_identity(user_id, fallback_name=user_name)
         return {
             "ok": True,
+            "account": account,
             "tasks": tasks[:30],
             "reminders": reminders[:20],
             "monitors": monitors[:20],

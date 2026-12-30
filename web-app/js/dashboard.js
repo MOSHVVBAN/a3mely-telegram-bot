@@ -1,4 +1,4 @@
-// Identity Dossier renderer inside Settings (Tasks & Monitors run naturally inside Chat)
+// Extra User Dossier renderer inside Settings (hides completely when only duplicating user's name)
 import { renderFormattedText } from './renderers.js';
 
 export function renderDashboardData(data = {}) {
@@ -6,29 +6,35 @@ export function renderDashboardData(data = {}) {
 }
 
 function renderDossier(rawDossier) {
+  const card = document.getElementById('dossier-settings-card');
   const container = document.getElementById('dossier-list');
   if (!container) return;
   container.innerHTML = '';
 
-  const lines = String(rawDossier || '')
+  const rows = String(rawDossier || '')
     .split('\n')
     .map((l) => l.replace(/^[•\-*]\s*/, '').trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((line) => {
+      const colonIdx = line.indexOf(':');
+      const label = colonIdx > 0 ? line.slice(0, colonIdx).trim() : 'معلومة';
+      const value = colonIdx > 0 ? line.slice(colonIdx + 1).trim() : line;
+      return { label, value };
+    })
+    // User's name is already shown & editable in the Settings Header Card — never duplicate it.
+    .filter(({ label, value }) => Boolean(value) && label !== 'الاسم' && label.toLowerCase() !== 'user');
 
-  if (!lines.length) {
-    const empty = document.createElement('div');
-    empty.className = 'dossier-empty';
-    empty.textContent = 'لسه مفيش بيانات محفوظة — ابدأ اتكلم مع اعملي وهيتعرّف عليك تلقائياً.';
-    container.appendChild(empty);
+  if (!rows.length) {
+    if (card) card.style.display = 'none';
     return;
   }
 
-  lines.forEach((line) => {
-    const colonIdx = line.indexOf(':');
-    const label = colonIdx > 0 ? line.slice(0, colonIdx).trim() : 'معلومة';
-    const value = colonIdx > 0 ? line.slice(colonIdx + 1).trim() : line;
-    if (!value) return;
+  if (card) {
+    const activeTab = document.querySelector('#settings-tabs .active')?.dataset?.settingsTab || 'general';
+    card.style.display = activeTab === 'general' ? '' : 'none';
+  }
 
+  rows.forEach(({ label, value }) => {
     const row = document.createElement('div');
     row.className = 'dossier-row';
 

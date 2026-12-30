@@ -389,6 +389,11 @@ export function applySettingsTab(tabName) {
       panel.style.display = target === _activeSettingsTab && hasAndroidAppBridge() ? 'block' : 'none';
       return;
     }
+    if (panel.id === 'dossier-settings-card') {
+      const hasRows = Boolean(document.getElementById('dossier-list')?.children.length);
+      panel.style.display = target === _activeSettingsTab && hasRows ? '' : 'none';
+      return;
+    }
     if (panel.id === 'admin-telemetry-card') {
       const isAdminTabVisible = document.querySelector('#settings-tabs [data-settings-tab="admin"]')?.style.display !== 'none';
       panel.style.display = target === _activeSettingsTab && isAdminTabVisible ? 'block' : 'none';

@@ -66,6 +66,42 @@ def verify_password(password: str, salt_hex: str, expected_hex: str) -> bool:
         return False
 
 
+def is_telegram_uid(user_id: int) -> bool:
+    """True iff `user_id` is a real Telegram ID (1..799_999_999_999), excluding email-only (800B+) & guests (900B+)."""
+    try:
+        uid = int(user_id)
+        return 0 < uid < 800_000_000_000
+    except Exception:
+        return False
+
+
+def get_account_identity(user_id: int, fallback_name: str = "") -> dict[str, Any]:
+    """Return authoritative unified account identity (email, telegram_linked, user_name) for `user_id`."""
+    uid = int(user_id or 0)
+    email = ""
+    saved_name = ""
+    try:
+        with _auth_db() as conn:
+            row = conn.execute(
+                "SELECT email, user_name FROM web_accounts WHERE user_id = ? LIMIT 1",
+                (uid,),
+            ).fetchone()
+            if row:
+                email = str(row[0] or "").strip().lower()
+                saved_name = str(row[1] or "").strip()
+    except Exception:
+        pass
+    tg_linked = is_telegram_uid(uid)
+    uname = saved_name or (fallback_name or "").strip()[:40] or (email.split("@")[0] if email else "")
+    return {
+        "user_id": uid,
+        "email": email,
+        "email_linked": bool(email),
+        "telegram_linked": tg_linked,
+        "user_name": uname,
+    }
+
+
 def is_immutable_admin_uid(user_id: int) -> bool:
     """Return True strictly if `user_id` is the account registered under `IMMUTABLE_ADMIN_EMAIL`."""
     try:
@@ -159,6 +195,7 @@ def build_web_auth_router() -> APIRouter:
             "user_id": int(uid),
             "user_name": uname,
             "email": email,
+            "telegram_linked": is_telegram_uid(uid),
             "session_token": token,
         }
 
@@ -185,6 +222,7 @@ def build_web_auth_router() -> APIRouter:
             "user_id": uid,
             "user_name": uname,
             "email": email,
+            "telegram_linked": is_telegram_uid(uid),
             "session_token": token,
         }
 

@@ -129,7 +129,9 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
           ? await loginWithEmail({ email, password })
           : await registerWithEmail({ email, password, userName });
       if (res?.ok && res.session_token) {
-        setEmailLinked(res.user_id, res.user_name || userName || email.split('@')[0], res.email || email, res.session_token);
+        setEmailLinked(res.user_id, res.user_name || userName || email.split('@')[0], res.email || email, res.session_token, {
+          telegramLinked: Boolean(res.telegram_linked),
+        });
         showToast(mode === 'login' ? 'تم تسجيل الدخول بنجاح' : 'تم إنشاء حسابك بنجاح');
         close();
         await onSuccess?.();

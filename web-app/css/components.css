@@ -626,62 +626,91 @@
   font-weight: 400;
 }
 
-/* User 5-Hour & Weekly Token Quota Card */
-.quota-card-head {
+/* User 5-Hour & Weekly Usage Cards (clean percentage-only design) */
+.quota-cards-stack {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 10px;
-  margin-bottom: 14px;
 }
-.quota-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.quota-bars-wrap {
+.quota-pill-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
-.quota-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.quota-row,
-.quota-foot {
+.quota-pill-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 12.5px;
+  gap: 12px;
 }
-.quota-meta {
+.quota-pill-head.is-weekly-head {
+  align-items: flex-start;
+}
+.quota-pill-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.quota-weekly-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.quota-pill-title {
+  font-size: 14.5px;
   font-weight: 700;
   color: var(--text-primary);
-  direction: ltr;
 }
-.quota-foot {
+.quota-info-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-muted);
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+  user-select: none;
+}
+.quota-pill-pct {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.quota-pill-reset {
+  font-size: 12.5px;
+  color: var(--text-muted);
 }
 .quota-track {
   width: 100%;
-  height: 8px;
+  height: 9px;
   border-radius: 999px;
   background: var(--bg-subtle);
   overflow: hidden;
   border: 1px solid var(--border);
 }
+.quota-track.is-slim {
+  height: 6px;
+}
 .quota-fill {
   height: 100%;
   border-radius: 999px;
-  background: #10b981;
-  transition: width 0.3s ease;
+  background: var(--accent, #2563eb);
+  transition: width 0.35s ease;
 }
 .quota-fill.is-weekly {
-  background: #3b82f6;
+  background: var(--accent, #2563eb);
+  opacity: 0.85;
 }
 .quota-fill.is-warn {
   background: #f59e0b;

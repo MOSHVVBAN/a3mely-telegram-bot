@@ -254,40 +254,29 @@
             <button type="button" data-settings-tab="devices" role="tab" style="flex:1;">الأجهزة</button>
           </div>
 
-          <div class="card settings-card" id="user-quota-card" data-settings-panel="general">
-            <div class="quota-card-head">
-              <div class="settings-card-head" style="margin-bottom:0;">
-                <h3>استهلاك التوكنز والرصيد</h3>
-                <span class="settings-sub" id="quota-subtitle">رصيدك بيتجدد تلقائياً كل 5 ساعات وأسبوعياً</span>
+          <div class="quota-cards-stack" id="user-quota-card" data-settings-panel="general">
+            <div class="quota-pill-card">
+              <div class="quota-pill-head">
+                <div class="quota-pill-title-wrap">
+                  <strong class="quota-pill-title">الاستخدام الحالي</strong>
+                  <span class="quota-info-dot" title="يتجدّد رصيدك تلقائياً كل 5 ساعات من أول استخدام" aria-label="يتجدّد رصيدك تلقائياً كل 5 ساعات من أول استخدام">i</span>
+                  <span class="status-badge is-linked" id="quota-unlimited-badge" style="display:none;">غير محدود</span>
+                </div>
+                <span class="quota-pill-pct" id="quota-5h-pct">تم استخدام 0%</span>
               </div>
-              <div class="quota-head-actions">
-                <span class="status-badge linked" id="quota-unlimited-badge" style="display:none;">غير محدود</span>
-                <button type="button" class="small-btn" id="quota-refresh-btn">تحديث</button>
-              </div>
+              <div class="quota-track"><div class="quota-fill" id="quota-5h-bar" style="width:0%;"></div></div>
+              <div class="quota-pill-reset" id="quota-5h-reset">جاري التحميل...</div>
             </div>
-            <div class="quota-bars-wrap">
-              <div class="quota-item">
-                <div class="quota-row">
-                  <strong class="pref-title">الرصيد كل 5 ساعات</strong>
-                  <span class="quota-meta" id="quota-5h-meta">جاري التحميل...</span>
+
+            <div class="quota-pill-card">
+              <div class="quota-pill-head is-weekly-head">
+                <div class="quota-weekly-meta">
+                  <strong class="quota-pill-title">السقف الأسبوعي</strong>
+                  <div class="quota-pill-reset" id="quota-wk-reset">جاري التحميل...</div>
                 </div>
-                <div class="quota-track"><div class="quota-fill" id="quota-5h-bar" style="width:0%;"></div></div>
-                <div class="quota-foot">
-                  <span id="quota-5h-rem">—</span>
-                  <span id="quota-5h-reset">—</span>
-                </div>
+                <span class="quota-pill-pct" id="quota-wk-pct">تم استخدام 0%</span>
               </div>
-              <div class="quota-item">
-                <div class="quota-row">
-                  <strong class="pref-title">الرصيد الأسبوعي</strong>
-                  <span class="quota-meta" id="quota-wk-meta">جاري التحميل...</span>
-                </div>
-                <div class="quota-track"><div class="quota-fill is-weekly" id="quota-wk-bar" style="width:0%;"></div></div>
-                <div class="quota-foot">
-                  <span id="quota-wk-rem">—</span>
-                  <span id="quota-wk-reset">—</span>
-                </div>
-              </div>
+              <div class="quota-track is-slim"><div class="quota-fill is-weekly" id="quota-wk-bar" style="width:0%;"></div></div>
             </div>
           </div>
 
@@ -435,9 +424,9 @@
             </div>
           </div>
 
-          <div class="card settings-card" data-settings-panel="general">
+          <div class="card settings-card" id="dossier-settings-card" data-settings-panel="general" style="display:none;">
             <div class="settings-card-head">
-              <h3>ملفك التعريفي</h3>
+              <h3>معلومات إضافية عنك</h3>
             </div>
             <div class="dossier-list" id="dossier-list"></div>
           </div>

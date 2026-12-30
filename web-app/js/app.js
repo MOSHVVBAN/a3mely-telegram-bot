@@ -13,7 +13,7 @@ import {
 } from './api.js';
 import { logoutCurrentAccount, openAuthModal } from './auth-modal.js';
 import { bindChatComposer, renderWelcomeAndHistory, setDynamicSuggestions } from './chat.js';
-import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailLinked, setTelegramLinked, setUserName } from './config.js';
+import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailLinked, setTelegramLinked, setUserName, syncAccountIdentityFromServer } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
 import { initWebDevicesSettings, syncDesktopAppAutoPair } from './devices.js';
 import { initSearchModal } from './search-modal.js';
@@ -82,10 +82,13 @@ function syncUserBadge() {
   }
   if (tgDesc) {
     tgDesc.textContent = tgLinked
-      ? 'متزامن حالياً مع حسابك على تيليجرام'
+      ? 'مربوط بحسابك ومتزامن تلقائياً على كل أجهزتك'
       : 'مزامنة فورية مع بوت اعملي على تيليجرام';
   }
-  if (tgBtn) tgBtn.textContent = tgLinked ? 'إعادة الربط' : 'ربط تيليجرام';
+  if (tgBtn) {
+    tgBtn.style.display = tgLinked ? 'none' : '';
+    tgBtn.textContent = 'ربط تيليجرام';
+  }
 
   if (emailStatus) {
     emailStatus.textContent = emailLinked ? 'متصل' : 'غير مربوط';
@@ -195,7 +198,9 @@ function bindEmailAuthAndPrefs() {
           ? await loginWithEmail({ email, password })
           : await registerWithEmail({ email, password, userName });
       if (res?.ok && res.session_token) {
-        setEmailLinked(res.user_id, res.user_name || userName || email.split('@')[0], res.email || email, res.session_token);
+        setEmailLinked(res.user_id, res.user_name || userName || email.split('@')[0], res.email || email, res.session_token, {
+          telegramLinked: Boolean(res.telegram_linked),
+        });
         if (feedbackEl) feedbackEl.textContent = 'تم بنجاح ✓';
         document.getElementById('auth-pass-input').value = '';
         showToast(mode === 'login' ? 'تم تسجيل الدخول ومزامنة حسابك' : 'تم إنشاء حسابك بنجاح');
@@ -319,6 +324,10 @@ async function loadInitialState() {
 
   if (dashRes.status === 'fulfilled' && dashRes.value?.ok) {
     const dash = dashRes.value;
+    if (dash.account) {
+      syncAccountIdentityFromServer(dash.account);
+      syncUserBadge();
+    }
     renderDashboardData(dash);
     if (dash.suggestions?.length) setDynamicSuggestions(dash.suggestions);
   }
@@ -405,9 +414,18 @@ function bindTelegramLink() {
         }
         try {
           const p = await pollTelegramLink(res.code);
+          if (p?.error) {
+            clearInterval(linkPollTimer);
+            btn.disabled = false;
+            if (statusEl) statusEl.textContent = 'غير مربوط';
+            showToast(p.error);
+            return;
+          }
           if (p?.linked && p.user_id) {
             clearInterval(linkPollTimer);
-            setTelegramLinked(p.user_id, p.user_name || 'حسابي', p.session_token || '');
+            setTelegramLinked(p.user_id, p.user_name || 'حسابي', p.session_token || '', {
+              email: typeof p.email === 'string' ? p.email : undefined,
+            });
             btn.disabled = false;
             showToast(`تم ربط حساب ${p.user_name || 'تيليجرام'} بنجاح`);
             await loadInitialState();

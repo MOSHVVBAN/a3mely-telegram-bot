@@ -1,48 +1,69 @@
-// User 5-Hour Rolling & Weekly Token Quota Card inside Settings.
+// Clean percentage-only 5-Hour Rolling & Weekly Usage Cards inside Settings.
 import { getApiBase, getSessionToken } from './config.js';
 
-function fmtNum(n) {
-  try {
-    return Number(n || 0).toLocaleString('en-US');
-  } catch (_) {
-    return String(n || 0);
-  }
+const AR_MONTHS = [
+  'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
+  'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
+];
+
+function formatArClock(tsSec) {
+  const d = new Date(Number(tsSec || 0) * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  let h = d.getHours();
+  const m = String(d.getMinutes()).padStart(2, '0');
+  const suffix = h >= 12 ? 'م' : 'ص';
+  h = h % 12 || 12;
+  return `${h}:${m} ${suffix}`;
 }
 
-function renderBar(prefix, data) {
-  const metaEl = document.getElementById(`${prefix}-meta`);
+function formatArDateClock(tsSec) {
+  const d = new Date(Number(tsSec || 0) * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  const day = d.getDate();
+  const month = AR_MONTHS[d.getMonth()] || '';
+  return `${day} ${month} عند الساعة ${formatArClock(tsSec)}`;
+}
+
+function renderUsageCard(prefix, data, { includeDate = false } = {}) {
+  const pctEl = document.getElementById(`${prefix}-pct`);
   const barEl = document.getElementById(`${prefix}-bar`);
-  const remEl = document.getElementById(`${prefix}-rem`);
   const resetEl = document.getElementById(`${prefix}-reset`);
-  if (!metaEl || !barEl || !remEl || !resetEl) return;
+  if (!pctEl || !barEl || !resetEl) return;
 
-  const used = Number(data?.used || 0);
-  const limit = Math.max(1, Number(data?.limit || 1));
-  const rem = Math.max(0, Number(data?.remaining ?? (limit - used)));
-  const pct = Math.min(100, Math.max(0, Number(data?.pct || 0)));
+  const pctRaw = Math.min(100, Math.max(0, Number(data?.pct || 0)));
+  const pctInt = Math.round(pctRaw);
 
-  metaEl.textContent = `${pct}% (${fmtNum(used)} / ${fmtNum(limit)})`;
-  barEl.style.width = `${pct}%`;
-  barEl.classList.toggle('is-warn', pct >= 75 && pct < 95);
-  barEl.classList.toggle('is-full', pct >= 95);
-  remEl.textContent = `المتبقي: ${fmtNum(rem)} توكن`;
-  resetEl.textContent = data?.reset_label ? `يتجدد بعد ${data.reset_label}` : '';
+  pctEl.textContent = `تم استخدام ${pctInt}%`;
+  barEl.style.width = `${pctRaw}%`;
+  barEl.classList.toggle('is-warn', pctRaw >= 75 && pctRaw < 95);
+  barEl.classList.toggle('is-full', pctRaw >= 95);
+
+  const ts = Number(data?.reset_at_ts || 0);
+  if (ts > 0) {
+    resetEl.textContent = includeDate
+      ? `سيتجدّد في ${formatArDateClock(ts)}`
+      : `سيتجدّد عند الساعة ${formatArClock(ts)}`;
+  } else if (data?.reset_label) {
+    resetEl.textContent = `سيتجدّد بعد ${data.reset_label}`;
+  } else {
+    resetEl.textContent = '';
+  }
 }
 
 export async function loadUserQuotaCard() {
   const card = document.getElementById('user-quota-card');
   if (!card) return;
-  if (!getSessionToken()) {
-    const m5 = document.getElementById('quota-5h-meta');
-    const mw = document.getElementById('quota-wk-meta');
-    if (m5) m5.textContent = 'سجّل دخولك لعرض رصيدك';
-    if (mw) mw.textContent = '—';
+  const tok = getSessionToken();
+  if (!tok) {
+    const r5 = document.getElementById('quota-5h-reset');
+    const rw = document.getElementById('quota-wk-reset');
+    if (r5) r5.textContent = 'سجّل دخولك لمتابعة استخدامك';
+    if (rw) rw.textContent = '—';
     return;
   }
   try {
-    const tok = getSessionToken();
     const resp = await fetch(`${getApiBase()}/api/web/quota`, {
-      headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+      headers: { Authorization: `Bearer ${tok}` },
     });
     if (!resp.ok) return;
     const body = await resp.json();
@@ -50,15 +71,11 @@ export async function loadUserQuotaCard() {
     if (!q) return;
     const badge = document.getElementById('quota-unlimited-badge');
     if (badge) badge.style.display = q.is_unlimited ? '' : 'none';
-    renderBar('quota-5h', q.window_5h);
-    renderBar('quota-wk', q.weekly);
+    renderUsageCard('quota-5h', q.window_5h, { includeDate: false });
+    renderUsageCard('quota-wk', q.weekly, { includeDate: true });
   } catch (_) {}
 }
 
 export function bindUserQuotaCard() {
-  const btn = document.getElementById('quota-refresh-btn');
-  if (btn && btn.dataset.bound !== '1') {
-    btn.dataset.bound = '1';
-    btn.addEventListener('click', () => loadUserQuotaCard());
-  }
+  // Usage cards auto-refresh on Settings open; no manual refresh button needed.
 }

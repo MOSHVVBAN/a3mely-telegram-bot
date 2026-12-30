@@ -94,20 +94,46 @@ function clearLocalAccountCachesIfSwitching(nextUserId) {
   }
 }
 
-export function setTelegramLinked(userId, userName, sessionToken = '') {
+export function setTelegramLinked(userId, userName, sessionToken = '', opts = {}) {
   clearLocalAccountCachesIfSwitching(userId);
   setUserId(userId);
-  setUserName(userName);
+  if (userName) setUserName(userName);
   if (sessionToken) setSessionToken(sessionToken);
   localStorage.setItem('a3mely_tg_linked', '1');
+  if (typeof opts?.email === 'string') {
+    const cleanEmail = opts.email.trim().toLowerCase();
+    if (cleanEmail) localStorage.setItem('a3mely_email', cleanEmail);
+    else localStorage.removeItem('a3mely_email');
+  }
 }
 
-export function setEmailLinked(userId, userName, email, sessionToken = '') {
+export function setEmailLinked(userId, userName, email, sessionToken = '', opts = {}) {
   clearLocalAccountCachesIfSwitching(userId);
   setUserId(userId);
-  setUserName(userName);
+  if (userName) setUserName(userName);
   if (sessionToken) setSessionToken(sessionToken);
   if (email) localStorage.setItem('a3mely_email', String(email).trim().toLowerCase());
+  if (typeof opts?.telegramLinked === 'boolean') {
+    if (opts.telegramLinked) localStorage.setItem('a3mely_tg_linked', '1');
+    else localStorage.removeItem('a3mely_tg_linked');
+  }
+}
+
+export function syncAccountIdentityFromServer(acct) {
+  if (!acct || !getSessionToken()) return;
+  if (Number(acct.user_id || 0) > 0) setUserId(acct.user_id);
+  if (acct.user_name && String(acct.user_name).trim()) {
+    setUserName(String(acct.user_name).trim());
+  }
+  if (typeof acct.telegram_linked === 'boolean') {
+    if (acct.telegram_linked) localStorage.setItem('a3mely_tg_linked', '1');
+    else localStorage.removeItem('a3mely_tg_linked');
+  }
+  if (typeof acct.email === 'string') {
+    const cleanEmail = acct.email.trim().toLowerCase();
+    if (cleanEmail) localStorage.setItem('a3mely_email', cleanEmail);
+    else localStorage.removeItem('a3mely_email');
+  }
 }
 
 export function setGuestSession(userId, sessionToken) {
