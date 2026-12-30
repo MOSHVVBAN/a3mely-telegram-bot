@@ -4,8 +4,8 @@
   "description": "مساعدك التنفيذي الذكي من VORA.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#111214",
-  "theme_color": "#18181B",
+  "background_color": "#0B1120",
+  "theme_color": "#0F172A",
   "dir": "rtl",
   "lang": "ar",
   "icons": [

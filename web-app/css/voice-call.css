@@ -383,6 +383,35 @@
   }
 }
 
+/* A3MELY Brand Identity Harmony for Voice Call Capsule (Light + Dark) */
+.vc-capsule {
+  border-color: rgba(0, 112, 243, 0.24) !important;
+}
+.vc-mode-btn.active {
+  background: linear-gradient(135deg, #0070f3 0%, #14b8a6 100%) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+.vc-send-btn {
+  background: linear-gradient(135deg, #0070f3 0%, #14b8a6 100%) !important;
+  color: #ffffff !important;
+}
+[data-theme="dark"] .vc-capsule {
+  background: rgba(15, 23, 42, 0.96) !important;
+  border-color: rgba(56, 189, 248, 0.3) !important;
+  color: #f1f5f9 !important;
+}
+[data-theme="dark"] .vc-capsule-input,
+[data-theme="dark"] .vc-status-text {
+  color: #f1f5f9 !important;
+}
+[data-theme="dark"] .vc-icon-btn,
+[data-theme="dark"] .vc-mode-btn:not(.active) {
+  background: #162138 !important;
+  color: #cbd5e1 !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
+}
+
 /* Desktop Transparent Frameless Pill Mode */
 html.desktop-pill-mode,
 body.desktop-pill-mode {

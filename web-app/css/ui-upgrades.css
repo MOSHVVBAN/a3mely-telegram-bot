@@ -317,15 +317,16 @@
   transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
-.persona-chip-btn:hover { background: var(--surface-hover, rgba(15, 23, 42, 0.06)); color: var(--text-primary, #18181b); }
-.persona-chip-btn.is-active { background: #18181b; color: #ffffff; border-color: #18181b; }
+.persona-chip-btn:hover { background: var(--bg-active); color: var(--brand-blue); }
+.persona-chip-btn.is-active { background: var(--brand-gradient); color: #ffffff; border-color: transparent; }
+.art-lang-badge { background: var(--brand-gradient); color: #ffffff; }
 
 [data-theme="dark"] .persona-chip-btn.is-active,
-[data-theme="dark"] .art-lang-badge { background: #f4f4f5; color: #18181b; }
-[data-theme="dark"] .hdr-dev-pill { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.12); }
+[data-theme="dark"] .art-lang-badge { background: var(--brand-gradient); color: #ffffff; }
+[data-theme="dark"] .hdr-dev-pill { background: rgba(19, 29, 51, 0.9); border-color: rgba(148, 163, 184, 0.2); }
 [data-theme="dark"] .dev-quick-popover,
-[data-theme="dark"] .art-drawer { background: #18181b; border-color: rgba(255, 255, 255, 0.12); }
-[data-theme="dark"] .art-tab.active { background: #27272a; color: #fafafa; }
+[data-theme="dark"] .art-drawer { background: #0f172a; border-color: rgba(148, 163, 184, 0.2); color: #f1f5f9; }
+[data-theme="dark"] .art-tab.active { background: #131d33; color: #f1f5f9; }
 
 @media (max-width: 600px) {
   .header-devices { gap: 4px; }

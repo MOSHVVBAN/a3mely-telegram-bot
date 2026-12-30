@@ -2121,6 +2121,41 @@
   background: var(--sr-btn-bg) !important;
 }
 
+/* Study Recap Modal: Full Light + Midnight Navy Dark Parity */
+[data-theme="dark"] .sr-recap-box {
+  background: #131d33 !important;
+  color: #f1f5f9 !important;
+  border-color: rgba(56, 189, 248, 0.24) !important;
+  box-shadow: 0 22px 54px rgba(2, 6, 23, 0.65) !important;
+}
+[data-theme="dark"] .sr-recap-box h3,
+[data-theme="dark"] .sr-recap-content h4,
+[data-theme="dark"] .sr-recap-num {
+  color: #f8fafc !important;
+}
+[data-theme="dark"] .sr-recap-content {
+  border-color: rgba(148, 163, 184, 0.16) !important;
+}
+[data-theme="dark"] .sr-recap-bullet {
+  color: #e2e8f0 !important;
+}
+[data-theme="dark"] .sr-recap-bullet::before {
+  background: #38bdf8 !important;
+}
+[data-theme="dark"] .sr-recap-inline-code {
+  background: rgba(56, 189, 248, 0.14) !important;
+  border-color: rgba(56, 189, 248, 0.28) !important;
+  color: #7dd3fc !important;
+}
+[data-theme="dark"] .sr-recap-btn {
+  background: #162138 !important;
+  border-color: rgba(148, 163, 184, 0.24) !important;
+  color: #f1f5f9 !important;
+}
+[data-theme="dark"] .sr-recap-btn:hover {
+  background: #1e2d4d !important;
+}
+
 @media (max-width: 720px) {
   .sr-present-bar {
     padding: 5px 8px;

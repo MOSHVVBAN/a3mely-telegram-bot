@@ -1,0 +1,353 @@
+// Chat Message Bubbles, Welcome Hero, Exports, Reactions & Speech Helpers
+import { exportReplyExcel, exportReplyPdf, fetchDashboard, mutateTask } from './api.js';
+import { getUserName } from './config.js';
+import { renderDashboardData } from './dashboard.js';
+import { openInlineEdit } from './inline-edit.js';
+import {
+  buildModelActionBar,
+  buildUserActionBar,
+  renderAttachments,
+  renderFormattedText,
+} from './renderers.js';
+import { deleteMessageAt, getActiveThread, truncateActiveThreadFrom } from './threads.js';
+import { confirmDialog, showToast } from './ui.js';
+import { bindPersonaChip, renderSuggestionsBar } from './chat-suggestions.js';
+
+let cachedHeroGreeting = null;
+let bubbleHooks = {
+  isSending: () => false,
+  onSendWithAttachment: async () => {},
+  onResendOrphan: async () => {},
+};
+
+export function configureBubbleHooks(hooks = {}) {
+  bubbleHooks = { ...bubbleHooks, ...hooks };
+}
+
+async function downloadExport(promise, fallbackName, okMsg, failMsg) {
+  try {
+    const res = await promise;
+    if (res?.ok && res.data_url) {
+      const a = document.createElement('a');
+      a.href = res.data_url;
+      a.download = res.filename || fallbackName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast(okMsg);
+    }
+  } catch (_) {
+    showToast(failMsg);
+  }
+}
+
+function extractListItems(text) {
+  return String(text || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => /^(?:[-*•]|\d+[.)])\s+\S+/.test(l))
+    .map((l) => l.replace(/^(?:[-*•]|\d+[.)])\s+/, '').replace(/\*\*/g, '').trim())
+    .filter(Boolean)
+    .slice(0, 8);
+}
+
+export function applyReactionToBubble(bubbleEl, emoji) {
+  if (!bubbleEl || !emoji) return;
+  bubbleEl.querySelector('.msg-reaction-pill')?.remove();
+  const pill = document.createElement('span');
+  pill.className = 'msg-reaction-pill';
+  pill.textContent = emoji;
+  pill.title = 'تفاعل اعملي';
+  bubbleEl.appendChild(pill);
+}
+
+export function renderFriendlyErrorBubble(bubbleEl, onRetry) {
+  if (!bubbleEl) return;
+  bubbleEl.innerHTML = '';
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;';
+  const msg = document.createElement('span');
+  msg.textContent = 'لحظة واحدة — الخدمة بتعيد التجهيز حالياً. جرّب تاني بعد ثواني.';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'small-btn';
+  btn.textContent = 'إعادة المحاولة';
+  btn.onclick = () => {
+    bubbleEl.closest('.msg-row')?.remove();
+    onRetry?.();
+  };
+  wrap.append(msg, btn);
+  bubbleEl.appendChild(wrap);
+}
+
+function toggleSpeakText(text) {
+  if (!window.speechSynthesis) {
+    showToast('القراءة الصوتية غير مدعومة في هذا المتصفح');
+    return;
+  }
+  if (window.speechSynthesis.speaking) {
+    window.speechSynthesis.cancel();
+    return;
+  }
+  const clean = String(text || '').trim();
+  if (!clean) return;
+  const u = new SpeechSynthesisUtterance(clean);
+  u.lang = /[\u0600-\u06FF]/.test(clean) ? 'ar-EG' : 'en-US';
+  window.speechSynthesis.speak(u);
+}
+
+export function renderWelcomeAndHistory(messages = []) {
+  const body = document.getElementById('chat-view-body');
+  const wrap = document.getElementById('chat-messages');
+  if (!wrap || !body) return;
+  wrap.innerHTML = '';
+
+  renderSuggestionsBar();
+  bindPersonaChip();
+
+  if (!messages.length) {
+    body.classList.add('is-empty');
+    const name = getUserName();
+    if (!cachedHeroGreeting || cachedHeroGreeting.name !== name) {
+      const hour = new Date().getHours();
+      const timeGreeting = hour < 12 ? 'صباح الخير' : hour < 18 ? 'أهلاً بك' : 'مساء الخير';
+      const headlines = name
+        ? [
+            `${timeGreeting}، ${name}`,
+            `بماذا أساعدك اليوم يا ${name}؟`,
+            `ما الذي نعمل عليه الآن يا ${name}؟`,
+            `جاهز لأي فكرة أو مهمة يا ${name}`,
+            `كيف يمكنني مساعدتك، ${name}؟`,
+          ]
+        : [
+            `${timeGreeting} في A3MELY`,
+            'بماذا أساعدك اليوم؟',
+            'ما الذي نعمل عليه الآن؟',
+            'جاهز لأي فكرة أو مهمة',
+            'كيف يمكنني مساعدتك؟',
+          ];
+      const subtitles = [
+        'اسأل، لخّص ملفاً، نظّم مهامك، أو ابحث عن أي معلومة.',
+        'اكتب طلبك أو ارفع ملفاً أو صورة لنبدأ فوراً.',
+        'مساعدك اليومي للكتابة، البحث، الدراسة، وتنظيم وقتك.',
+      ];
+      cachedHeroGreeting = {
+        name,
+        headline: headlines[Math.floor(Math.random() * headlines.length)],
+        subtitle: subtitles[Math.floor(Math.random() * subtitles.length)],
+      };
+    }
+    const hero = document.createElement('div');
+    hero.className = 'hero-greeting';
+
+    const topRow = document.createElement('div');
+    topRow.className = 'hero-top-row';
+    const logoImg = document.createElement('img');
+    logoImg.src = '/assets/icon.png';
+    logoImg.alt = 'A3MELY';
+    logoImg.className = 'hero-logo-badge';
+    logoImg.width = 46;
+    logoImg.height = 46;
+
+    const textCol = document.createElement('div');
+    textCol.className = 'hero-text-col';
+    const h2 = document.createElement('h2');
+    h2.textContent = cachedHeroGreeting.headline;
+    const p = document.createElement('p');
+    p.textContent = cachedHeroGreeting.subtitle;
+    textCol.append(h2, p);
+
+    topRow.append(logoImg, textCol);
+    hero.appendChild(topRow);
+    wrap.appendChild(hero);
+    renderSuggestionsBar([]);
+    return;
+  }
+
+  cachedHeroGreeting = null;
+  body.classList.remove('is-empty');
+  renderSuggestionsBar(messages);
+  const frag = document.createDocumentFragment();
+  messages.forEach((m, idx) => {
+    appendBubble(m.role === 'user' ? 'user' : 'model', m.content, {
+      images: m.images || [],
+      files: m.files || [],
+      polls: m.polls || [],
+      cards: m.cards || [],
+      reaction: m.reaction || '',
+      msgIndex: idx,
+      autoScroll: false,
+      targetWrap: frag,
+    });
+  });
+  wrap.appendChild(frag);
+
+  if (!bubbleHooks.isSending() && messages[messages.length - 1]?.role === 'user') {
+    const lastUser = messages[messages.length - 1];
+    const row = document.createElement('div');
+    row.className = 'msg-row model';
+    const av = document.createElement('img');
+    av.className = 'model-avatar';
+    av.src = '/assets/icon.png';
+    av.alt = 'A3MELY';
+    const bubble = document.createElement('div');
+    bubble.className = 'msg-bubble';
+    const bar = document.createElement('div');
+    bar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;';
+    const txt = document.createElement('span');
+    txt.textContent = 'لم يكتمل الرد — ربما تم تحديث الصفحة أثناء التنفيذ.';
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'small-btn';
+    retryBtn.textContent = 'إعادة الإرسال';
+    retryBtn.onclick = () => {
+      row.remove();
+      bubbleHooks.onResendOrphan(lastUser?.content || '');
+    };
+    bar.append(txt, retryBtn);
+    bubble.appendChild(bar);
+    row.append(av, bubble);
+    wrap.appendChild(row);
+  }
+  requestAnimationFrame(() => {
+    wrap.scrollTop = wrap.scrollHeight;
+  });
+}
+
+export function appendBubble(role, text, attachments = {}) {
+  const body = document.getElementById('chat-view-body');
+  const wrap = document.getElementById('chat-messages');
+  if (!wrap) return null;
+
+  const wasEmpty = body?.classList.contains('is-empty');
+  body?.classList.remove('is-empty');
+  wrap.querySelector('.hero-greeting')?.remove();
+  cachedHeroGreeting = null;
+  if (wasEmpty) renderSuggestionsBar([{ role, content: text }]);
+
+  const row = document.createElement('div');
+  row.className = `msg-row ${role}`;
+
+  const bubble = document.createElement('div');
+  bubble.className = 'msg-bubble';
+  const textBox = document.createElement('div');
+  textBox.className = 'msg-text';
+  renderFormattedText(textBox, text || '');
+  bubble.appendChild(textBox);
+
+  if (role === 'model') {
+    const av = document.createElement('img');
+    av.className = 'model-avatar';
+    av.src = '/assets/icon.png';
+    av.alt = 'A3MELY';
+
+    const modelWrap = document.createElement('div');
+    modelWrap.className = 'msg-model-wrap';
+    const head = document.createElement('div');
+    head.className = 'msg-model-head';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'msg-model-name';
+    nameEl.textContent = 'A3MELY | اعملي';
+    head.appendChild(nameEl);
+    modelWrap.append(head, bubble);
+
+    if (typeof attachments.msgIndex === 'number') {
+      const idx = attachments.msgIndex;
+      const listItems = extractListItems(text);
+      const bar = buildModelActionBar({
+        onCopy: () => {
+          navigator.clipboard?.writeText(text || textBox.innerText || '');
+          showToast('تم نسخ الرد');
+        },
+        onExportPdf: () => {
+          const content = String(text || textBox.innerText || '').trim();
+          if (!content) return;
+          showToast('جاري تجهيز ملف الـ PDF...');
+          return downloadExport(exportReplyPdf({ content }), 'A3MELY_Export.pdf', 'تم تحميل ملف الـ PDF', 'تعذّر تصدير الـ PDF حالياً');
+        },
+        onExportExcel: /\|[^|\n]+\|/.test(String(text || ''))
+          ? () => {
+              showToast('جاري تجهيز ملف Excel...');
+              return downloadExport(
+                exportReplyExcel({ content: String(text || '').trim() }),
+                'A3MELY_Table.xlsx',
+                'تم تحميل ملف Excel',
+                'تعذّر تصدير الجدول'
+              );
+            }
+          : null,
+        onAddToTasks:
+          listItems.length >= 2
+            ? async () => {
+                showToast(`جاري إضافة ${listItems.length} مهام...`);
+                try {
+                  await Promise.all(listItems.map((title) => mutateTask({ action: 'add', title })));
+                  fetchDashboard().then(renderDashboardData).catch(() => {});
+                  showToast(`تمت إضافة ${listItems.length} مهام إلى قائمتك`);
+                } catch (_) {
+                  showToast('تعذّر إضافة المهام');
+                }
+              }
+            : null,
+        onSpeak: () => toggleSpeakText(textBox.innerText || ''),
+        onLike: () => showToast('شكراً لتقييمك'),
+        onDislike: () => showToast('تم تسجيل ملاحظتك لتحسين الرد'),
+        onRegenerate: async () => {
+          if (bubbleHooks.isSending()) return;
+          const msgs = getActiveThread()?.messages || [];
+          let prevUserIdx = idx - 1;
+          while (prevUserIdx >= 0 && msgs[prevUserIdx]?.role !== 'user') prevUserIdx -= 1;
+          if (prevUserIdx < 0) return;
+          const prevText = String(msgs[prevUserIdx].content || '').replace(/\n\[مرفق:[^\]]+\]$/, '').trim();
+          const remaining = truncateActiveThreadFrom(prevUserIdx);
+          renderWelcomeAndHistory(remaining);
+          await bubbleHooks.onSendWithAttachment(prevText, []);
+        },
+        onDelete: null,
+      });
+      modelWrap.appendChild(bar);
+    }
+    row.append(av, modelWrap);
+  } else {
+    const userWrap = document.createElement('div');
+    userWrap.className = 'msg-user-wrap';
+    userWrap.appendChild(bubble);
+    if (attachments.reaction) applyReactionToBubble(bubble, attachments.reaction);
+
+    if (typeof attachments.msgIndex === 'number') {
+      const idx = attachments.msgIndex;
+      const bar = buildUserActionBar({
+        onEdit: () =>
+          openInlineEdit(row, text || '', idx, {
+            isSending: bubbleHooks.isSending,
+            onResend: bubbleHooks.onSendWithAttachment,
+            onRenderHistory: renderWelcomeAndHistory,
+          }),
+        onCopy: () => {
+          navigator.clipboard?.writeText(textBox.innerText || '');
+          showToast('تم نسخ الرسالة');
+        },
+        onDelete: async () => {
+          const ok = await confirmDialog({
+            title: 'حذف الرسالة؟',
+            message: 'سيتم حذف هذه الرسالة والرد المرتبط بها نهائياً.',
+            confirmText: 'حذف',
+          });
+          if (!ok) return;
+          renderWelcomeAndHistory(deleteMessageAt(idx, { includeReply: true }));
+          showToast('تم حذف الرسالة والرد');
+        },
+      });
+      userWrap.appendChild(bar);
+    }
+    row.appendChild(userWrap);
+  }
+
+  renderAttachments(bubble, text, {
+    ...attachments,
+    onUpdatePdf: async (nextText, docTitle) => exportReplyPdf({ title: docTitle || '', content: nextText }),
+  });
+  (attachments.targetWrap || wrap).appendChild(row);
+  if (attachments.autoScroll !== false) wrap.scrollTop = wrap.scrollHeight;
+  return bubble;
+}
