@@ -484,19 +484,6 @@
   }
 }
 
-@media (max-width: 560px) {
-  .chat-view-body.is-empty {
-    padding: 14px 14px 24px !important;
-  }
-  .chat-view-body.is-empty .hero-suggestions {
-    grid-template-columns: 1fr;
-  }
-  .chat-view-body.is-empty .suggest-pill {
-    min-height: 44px;
-    padding: 10px 13px !important;
-  }
-}
-
 /* 6. Chat Bubbles, AI Header, Inline Code & Code Blocks */
 .msg-row.user .msg-bubble {
   background: linear-gradient(135deg, rgba(0, 112, 243, 0.09) 0%, rgba(20, 184, 166, 0.07) 100%);
@@ -606,4 +593,171 @@
   background: var(--brand-gradient) !important;
   border-color: transparent !important;
   color: #ffffff !important;
+}
+
+/* 8. Refined Frosted Glass Toast & Unified Popups/Modals */
+.toast {
+  top: 66px !important;
+  bottom: auto !important;
+  left: 50%;
+  transform: translateX(-50%) translateY(-10px) scale(0.96) !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.92) !important;
+  color: var(--text-primary) !important;
+  border: 1px solid rgba(0, 112, 243, 0.22);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  padding: 8px 15px !important;
+  border-radius: 12px !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(0, 112, 243, 0.08);
+  z-index: 1200 !important;
+  transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.toast::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand-gradient);
+  box-shadow: 0 0 0 3px rgba(0, 112, 243, 0.14);
+  flex-shrink: 0;
+}
+
+.toast.show {
+  opacity: 1 !important;
+  transform: translateX(-50%) translateY(0) scale(1) !important;
+}
+
+[data-theme="dark"] .toast {
+  background: rgba(19, 29, 51, 0.92) !important;
+  color: #f1f5f9 !important;
+  border-color: rgba(56, 189, 248, 0.28);
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.55);
+}
+
+.dev-quick-popover,
+.modal-card,
+.search-modal {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border-strong) !important;
+  box-shadow: 0 18px 46px rgba(15, 23, 42, 0.18) !important;
+}
+
+[data-theme="dark"] .dev-quick-popover,
+[data-theme="dark"] .modal-card,
+[data-theme="dark"] .search-modal {
+  box-shadow: 0 20px 54px rgba(2, 6, 23, 0.68) !important;
+}
+
+.agent-stepper {
+  background: var(--bg-surface) !important;
+  border: 1px solid rgba(0, 112, 243, 0.2) !important;
+  box-shadow: var(--card-shadow);
+}
+
+/* 9. Touch Devices & Multi-Device Responsive Polish (Tablet & Mobile) */
+@media (hover: none), (pointer: coarse) {
+  .thread-item.active .thread-row-actions {
+    opacity: 1 !important;
+  }
+}
+
+@media (max-width: 900px) {
+  .topbar {
+    padding: 0 10px !important;
+  }
+  .topbar-title {
+    font-size: 14px !important;
+  }
+}
+
+@media (max-width: 600px) {
+  .topbar {
+    height: 52px;
+    gap: 6px;
+  }
+  .topbar > div:last-child {
+    gap: 5px !important;
+  }
+  .topbar-title {
+    max-width: 112px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .vc-header-btn,
+  .study-header-btn {
+    height: 32px !important;
+    padding: 0 9px !important;
+    font-size: 11.5px !important;
+    gap: 4px !important;
+  }
+  .hdr-dev-pill,
+  #share-chat-btn {
+    width: 32px !important;
+    height: 32px !important;
+  }
+  .chat-view-body.is-empty {
+    padding: 12px 12px calc(14px + env(safe-area-inset-bottom)) !important;
+  }
+  .hero-top-row {
+    gap: 10px;
+  }
+  .hero-logo-badge {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+  }
+  .hero-greeting h2 {
+    font-size: 20px !important;
+  }
+  .hero-greeting p {
+    font-size: 12.5px !important;
+  }
+  .composer-wrap {
+    padding: 8px 10px calc(10px + env(safe-area-inset-bottom)) !important;
+  }
+  .composer-card {
+    border-radius: 18px !important;
+    padding: 10px 12px 8px !important;
+  }
+  .chat-view-body.is-empty .hero-suggestions {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    margin-top: 10px !important;
+  }
+  .chat-view-body.is-empty .suggest-pill {
+    min-height: 48px !important;
+    padding: 9px 10px !important;
+    font-size: 11.5px !important;
+    line-height: 1.4 !important;
+    border-radius: 12px !important;
+  }
+  .attach-popover {
+    min-width: 220px !important;
+    max-width: calc(100vw - 24px) !important;
+  }
+  .toast {
+    top: 58px !important;
+    max-width: calc(100vw - 24px) !important;
+    font-size: 12px !important;
+    padding: 7px 13px !important;
+  }
+  .settings-header-card {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 12px;
+  }
+  .settings-header-card > .small-btn {
+    width: 100%;
+    text-align: center;
+  }
+  .dev-quick-popover {
+    width: min(240px, calc(100vw - 24px)) !important;
+  }
 }
