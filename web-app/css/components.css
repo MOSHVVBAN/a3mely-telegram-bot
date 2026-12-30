@@ -177,7 +177,8 @@
 .composer-input {
   width: 100%;
   min-height: 36px;
-  max-height: 160px;
+  max-height: 240px;
+  overflow-y: hidden;
   resize: none;
   border: none;
   background: transparent;

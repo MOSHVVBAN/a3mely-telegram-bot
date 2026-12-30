@@ -337,7 +337,10 @@ export async function triggerSend(overrideText = null, { mode = 'auto' } = {}) {
   if (quoted) {
     rawText = `بخصوص الجزء ده:\n«${quoted}»\n\n${rawText}`;
   }
-  if (input && overrideText === null) input.value = '';
+  if (input && overrideText === null) {
+    input.value = '';
+    autoGrowComposer(input);
+  }
   clearAttachment();
   if (sending) {
     const item = { id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text: rawText, files };
@@ -421,6 +424,15 @@ export async function sendVoiceNote(audioBase64, audioMime = 'audio/webm') {
   await executeVoiceAttempt();
 }
 
+function autoGrowComposer(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  const maxH = 240;
+  const nextH = Math.min(el.scrollHeight, maxH);
+  el.style.height = `${Math.max(36, nextH)}px`;
+  el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
+}
+
 export function bindChatComposer() {
   const input = document.getElementById('chat-input');
   const sendBtn = document.getElementById('send-btn');
@@ -457,6 +469,9 @@ export function bindChatComposer() {
     }
     triggerSend();
   });
+  input?.addEventListener('input', () => autoGrowComposer(input));
+  input?.addEventListener('paste', () => requestAnimationFrame(() => autoGrowComposer(input)));
+  autoGrowComposer(input);
   input?.addEventListener('keydown', (e) => {
     if (isTouchMobile || e.isComposing) return;
     if (e.key === 'Enter' && !e.shiftKey) {

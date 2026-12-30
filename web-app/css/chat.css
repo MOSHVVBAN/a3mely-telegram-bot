@@ -72,14 +72,16 @@
 }
 .chat-scroll::-webkit-scrollbar,
 .panel-scroll::-webkit-scrollbar,
-.threads-list::-webkit-scrollbar {
+.threads-list::-webkit-scrollbar,
+.composer-input::-webkit-scrollbar {
   display: block;
   width: 6px;
   height: 6px;
 }
 .chat-scroll::-webkit-scrollbar-button,
 .panel-scroll::-webkit-scrollbar-button,
-.threads-list::-webkit-scrollbar-button {
+.threads-list::-webkit-scrollbar-button,
+.composer-input::-webkit-scrollbar-button {
   display: none;
   width: 0;
   height: 0;
@@ -87,46 +89,55 @@
 .chat-scroll::-webkit-scrollbar-track,
 .panel-scroll::-webkit-scrollbar-track,
 .threads-list::-webkit-scrollbar-track,
+.composer-input::-webkit-scrollbar-track,
 .chat-scroll::-webkit-scrollbar-corner,
 .panel-scroll::-webkit-scrollbar-corner,
-.threads-list::-webkit-scrollbar-corner {
+.threads-list::-webkit-scrollbar-corner,
+.composer-input::-webkit-scrollbar-corner {
   background: transparent;
 }
 .chat-scroll::-webkit-scrollbar-thumb,
 .panel-scroll::-webkit-scrollbar-thumb,
-.threads-list::-webkit-scrollbar-thumb {
+.threads-list::-webkit-scrollbar-thumb,
+.composer-input::-webkit-scrollbar-thumb {
   background: rgba(100, 116, 139, 0.22);
   border-radius: 999px;
 }
 .chat-scroll:hover::-webkit-scrollbar-thumb,
 .panel-scroll:hover::-webkit-scrollbar-thumb,
-.threads-list:hover::-webkit-scrollbar-thumb {
+.threads-list:hover::-webkit-scrollbar-thumb,
+.composer-input:hover::-webkit-scrollbar-thumb {
   background: rgba(100, 116, 139, 0.36);
 }
 .chat-scroll::-webkit-scrollbar-thumb:hover,
 .panel-scroll::-webkit-scrollbar-thumb:hover,
-.threads-list::-webkit-scrollbar-thumb:hover {
+.threads-list::-webkit-scrollbar-thumb:hover,
+.composer-input::-webkit-scrollbar-thumb:hover {
   background: rgba(0, 112, 243, 0.62);
 }
 [data-theme="dark"] .chat-scroll::-webkit-scrollbar-thumb,
 [data-theme="dark"] .panel-scroll::-webkit-scrollbar-thumb,
-[data-theme="dark"] .threads-list::-webkit-scrollbar-thumb {
+[data-theme="dark"] .threads-list::-webkit-scrollbar-thumb,
+[data-theme="dark"] .composer-input::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.2);
 }
 [data-theme="dark"] .chat-scroll:hover::-webkit-scrollbar-thumb,
 [data-theme="dark"] .panel-scroll:hover::-webkit-scrollbar-thumb,
-[data-theme="dark"] .threads-list:hover::-webkit-scrollbar-thumb {
+[data-theme="dark"] .threads-list:hover::-webkit-scrollbar-thumb,
+[data-theme="dark"] .composer-input:hover::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.36);
 }
 [data-theme="dark"] .chat-scroll::-webkit-scrollbar-thumb:hover,
 [data-theme="dark"] .panel-scroll::-webkit-scrollbar-thumb:hover,
-[data-theme="dark"] .threads-list::-webkit-scrollbar-thumb:hover {
+[data-theme="dark"] .threads-list::-webkit-scrollbar-thumb:hover,
+[data-theme="dark"] .composer-input::-webkit-scrollbar-thumb:hover {
   background: rgba(56, 189, 248, 0.65);
 }
 @supports not selector(::-webkit-scrollbar) {
   .chat-scroll,
   .panel-scroll,
-  .threads-list {
+  .threads-list,
+  .composer-input {
     scrollbar-width: thin;
     scrollbar-color: rgba(100, 116, 139, 0.32) transparent;
   }
