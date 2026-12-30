@@ -55,7 +55,7 @@ public class A3melyWebAppActivity extends Activity {
 
     private static final String APP_URL = "https://a3mely-ai.vercel.app/";
     private static final String TRUSTED_HOST = "a3mely-ai.vercel.app";
-    private static final int APP_VERSION_CODE = 93;
+    private static final int APP_VERSION_CODE = 94;
     private static final int REQ_MEDIA_PERMS = 4091;
     private static final int REQ_FILE_CHOOSER = 4092;
     private static final String KEY_OVERLAY_ENABLED = FloatingVoiceService.KEY_BUBBLE_ENABLED;
@@ -555,6 +555,12 @@ public class A3melyWebAppActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (webView != null) {
+            try {
+                webView.resumeTimers();
+                webView.onResume();
+            } catch (Exception ignored) {}
+        }
         // Never show a duplicate native overlay while A3MELY itself is in the foreground!
         if (callActive) {
             try { stopService(new Intent(this, FloatingVoiceService.class)); } catch (Exception ignored) {}
@@ -575,6 +581,12 @@ public class A3melyWebAppActivity extends Activity {
                 } else {
                     startService(i);
                 }
+            } catch (Exception ignored) {}
+        } else if (!callActive && webView != null) {
+            // Freeze WebView JS timers & rendering when backgrounded outside a live call (0% idle battery/data drain!)
+            try {
+                webView.onPause();
+                webView.pauseTimers();
             } catch (Exception ignored) {}
         }
     }

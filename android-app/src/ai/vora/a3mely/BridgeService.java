@@ -30,7 +30,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 93;
+    private static final int APP_VERSION_CODE = 94;
     private static volatile long lastUpdateCheckMs = 0L;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
@@ -167,21 +167,43 @@ public class BridgeService extends Service {
         }
     }
 
+    private boolean isNetworkAvailable() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            if (Build.VERSION.SDK_INT >= 23) {
+                android.net.Network net = cm.getActiveNetwork();
+                if (net == null) return false;
+                android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+                return caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            }
+            android.net.NetworkInfo ni = cm.getActiveNetworkInfo();
+            return ni != null && ni.isConnected();
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
     private long computeAdaptivePollIntervalMs() {
         long now = System.currentTimeMillis();
         long sinceActivity = now - lastActivityMs;
-        if (sinceActivity < 90_000L) {
-            return 80L;
+        // Active task burst: snappy 350ms (was 80ms = 4.4x less radio/battery drain)
+        if (sinceActivity < 35_000L) {
+            return 350L;
+        }
+        if (sinceActivity < 120_000L) {
+            return 1_500L;
         }
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         boolean screenOn = (pm == null || pm.isInteractive());
-        if (screenOn || sinceActivity < 180_000L || isFocusLockActive(this)) {
-            return 450L;
+        boolean powerSave = (pm != null && Build.VERSION.SDK_INT >= 21 && pm.isPowerSaveMode());
+        if (screenOn) {
+            return powerSave ? 7_000L : 4_000L;
         }
         if (sinceActivity < 600_000L) {
-            return 6_000L;
+            return powerSave ? 25_000L : 15_000L;
         }
-        return 15_000L;
+        return powerSave ? 45_000L : 35_000L;
     }
 
     void markUserActiveAndWake() {
@@ -291,7 +313,7 @@ public class BridgeService extends Service {
                         sp.edit().putLong("focus_lock_until", 0L).putLong("focus_lock_elapsed_until", 0L).apply();
                     }
                 }
-                sleepMs(2000);
+                sleepMs(15_000);
             }
         }
     }
@@ -306,10 +328,17 @@ public class BridgeService extends Service {
                 sleepMs(4000);
                 continue;
             }
+            if (!isNetworkAvailable()) {
+                sleepMs(10_000);
+                continue;
+            }
             HttpURLConnection conn = null;
             try {
                 long nowMs = System.currentTimeMillis();
-                if (nowMs - lastHeartbeatMs > 45_000L) {
+                PowerManager pmHb = (PowerManager) getSystemService(POWER_SERVICE);
+                boolean screenOnHb = (pmHb == null || pmHb.isInteractive());
+                long hbIntervalMs = screenOnHb ? 90_000L : 300_000L;
+                if (nowMs - lastHeartbeatMs > hbIntervalMs) {
                     sendHeartbeat(token);
                     lastHeartbeatMs = nowMs;
                 }
