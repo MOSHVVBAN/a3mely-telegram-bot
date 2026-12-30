@@ -417,8 +417,9 @@ export function renderThreadsSidebar() {
           if (finished) return;
           finished = true;
           row.classList.remove('is-renaming');
-          if (commit) renameThread(t.id, input.value);
-          else renderThreadsSidebar();
+          if (!commit || !renameThread(t.id, input.value)) {
+            renderThreadsSidebar();
+          }
         };
         input.onkeydown = (ev) => {
           if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }

@@ -139,9 +139,9 @@
 }
 
 @media (min-width: 901px) {
-  .app-shell:not(.sidebar-collapsed) .topbar-title {
-    opacity: 0;
-    pointer-events: none;
+  .app-shell:not(.sidebar-collapsed) .topbar-title,
+  .app-shell:not(.sidebar-collapsed) #menu-btn {
+    display: none !important;
   }
 }
 
