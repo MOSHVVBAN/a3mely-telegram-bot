@@ -71,6 +71,7 @@ export class StudyPdfViewer {
     }).promise;
     this.numPages = this.pdfDoc.numPages || 1;
     this.pageNum = 1;
+    this.zoom = 1.0;
     this.fileName = file.name || 'محاضرة.pdf';
 
     this._mountUi();
@@ -79,12 +80,15 @@ export class StudyPdfViewer {
 
   _mountUi() {
     this.mediaEl.innerHTML = '';
+    const scrollWrap = document.createElement('div');
+    scrollWrap.className = 'sr-pdf-scroll';
     const canvas = document.createElement('canvas');
     canvas.className = 'sr-pdf-canvas';
     canvas.dir = 'ltr';
     canvas.style.direction = 'ltr';
     this.canvasEl = canvas;
-    this.mediaEl.appendChild(canvas);
+    scrollWrap.appendChild(canvas);
+    this.mediaEl.appendChild(scrollWrap);
 
     const pager = document.createElement('div');
     pager.className = 'sr-pdf-pager';
@@ -92,11 +96,24 @@ export class StudyPdfViewer {
       <button type="button" class="sr-pager-btn" data-act="prev" aria-label="الصفحة السابقة">السابقة</button>
       <span class="sr-pager-info" id="sr-pager-info">1 / ${this.numPages}</span>
       <button type="button" class="sr-pager-btn" data-act="next" aria-label="الصفحة التالية">التالية</button>
+      <span class="sr-pager-sep"></span>
+      <button type="button" class="sr-pager-btn" data-act="zoom-out" aria-label="تصغير">−</button>
+      <span class="sr-pager-zoom" id="sr-pager-zoom">100%</span>
+      <button type="button" class="sr-pager-btn" data-act="zoom-in" aria-label="تكبير">+</button>
     `;
     pager.querySelector('[data-act="prev"]')?.addEventListener('click', () => this.goPrev());
     pager.querySelector('[data-act="next"]')?.addEventListener('click', () => this.goNext());
+    pager.querySelector('[data-act="zoom-out"]')?.addEventListener('click', () => this.setZoom(this.zoom - 0.15));
+    pager.querySelector('[data-act="zoom-in"]')?.addEventListener('click', () => this.setZoom(this.zoom + 0.15));
     this.pagerEl = pager;
     this.mediaEl.appendChild(pager);
+  }
+
+  async setZoom(nextZoom) {
+    this.zoom = Math.max(0.6, Math.min(2.2, Math.round(nextZoom * 100) / 100));
+    const zEl = this.pagerEl?.querySelector('#sr-pager-zoom');
+    if (zEl) zEl.textContent = `${Math.round(this.zoom * 100)}%`;
+    await this.renderPage(this.pageNum, { notifyTutor: false });
   }
 
   async renderPage(num, { notifyTutor = true } = {}) {
@@ -112,9 +129,12 @@ export class StudyPdfViewer {
       const page = await this.pdfDoc.getPage(target);
       const baseViewport = page.getViewport({ scale: 1 });
       const dpr = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
-      const availW = Math.max(640, (this.mediaEl.clientWidth || 960) - 24);
-      const availH = Math.max(420, (this.mediaEl.clientHeight || 580) - 96);
-      const fitScale = Math.min(availW / baseViewport.width, availH / baseViewport.height);
+      const availW = Math.max(540, (this.mediaEl.clientWidth || 960) - 40);
+      const isLandscape = baseViewport.width > baseViewport.height;
+      const baseScale = isLandscape
+        ? Math.min(availW / baseViewport.width, ((this.mediaEl.clientHeight || 600) - 70) / baseViewport.height)
+        : Math.min((availW * 0.88) / baseViewport.width, 1.55);
+      const fitScale = Math.max(0.65, baseScale) * (this.zoom || 1.0);
       const viewport = page.getViewport({ scale: fitScale * dpr });
 
       this.canvasEl.width = Math.round(viewport.width);

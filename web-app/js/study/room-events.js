@@ -140,6 +140,10 @@ export function bindStudyRoomEvents(el, ctx) {
     if (!stage) return;
     const expanded = stage.classList.toggle('is-expanded');
     expandBtn.textContent = expanded ? 'تصغير العرض ⤡' : 'تكبير العرض ⤢';
+    setTimeout(() => {
+      const pdf = ctx.getPdfViewer();
+      if (pdf?.isActive()) pdf.renderPage(pdf.pageNum, { notifyTutor: false });
+    }, 60);
   });
   el.querySelector('#sr-present-close')?.addEventListener('click', () => ctx.closePresentation({ notify: true }));
   el.querySelector('#sr-quick-pdf')?.addEventListener('click', () => fileInput?.click());
