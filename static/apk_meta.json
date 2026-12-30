@@ -1,8 +1,8 @@
 {
-  "version_code": 89,
-  "version_name": "89.0",
+  "version_code": 90,
+  "version_name": "90.0",
   "size_bytes": 238539,
-  "sha256": "6d46492e48cdd34bbff4746b6a544f041c970e2c88334e4ec35ea2581375960b",
+  "sha256": "510428cc4ee49df2d29314fd87b4a58a4f4b70f015c0feed6d3d48c72632cdec",
   "cert_sha256": "2be1089ef8bcccce2a2d75cb859e3f7ff0829252261058decc7054deed0158a9",
-  "built_at": 1798665492
+  "built_at": 1798666373
 }
