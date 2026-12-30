@@ -65,15 +65,22 @@ async def _iter_stream_chunks(
     q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
     stop_flag = threading.Event()
 
+    def _safe_put(item: tuple[str, Any]) -> None:
+        if not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(q.put_nowait, item)
+            except RuntimeError:
+                pass
+
     def _worker() -> None:
         try:
             for chunk in stream_fn(prompt, image_b64=image_b64, mime=mime, platform=platform):
                 if stop_flag.is_set(): break
-                loop.call_soon_threadsafe(q.put_nowait, ("chunk", chunk))
+                _safe_put(("chunk", chunk))
         except Exception as exc:
-            loop.call_soon_threadsafe(q.put_nowait, ("err", exc))
+            _safe_put(("err", exc))
         finally:
-            loop.call_soon_threadsafe(q.put_nowait, ("done", None))
+            _safe_put(("done", None))
 
     threading.Thread(target=_worker, daemon=True).start()
     deadline = time.monotonic() + timeout_sec
@@ -172,7 +179,7 @@ async def run_streaming_ui_loop(
         t_obs = time.perf_counter()
         loading = is_screen_loading(current_screen)
         if loading and not abort_ev.is_set():
-            await asyncio.sleep(0.45)
+            await asyncio.sleep(0.30)
             ok_r, fresh_r = await read_fn()
             if ok_r and fresh_r:
                 current_screen = extract_current_screen(fresh_r)
@@ -227,7 +234,7 @@ async def run_streaming_ui_loop(
         decider_prompt = (
             f"PLATFORM: {platform}\nGOAL: {goal}\n{steer_block}{roadmap_block}TURN: {step_idx}/{max_steps}\n"
             f"HISTORY:\n" + ("\n".join(history[-6:]) if history else "(none)") + f"\n{fb_block}"
-            f"CURRENT_SCREEN:\n{current_screen[:4500]}"
+            f"CURRENT_SCREEN:\n{current_screen[:3800]}"
         )
 
         turn_acts: list[str] = []
@@ -392,7 +399,7 @@ async def run_streaming_ui_loop(
                 trace.llm_calls += 1
                 trace.llm_stream_calls += 1
             parser = IncrementalLineParser(platform=platform, screen_dims=screen_dims)
-            first_chunk, dispatched, stale_stopped = True, 0, False
+            first_chunk, dispatched, stale_stopped, stale_at = True, 0, False, 0.0
             async for chunk in _iter_stream_chunks(
                 stream_chunks_fn, decider_prompt, image_b64=img_b64, mime=img_mime,
                 platform=platform, abort_ev=abort_ev, timeout_sec=10.0 if img_b64 else 6.5,
@@ -403,7 +410,7 @@ async def run_streaming_ui_loop(
                         trace.llm_ttft_ms.append(round((time.perf_counter() - t_llm) * 1000.0, 2))
                 new_steps = parser.feed(chunk)
                 if stale_stopped:
-                    if parser.status in ("done", "blocked", "replan"):
+                    if parser.status in ("done", "blocked", "replan") or (time.monotonic() - stale_at) >= 0.45:
                         break
                     continue
                 for st in new_steps:
@@ -418,6 +425,7 @@ async def run_streaming_ui_loop(
                         return True, parser.reason or f"تم تنفيذ المطلوب ({goal[:60]}) بنجاح ✅", TaskState.COMPLETED
                     if sig == "STOP_STALE":
                         stale_stopped = True
+                        stale_at = time.monotonic()
                         break
             flushed = parser.flush()
             if not stale_stopped:

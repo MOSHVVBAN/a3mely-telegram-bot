@@ -40,6 +40,7 @@ public class FloatingVoiceService extends Service {
     private static volatile FloatingVoiceService liveInstance;
     private android.widget.EditText liveInputView;
     private android.widget.TextView liveFeedbackBanner;
+    private MicBubbleView liveOrbView;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable hideFeedbackRunnable = () -> {
         if (liveFeedbackBanner != null) {
@@ -51,9 +52,21 @@ public class FloatingVoiceService extends Service {
         final FloatingVoiceService svc = liveInstance;
         if (svc == null) return;
         svc.uiHandler.post(() -> {
+            String clean = text == null ? "" : text.trim();
+            boolean isIdle = clean.isEmpty() || clean.equals("بيسمعك...") || clean.equals("المايك مكتوم") || clean.equals("اتكلم أو اكتب أمر...");
+            if (svc.liveOrbView != null) {
+                svc.liveOrbView.setRunningVisual(!isIdle && !isErr);
+                if (clean.equals("المايك مكتوم")) {
+                    svc.callMuted = true;
+                    svc.liveOrbView.setMutedVisual(true);
+                } else if (clean.equals("بيسمعك...") || clean.equals("اتكلم أو اكتب أمر...")) {
+                    svc.callMuted = false;
+                    svc.liveOrbView.setMutedVisual(false);
+                }
+            }
             if (svc.liveInputView != null && svc.liveInputView.getText().length() == 0) {
-                svc.liveInputView.setHint((text == null || text.trim().isEmpty()) ? "بيسمعك..." : text.trim());
-                svc.liveInputView.setHintTextColor(Color.parseColor(isErr ? "#DC2626" : "#52525B"));
+                svc.liveInputView.setHint(clean.isEmpty() ? "اتكلم أو اكتب أمر..." : clean);
+                svc.liveInputView.setHintTextColor(Color.parseColor(isErr ? "#DC2626" : "#6B7280"));
             }
         });
     }
@@ -145,50 +158,56 @@ public class FloatingVoiceService extends Service {
         android.widget.LinearLayout pill = new android.widget.LinearLayout(this);
         pill.setOrientation(android.widget.LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(Math.round(5 * d), Math.round(4 * d), Math.round(5 * d), Math.round(4 * d));
+        pill.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        pill.setPadding(Math.round(6 * d), Math.round(5 * d), Math.round(6 * d), Math.round(5 * d));
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(Color.parseColor("#F2F8F8FA"));
+        bg.setColor(Color.parseColor("#F5FFFFFF"));
         bg.setCornerRadius(999 * d);
-        bg.setStroke(Math.round(1 * d), Color.parseColor("#1F0F172A"));
+        bg.setStroke(Math.round(1 * d), Color.parseColor("#240F172A"));
         pill.setBackground(bg);
-        pill.setElevation(8f * d);
+        pill.setElevation(10f * d);
 
-        int orbPx = Math.round(24 * d);
+        int orbPx = Math.round(32 * d);
         MicBubbleView orb = new MicBubbleView(this);
+        orb.setMutedVisual(callMuted);
+        liveOrbView = orb;
         pill.addView(orb, new android.widget.LinearLayout.LayoutParams(orbPx, orbPx));
 
         android.widget.EditText input = new android.widget.EditText(this);
-        input.setHint("بيسمعك...");
-        input.setHintTextColor(Color.parseColor("#52525B"));
+        input.setHint("اتكلم أو اكتب أمر...");
+        input.setHintTextColor(Color.parseColor("#6B7280"));
         input.setTextColor(Color.parseColor("#111827"));
-        input.setTextSize(11.5f);
+        input.setTextSize(13f);
         input.setSingleLine(true);
         input.setBackground(null);
+        input.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
-        input.setPadding(Math.round(6 * d), 0, Math.round(4 * d), 0);
-        input.setMinWidth(Math.round(74 * d));
-        input.setMaxWidth(Math.round(115 * d));
+        input.setPadding(Math.round(8 * d), 0, Math.round(6 * d), 0);
+        input.setMinWidth(Math.round(138 * d));
+        input.setMaxWidth(Math.round(182 * d));
         liveInputView = input;
         pill.addView(input);
 
         android.widget.TextView miniBtn = new android.widget.TextView(this);
         miniBtn.setText("–");
-        miniBtn.setTextColor(Color.parseColor("#52525B"));
-        miniBtn.setTextSize(13f);
+        miniBtn.setTextColor(Color.parseColor("#6B7280"));
+        miniBtn.setTextSize(15f);
         miniBtn.setGravity(Gravity.CENTER);
-        int miniPx = Math.round(20 * d);
-        pill.addView(miniBtn, new android.widget.LinearLayout.LayoutParams(miniPx, miniPx));
+        int miniPx = Math.round(24 * d);
+        android.widget.LinearLayout.LayoutParams miniLp = new android.widget.LinearLayout.LayoutParams(miniPx, miniPx);
+        miniLp.setMarginEnd(Math.round(4 * d));
+        pill.addView(miniBtn, miniLp);
 
         android.widget.TextView stopBtn = new android.widget.TextView(this);
         stopBtn.setText("×");
-        stopBtn.setTextColor(Color.WHITE);
-        stopBtn.setTextSize(12f);
+        stopBtn.setTextColor(Color.parseColor("#DC2626"));
+        stopBtn.setTextSize(16f);
         stopBtn.setGravity(Gravity.CENTER);
         android.graphics.drawable.GradientDrawable stopBg = new android.graphics.drawable.GradientDrawable();
-        stopBg.setColor(Color.parseColor("#DC2626"));
+        stopBg.setColor(Color.parseColor("#1FDC2626"));
         stopBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         stopBtn.setBackground(stopBg);
-        int stopPx = Math.round(22 * d);
+        int stopPx = Math.round(28 * d);
         pill.addView(stopBtn, new android.widget.LinearLayout.LayoutParams(stopPx, stopPx));
 
         final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
@@ -240,7 +259,8 @@ public class FloatingVoiceService extends Service {
                 return;
             }
             callMuted = !callMuted;
-            input.setHint(callMuted ? "المايك مكتوم" : "بيسمعك...");
+            orb.setMutedVisual(callMuted);
+            input.setHint(callMuted ? "المايك مكتوم" : "اتكلم أو اكتب أمر...");
             A3melyWebAppActivity.triggerCallToggleMute();
         });
         stopBtn.setOnClickListener(v -> {
@@ -368,6 +388,7 @@ public class FloatingVoiceService extends Service {
         liveInstance = null;
         liveInputView = null;
         liveFeedbackBanner = null;
+        liveOrbView = null;
         try { stopForeground(true); } catch (Exception ignored) {}
         hideDismissTarget();
         if (wm != null && bubbleView != null) {
@@ -382,28 +403,58 @@ public class FloatingVoiceService extends Service {
         return null;
     }
 
-    // Custom Canvas vector microphone icon (d8-safe top-level static inner class, zero emoji)
+    // Custom Canvas vector microphone icon matching Web/App .vc-mic-btn (d8-safe static inner class, zero emoji)
     private static class MicBubbleView extends View {
         private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint micFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint micStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF capsuleRect = new RectF();
         private final RectF arcRect = new RectF();
         private boolean pressedState = false;
         private boolean overDismissState = false;
+        private boolean mutedState = false;
+        private boolean runningState = false;
 
         MicBubbleView(Context ctx) {
             super(ctx);
             bgPaint.setStyle(Paint.Style.FILL);
             ringPaint.setStyle(Paint.Style.STROKE);
-            micFillPaint.setStyle(Paint.Style.FILL);
-            micFillPaint.setColor(Color.parseColor("#F8FAFC"));
-
             micStrokePaint.setStyle(Paint.Style.STROKE);
             micStrokePaint.setStrokeCap(Paint.Cap.ROUND);
             micStrokePaint.setStrokeJoin(Paint.Join.ROUND);
-            micStrokePaint.setColor(Color.parseColor("#2DD4BF"));
+            applyStateColors();
+        }
+
+        void setMutedVisual(boolean muted) {
+            if (mutedState != muted) {
+                mutedState = muted;
+                applyStateColors();
+                invalidate();
+            }
+        }
+
+        void setRunningVisual(boolean running) {
+            if (runningState != running) {
+                runningState = running;
+                applyStateColors();
+                invalidate();
+            }
+        }
+
+        private void applyStateColors() {
+            if (mutedState) {
+                bgPaint.setColor(Color.parseColor("#E4E4E7"));
+                ringPaint.setColor(Color.parseColor("#3371717A"));
+                micStrokePaint.setColor(Color.parseColor("#71717A"));
+            } else if (runningState) {
+                bgPaint.setColor(Color.parseColor("#059669"));
+                ringPaint.setColor(Color.parseColor("#5510B981"));
+                micStrokePaint.setColor(Color.WHITE);
+            } else {
+                bgPaint.setColor(Color.parseColor("#18181B"));
+                ringPaint.setColor(Color.parseColor("#26FFFFFF"));
+                micStrokePaint.setColor(Color.WHITE);
+            }
         }
 
         void setPressedVisual(boolean down) {
@@ -423,29 +474,10 @@ public class FloatingVoiceService extends Service {
         }
 
         private void updateTransform() {
-            setAlpha(pressedState ? 1.0f : 0.86f);
-            float scale = overDismissState ? 0.82f : (pressedState ? 0.94f : 1.0f);
+            setAlpha(pressedState ? 1.0f : 0.96f);
+            float scale = overDismissState ? 0.84f : (pressedState ? 0.93f : 1.0f);
             setScaleX(scale);
             setScaleY(scale);
-        }
-
-        @Override
-        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-            super.onSizeChanged(w, h, oldw, oldh);
-            if (w > 0 && h > 0) {
-                bgPaint.setShader(new LinearGradient(
-                        0f, 0f, w, h,
-                        Color.parseColor("#F53F3F46"),
-                        Color.parseColor("#F509090B"),
-                        Shader.TileMode.CLAMP
-                ));
-                ringPaint.setShader(new LinearGradient(
-                        0f, 0f, w, h,
-                        Color.parseColor("#66FFFFFF"),
-                        Color.parseColor("#26FFFFFF"),
-                        Shader.TileMode.CLAMP
-                ));
-            }
         }
 
         @Override
@@ -454,22 +486,30 @@ public class FloatingVoiceService extends Service {
             float h = getHeight();
             float cx = w * 0.5f;
             float cy = h * 0.5f;
-            float strokeW = Math.max(1.5f, w * 0.032f);
+            float strokeW = Math.max(1.5f, w * 0.045f);
             float radius = Math.min(cx, cy) - strokeW;
 
             canvas.drawCircle(cx, cy, radius, bgPaint);
-
-            ringPaint.setStrokeWidth(pressedState ? strokeW * 1.4f : strokeW);
+            ringPaint.setStrokeWidth(runningState ? strokeW * 1.6f : strokeW);
             canvas.drawCircle(cx, cy, radius, ringPaint);
 
-            // Minimalist A3MELY white pointer mark (matches Web & Desktop Obsidian Orb)
-            android.graphics.Path p = new android.graphics.Path();
-            p.moveTo(cx - w * 0.14f, cy - h * 0.16f);
-            p.lineTo(cx + w * 0.19f, cy - h * 0.02f);
-            p.lineTo(cx + w * 0.02f, cy + h * 0.04f);
-            p.lineTo(cx - w * 0.03f, cy + h * 0.19f);
-            p.close();
-            canvas.drawPath(p, micFillPaint);
+            // Crisp vector microphone matching Web/App SVG (rect 9,2,6,12 + arc + stem)
+            float icon = Math.min(w, h) * 0.54f;
+            float u = icon / 24f;
+            float ox = cx - icon * 0.5f;
+            float oy = cy - icon * 0.5f;
+            micStrokePaint.setStrokeWidth(Math.max(1.8f, 2.15f * u));
+
+            capsuleRect.set(ox + 9f * u, oy + 2.5f * u, ox + 15f * u, oy + 14f * u);
+            canvas.drawRoundRect(capsuleRect, 3f * u, 3f * u, micStrokePaint);
+
+            arcRect.set(ox + 5f * u, oy + 3.5f * u, ox + 19f * u, oy + 17.5f * u);
+            canvas.drawArc(arcRect, 0f, 180f, false, micStrokePaint);
+
+            canvas.drawLine(ox + 12f * u, oy + 17.5f * u, ox + 12f * u, oy + 21.2f * u, micStrokePaint);
+            if (mutedState) {
+                canvas.drawLine(ox + 4.5f * u, oy + 4.5f * u, ox + 19.5f * u, oy + 19.5f * u, micStrokePaint);
+            }
         }
     }
 
@@ -600,7 +640,11 @@ public class FloatingVoiceService extends Service {
                     handler.removeCallbacks(showOnHoldRunnable);
                     svc.showDismissTarget();
                 }
-                lp.x = initX - Math.round(event.getRawX() - touchX);
+                if (svc.callCapsuleMode) {
+                    lp.x = initX + Math.round(event.getRawX() - touchX);
+                } else {
+                    lp.x = initX - Math.round(event.getRawX() - touchX);
+                }
                 lp.y = initY + Math.round(event.getRawY() - touchY);
                 try { wm.updateViewLayout(v, lp); } catch (Exception ignored) {}
 
@@ -637,17 +681,26 @@ public class FloatingVoiceService extends Service {
                     if (svc.callCapsuleMode) {
                         // Never launch VoiceCommandActivity or pull the user back into A3MELY!
                         svc.callMuted = !svc.callMuted;
+                        if (svc.liveOrbView != null) {
+                            svc.liveOrbView.setMutedVisual(svc.callMuted);
+                        }
                         if (svc.liveInputView != null && svc.liveInputView.getText().length() == 0) {
-                            svc.liveInputView.setHint(svc.callMuted ? "المايك مكتوم" : "بيسمعك...");
+                            svc.liveInputView.setHint(svc.callMuted ? "المايك مكتوم" : "اتكلم أو اكتب أمر...");
                         }
                         A3melyWebAppActivity.triggerCallToggleMute();
                     }
                 } else {
                     DisplayMetrics dm = svc.getResources().getDisplayMetrics();
-                    int maxRightX = Math.max(edgeMarginPx, dm.widthPixels - sizePx - edgeMarginPx);
-                    int centerFromRight = lp.x + (sizePx / 2);
-                    lp.x = (centerFromRight > dm.widthPixels / 2) ? maxRightX : edgeMarginPx;
-                    int minY = Math.round(48 * dm.density);
+                    if (svc.callCapsuleMode) {
+                        int maxOffset = Math.max(0, (dm.widthPixels - Math.max(v.getWidth(), sizePx)) / 2 - edgeMarginPx);
+                        if (lp.x > maxOffset) lp.x = maxOffset;
+                        if (lp.x < -maxOffset) lp.x = -maxOffset;
+                    } else {
+                        int maxRightX = Math.max(edgeMarginPx, dm.widthPixels - sizePx - edgeMarginPx);
+                        int centerFromRight = lp.x + (sizePx / 2);
+                        lp.x = (centerFromRight > dm.widthPixels / 2) ? maxRightX : edgeMarginPx;
+                    }
+                    int minY = Math.round(24 * dm.density);
                     int maxY = Math.max(minY, dm.heightPixels - sizePx - Math.round(80 * dm.density));
                     if (lp.y < minY) lp.y = minY;
                     if (lp.y > maxY) lp.y = maxY;
