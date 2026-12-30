@@ -3,6 +3,7 @@ package ai.vora.a3mely;
 import android.Manifest;
 import android.app.Activity;
 import android.app.PictureInPictureParams;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -21,6 +22,7 @@ import android.view.View;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -53,8 +55,9 @@ public class A3melyWebAppActivity extends Activity {
 
     private static final String APP_URL = "https://a3mely-ai.vercel.app/";
     private static final String TRUSTED_HOST = "a3mely-ai.vercel.app";
-    private static final int APP_VERSION_CODE = 82;
+    private static final int APP_VERSION_CODE = 83;
     private static final int REQ_MEDIA_PERMS = 4091;
+    private static final int REQ_FILE_CHOOSER = 4092;
     private static final String KEY_OVERLAY_ENABLED = FloatingVoiceService.KEY_BUBBLE_ENABLED;
     private volatile boolean callActive = false;
     public static volatile A3melyWebAppActivity activeInstance;
@@ -70,6 +73,7 @@ public class A3melyWebAppActivity extends Activity {
     private WebView webView;
     private ProgressBar progressBar;
     private PermissionRequest pendingPermReq;
+    private ValueCallback<Uri[]> pendingFileCallback;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService bgPool = Executors.newFixedThreadPool(2);
     private volatile String currentLoadedUrl = "";
@@ -251,6 +255,87 @@ public class A3melyWebAppActivity extends Activity {
             } else {
                 req.deny();
             }
+        }
+    }
+
+    boolean handleShowFileChooser(ValueCallback<Uri[]> filePathCallback, WebChromeClient.FileChooserParams params) {
+        if (pendingFileCallback != null) {
+            try {
+                pendingFileCallback.onReceiveValue(null);
+            } catch (Exception ignored) {
+            }
+            pendingFileCallback = null;
+        }
+        pendingFileCallback = filePathCallback;
+        try {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            String primaryType = "*/*";
+            if (params != null) {
+                String[] acceptTypes = params.getAcceptTypes();
+                if (acceptTypes != null && acceptTypes.length > 0) {
+                    boolean onlyImages = true;
+                    boolean hasNonEmpty = false;
+                    for (String t : acceptTypes) {
+                        String clean = t == null ? "" : t.trim().toLowerCase();
+                        if (clean.isEmpty()) continue;
+                        hasNonEmpty = true;
+                        if (!clean.startsWith("image/")) {
+                            onlyImages = false;
+                            break;
+                        }
+                    }
+                    if (hasNonEmpty && onlyImages) {
+                        primaryType = "image/*";
+                    }
+                }
+                if (params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+                    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
+            }
+            intent.setType(primaryType);
+            startActivityForResult(Intent.createChooser(intent, "اختر ملفاً أو صورة"), REQ_FILE_CHOOSER);
+            return true;
+        } catch (Exception e) {
+            if (pendingFileCallback != null) {
+                try {
+                    pendingFileCallback.onReceiveValue(null);
+                } catch (Exception ignored) {
+                }
+                pendingFileCallback = null;
+            }
+            return false;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_FILE_CHOOSER || pendingFileCallback == null) {
+            return;
+        }
+        ValueCallback<Uri[]> cb = pendingFileCallback;
+        pendingFileCallback = null;
+        Uri[] results = null;
+        try {
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                ClipData clip = data.getClipData();
+                if (clip != null && clip.getItemCount() > 0) {
+                    int count = clip.getItemCount();
+                    results = new Uri[count];
+                    for (int i = 0; i < count; i++) {
+                        results[i] = clip.getItemAt(i).getUri();
+                    }
+                } else if (data.getData() != null) {
+                    results = new Uri[]{data.getData()};
+                }
+            }
+        } catch (Exception ignored) {
+            results = null;
+        }
+        try {
+            cb.onReceiveValue(results);
+        } catch (Exception ignored) {
         }
     }
 
@@ -575,6 +660,15 @@ public class A3melyWebAppActivity extends Activity {
         @Override
         public void onPermissionRequest(PermissionRequest request) {
             host.mainHandler.post(() -> host.handleWebPermissionRequest(request));
+        }
+
+        @Override
+        public boolean onShowFileChooser(
+                WebView webView,
+                ValueCallback<Uri[]> filePathCallback,
+                FileChooserParams fileChooserParams
+        ) {
+            return host.handleShowFileChooser(filePathCallback, fileChooserParams);
         }
     }
 

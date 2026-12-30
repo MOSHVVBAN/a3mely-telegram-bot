@@ -580,6 +580,15 @@
   display: none;
 }
 
+@media (max-width: 720px) {
+  .conn-status-pill:not(.is-offline) {
+    display: none;
+  }
+  .conn-status-pill.is-offline .conn-status-text {
+    display: none;
+  }
+}
+
 .persona-mode-btn {
   height: 30px;
   padding: 0 10px;

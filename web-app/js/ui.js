@@ -125,6 +125,7 @@ export function setConnectionStatus(online) {
   if (!dot || !txt) return;
   dot.className = `status-dot ${online ? 'online' : 'offline'}`;
   txt.textContent = online ? 'متصل' : 'غير متصل';
+  dot.closest('.conn-status-pill')?.classList.toggle('is-offline', !online);
 }
 
 if (typeof window !== 'undefined') {

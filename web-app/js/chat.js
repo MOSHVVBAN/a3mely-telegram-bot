@@ -478,12 +478,19 @@ export function bindChatComposer() {
     attachPop?.classList.toggle('open');
   });
   attachPop?.querySelectorAll('[data-pick]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
       const kind = btn.dataset.pick;
       attachPop.classList.remove('open');
-      if (kind === 'camera') inlineCam.open();
-      else if (kind === 'gallery') galleryInput?.click();
-      else docInput?.click();
+      if (kind === 'camera') {
+        inlineCam.open();
+      } else if (kind === 'gallery' && galleryInput) {
+        galleryInput.value = '';
+        galleryInput.click();
+      } else if (docInput) {
+        docInput.value = '';
+        docInput.click();
+      }
     });
   });
   document.addEventListener('click', (e) => {

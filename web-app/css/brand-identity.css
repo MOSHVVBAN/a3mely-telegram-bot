@@ -375,19 +375,20 @@
   box-shadow: 0 6px 18px rgba(0, 112, 243, 0.38);
 }
 
-/* 5B. Ultra-Compact Inline Attach Pill Strip (opens beside '+' — NEVER covers input or suggestions!) */
+/* 5B. Ultra-Compact Attach Pill Strip (opens cleanly above '+' — NEVER covers persona chip or voice button!) */
 .attach-popover {
-  top: 50% !important;
-  bottom: auto !important;
+  top: auto !important;
+  bottom: calc(100% + 8px) !important;
   right: auto !important;
-  inset-inline-start: calc(100% + 8px) !important;
-  transform: translateY(-50%);
+  inset-inline-start: 0 !important;
+  transform: none !important;
+  z-index: 60 !important;
   min-width: auto !important;
   padding: 4px !important;
   border-radius: 12px !important;
   border: 1px solid var(--border-strong) !important;
   background: var(--bg-surface) !important;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14) !important;
   gap: 4px !important;
   white-space: nowrap;
 }
@@ -400,8 +401,8 @@
 }
 
 @keyframes attachInlineIn {
-  from { opacity: 0; transform: translateY(-50%) scale(0.96); }
-  to { opacity: 1; transform: translateY(-50%) scale(1); }
+  from { opacity: 0; transform: translateY(4px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .attach-opt {
