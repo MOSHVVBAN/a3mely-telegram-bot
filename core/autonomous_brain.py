@@ -37,8 +37,8 @@ def _mark_model_issue(model_name: str, exc: Exception) -> None:
 def _get_genai_client(api_key: str) -> Any:
     cli = _GENAI_CLIENT_CACHE.get(api_key)
     if cli is None:
-        from google import genai
-        cli = genai.Client(api_key=api_key)
+        from core.api_key_pool import make_genai_client
+        cli = make_genai_client(api_key)
         _GENAI_CLIENT_CACHE[api_key] = cli
     return cli
 

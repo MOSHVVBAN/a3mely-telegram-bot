@@ -80,17 +80,30 @@ def iter_api_keys(provider: str, *, model: str = "") -> list[str]:
     return fresh + cooling
 
 
-def iter_gemini_api_keys(model: str = "") -> list[str]:
-    return iter_api_keys("gemini", model=model)
+def iter_gemini_api_keys(model: str = "", *, ai_studio_only: bool = False) -> list[str]:
+    keys = iter_api_keys("gemini", model=model)
+    if ai_studio_only:
+        ai_keys = [k for k in keys if not k.startswith("AQ.")]
+        return ai_keys or keys
+    return keys
 
 
 def iter_groq_api_keys(model: str = "") -> list[str]:
     return iter_api_keys("groq", model=model)
 
 
-def get_gemini_api_key(model: str = "") -> str:
-    keys = iter_gemini_api_keys(model=model)
+def get_gemini_api_key(model: str = "", *, ai_studio_only: bool = False) -> str:
+    keys = iter_gemini_api_keys(model=model, ai_studio_only=ai_studio_only)
     return keys[0] if keys else ""
+
+
+def make_genai_client(api_key: str) -> Any:
+    """Create a `google.genai.Client` supporting both AI Studio (`AIza...`) and Vertex Express (`AQ....`) keys."""
+    from google import genai
+
+    if (api_key or "").startswith("AQ."):
+        return genai.Client(vertexai=True, api_key=api_key)
+    return genai.Client(api_key=api_key)
 
 
 def get_groq_api_key(model: str = "") -> str:

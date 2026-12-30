@@ -94,7 +94,7 @@ def build_voice_call_router() -> APIRouter:
             return
 
         from core.api_key_pool import get_gemini_api_key
-        api_key = get_gemini_api_key("live")
+        api_key = get_gemini_api_key("live", ai_studio_only=True)
         if not api_key:
             await websocket.accept()
             await websocket.send_json({"type": "error", "message": "مفتاح Gemini غير متوفر على السيرفر"})

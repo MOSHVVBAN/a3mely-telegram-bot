@@ -134,12 +134,12 @@ _genai_clients_by_key: dict[str, genai.Client] = {}
 
 
 def get_genai_client(model: str = "") -> genai.Client:
-    from core.api_key_pool import get_gemini_api_key
+    from core.api_key_pool import get_gemini_api_key, make_genai_client
 
     key = get_gemini_api_key(model=model) or os.environ.get("GEMINI_API_KEY", "")
     cli = _genai_clients_by_key.get(key)
     if cli is None:
-        cli = genai.Client(api_key=key)
+        cli = make_genai_client(key)
         _genai_clients_by_key[key] = cli
     return cli
 
