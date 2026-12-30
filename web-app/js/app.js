@@ -31,7 +31,8 @@ import {
 } from './threads.js';
 import { bindShareAndExportMenu, renderPublicShareBanner } from './chat-share-export.js';
 import { initProactiveFeatures, checkProactiveAlerts } from './proactive.js';
-import { initTelemetryAndFlags, loadAdminTelemetryPanel } from './telemetry.js';
+import { initTelemetryAndFlags } from './telemetry.js';
+import { bindUserQuotaCard, loadUserQuotaCard } from './quota-card.js';
 import { closeDrawer, initTheme, setConnectionStatus, setTheme, showToast, switchView, toggleDrawer } from './ui.js';
 import { formatClockTime } from './timefmt.js';
 import { startAutoUpdateWatcher } from './updater.js';
@@ -240,7 +241,8 @@ async function loadInitialState() {
   initThreads();
   renderThreadsSidebar();
   syncUserBadge();
-  loadAdminTelemetryPanel();
+  bindUserQuotaCard();
+  loadUserQuotaCard();
   const shareId = new URLSearchParams(window.location.search).get('share');
   window.__a3melyPendingShareFork = null;
   if (shareId) {
@@ -447,6 +449,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       switchView(btn.dataset.nav);
+      if (btn.dataset.nav === 'settings') loadUserQuotaCard();
     });
   });
   document.getElementById('menu-btn')?.addEventListener('click', toggleDrawer);

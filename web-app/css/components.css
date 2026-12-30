@@ -625,3 +625,67 @@
   margin-inline-start: 6px;
   font-weight: 400;
 }
+
+/* User 5-Hour & Weekly Token Quota Card */
+.quota-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.quota-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.quota-bars-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.quota-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.quota-row,
+.quota-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.quota-meta {
+  font-weight: 700;
+  color: var(--text-primary);
+  direction: ltr;
+}
+.quota-foot {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.quota-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.quota-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #10b981;
+  transition: width 0.3s ease;
+}
+.quota-fill.is-weekly {
+  background: #3b82f6;
+}
+.quota-fill.is-warn {
+  background: #f59e0b;
+}
+.quota-fill.is-full {
+  background: #ef4444;
+}

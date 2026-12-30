@@ -252,7 +252,43 @@
           <div class="prio-segmented" id="settings-tabs" role="tablist" style="display:flex;width:100%;">
             <button type="button" class="active" data-settings-tab="general" role="tab" style="flex:1;">عام والحساب</button>
             <button type="button" data-settings-tab="devices" role="tab" style="flex:1;">الأجهزة</button>
-            <button type="button" data-settings-tab="admin" data-admin-only="1" role="tab" style="flex:1;display:none;">لوحة المالك</button>
+          </div>
+
+          <div class="card settings-card" id="user-quota-card" data-settings-panel="general">
+            <div class="quota-card-head">
+              <div class="settings-card-head" style="margin-bottom:0;">
+                <h3>استهلاك التوكنز والرصيد</h3>
+                <span class="settings-sub" id="quota-subtitle">رصيدك بيتجدد تلقائياً كل 5 ساعات وأسبوعياً</span>
+              </div>
+              <div class="quota-head-actions">
+                <span class="status-badge linked" id="quota-unlimited-badge" style="display:none;">غير محدود</span>
+                <button type="button" class="small-btn" id="quota-refresh-btn">تحديث</button>
+              </div>
+            </div>
+            <div class="quota-bars-wrap">
+              <div class="quota-item">
+                <div class="quota-row">
+                  <strong class="pref-title">الرصيد كل 5 ساعات</strong>
+                  <span class="quota-meta" id="quota-5h-meta">جاري التحميل...</span>
+                </div>
+                <div class="quota-track"><div class="quota-fill" id="quota-5h-bar" style="width:0%;"></div></div>
+                <div class="quota-foot">
+                  <span id="quota-5h-rem">—</span>
+                  <span id="quota-5h-reset">—</span>
+                </div>
+              </div>
+              <div class="quota-item">
+                <div class="quota-row">
+                  <strong class="pref-title">الرصيد الأسبوعي</strong>
+                  <span class="quota-meta" id="quota-wk-meta">جاري التحميل...</span>
+                </div>
+                <div class="quota-track"><div class="quota-fill is-weekly" id="quota-wk-bar" style="width:0%;"></div></div>
+                <div class="quota-foot">
+                  <span id="quota-wk-rem">—</span>
+                  <span id="quota-wk-reset">—</span>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div class="card settings-card" data-settings-panel="general">
@@ -404,22 +440,6 @@
               <h3>ملفك التعريفي</h3>
             </div>
             <div class="dossier-list" id="dossier-list"></div>
-          </div>
-
-          <div class="card settings-card" id="admin-telemetry-card" data-settings-panel="admin" style="display:none;">
-            <div class="admin-head-row">
-              <div class="settings-card-head" style="margin-bottom:0;">
-                <h3>إدارة الميزات والتتبع</h3>
-                <span class="settings-sub">لوحة المالك: <span id="admin-email-badge" dir="ltr"></span></span>
-              </div>
-              <div class="admin-head-actions">
-                <button type="button" class="small-btn" id="admin-refresh-btn">تحديث</button>
-                <button type="button" class="small-btn danger" id="admin-clear-errors-btn">مسح الأخطاء</button>
-              </div>
-            </div>
-            <div class="admin-kpi-grid" id="admin-kpi-grid"></div>
-            <div class="admin-flags-list" id="admin-flags-list"></div>
-            <div class="admin-stats-grid" id="admin-stats-grid"></div>
           </div>
 
           <div class="card settings-card" data-feature="proactive_alerts" data-settings-panel="general">

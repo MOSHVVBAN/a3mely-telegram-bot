@@ -433,6 +433,14 @@ def build_web_api_router() -> APIRouter:
                 "cards": [],
             }
 
+    @router.get("/quota")
+    async def web_user_quota(request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"quota:{auth_uid}", max_hits=60, window_sec=60)
+        from core.limiter import get_user_quota_status
+
+        return {"ok": True, "quota": get_user_quota_status(auth_uid)}
+
     @router.get("/threads")
     async def web_threads_list(request: Request) -> dict[str, Any]:
         auth_uid = require_authenticated_user(request)
