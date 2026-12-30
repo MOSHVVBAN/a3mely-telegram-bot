@@ -414,6 +414,26 @@ public class A3melyScreenAgentService extends AccessibilityService {
         return new DeviceExecutor.ExecResult(true, sb.toString().trim());
     }
 
+    @SuppressWarnings("deprecation")
+    public static void keepScreenAwakeBriefly(android.content.Context ctx, long durationMs) {
+        if (ctx == null) return;
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) ctx.getSystemService(android.content.Context.POWER_SERVICE);
+            if (pm != null) {
+                long ms = Math.max(5000L, Math.min(durationMs, 35000L));
+                android.os.PowerManager.WakeLock wl = pm.newWakeLock(
+                        android.os.PowerManager.SCREEN_DIM_WAKE_LOCK
+                                | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP
+                                | android.os.PowerManager.ON_AFTER_RELEASE,
+                        "A3mely:ActiveTaskScreen"
+                );
+                wl.setReferenceCounted(false);
+                wl.acquire(ms);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     public static DeviceExecutor.ExecResult runAutomationSteps(JSONArray steps) {
         A3melyScreenAgentService svc = instance;
         if (svc == null) {
@@ -422,6 +442,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
                     "ACCESSIBILITY_REQUIRED: لتفعيل قراءة الشاشة وتنفيذ الأوامر بالكامل داخل التطبيقات، افتح تطبيق اعملي واضغط على «تفعيل التحكم الذكي في التطبيقات» مرة واحدة."
             );
         }
+        keepScreenAwakeBriefly(svc, 25000L);
         if (steps == null || steps.length() == 0) {
             return readScreenSnapshot();
         }

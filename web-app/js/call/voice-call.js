@@ -152,9 +152,15 @@ function connectSocket() {
       syncDesktopPillHeight();
       return;
     }
-    if (msg.type === 'call_progress' && msg.text) {
-      bar?.classList.add('is-running');
-      setCallStatus(overlay, String(msg.text).slice(0, 42));
+    if (msg.type === 'call_progress') {
+      const txt = String(msg.text || '').trim();
+      if (txt) {
+        bar?.classList.add('is-running');
+        setCallStatus(overlay, txt.slice(0, 42));
+      } else {
+        bar?.classList.remove('is-running');
+        setCallStatus(overlay, isMuted ? 'المايك مكتوم' : '');
+      }
       return;
     }
     if (msg.type === 'call_action') {

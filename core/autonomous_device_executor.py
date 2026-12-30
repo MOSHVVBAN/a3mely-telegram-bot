@@ -44,8 +44,8 @@ def _fresh_abort_event(user_id: int) -> asyncio.Event:
 
 async def _emit_progress(user_id: int, text: str) -> None:
     fn = _PROGRESS_EMITTERS.get(int(user_id))
-    if fn and text:
-        try: await fn(text[:54])
+    if fn is not None:
+        try: await fn((text or "")[:54])
         except Exception: pass
 
 
@@ -103,6 +103,7 @@ async def run_autonomous_mobile_task(
             await _emit_progress(user_id, "")
             trace.finish(TaskState.COMPLETED, f"Opened {target_app}")
             return True, f"تم فتح {target_app} ✅"
+        await _emit_progress(user_id, "بقرأ الشاشة...")
 
     async def _read_mobile() -> tuple[bool, str]:
         trace.device_rtts += 1
@@ -124,6 +125,7 @@ async def run_autonomous_mobile_task(
             _read_mobile, "APP: ai.vora.a3mely" if (app_name or "").strip() else "", abort_ev, max_wait_sec=2.0
         )
     if not ok_read or "ACCESSIBILITY_REQUIRED" in screen_text:
+        await _emit_progress(user_id, "")
         trace.finish(TaskState.FAILED, screen_text)
         return False, screen_text or "تعذر قراءة شاشة الموبايل."
 
@@ -140,6 +142,7 @@ async def run_autonomous_mobile_task(
         initial_screen=screen_text, history=history, abort_ev=abort_ev, trace=trace,
         max_steps=max_steps, budget_sec=budget_sec,
     )
+    await _emit_progress(user_id, "")
     trace.finish(final_state, msg_final)
     return ok_final, msg_final
 
@@ -251,5 +254,6 @@ async def run_autonomous_pc_task(
         initial_screen=screen_text, history=history, abort_ev=abort_ev, trace=trace,
         max_steps=max_steps, budget_sec=budget_sec,
     )
+    await _emit_progress(user_id, "")
     trace.finish(final_state, msg_final)
     return ok_final, msg_final

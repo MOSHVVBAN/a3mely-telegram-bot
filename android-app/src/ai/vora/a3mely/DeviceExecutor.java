@@ -364,6 +364,7 @@ public class DeviceExecutor {
                 case "ui_read":
                     return A3melyScreenAgentService.readScreenSnapshot();
                 case "open_and_read": {
+                    A3melyScreenAgentService.keepScreenAwakeBriefly(ctx, 25000L);
                     String lbl = params.optString("label", params.optString("app_name", params.optString("query", "")));
                     ExecResult openRes = openApp(params.optString("package", ""), lbl);
                     if (!openRes.ok) {
