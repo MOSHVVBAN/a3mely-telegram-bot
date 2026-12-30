@@ -1,5 +1,21 @@
 """Hugging Face Spaces entrypoint: runs Telegram bot + Gradio status + Google OAuth + Android Device Bridge."""
 import os
+import sys
+
+_ORIG_UNRAISABLEHOOK = sys.unraisablehook
+
+
+def _quiet_loop_del_unraisablehook(args) -> None:
+    if (
+        isinstance(args.exc_value, ValueError)
+        and "Invalid file descriptor: -1" in str(args.exc_value)
+        and "BaseEventLoop.__del__" in str(getattr(args, "object", ""))
+    ):
+        return
+    _ORIG_UNRAISABLEHOOK(args)
+
+
+sys.unraisablehook = _quiet_loop_del_unraisablehook
 
 os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
 os.environ["TQDM_DISABLE"] = "1"

@@ -64,8 +64,6 @@
   gap: 16px;
   width: 100%;
   margin: 0;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
 }
 .chat-scroll > * {
   max-width: 1080px;
@@ -76,47 +74,62 @@
 .panel-scroll::-webkit-scrollbar,
 .threads-list::-webkit-scrollbar {
   display: block;
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
+}
+.chat-scroll::-webkit-scrollbar-button,
+.panel-scroll::-webkit-scrollbar-button,
+.threads-list::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 .chat-scroll::-webkit-scrollbar-track,
 .panel-scroll::-webkit-scrollbar-track,
-.threads-list::-webkit-scrollbar-track {
+.threads-list::-webkit-scrollbar-track,
+.chat-scroll::-webkit-scrollbar-corner,
+.panel-scroll::-webkit-scrollbar-corner,
+.threads-list::-webkit-scrollbar-corner {
   background: transparent;
 }
 .chat-scroll::-webkit-scrollbar-thumb,
 .panel-scroll::-webkit-scrollbar-thumb,
 .threads-list::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.28);
+  background: rgba(100, 116, 139, 0.22);
   border-radius: 999px;
-  border: 2px solid transparent;
-  background-clip: padding-box;
+}
+.chat-scroll:hover::-webkit-scrollbar-thumb,
+.panel-scroll:hover::-webkit-scrollbar-thumb,
+.threads-list:hover::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.36);
 }
 .chat-scroll::-webkit-scrollbar-thumb:hover,
 .panel-scroll::-webkit-scrollbar-thumb:hover,
 .threads-list::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 112, 243, 0.55);
-  border: 2px solid transparent;
-  background-clip: padding-box;
+  background: rgba(0, 112, 243, 0.62);
 }
 [data-theme="dark"] .chat-scroll::-webkit-scrollbar-thumb,
 [data-theme="dark"] .panel-scroll::-webkit-scrollbar-thumb,
 [data-theme="dark"] .threads-list::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.28);
-  border: 2px solid transparent;
-  background-clip: padding-box;
+  background: rgba(148, 163, 184, 0.2);
+}
+[data-theme="dark"] .chat-scroll:hover::-webkit-scrollbar-thumb,
+[data-theme="dark"] .panel-scroll:hover::-webkit-scrollbar-thumb,
+[data-theme="dark"] .threads-list:hover::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.36);
 }
 [data-theme="dark"] .chat-scroll::-webkit-scrollbar-thumb:hover,
 [data-theme="dark"] .panel-scroll::-webkit-scrollbar-thumb:hover,
 [data-theme="dark"] .threads-list::-webkit-scrollbar-thumb:hover {
-  background: rgba(56, 189, 248, 0.6);
-  border: 2px solid transparent;
-  background-clip: padding-box;
+  background: rgba(56, 189, 248, 0.65);
 }
-.panel-scroll,
-.threads-list {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
+@supports not selector(::-webkit-scrollbar) {
+  .chat-scroll,
+  .panel-scroll,
+  .threads-list {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 116, 139, 0.32) transparent;
+  }
 }
 
 .msg-row {
