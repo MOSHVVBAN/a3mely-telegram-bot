@@ -25,7 +25,7 @@ _LAST_GOOD_DECIDER_MODEL: str = ""
 _DEAD_DECIDER_MODELS: set[str] = set()
 _COOLDOWN_MODELS: dict[str, float] = {}
 _COOLDOWN_SEC = 120.0
-THINKING_HEADROOM = 512
+THINKING_HEADROOM = 1536
 
 
 def _mark_model_issue(model_name: str, exc: Exception) -> None:
@@ -458,17 +458,20 @@ def stream_next_ui_action_chunks(prompt: str, *, image_b64: str = "", mime: str 
                 chain.remove(_LAST_GOOD_DECIDER_MODEL); chain.insert(0, _LAST_GOOD_DECIDER_MODEL)
             for model_name in chain:
                 cfg = _build_gemini_config(types, model_name, system_instruction=sys_prompt, max_tokens=200)
+                empty_on_model = False
                 for cur_key in iter_gemini_api_keys(model_name):
                     yielded, client = False, _get_genai_client(cur_key)
                     stream_fn = getattr(client.models, "generate_content_stream", None)
                     for attempt in range(2):
                         try:
-                            cur_cfg = cfg if attempt == 0 else types.GenerateContentConfig(system_instruction=sys_prompt, max_output_tokens=200)
+                            cur_cfg = cfg if attempt == 0 else types.GenerateContentConfig(system_instruction=sys_prompt, max_output_tokens=400)
                             it = stream_fn(model=model_name, contents=contents, config=cur_cfg) if stream_fn else [client.models.generate_content(model=model_name, contents=contents, config=cur_cfg)]
                             for chunk in it:
                                 txt = _extract_chunk_text(chunk)
                                 if txt: yielded = True; yield txt
                             if yielded: _LAST_GOOD_DECIDER_MODEL = model_name; return
+                            empty_on_model = True
+                            logger.warning("stream decider %s returned empty text; failing over to next model.", model_name)
                             break
                         except Exception as exc:
                             if yielded: return
@@ -477,6 +480,8 @@ def stream_next_ui_action_chunks(prompt: str, *, image_b64: str = "", mime: str 
                             if len(api_keys) <= 1: _mark_model_issue(model_name, exc)
                             logger.warning("stream decider %s failed: %s", model_name, exc)
                             break
+                    if empty_on_model:
+                        break
         except Exception as exc:
             logger.warning("stream decider genai init failed: %s", exc)
     if get_groq_api_key():

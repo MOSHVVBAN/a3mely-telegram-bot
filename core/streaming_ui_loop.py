@@ -376,7 +376,7 @@ async def run_streaming_ui_loop(
                         decide_sync_fn, decider_prompt,
                         image_b64=img_b64, mime=img_mime, platform=platform, screen_dims=screen_dims,
                     ),
-                    timeout=10.0 if img_b64 else 6.5,
+                    timeout=16.0 if img_b64 else 12.0,
                 )
             except Exception:
                 plan = {}
@@ -406,7 +406,7 @@ async def run_streaming_ui_loop(
             raw_chunks: list[str] = []
             async for chunk in _iter_stream_chunks(
                 stream_chunks_fn, decider_prompt, image_b64=img_b64, mime=img_mime,
-                platform=platform, abort_ev=abort_ev, timeout_sec=10.0 if img_b64 else 6.5,
+                platform=platform, abort_ev=abort_ev, timeout_sec=16.0 if img_b64 else 12.0,
             ):
                 raw_chunks.append(chunk)
                 if first_chunk:
