@@ -64,7 +64,7 @@ def _is_cooling(provider: str, api_key: str, scope: str, now: float) -> bool:
 
 
 def iter_api_keys(provider: str, *, model: str = "") -> list[str]:
-    """Return all configured keys ordered with healthy round-robin keys first."""
+    """Return healthy round-robin keys; if all are cooling, return at most 1 to prevent retry storms."""
     p = (provider or "gemini").strip().lower()
     keys = get_all_keys(p)
     if not keys:
@@ -77,15 +77,11 @@ def iter_api_keys(provider: str, *, model: str = "") -> list[str]:
         rotated = keys[start:] + keys[:start]
         fresh = [k for k in rotated if not _is_cooling(p, k, scope, now)]
         cooling = [k for k in rotated if k not in fresh]
-    return fresh + cooling
+    return fresh if fresh else cooling[:1]
 
 
 def iter_gemini_api_keys(model: str = "", *, ai_studio_only: bool = False) -> list[str]:
-    keys = iter_api_keys("gemini", model=model)
-    if ai_studio_only:
-        ai_keys = [k for k in keys if not k.startswith("AQ.")]
-        return ai_keys or keys
-    return keys
+    return iter_api_keys("gemini", model=model)
 
 
 def iter_groq_api_keys(model: str = "") -> list[str]:
@@ -93,16 +89,14 @@ def iter_groq_api_keys(model: str = "") -> list[str]:
 
 
 def get_gemini_api_key(model: str = "", *, ai_studio_only: bool = False) -> str:
-    keys = iter_gemini_api_keys(model=model, ai_studio_only=ai_studio_only)
+    keys = iter_gemini_api_keys(model=model)
     return keys[0] if keys else ""
 
 
 def make_genai_client(api_key: str) -> Any:
-    """Create a `google.genai.Client` supporting both AI Studio (`AIza...`) and Vertex Express (`AQ....`) keys."""
+    """Create a standard Gemini Developer API `google.genai.Client` (works with both AIza* and AQ.* AI Studio keys)."""
     from google import genai
 
-    if (api_key or "").startswith("AQ."):
-        return genai.Client(vertexai=True, api_key=api_key)
     return genai.Client(api_key=api_key)
 
 

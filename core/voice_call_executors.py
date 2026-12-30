@@ -59,7 +59,7 @@ async def resolve_call_url_smart(raw: str) -> tuple[str, str]:
         from features.live_search_engines import search_live_web_multi_engine_sync
 
         hits = await asyncio.wait_for(
-            asyncio.to_thread(search_live_web_multi_engine_sync, f"{q} official website", 4),
+            asyncio.to_thread(search_live_web_multi_engine_sync, f"{q} official website", max_results=4),
             timeout=2.8,
         )
         for h in hits or []:
@@ -447,7 +447,7 @@ async def exec_quick_web_search(args: dict[str, Any]) -> tuple[dict[str, Any] | 
         from features.live_search_engines import search_live_web_multi_engine_sync
 
         hits = await asyncio.wait_for(
-            asyncio.to_thread(search_live_web_multi_engine_sync, query, 4),
+            asyncio.to_thread(search_live_web_multi_engine_sync, query, max_results=4),
             timeout=9.0,
         )
         if not hits:

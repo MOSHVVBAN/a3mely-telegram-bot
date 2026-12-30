@@ -14,9 +14,10 @@ from core.api_usage_tracker import record_api_call
 
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-_GROQ_MODELS = ("llama-3.3-70b-versatile", "openai/gpt-oss-20b", "openai/gpt-oss-120b")
-_GROQ_TOOL_MODELS = ("llama-3.3-70b-versatile", "openai/gpt-oss-20b", "openai/gpt-oss-120b")
+_GROQ_MODELS = ("openai/gpt-oss-20b", "openai/gpt-oss-120b")
+_GROQ_TOOL_MODELS = ("openai/gpt-oss-20b", "openai/gpt-oss-120b")
 _MODEL_429_COOLDOWN: dict[str, float] = {}
+_DEAD_GROQ_MODELS: set[str] = set()
 
 
 def groq_chat_sync(
@@ -33,7 +34,10 @@ def groq_chat_sync(
         return None
     candidates = (model,) if model else _GROQ_MODELS
     now_ts = time.monotonic()
-    active_candidates = [m for m in candidates if _MODEL_429_COOLDOWN.get(m, 0.0) <= now_ts] or list(candidates)
+    active_candidates = [
+        m for m in candidates
+        if m not in _DEAD_GROQ_MODELS and _MODEL_429_COOLDOWN.get(m, 0.0) <= now_ts
+    ] or [m for m in candidates if m not in _DEAD_GROQ_MODELS]
     for m in active_candidates:
         for api_key in iter_groq_api_keys(m):
             t0 = time.monotonic()
@@ -75,6 +79,12 @@ def groq_chat_sync(
                     logging.debug("Groq model %s returned empty content; trying next fallback.", m)
                     break
                 record_api_call("groq_chat", ok=False, latency_ms=ms, detail=f"status={r.status_code}")
+                if r.status_code == 404:
+                    _DEAD_GROQ_MODELS.add(m)
+                    break
+                if r.status_code == 400 and "tool_use_failed" in (r.text or ""):
+                    logging.debug("Groq model %s emitted unwanted tool call; failing over to next model.", m)
+                    break
                 if r.status_code in (401, 403, 429, 503):
                     report_key_error("groq", api_key, f"{r.status_code} {r.text[:120]}", model=m)
                     continue
