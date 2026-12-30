@@ -431,6 +431,13 @@ export function renderThreadsSidebar() {
       };
 
       btn.onclick = () => {
+        if (t.id === activeThreadId) {
+          const chatView = document.querySelector('.view-container[data-view="chat"]');
+          if (chatView && !chatView.classList.contains('active') && onSelectCb) {
+            onSelectCb(t);
+          }
+          return;
+        }
         const chosen = selectThread(t.id);
         if (onSelectCb) onSelectCb(chosen);
       };
