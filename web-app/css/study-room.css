@@ -1412,3 +1412,304 @@
 .sr-attach-menu button:hover {
   background: rgba(255, 255, 255, 0.1);
 }
+
+/* =====================================================================
+   A3MELY Brand Identity Theme for Live Study Room + Expand Stage + Rich Chat/Notes
+   ===================================================================== */
+.study-room-overlay {
+  background:
+    radial-gradient(640px circle at 84% 12%, rgba(0, 112, 243, 0.16), transparent 58%),
+    radial-gradient(560px circle at 16% 80%, rgba(20, 184, 166, 0.12), transparent 55%),
+    #0b1120 !important;
+}
+
+.sr-tile {
+  background: linear-gradient(160deg, #131d33 0%, #0f172a 100%) !important;
+  border: 1px solid rgba(148, 163, 184, 0.16) !important;
+  border-radius: 20px !important;
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.35);
+}
+
+.sr-tile.tutor {
+  background:
+    radial-gradient(280px circle at 50% 42%, rgba(0, 112, 243, 0.18), transparent 68%),
+    linear-gradient(160deg, #14213d 0%, #0f172a 100%) !important;
+  border-color: rgba(56, 189, 248, 0.24) !important;
+}
+
+.sr-tile.tutor.speaking {
+  border-color: rgba(45, 212, 191, 0.65) !important;
+  box-shadow: 0 0 0 2px rgba(45, 212, 191, 0.22), 0 16px 38px rgba(0, 112, 243, 0.24);
+}
+
+.sr-tile.student .sr-avatar {
+  background: linear-gradient(135deg, #0070f3 0%, #14b8a6 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 8px 22px rgba(0, 112, 243, 0.34);
+}
+
+.sr-tile.tutor .sr-avatar-brand {
+  border: 2px solid rgba(56, 189, 248, 0.45);
+  box-shadow: 0 10px 28px rgba(0, 112, 243, 0.35);
+}
+
+.sr-quick-chip {
+  background: rgba(19, 29, 51, 0.85) !important;
+  border: 1px solid rgba(148, 163, 184, 0.24) !important;
+  color: #e2e8f0 !important;
+  border-radius: 12px !important;
+  padding: 8px 16px !important;
+  font-weight: 700 !important;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease !important;
+}
+
+.sr-quick-chip:hover {
+  background: rgba(0, 112, 243, 0.2) !important;
+  border-color: rgba(56, 189, 248, 0.55) !important;
+  color: #ffffff !important;
+  transform: translateY(-1px);
+}
+
+/* Presentation Controls: Expand + Close */
+.sr-present-area {
+  background: #080d1a !important;
+  border: 1px solid rgba(56, 189, 248, 0.22) !important;
+  border-radius: 18px !important;
+}
+
+.sr-present-actions {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sr-present-actions .sr-present-close {
+  position: static !important;
+}
+
+.sr-present-expand {
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: rgba(15, 23, 42, 0.86);
+  backdrop-filter: blur(8px);
+  color: #e0f2fe;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.sr-present-expand:hover {
+  background: rgba(0, 112, 243, 0.35);
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+/* Expanded Stage: Hide mini tiles rail so screen share / PDF takes full stage! */
+.sr-stage.presenting.is-expanded {
+  padding: 8px 10px !important;
+}
+
+.sr-stage.presenting.is-expanded .sr-tiles,
+.sr-stage.presenting.is-expanded .sr-quick-bar {
+  display: none !important;
+}
+
+.sr-stage.presenting.is-expanded .sr-present-area {
+  flex: 1 1 auto !important;
+  height: 100% !important;
+  max-height: none !important;
+}
+
+.sr-stage.presenting.is-expanded #sr-board-media video,
+.sr-stage.presenting.is-expanded #sr-board-media img,
+.sr-stage.presenting.is-expanded #sr-board-media canvas {
+  max-height: calc(100dvh - 105px) !important;
+  max-width: 100% !important;
+  object-fit: contain;
+}
+
+/* Dock & Side Panel */
+.sr-dock {
+  background: rgba(11, 17, 32, 0.88) !important;
+  backdrop-filter: blur(14px);
+  border-top: 1px solid rgba(148, 163, 184, 0.14) !important;
+}
+
+.sr-icon-btn {
+  background: #162138 !important;
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+  color: #e2e8f0 !important;
+}
+
+.sr-icon-btn:hover {
+  background: #1e2d4d !important;
+  border-color: rgba(56, 189, 248, 0.45) !important;
+}
+
+.sr-icon-btn.active {
+  background: linear-gradient(135deg, #0070f3 0%, #14b8a6 100%) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+
+.sr-icon-btn.muted {
+  background: rgba(239, 68, 68, 0.9) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+
+.sr-side-panel {
+  background: #0f172a !important;
+  border-right: 1px solid rgba(148, 163, 184, 0.16) !important;
+}
+
+.sr-side-tab.active {
+  color: #38bdf8 !important;
+  border-bottom-color: #38bdf8 !important;
+}
+
+/* Rich Formatted Chat & Notes Cards inside Study Room */
+.sr-cap-line {
+  padding: 10px 12px !important;
+  border-radius: 14px !important;
+  font-size: 13px !important;
+  line-height: 1.7 !important;
+  margin-bottom: 8px !important;
+  word-break: break-word;
+}
+
+.sr-cap-line.user {
+  background: linear-gradient(135deg, rgba(0, 112, 243, 0.24) 0%, rgba(20, 184, 166, 0.18) 100%) !important;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #f8fafc !important;
+}
+
+.sr-cap-line.tutor,
+.sr-cap-line.ai {
+  background: #131d33 !important;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: #e2e8f0 !important;
+}
+
+.sr-cap-sender {
+  font-size: 11px;
+  font-weight: 800;
+  margin-bottom: 4px;
+  color: #38bdf8;
+}
+
+.sr-cap-line.user .sr-cap-sender {
+  color: #5eead4;
+}
+
+.sr-chat-p {
+  margin: 3px 0;
+}
+
+.sr-chat-li {
+  position: relative;
+  padding-right: 12px;
+  margin: 3px 0;
+}
+
+.sr-chat-li::before {
+  content: '•';
+  position: absolute;
+  right: 0;
+  color: #38bdf8;
+  font-weight: 700;
+}
+
+.sr-chat-inline-code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+  padding: 0 5px;
+  margin: 0 2px;
+  border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.sr-chat-code-wrap {
+  direction: ltr;
+  text-align: left;
+  margin: 8px 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  background: #070c17;
+}
+
+.sr-chat-code-lang {
+  padding: 4px 10px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #38bdf8;
+  background: #0f172a;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+}
+
+.sr-chat-code {
+  margin: 0;
+  padding: 9px 11px;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #e2e8f0;
+  white-space: pre;
+}
+
+/* Notes cards dark-navy harmony */
+.sr-wb-card {
+  background: #131d33 !important;
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+  border-right: 3px solid #38bdf8 !important;
+  border-radius: 14px !important;
+  color: #e2e8f0 !important;
+}
+
+.sr-wb-card.kind-rule { border-right-color: #2dd4bf !important; }
+.sr-wb-card.kind-comparison { border-right-color: #f59e0b !important; }
+
+.sr-wb-body .sr-recap-inline-code {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+}
+
+.sr-wb-body .sr-recap-bullet {
+  color: #e2e8f0;
+}
+
+.sr-wb-body .sr-recap-bullet::before {
+  background: #38bdf8;
+}
+
+.sr-wb-body .sr-recap-code-wrap {
+  background: #070c17;
+  border-color: rgba(56, 189, 248, 0.24);
+}
+
+@media (max-width: 720px) {
+  .sr-present-actions {
+    top: 8px;
+    left: 8px;
+    gap: 5px;
+  }
+  .sr-present-expand,
+  .sr-present-close {
+    padding: 5px 9px !important;
+    font-size: 11px !important;
+  }
+}

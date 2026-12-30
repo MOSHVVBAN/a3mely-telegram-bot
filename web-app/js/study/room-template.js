@@ -37,7 +37,10 @@ export function buildStudyRoomHtml(rawUserName) {
 
         <div class="sr-present-area" id="sr-present-area">
           <span class="sr-present-badge" id="sr-board-label">عرض الشاشة</span>
-          <button type="button" class="sr-present-close" id="sr-present-close" title="إغلاق العرض">إغلاق العرض ×</button>
+          <div class="sr-present-actions">
+            <button type="button" class="sr-present-expand" id="sr-present-expand" title="تكبير العرض">تكبير العرض ⤢</button>
+            <button type="button" class="sr-present-close" id="sr-present-close" title="إغلاق العرض">إغلاق العرض ×</button>
+          </div>
           <div id="sr-board-media" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;"></div>
         </div>
 
@@ -78,25 +81,24 @@ export function buildStudyRoomHtml(rawUserName) {
         <div class="sr-quick-bar" id="sr-quick-bar">
           <button type="button" class="sr-quick-chip" id="sr-quick-pdf" data-feature="study_pdf_upload">رفع PDF المحاضرة</button>
           <button type="button" class="sr-quick-chip" id="sr-quick-screen" data-feature="study_screen_share">مشاركة الشاشة</button>
-          <button type="button" class="sr-quick-chip" id="sr-quick-wb" data-feature="study_whiteboard">فتح السبورة الذكية</button>
         </div>
       </div>
 
       <aside class="sr-side-panel" id="sr-side-panel">
         <div class="sr-side-head">
-          <span id="sr-side-title">السبورة والرسائل</span>
+          <span id="sr-side-title">الملاحظات والرسائل</span>
           <button type="button" class="sr-side-close" id="sr-side-close" aria-label="إغلاق">×</button>
         </div>
         <div class="sr-side-tabs">
-          <button type="button" class="sr-side-tab active" data-tab="whiteboard">الملاحظات والمعادلات</button>
-          <button type="button" class="sr-side-tab" data-tab="chat">الرسائل والتفريغ</button>
+          <button type="button" class="sr-side-tab active" data-tab="whiteboard">الملاحظات والأكواد</button>
+          <button type="button" class="sr-side-tab" data-tab="chat">الشات والتفريغ</button>
         </div>
         <div class="sr-tab-pane active" data-pane="whiteboard">
           <div class="sr-wb-toolbar">
-            <span>تتحدث تلقائي أثناء الشرح</span>
+            <span>تتحدث تلقائياً أثناء الشرح</span>
             <button type="button" class="sr-wb-clear" id="sr-wb-clear">مسح الكل</button>
           </div>
-          <div class="sr-wb-empty" id="sr-wb-empty">أي معادلة أو قاعدة مهمة أو مقارنة اعملي بيشرحها هتتكتب هنا تلقائي قدامك.</div>
+          <div class="sr-wb-empty" id="sr-wb-empty">أي معادلة أو قاعدة مهمة أو مثال كود اعملي بيشرحه هيتكتب هنا منظم تلقائياً قدامك.</div>
           <div class="sr-wb-list" id="sr-wb-list"></div>
         </div>
         <div class="sr-tab-pane" data-pane="chat">
@@ -121,8 +123,8 @@ export function buildStudyRoomHtml(rawUserName) {
         <button type="button" class="sr-icon-btn" id="sr-cam-btn" data-feature="study_camera" title="كاميرا لايف للكشكول">${ICONS.cam}</button>
         <button type="button" class="sr-icon-btn" id="sr-screen-btn" data-feature="study_screen_share" title="مشاركة الشاشة">${ICONS.screen}</button>
         <button type="button" class="sr-icon-btn" id="sr-upload-btn" data-feature="study_pdf_upload" title="رفع PDF أو صورة محاضرة">${ICONS.image}</button>
-        <button type="button" class="sr-icon-btn" id="sr-wb-btn" data-feature="study_whiteboard" title="فتح / إغلاق السبورة">${ICONS.board}<span class="sr-unread-dot"></span></button>
-        <button type="button" class="sr-icon-btn" id="sr-chat-btn" title="الرسائل والتفريغ">${ICONS.chat}</button>
+        <button type="button" class="sr-icon-btn" id="sr-wb-btn" data-feature="study_whiteboard" title="الملاحظات والأكواد">${ICONS.board}<span class="sr-unread-dot"></span></button>
+        <button type="button" class="sr-icon-btn" id="sr-chat-btn" title="الشات والتفريغ">${ICONS.chat}</button>
         <button type="button" class="sr-hangup-btn" id="sr-end-btn" title="إنهاء المكالمة وعرض الملخص">
           ${ICONS.hangup}
           <span>إنهاء</span>
@@ -162,26 +164,84 @@ export function setRoomStatus(label, kind = 'idle') {
   document.getElementById('sr-tutor-tile')?.classList.toggle('speaking', kind === 'speaking');
 }
 
+function formatLiveChatHtml(raw) {
+  const tokens = [];
+  const stash = (h) => {
+    tokens.push(h);
+    return `@@SRLT${tokens.length - 1}@@`;
+  };
+  let src = String(raw || '').replace(/\r\n/g, '\n');
+  src = src.replace(/```([a-zA-Z0-9_+#.-]*)[ \t]*\n([\s\S]*?)```/g, (_, lang, code) => {
+    const lbl = escapeHtml((lang || 'code').trim() || 'code').toUpperCase();
+    const body = escapeHtml(String(code || '').replace(/\n$/, ''));
+    return `\n${stash(`<div class="sr-chat-code-wrap" dir="ltr"><div class="sr-chat-code-lang">${lbl}</div><pre class="sr-chat-code"><code>${body}</code></pre></div>`)}\n`;
+  });
+  src = src.replace(/`([^`\n]+)`/g, (_, code) =>
+    stash(`<code class="sr-chat-inline-code" dir="ltr">${escapeHtml(code)}</code>`)
+  );
+  const renderMath = (tex, display) => {
+    if (window.katex?.renderToString) {
+      try {
+        const out = window.katex.renderToString(tex.trim(), { displayMode: display, throwOnError: false });
+        return display ? `<div dir="ltr" style="margin:6px 0;text-align:center;overflow-x:auto">${out}</div>` : `<span dir="ltr" style="display:inline-block">${out}</span>`;
+      } catch (_) {}
+    }
+    return `<code class="sr-chat-inline-code" dir="ltr">${escapeHtml(tex.trim())}</code>`;
+  };
+  src = src
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, m) => stash(renderMath(m, true)))
+    .replace(/\$(?!\s)([^$\n]+?)(?<!\s)\$/g, (_, m) => stash(renderMath(m, false)));
+
+  const safe = escapeHtml(src);
+  const html = safe
+    .split('\n')
+    .map((line) => {
+      const t = line.trim();
+      if (!t) return '';
+      if (/^@@SRLT\d+@@$/.test(t)) return t;
+      const styled = t
+        .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+      if (/^[-•*]\s+/.test(t)) return `<div class="sr-chat-li">${styled.replace(/^[-•*]\s+/, '')}</div>`;
+      return `<div class="sr-chat-p">${styled}</div>`;
+    })
+    .filter(Boolean)
+    .join('');
+  return html.replace(/@@SRLT(\d+)@@/g, (_, i) => tokens[Number(i)] || '');
+}
+
 export function appendRoomCaption(role, text, appendToLast = false) {
   const box = document.getElementById('sr-captions');
   if (!box || !text) return;
+  const senderLabel = role === 'user' ? 'أنت' : 'اعملي';
   if (appendToLast && box.lastElementChild?.dataset.role === role) {
-    const prev = box.lastElementChild.textContent || '';
+    const prev = box.lastElementChild.dataset.raw || '';
     const needsSpace = prev && !/[\s\n]$/.test(prev) && !/^[\s\n.,،؟?!:;)]/.test(text);
-    box.lastElementChild.textContent = prev + (needsSpace ? ' ' : '') + text;
+    const full = prev + (needsSpace ? ' ' : '') + text;
+    box.lastElementChild.dataset.raw = full;
+    const bodyEl = box.lastElementChild.querySelector('.sr-cap-body');
+    if (bodyEl) bodyEl.innerHTML = formatLiveChatHtml(full);
   } else {
+    const clean = text.trimStart();
     const line = document.createElement('div');
     line.className = `sr-cap-line ${role}`;
     line.dataset.role = role;
-    line.textContent = text.trimStart();
+    line.dataset.raw = clean;
+    line.innerHTML = `<div class="sr-cap-sender">${senderLabel}</div><div class="sr-cap-body">${formatLiveChatHtml(clean)}</div>`;
     box.appendChild(line);
   }
   box.scrollTop = box.scrollHeight;
 }
 
 export function markRoomPresenting(active) {
+  const stage = document.getElementById('sr-stage');
   document.getElementById('sr-present-area')?.classList.toggle('has-media', Boolean(active));
-  document.getElementById('sr-stage')?.classList.toggle('presenting', Boolean(active));
+  stage?.classList.toggle('presenting', Boolean(active));
+  if (!active) {
+    stage?.classList.remove('is-expanded');
+    const expBtn = document.getElementById('sr-present-expand');
+    if (expBtn) expBtn.textContent = 'تكبير العرض ⤢';
+  }
 }
 
 export function switchRoomSideTab(overlayEl, tabName) {

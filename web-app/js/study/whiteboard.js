@@ -1,6 +1,7 @@
-// Live Smart Whiteboard renderer for the A3MELY Study Room.
+// Live Smart Notes & Code Cards renderer for the A3MELY Study Room.
 // Receives structured items from Gemini's `write_whiteboard` tool call and renders
-// clean cards with KaTeX math support inside the meeting side drawer.
+// clean cards with Markdown, LTR-isolated code blocks, and KaTeX math support.
+import { formatRecapHtml } from './room-recap.js';
 
 const KIND_LABELS = {
   formula: 'معادلة',
@@ -61,7 +62,7 @@ export class StudyWhiteboard {
     if (item.content) {
       const body = document.createElement('div');
       body.className = 'sr-wb-body';
-      body.textContent = item.content;
+      body.innerHTML = formatRecapHtml(item.content);
       card.appendChild(body);
     }
 

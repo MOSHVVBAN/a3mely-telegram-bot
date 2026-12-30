@@ -124,15 +124,30 @@ export function bindStudyRoomEvents(el, ctx) {
     sidePanel?.classList.add('open');
     ctx.switchSideTab('chat');
     chatBtn?.classList.add('active');
+    wbBtn?.classList.remove('active');
   });
-  wbBtn?.addEventListener('click', () => (ctx.getActivePresentation() === 'notebook' ? ctx.closePresentation() : ctx.openBlankNotebookBoard()));
+  wbBtn?.addEventListener('click', () => {
+    const same = sidePanel?.classList.contains('open') && el.querySelector('.sr-side-tab[data-tab="whiteboard"]')?.classList.contains('active');
+    if (same) { sidePanel?.classList.remove('open'); wbBtn?.classList.remove('active'); return; }
+    sidePanel?.classList.add('open');
+    ctx.switchSideTab('whiteboard');
+    wbBtn?.classList.add('active');
+    chatBtn?.classList.remove('active');
+  });
+  const expandBtn = el.querySelector('#sr-present-expand');
+  expandBtn?.addEventListener('click', () => {
+    const stage = el.querySelector('#sr-stage');
+    if (!stage) return;
+    const expanded = stage.classList.toggle('is-expanded');
+    expandBtn.textContent = expanded ? 'تصغير العرض ⤡' : 'تكبير العرض ⤢';
+  });
   el.querySelector('#sr-present-close')?.addEventListener('click', () => ctx.closePresentation({ notify: true }));
   el.querySelector('#sr-quick-pdf')?.addEventListener('click', () => fileInput?.click());
   el.querySelector('#sr-quick-screen')?.addEventListener('click', () => el.querySelector('#sr-screen-btn')?.click());
-  el.querySelector('#sr-quick-wb')?.addEventListener('click', () => ctx.openBlankNotebookBoard());
   el.querySelector('#sr-side-close')?.addEventListener('click', () => {
     sidePanel?.classList.remove('open');
     chatBtn?.classList.remove('active');
+    wbBtn?.classList.remove('active');
   });
 
   const keydownHandler = (e) => {
