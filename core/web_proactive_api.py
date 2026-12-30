@@ -59,4 +59,17 @@ def build_web_proactive_router() -> APIRouter:
         prefs = save_digest_prefs(auth_uid, enabled=req.enabled, time_hhmm=req.time_hhmm, tz_name=req.tz_name)
         return {"ok": True, "prefs": prefs}
 
+    @router.post("/test-push")
+    async def test_device_push(request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"ptest:{auth_uid}", max_hits=10, window_sec=60)
+        from features.device_push_notifier import dispatch_device_push_notification
+
+        sent = await dispatch_device_push_notification(
+            auth_uid,
+            "A3MELY | اعملي",
+            "إشعارات الخلفية شغّالة تمام — هتوصلك على موبايلك واللاب حتى لو الموقع مقفول.",
+        )
+        return {"ok": True, "sent": sent}
+
     return router

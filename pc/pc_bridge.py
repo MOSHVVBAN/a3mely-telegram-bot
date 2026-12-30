@@ -176,13 +176,16 @@ async def get_paired_pc(user_id: int) -> dict[str, Any] | None:
     if (now - last_seen) > 20 and row["device_token"]:
         fb_info = await fetch_pc_device_info(str(row["device_token"]))
         if fb_info and str(fb_info.get("device_token") or "") in ("", str(row["device_token"])):
-            dev_name = str(fb_info.get("device_name") or dev_name)[:60]
-            os_name = str(fb_info.get("os_name") or os_name)[:40]
-            ver = int(fb_info.get("ver", ver) or ver)
-            workspace_dir = str(fb_info.get("workspace_dir") or workspace_dir)[:260]
-            active_window = str(fb_info.get("active_window") or active_window)[:140]
-            if "clipboard_watch" in fb_info:
-                clip_watch = bool(fb_info.get("clipboard_watch"))
+            fb_os = str(fb_info.get("os_name") or "").strip().lower()
+            is_android_leak = ("android" in fb_os) or ("battery" in fb_info and "windows" not in fb_os)
+            if not is_android_leak:
+                dev_name = str(fb_info.get("device_name") or dev_name)[:60]
+                os_name = str(fb_info.get("os_name") or os_name)[:40]
+                ver = int(fb_info.get("ver", ver) or ver)
+                workspace_dir = str(fb_info.get("workspace_dir") or workspace_dir)[:260]
+                active_window = str(fb_info.get("active_window") or active_window)[:140]
+                if "clipboard_watch" in fb_info:
+                    clip_watch = bool(fb_info.get("clipboard_watch"))
             if "focus_until" in fb_info:
                 focus_until = int(fb_info.get("focus_until") or 0)
             last_seen = int(fb_info.get("last_seen", last_seen) or last_seen)

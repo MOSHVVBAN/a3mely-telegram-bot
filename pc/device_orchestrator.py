@@ -28,6 +28,17 @@ _AUTH_COOKIE_SITES = (
 )
 
 
+_MOBILE_MODEL_PREFIXES = (
+    "samsung ", "sm-", "xiaomi", "redmi", "poco", "oppo", "realme",
+    "vivo", "huawei", "honor", "pixel ", "oneplus", "infinix", "tecno", "iphone",
+)
+
+
+def _looks_like_mobile_name(name: str) -> bool:
+    low = (name or "").strip().lower()
+    return any(low.startswith(p) for p in _MOBILE_MODEL_PREFIXES)
+
+
 async def get_devices_availability(user_id: int) -> dict[str, Any]:
     """Fetch live availability of BOTH the user's paired Windows PC and paired Android phone."""
     pc_dev, ph_dev = await asyncio.gather(
@@ -38,18 +49,30 @@ async def get_devices_availability(user_id: int) -> dict[str, Any]:
     pc = pc_dev if isinstance(pc_dev, dict) else None
     ph = ph_dev if isinstance(ph_dev, dict) else None
 
-    pc_paired = bool(pc and pc.get("device_token") and int(pc.get("last_seen") or 0) > 0)
-    ph_paired = bool(ph and ph.get("device_token") and int(ph.get("last_seen") or 0) > 0)
+    pc_tok = str(pc.get("device_token") or "") if pc else ""
+    ph_tok = str(ph.get("device_token") or "") if ph else ""
+    token_collision = bool(pc_tok and ph_tok and pc_tok == ph_tok)
+
+    pc_paired = bool(not token_collision and pc and pc_tok and int(pc.get("last_seen") or 0) > 0)
+    ph_paired = bool(ph and ph_tok and int(ph.get("last_seen") or 0) > 0)
     pc_online = bool(pc_paired and pc and pc.get("online"))
     ph_online = bool(ph_paired and ph and ph.get("online"))
+
+    ph_name = str(ph.get("device_name") or "الموبايل").strip() if ph else "الموبايل"
+    raw_pc_name = str(pc.get("device_name") or "الكمبيوتر").strip() if (pc and not token_collision) else "الكمبيوتر"
+    if (
+        (ph_name not in ("", "الموبايل", "الكمبيوتر") and raw_pc_name.lower() == ph_name.lower())
+        or _looks_like_mobile_name(raw_pc_name)
+    ):
+        raw_pc_name = "الكمبيوتر"
 
     return {
         "pc_paired": pc_paired,
         "pc_online": pc_online,
-        "pc_name": str(pc.get("device_name") or "الكمبيوتر") if pc else "الكمبيوتر",
+        "pc_name": raw_pc_name or "الكمبيوتر",
         "phone_paired": ph_paired,
         "phone_online": ph_online,
-        "phone_name": str(ph.get("device_name") or "الموبايل") if ph else "الموبايل",
+        "phone_name": ph_name or "الموبايل",
     }
 
 

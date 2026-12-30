@@ -244,20 +244,43 @@ function bindNotificationToggle() {
   });
   window.addEventListener('focus', sync);
 
+  const pushToPairedDevices = async () => {
+    try {
+      const token = getSessionToken();
+      if (!token) return null;
+      const r = await fetch(`${getApiBase()}/api/web/proactive/test-push`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!r.ok) return null;
+      const d = await r.json();
+      return d?.sent || null;
+    } catch (_) {
+      return null;
+    }
+  };
+
   btn.addEventListener('click', async () => {
     if (window.pywebview?.api?.show_notification) {
       window.pywebview.api.show_notification('A3MELY | اعملي', 'إشعارات ويندوز شغّالة تمام وهتوصلك أول بأول.');
-      showToast('تم إرسال إشعار ويندوز تجريبي');
+      const sent = await pushToPairedDevices();
+      showToast(sent?.phone ? 'تم إرسال إشعار للكمبيوتر والموبايل' : 'تم إرسال إشعار ويندوز تجريبي');
       return;
     }
-    if (!('Notification' in window)) return;
+    if (!('Notification' in window)) {
+      const sent = await pushToPairedDevices();
+      showToast(sent?.pc || sent?.phone ? 'تم إرسال إشعار لأجهزتك المربوطة' : 'اربط موبايلك أو الكمبيوتر لاستقبال إشعارات الخلفية');
+      return;
+    }
     if (Notification.permission === 'granted') {
       showOsNotification({
         id: `test_${Date.now()}`,
         title: 'A3MELY | اعملي',
-        body: 'الإشعارات شغّالة تمام وهتوصلك حتى لو التبويب في الخلفية.',
+        body: 'الإشعارات شغّالة تمام وهتوصلك حتى لو الموقع مقفول.',
       });
-      showToast('تم إرسال إشعار تجريبي');
+      const sent = await pushToPairedDevices();
+      const targets = [sent?.phone ? 'الموبايل' : '', sent?.pc ? 'الكمبيوتر' : ''].filter(Boolean).join(' و');
+      showToast(targets ? `تم إرسال إشعار تجريبي إلى ${targets}` : 'تم إرسال إشعار تجريبي');
       return;
     }
     if (Notification.permission === 'denied') {

@@ -97,6 +97,44 @@ public class DeviceExecutor {
         am.setAlarmClock(info, opPi);
     }
 
+    private ExecResult showDeviceNotification(String title, String body) {
+        String cleanTitle = (title == null || title.trim().isEmpty()) ? "A3MELY | اعملي" : title.trim();
+        String cleanBody = (body == null) ? "" : body.trim();
+        if (cleanBody.isEmpty()) {
+            return new ExecResult(false, "نص الإشعار فارغ");
+        }
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) {
+                return new ExecResult(false, "NotificationManager غير متاح");
+            }
+            String chId = "a3mely_alerts";
+            NotificationChannel ch = new NotificationChannel(
+                    chId, "إشعارات وتنبيهات اعملي", NotificationManager.IMPORTANCE_HIGH);
+            ch.enableVibration(true);
+            nm.createNotificationChannel(ch);
+
+            Intent launchIntent = new Intent(ctx, A3melyWebAppActivity.class);
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int notifId = 8100 + (int) (Math.abs(System.currentTimeMillis() % 900));
+            PendingIntent pi = PendingIntent.getActivity(
+                    ctx, notifId, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+            Notification n = new Notification.Builder(ctx, chId)
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle(cleanTitle)
+                    .setContentText(cleanBody)
+                    .setStyle(new Notification.BigTextStyle().bigText(cleanBody))
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build();
+            nm.notify(notifId, n);
+            return new ExecResult(true, "تم عرض الإشعار على الموبايل");
+        } catch (Exception e) {
+            return new ExecResult(false, "تعذر عرض الإشعار: " + e.getMessage());
+        }
+    }
+
     private void promptOverlayPermissionNotification() {
         Intent permIntent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:" + ctx.getPackageName()))
@@ -225,6 +263,12 @@ public class DeviceExecutor {
                     return new ExecResult(true, antiTheftHelper.setArmed(params.optBoolean("enable", true)));
                 case "urgent_ring":
                     return ringUrgentAlert(params.optInt("seconds", 10), params.optString("label", "تنبيه مهم"));
+                case "notify":
+                case "show_notification":
+                    return showDeviceNotification(
+                            params.optString("title", "A3MELY | اعملي"),
+                            params.optString("body", params.optString("text", ""))
+                    );
                 case "save_note":
                     return PhoneNotesHelper.saveNote(
                             ctx,

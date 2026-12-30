@@ -90,7 +90,14 @@ def enqueue_proactive_alert(
             ),
         )
         conn.commit()
-        return int(cur.lastrowid)
+        alert_id = int(cur.lastrowid)
+    try:
+        from features.device_push_notifier import schedule_device_push_notification
+
+        schedule_device_push_notification(int(user_id), title.strip()[:90], body.strip()[:280])
+    except Exception:
+        pass
+    return alert_id
 
 
 def list_pending_alerts(user_id: int, limit: int = 8) -> list[dict[str, Any]]:

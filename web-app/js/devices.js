@@ -98,8 +98,11 @@ export async function refreshWebDevicesStatus(opts = {}) {
     const d = data?.devices || {};
     const pcOnlineFinal = Boolean(hasDesktopBridge || d.pc_online);
     const phoneOnlineFinal = Boolean(window.A3melyAndroid?.executeLocalAction || d.phone_online);
-    const pcNameFinal = d.pc_name && d.pc_name !== 'الكمبيوتر' ? d.pc_name : (hasDesktopBridge ? 'تطبيق الكمبيوتر' : 'الكمبيوتر');
     const phoneNameFinal = d.phone_name || 'الموبايل';
+    const rawPcName = (d.pc_name && d.pc_name !== 'الكمبيوتر' && d.pc_name.toLowerCase() !== phoneNameFinal.toLowerCase())
+      ? d.pc_name
+      : '';
+    const pcNameFinal = rawPcName || (hasDesktopBridge ? 'تطبيق الكمبيوتر' : 'الكمبيوتر');
     if (hasDesktopBridge && !d.pc_online) {
       setBadge('dev-pc-badge', true, true, pcNameFinal);
       if (!skipAutoPair) {
