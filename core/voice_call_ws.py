@@ -229,10 +229,19 @@ def build_voice_call_router() -> APIRouter:
                             or time.monotonic() < session_state["audio_pause_until"]
                         ):
                             continue
+                        if kind == "text":
+                            user_txt = str(msg.get("text") or "").strip()
+                            if user_txt:
+                                _append_recent_turn(recent_turns, "المستخدم", user_txt)
+                                from core.autonomous_device_executor import inject_user_steering
+                                sr = inject_user_steering(uid, user_txt)
+                                if sr == "abort":
+                                    await websocket.send_json({"type": "call_feedback", "ok": True, "message": "تم إيقاف المهمة فوراً."}); continue
+                                if sr == "steered":
+                                    await websocket.send_json({"type": "call_progress", "text": "وصلت ملاحظتك — جاري التعديل..."})
+                                    await websocket.send_json({"type": "call_feedback", "ok": True, "message": "وصلت ملاحظتك — هطبّقها دلوقتي."}); continue
                         payload = client_to_voice_call_payload(msg)
                         if payload:
-                            if kind == "text":
-                                _append_recent_turn(recent_turns, "المستخدم", str(msg.get("text") or ""))
                             await _safe_gemini_send(payload)
                 except WebSocketDisconnect:
                     client_closed = True

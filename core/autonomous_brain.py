@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from typing import Any
 
 from core.freefall_commands import parse_freefall_lines
@@ -21,14 +22,20 @@ logger = logging.getLogger("a3mely.autonomous_brain")
 _GENAI_CLIENT_CACHE: dict[str, Any] = {}
 _LAST_GOOD_DECIDER_MODEL: str = ""
 _DEAD_DECIDER_MODELS: set[str] = set()
+_COOLDOWN_MODELS: dict[str, float] = {}
+_COOLDOWN_SEC = 120.0
 THINKING_HEADROOM = 512
 
+
+def _mark_model_issue(model_name: str, exc: Exception) -> None:
+    msg, low = str(exc), str(exc).lower()
+    if "404" in msg or "not found" in low: _DEAD_DECIDER_MODELS.add(model_name)
+    elif "503" in msg or "unavailable" in low or "429" in msg or "resource_exhausted" in low: _COOLDOWN_MODELS[model_name] = time.monotonic() + _COOLDOWN_SEC
 
 def _get_genai_client(api_key: str) -> Any:
     cli = _GENAI_CLIENT_CACHE.get(api_key)
     if cli is None:
         from google import genai
-
         cli = genai.Client(api_key=api_key)
         _GENAI_CLIENT_CACHE[api_key] = cli
     return cli
@@ -98,10 +105,7 @@ def _build_gemini_config(
     thinking_cfg_cls = getattr(types_mod, "ThinkingConfig", None)
     if thinking_cfg_cls is not None and (is_g4 or "gemini-3" in (model_name or "").lower()):
         try:
-            lvl_name = "LOW" if is_g4 else "MINIMAL"
-            kwargs["thinking_config"] = thinking_cfg_cls(
-                thinking_level=_resolve_thinking_level_value(types_mod, lvl_name)
-            )
+            kwargs["thinking_config"] = thinking_cfg_cls(thinking_level=_resolve_thinking_level_value(types_mod, "LOW" if is_g4 else "MINIMAL"))
         except Exception:
             pass
     return types_mod.GenerateContentConfig(**kwargs)
@@ -140,7 +144,8 @@ How to work:
 - End the turn immediately after anything that changes the screen (opening an app, clicking a link/chat, submitting, a dialog).
 - Prefer `#N` badge commands whenever a badge sits on your target; use `click X Y` (0..1000 grid) for icons, reaction emojis, or canvas elements that have no badge.
 - Elements marked `[focused]` already have keyboard focus; elements marked `(in dialog)` are on top.
-{shortcuts}- SEARCH & FILTER DISCIPLINE: When searching for a product, contact, or item with constraints (e.g. price limit, rating, color), type ONLY the clean core keyword in the search box (NEVER dump price/filter conditions into the search box!). After search results load, apply filters/sort OR visually pick an item matching ALL constraints — NEVER stop right after typing a search!
+{shortcuts}- EXACT USER TEXT RULE: Whenever typing a destination, search query, contact name, or message, ALWAYS type the EXACT Arabic/English term the user requested in GOAL (or LIVE_USER_UPDATE) — NEVER invent random words (like "stores") or placeholder text!
+- SEARCH & FILTER DISCIPLINE: When searching for a product, contact, or item with constraints (e.g. price limit, rating, color), type ONLY the clean core keyword in the search box (NEVER dump price/filter conditions into the search box!). After search results load, apply filters/sort OR visually pick an item matching ALL constraints — NEVER stop right after typing a search!
 - MULTI-STEP COMPLETION: Keep going step-by-step until the ENTIRE user GOAL is actually achieved (e.g. search -> filter/pick matching item -> open -> add to cart / checkout). ONLY emit `done "..."` when the final requested outcome is visibly complete on screen!
 - ASK BEFORE BUYING/DELETING/AMBIGUITY: If the task reaches a final real-money purchase/payment confirmation, irreversible deletion, or needs the user to choose between options, STOP and write `say "short Arabic question?"` (do NOT click final Buy/Pay/Delete without asking!).
 - NEVER GUESS / SCROLL FIRST: NEVER click an unrelated button (`X`, `...`, `Hide`, `Not interested`, `غير مهتم`, `إخفاء`, `Report`)! Only click `#N` when its label in CURRENT_SCREEN genuinely matches what you want. If the target button (e.g. Like/أعجبني, Comment/تعليق, Search/بحث) is NOT visible in CURRENT_SCREEN yet, immediately emit `scroll down` to reveal it!
@@ -185,20 +190,16 @@ def _get_planner_model_chain() -> list[str]:
 
 
 def _get_fast_decider_model_chain() -> list[str]:
-    """Live Dec 2026 GUI Vision model chain (matches core/agent_runtime/helpers.py exactly)."""
-    seen: list[str] = []
-    candidates = [
+    now, seen = time.monotonic(), []
+    for m in (
         os.getenv("GEMINI_GUI_MODEL", "").strip(),
         os.getenv("GEMINI_COMPLEX_MODEL", "gemini-4-hydrogen").strip(),
         os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").strip(),
-        "gemini-4-carbon",
-        "gemini-3.1-flash-lite",
-        "gemini-2.5-flash",
-    ]
-    for m in candidates:
-        if m and m not in seen and m not in _DEAD_DECIDER_MODELS:
+        "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-4-carbon", "gemini-3.1-flash-lite",
+    ):
+        if m and m not in seen and m not in _DEAD_DECIDER_MODELS and _COOLDOWN_MODELS.get(m, 0.0) <= now:
             seen.append(m)
-    return seen[:4] or ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+    return seen[:6] or ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
 
 
 _FINAL_SEND_TARGET_RE = re.compile(r"(?:^|\b)(?:send|إرسال|ارسال|ابعت|أرسل|post|نشر|confirm\s+order|place\s+order|تأكيد\s+الطلب)(?:\b|$)", re.IGNORECASE)
@@ -391,6 +392,7 @@ def decide_next_ui_action_sync(
                         _LAST_GOOD_DECIDER_MODEL = model_name
                         return parsed
                 except Exception as exc:
+                    _mark_model_issue(model_name, exc)
                     logger.debug("fast decider %s failed: %s", model_name, exc)
         except Exception as exc:
             logger.debug("fast decider genai init failed: %s", exc)
@@ -478,8 +480,7 @@ def stream_next_ui_action_chunks(prompt: str, *, image_b64: str = "", mime: str 
                             return
                         if attempt == 0 and "400" in str(exc) and getattr(cfg, "thinking_config", None) is not None:
                             continue
-                        if "404" in str(exc) or "not found" in str(exc).lower():
-                            _DEAD_DECIDER_MODELS.add(model_name)
+                        _mark_model_issue(model_name, exc)
                         logger.warning("stream decider %s failed: %s", model_name, exc)
                         break
         except Exception as exc:

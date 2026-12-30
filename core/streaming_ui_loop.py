@@ -100,6 +100,7 @@ async def run_streaming_ui_loop(
     stream_chunks_fn: Callable[..., Any], use_sync_decider: bool, initial_screen: str,
     history: list[str], abort_ev: asyncio.Event, trace: ControlTrace | None = None,
     max_steps: int = 12, budget_sec: float = 65.0,
+    drain_steering_fn: Callable[[], list[str]] | None = None,
 ) -> tuple[bool, str, TaskState]:
     deadline = time.monotonic() + max(15.0, min(budget_sec, 85.0))
     current_screen = extract_current_screen(initial_screen)
@@ -111,16 +112,15 @@ async def run_streaming_ui_loop(
     is_windows = "windows" in platform.lower()
     roadmap = ""
     pending_feedback: list[str] = []
+    live_steering_notes: list[str] = []
 
     def _set_state(st: TaskState) -> None:
-        if trace:
-            trace.set_state(st)
+        if trace: trace.set_state(st)
 
     async def _try_direct_tier1(idx_tag: int) -> tuple[bool, str] | None:
         nonlocal current_screen, stagnant_count
         direct = resolve_direct_ui_action(goal, current_screen)
-        if direct is None:
-            return None
+        if direct is None: return None
         d_steps, d_reason = direct
         _set_state(TaskState.EXECUTING)
         if trace:
@@ -130,8 +130,7 @@ async def run_streaming_ui_loop(
         ok_d, res_d = await automate_fn(json.dumps(d_steps, ensure_ascii=False))
         exec_ms = (time.perf_counter() - t_ex) * 1000.0
         if "USER_ABORTED" in res_d or "USER_YIELDED" in res_d:
-            abort_ev.set()
-            return False, res_d
+            abort_ev.set(); return False, res_d
         _set_state(TaskState.VERIFYING)
         after_d = extract_current_screen(res_d) or current_screen
         verified, ver_msg = verify_action_outcome(
@@ -148,8 +147,7 @@ async def run_streaming_ui_loop(
                 actual_transition=ver_msg, verified=verified, execute_ms=round(exec_ms, 2),
             ))
         if verified:
-            await emit_progress("تم التنفيذ ✅")
-            return True, d_reason
+            await emit_progress("تم التنفيذ ✅"); return True, d_reason
         current_screen = after_d
         history.append(f"Direct UI attempt unverified: {ver_msg}")
         stagnant_count = 1
@@ -215,11 +213,19 @@ async def run_streaming_ui_loop(
         obs_src = ("uia+vision" if img_b64 else "uia_only") if is_windows else ("a11y+vision" if img_b64 else "a11y_only")
         app_now, els_now = parse_structured_screen(current_screen)
 
+        if drain_steering_fn is not None:
+            new_notes = drain_steering_fn()
+            if new_notes:
+                live_steering_notes.extend(new_notes)
+                history.extend(f"LIVE USER UPDATE: {n}" for n in new_notes)
+                stagnant_count = 0
+                await emit_progress("بطبّق تعديلك...")
         fb_block = ("\n" + "\n".join(pending_feedback) + "\n") if pending_feedback else ""
         pending_feedback.clear()
+        steer_block = ("LIVE_USER_UPDATE (HIGHEST PRIORITY — adjust/use immediately):\n" + "\n".join(f"- {n}" for n in live_steering_notes[-4:]) + "\n") if live_steering_notes else ""
         roadmap_block = f"ROADMAP:\n{roadmap}\n" if roadmap else ""
         decider_prompt = (
-            f"PLATFORM: {platform}\nGOAL: {goal}\n{roadmap_block}TURN: {step_idx}/{max_steps}\n"
+            f"PLATFORM: {platform}\nGOAL: {goal}\n{steer_block}{roadmap_block}TURN: {step_idx}/{max_steps}\n"
             f"HISTORY:\n" + ("\n".join(history[-6:]) if history else "(none)") + f"\n{fb_block}"
             f"CURRENT_SCREEN:\n{current_screen[:4500]}"
         )

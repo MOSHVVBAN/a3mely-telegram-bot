@@ -26,6 +26,8 @@ from core.streaming_ui_loop import run_streaming_ui_loop, wait_until_settled
 
 _ORIG_DECIDE_SYNC = decide_next_ui_action_sync
 _ABORT_EVENTS: dict[int, asyncio.Event] = {}
+_ACTIVE_TASK_USERS: set[int] = set()
+_STEERING_QUEUES: dict[int, list[str]] = {}
 _PROGRESS_EMITTERS: dict[int, Callable[[str], Awaitable[None]]] = {}
 _PC_LOCAL_RUNNERS: dict[int, Callable[[str, dict[str, Any], float], Awaitable[tuple[bool, str, dict[str, Any]]]]] = {}
 
@@ -35,11 +37,34 @@ def register_pc_local_runner(user_id: int, fn: Callable[[str, dict[str, Any], fl
 def unregister_pc_local_runner(user_id: int) -> None: _PC_LOCAL_RUNNERS.pop(int(user_id), None)
 def register_progress_emitter(user_id: int, fn: Callable[[str], Awaitable[None]]) -> None: _PROGRESS_EMITTERS[int(user_id)] = fn
 def unregister_progress_emitter(user_id: int) -> None: _PROGRESS_EMITTERS.pop(int(user_id), None)
+def is_autonomous_task_active(user_id: int) -> bool:
+    return int(user_id) in _ACTIVE_TASK_USERS
 def request_abort_autonomous_task(user_id: int) -> None:
     ev = _ABORT_EVENTS.get(int(user_id))
     if ev is not None: ev.set()
+def inject_user_steering(user_id: int, text: str) -> str:
+    """Inject a live mid-task correction/hint from the user; returns 'abort' | 'steered' | 'idle'."""
+    uid = int(user_id)
+    clean = (text or "").strip()
+    if not clean or uid not in _ACTIVE_TASK_USERS:
+        return "idle"
+    low = clean.lower()
+    if low in ("stop", "cancel", "abort", "وقف", "وقّف", "الغي", "ألغي", "كفاية", "استوب", "بلاش"):
+        request_abort_autonomous_task(uid)
+        return "abort"
+    _STEERING_QUEUES.setdefault(uid, []).append(clean[:300])
+    return "steered"
+def _drain_steering(user_id: int) -> list[str]:
+    q = _STEERING_QUEUES.get(int(user_id))
+    if not q:
+        return []
+    out = list(q)
+    q.clear()
+    return out
 def _fresh_abort_event(user_id: int) -> asyncio.Event:
-    ev = asyncio.Event(); _ABORT_EVENTS[int(user_id)] = ev; return ev
+    uid = int(user_id)
+    _STEERING_QUEUES.pop(uid, None)
+    ev = asyncio.Event(); _ABORT_EVENTS[uid] = ev; return ev
 
 
 async def _emit_progress(user_id: int, text: str) -> None:
@@ -60,7 +85,24 @@ async def run_autonomous_mobile_task(
 
     trace = ControlTrace(platform="Android", goal=clean_goal)
     abort_ev = _fresh_abort_event(user_id)
+    _ACTIVE_TASK_USERS.add(int(user_id))
     history: list[str] = []
+    try:
+        return await _run_autonomous_mobile_task_inner(
+            user_id=user_id, clean_goal=clean_goal, app_name=app_name,
+            max_steps=max_steps, budget_sec=budget_sec,
+            send_command_to_phone=send_command_to_phone,
+            trace=trace, abort_ev=abort_ev, history=history,
+        )
+    finally:
+        _ACTIVE_TASK_USERS.discard(int(user_id))
+        _STEERING_QUEUES.pop(int(user_id), None)
+
+
+async def _run_autonomous_mobile_task_inner(
+    *, user_id: int, clean_goal: str, app_name: str, max_steps: int, budget_sec: float,
+    send_command_to_phone: Any, trace: ControlTrace, abort_ev: asyncio.Event, history: list[str],
+) -> tuple[bool, str]:
 
     if not (app_name or "").strip():
         instant = match_instant_command(clean_goal, "Android")
@@ -140,7 +182,7 @@ async def run_autonomous_mobile_task(
         decide_sync_fn=decide_next_ui_action_sync, stream_chunks_fn=stream_next_ui_action_chunks,
         use_sync_decider=(decide_next_ui_action_sync is not _ORIG_DECIDE_SYNC),
         initial_screen=screen_text, history=history, abort_ev=abort_ev, trace=trace,
-        max_steps=max_steps, budget_sec=budget_sec,
+        max_steps=max_steps, budget_sec=budget_sec, drain_steering_fn=lambda: _drain_steering(user_id),
     )
     await _emit_progress(user_id, "")
     trace.finish(final_state, msg_final)
@@ -246,14 +288,19 @@ async def run_autonomous_pc_task(
         trace.finish(TaskState.FAILED, screen_text)
         return False, screen_text or "تعذر قراءة عناصر النافذة على الكمبيوتر."
 
-    ok_final, msg_final, final_state = await run_streaming_ui_loop(
-        platform="Windows Desktop (UIA)", goal=clean_goal, read_fn=_read_pc, automate_fn=_auto_pc,
-        capture_fn=_cap_pc, open_fn=_open_pc, emit_progress=lambda t: _emit_progress(user_id, t),
-        decide_sync_fn=decide_next_ui_action_sync, stream_chunks_fn=stream_next_ui_action_chunks,
-        use_sync_decider=(decide_next_ui_action_sync is not _ORIG_DECIDE_SYNC),
-        initial_screen=screen_text, history=history, abort_ev=abort_ev, trace=trace,
-        max_steps=max_steps, budget_sec=budget_sec,
-    )
+    _ACTIVE_TASK_USERS.add(int(user_id))
+    try:
+        ok_final, msg_final, final_state = await run_streaming_ui_loop(
+            platform="Windows Desktop (UIA)", goal=clean_goal, read_fn=_read_pc, automate_fn=_auto_pc,
+            capture_fn=_cap_pc, open_fn=_open_pc, emit_progress=lambda t: _emit_progress(user_id, t),
+            decide_sync_fn=decide_next_ui_action_sync, stream_chunks_fn=stream_next_ui_action_chunks,
+            use_sync_decider=(decide_next_ui_action_sync is not _ORIG_DECIDE_SYNC),
+            initial_screen=screen_text, history=history, abort_ev=abort_ev, trace=trace,
+            max_steps=max_steps, budget_sec=budget_sec, drain_steering_fn=lambda: _drain_steering(user_id),
+        )
+    finally:
+        _ACTIVE_TASK_USERS.discard(int(user_id))
+        _STEERING_QUEUES.pop(int(user_id), None)
     await _emit_progress(user_id, "")
     trace.finish(final_state, msg_final)
     return ok_final, msg_final
