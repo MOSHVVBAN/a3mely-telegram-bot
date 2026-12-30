@@ -111,7 +111,7 @@ def report_key_error(provider: str, api_key: str, exc: Exception | str, *, model
     if any(tok in low for tok in ("api_key_invalid", "invalid api key", "401", "403", "permission_denied", "expired")):
         dur = _INVALID_KEY_COOLDOWN_SEC
         scope = "*"
-    elif any(tok in low for tok in ("perday", "per day", "daily", "generaterequestsperday")):
+    elif any(tok in low for tok in ("perday", "per day", "daily", "generaterequestsperday", "limit: 0")):
         dur = _DAILY_QUOTA_COOLDOWN_SEC
     elif any(tok in low for tok in ("429", "resource_exhausted", "rate_limit", "rate limit", "503", "unavailable", "overloaded")):
         dur = _TRANSIENT_COOLDOWN_SEC

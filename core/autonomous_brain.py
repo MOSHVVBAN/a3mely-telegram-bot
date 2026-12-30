@@ -31,7 +31,7 @@ THINKING_HEADROOM = 512
 def _mark_model_issue(model_name: str, exc: Exception) -> None:
     msg, low = str(exc), str(exc).lower()
     if "404" in msg or "not found" in low: _DEAD_DECIDER_MODELS.add(model_name)
-    elif "perday" in low or "per day" in low or "daily" in low: _COOLDOWN_MODELS[model_name] = time.monotonic() + 21600.0
+    elif "perday" in low or "per day" in low or "daily" in low or "limit: 0" in low: _COOLDOWN_MODELS[model_name] = time.monotonic() + 21600.0
     elif "503" in msg or "unavailable" in low or "429" in msg or "resource_exhausted" in low: _COOLDOWN_MODELS[model_name] = time.monotonic() + _COOLDOWN_SEC
 
 def _get_genai_client(api_key: str) -> Any:
@@ -197,11 +197,11 @@ def _get_fast_decider_model_chain() -> list[str]:
         os.getenv("GEMINI_GUI_MODEL", "").strip(),
         os.getenv("GEMINI_COMPLEX_MODEL", "gemini-4-hydrogen").strip(),
         os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite").strip(),
-        "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-4-carbon", "gemini-3.1-flash-lite",
+        "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash",
     ):
         if m and m not in seen and m not in _DEAD_DECIDER_MODELS and _COOLDOWN_MODELS.get(m, 0.0) <= now:
             seen.append(m)
-    return seen[:6] or ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+    return seen[:6] or ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 
 
 _FINAL_SEND_TARGET_RE = re.compile(r"(?:^|\b)(?:send|إرسال|ارسال|ابعت|أرسل|post|نشر|confirm\s+order|place\s+order|تأكيد\s+الطلب)(?:\b|$)", re.IGNORECASE)

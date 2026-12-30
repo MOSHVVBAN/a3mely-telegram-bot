@@ -14,8 +14,8 @@ from core.api_usage_tracker import record_api_call
 
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-_GROQ_MODELS = ("openai/gpt-oss-20b", "openai/gpt-oss-120b")
-_GROQ_TOOL_MODELS = ("openai/gpt-oss-20b", "openai/gpt-oss-120b")
+_GROQ_MODELS = ("llama-3.3-70b-versatile", "openai/gpt-oss-20b", "openai/gpt-oss-120b")
+_GROQ_TOOL_MODELS = ("llama-3.3-70b-versatile", "openai/gpt-oss-20b", "openai/gpt-oss-120b")
 _MODEL_429_COOLDOWN: dict[str, float] = {}
 
 
@@ -38,25 +38,30 @@ def groq_chat_sync(
         for api_key in iter_groq_api_keys(m):
             t0 = time.monotonic()
             try:
+                is_oss = "gpt-oss" in m
+                req_json: dict[str, Any] = {
+                    "model": m,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "temperature": temperature,
+                    "max_completion_tokens": max(int(max_tokens), 1024) if is_oss else int(max_tokens),
+                }
+                if is_oss:
+                    req_json["reasoning_effort"] = "low"
                 r = requests.post(
                     _GROQ_URL,
                     headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                    json={
-                        "model": m,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                        "temperature": temperature,
-                        "max_completion_tokens": max_tokens,
-                    },
+                    json=req_json,
                     timeout=35,
                 )
                 ms = int((time.monotonic() - t0) * 1000)
                 if r.ok:
                     choices = r.json().get("choices") or []
                     if choices:
-                        txt = (choices[0].get("message", {}).get("content") or "").strip()
+                        msg_obj = choices[0].get("message") or {}
+                        txt = (msg_obj.get("content") or "").strip()
                         if txt:
                             record_api_call("groq_chat", ok=True, latency_ms=ms)
                             if record_trace:
@@ -67,6 +72,8 @@ def groq_chat_sync(
                                 except Exception:
                                     pass
                             return txt
+                    logging.debug("Groq model %s returned empty content; trying next fallback.", m)
+                    break
                 record_api_call("groq_chat", ok=False, latency_ms=ms, detail=f"status={r.status_code}")
                 if r.status_code in (401, 403, 429, 503):
                     report_key_error("groq", api_key, f"{r.status_code} {r.text[:120]}", model=m)
