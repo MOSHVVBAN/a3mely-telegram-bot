@@ -1,7 +1,7 @@
 // Navigation, sidebar collapse, mobile drawer, theme toggle & status indicator
 const VIEW_TITLES = {
   chat: 'A3MELY | اعملي',
-  settings: 'الهوية والإعدادات',
+  settings: 'الإعدادات',
 };
 
 let toastTimer = null;

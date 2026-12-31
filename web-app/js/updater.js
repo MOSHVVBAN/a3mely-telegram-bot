@@ -3,6 +3,8 @@ import { showToast } from './ui.js';
 
 let initialSignature = '';
 let checking = false;
+let failStreak = 0;
+let nextAllowedCheckAt = 0;
 
 function isUserBusy() {
   if (document.getElementById('vc-overlay')) return true;
@@ -58,12 +60,19 @@ async function performCleanReload() {
   window.location.reload();
 }
 
-async function checkForNewDeploy() {
-  if (checking || document.visibilityState !== 'visible' || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+async function checkForNewDeploy({ force = false } = {}) {
+  if (checking || document.hidden || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+  if (!force && Date.now() < nextAllowedCheckAt) return;
   checking = true;
   try {
     const sig = await fetchPageSignature();
-    if (!sig || sig === '|') return;
+    if (!sig || sig === '|') {
+      failStreak = Math.min(failStreak + 1, 5);
+      nextAllowedCheckAt = Date.now() + Math.min(600_000, 30_000 * Math.pow(2, failStreak));
+      return;
+    }
+    failStreak = 0;
+    nextAllowedCheckAt = 0;
     if (!initialSignature) {
       initialSignature = sig;
       return;
@@ -73,7 +82,8 @@ async function checkForNewDeploy() {
       setTimeout(() => performCleanReload(), 700);
     }
   } catch (_) {
-    // Ignore transient network errors
+    failStreak = Math.min(failStreak + 1, 5);
+    nextAllowedCheckAt = Date.now() + Math.min(600_000, 30_000 * Math.pow(2, failStreak));
   } finally {
     checking = false;
   }
@@ -179,9 +189,16 @@ export function startAutoUpdateWatcher() {
   initBeforeUnloadGuard();
   initPullToRefresh();
   checkForNewDeploy();
-  setInterval(checkForNewDeploy, 300000);
+  setInterval(() => checkForNewDeploy(), 300000);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') checkForNewDeploy();
+    if (!document.hidden && navigator.onLine) checkForNewDeploy();
   });
-  window.addEventListener('focus', checkForNewDeploy);
+  window.addEventListener('focus', () => {
+    if (!document.hidden && navigator.onLine) checkForNewDeploy();
+  });
+  window.addEventListener('online', () => {
+    failStreak = 0;
+    nextAllowedCheckAt = 0;
+    checkForNewDeploy({ force: true });
+  });
 }

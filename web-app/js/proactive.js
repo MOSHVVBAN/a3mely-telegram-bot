@@ -7,6 +7,9 @@ import { showToast, switchView } from './ui.js';
 
 let swReg = null;
 let pollTimer = null;
+let pollFailStreak = 0;
+const BASE_POLL_MS = 30_000;
+const MAX_POLL_MS = 300_000;
 const shownIds = new Set();
 const NOTIF_DISMISS_KEY = 'a3mely_notif_prompt_dismissed_at';
 
@@ -23,17 +26,31 @@ export async function initProactiveFeatures() {
   startProactivePollLoop();
 }
 
+function scheduleNextProactivePoll() {
+  clearTimeout(pollTimer);
+  const delay = Math.min(MAX_POLL_MS, BASE_POLL_MS * Math.pow(2, pollFailStreak));
+  pollTimer = setTimeout(async () => {
+    if (!navigator.onLine || document.hidden || !getSessionToken()) {
+      scheduleNextProactivePoll();
+      return;
+    }
+    await checkProactiveAlerts();
+    scheduleNextProactivePoll();
+  }, delay);
+}
+
 function startProactivePollLoop() {
-  clearInterval(pollTimer);
-  // Poll every 30s even in background tabs so OS notifications actually reach users
-  pollTimer = setInterval(() => {
-    if (getSessionToken()) checkProactiveAlerts();
-  }, 30_000);
+  scheduleNextProactivePoll();
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && getSessionToken()) checkProactiveAlerts();
+    if (!document.hidden && navigator.onLine && getSessionToken()) checkProactiveAlerts();
   });
   window.addEventListener('focus', () => {
-    if (getSessionToken()) checkProactiveAlerts();
+    if (!document.hidden && navigator.onLine && getSessionToken()) checkProactiveAlerts();
+  });
+  window.addEventListener('online', () => {
+    pollFailStreak = 0;
+    if (!document.hidden && getSessionToken()) checkProactiveAlerts();
+    scheduleNextProactivePoll();
   });
 }
 
@@ -187,9 +204,10 @@ function renderProactiveBanner(alert) {
 }
 
 export async function checkProactiveAlerts() {
-  if (!getSessionToken()) return;
+  if (!navigator.onLine || document.hidden || !getSessionToken()) return;
   try {
     const res = await fetchProactiveAlerts();
+    pollFailStreak = 0;
     if (!res?.ok || !Array.isArray(res.alerts)) return;
     res.alerts.forEach((a) => {
       if (shownIds.has(a.id)) return;
@@ -197,7 +215,9 @@ export async function checkProactiveAlerts() {
       renderProactiveBanner(a);
       showOsNotification(a);
     });
-  } catch (_) {}
+  } catch (_) {
+    pollFailStreak = Math.min(pollFailStreak + 1, 4);
+  }
 }
 
 function bindNotificationToggle() {
