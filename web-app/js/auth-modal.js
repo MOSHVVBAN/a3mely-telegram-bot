@@ -59,7 +59,7 @@ export function logoutCurrentAccount() {
 export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } = {}) {
   document.getElementById('a3mely-auth-modal')?.remove();
 
-  let mode = initialMode === 'register' ? 'register' : 'login';
+  let mode = ['register', 'forgot', 'reset'].includes(initialMode) ? initialMode : 'login';
   const backdrop = document.createElement('div');
   backdrop.id = 'a3mely-auth-modal';
   backdrop.style.cssText =
@@ -103,13 +103,13 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
       </div>
 
       <form id="am-form" style="display:flex;flex-direction:column;gap:10px;">
-        <input type="text" id="am-name" class="field-input" placeholder="الاسم (اختياري)" style="${mode === 'login' ? 'display:none;' : ''}" />
+        <input type="text" id="am-name" class="field-input" placeholder="الاسم (اختياري)" style="${mode === 'register' ? '' : 'display:none;'}" />
         <input type="email" id="am-email" class="field-input" placeholder="name@example.com" dir="ltr" required />
-        <input type="password" id="am-pass" class="field-input" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="ltr" minlength="6" required />
-        <input type="text" id="am-reset-code" class="field-input" placeholder="رمز التحقق (6 أرقام)" dir="ltr" maxlength="6" style="display:none;" />
+        <input type="password" id="am-pass" class="field-input" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="rtl" minlength="6" ${mode === 'forgot' ? 'style="display:none;"' : 'required'} />
+        <input type="text" id="am-reset-code" class="field-input" placeholder="رمز التحقق (6 أرقام)" dir="ltr" maxlength="6" style="${mode === 'reset' ? '' : 'display:none;'}" />
         <div id="am-msg" style="font-size:12.5px;min-height:18px;color:var(--text-secondary);"></div>
         <button type="submit" id="am-submit" class="primary-btn" style="width:100%;padding:10px;">
-          ${mode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}
+          ${mode === 'login' ? 'تسجيل الدخول' : mode === 'register' ? 'إنشاء الحساب' : 'إرسال رمز الاستعادة'}
         </button>
       </form>
 

@@ -64,7 +64,7 @@
       <div class="threads-list" id="threads-list"></div>
 
       <div class="sidebar-footer">
-        <div class="user-pill" data-nav="settings">
+        <div class="user-pill" id="sidebar-user-pill" data-nav="settings">
           <div class="user-avatar" id="user-avatar"></div>
           <div class="user-meta">
             <strong id="sidebar-user-name"></strong>
@@ -75,7 +75,7 @@
           <span>تسجيل دخول</span>
         </button>
         <script>
-          (function(){try{var linked=localStorage.getItem('a3mely_email_linked')==='1'||localStorage.getItem('a3mely_tg_linked')==='1';var n=(localStorage.getItem('a3mely_user_name')||'').trim();var u=document.getElementById('sidebar-user-name');var a=document.getElementById('user-avatar');var b=document.getElementById('sidebar-login-cta');var row=u&&u.closest('.user-badge');if(linked){if(u)u.textContent=n||'حسابك';if(a)a.textContent=(n||'A').charAt(0).toUpperCase();}else{if(row)row.style.display='none';if(b)b.style.display='inline-flex';}}catch(_){}})();
+          (function(){try{var linked=localStorage.getItem('a3mely_email_linked')==='1'||localStorage.getItem('a3mely_tg_linked')==='1';var n=(localStorage.getItem('a3mely_user_name')||'').trim();var u=document.getElementById('sidebar-user-name');var a=document.getElementById('user-avatar');var b=document.getElementById('sidebar-login-cta');var pill=document.getElementById('sidebar-user-pill');if(linked){if(u)u.textContent=n||'حسابك';if(a)a.textContent=(n||'A').charAt(0).toUpperCase();if(pill)pill.style.display='';if(b)b.style.display='none';}else{if(pill)pill.style.display='none';if(b)b.style.display='inline-flex';}}catch(_){}})();
         </script>
         <div class="sidebar-footer-actions">
           <button class="ghost-icon-btn" id="sidebar-settings-btn" data-nav="settings" title="الإعدادات" aria-label="الإعدادات">
@@ -250,19 +250,12 @@
                 <p id="account-sync-desc">سجّل دخولك بـ Google أو البريد الإلكتروني لحفظ محادثاتك ومزامنة أجهزتك.</p>
               </div>
             </div>
-            <button type="button" class="small-btn" data-nav="chat">العودة للمحادثة</button>
-          </div>
-
-          <div class="card settings-card guest-welcome-card" id="guest-welcome-card" data-settings-panel="general" style="display:none;">
-            <div class="guest-welcome-body">
-              <div class="guest-welcome-text">
-                <h3>احفظ محادثاتك واربط أجهزتك</h3>
-                <p>سجّل دخولك بضغطة واحدة عبر Google أو بالبريد الإلكتروني لمزامنة محادثاتك وباقتك بين الموبايل والكمبيوتر.</p>
-              </div>
-              <button type="button" class="primary-btn guest-welcome-btn" id="guest-welcome-login-btn">
+            <div class="settings-header-actions">
+              <button type="button" class="primary-btn settings-header-login-btn" id="settings-header-login-btn" style="display:none;">
                 <svg class="ico" viewBox="0 0 24 24" width="15" height="15"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
                 <span>تسجيل دخول</span>
               </button>
+              <button type="button" class="small-btn" data-nav="chat">العودة للمحادثة</button>
             </div>
           </div>
 
@@ -334,23 +327,33 @@
                   </div>
                 </div>
                 <form id="change-pass-form" class="email-auth-form" style="display:none;">
-                  <input type="password" id="cp-current-input" class="field-input" placeholder="كلمة المرور الحالية" dir="ltr" minlength="6" required />
-                  <input type="password" id="cp-new-input" class="field-input" placeholder="كلمة المرور الجديدة (6 أحرف على الأقل)" dir="ltr" minlength="6" required />
+                  <input type="password" id="cp-current-input" class="field-input" placeholder="كلمة المرور الحالية" dir="rtl" minlength="6" required />
+                  <input type="password" id="cp-new-input" class="field-input" placeholder="كلمة المرور الجديدة (6 أحرف على الأقل)" dir="rtl" minlength="6" required />
                   <div class="email-auth-footer">
                     <button type="submit" class="primary-btn" id="cp-submit-btn">حفظ كلمة المرور الجديدة</button>
                     <span class="auth-feedback" id="cp-feedback"></span>
                   </div>
                 </form>
                 <form id="email-auth-form" class="email-auth-form">
+                  <button type="button" id="settings-google-btn" class="google-fallback-btn" style="max-width:none;">
+                    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                      <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3.01h3.88c2.27-2.09 3.54-5.17 3.54-8.88z"/>
+                      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.94-2.91l-3.88-3.01c-1.08.72-2.45 1.16-4.06 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.1A12 12 0 0 0 12 24z"/>
+                      <path fill="#FBBC05" d="M5.27 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.28v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.1z"/>
+                      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.62l3.98 3.1c.95-2.85 3.6-4.97 6.73-4.97z"/>
+                    </svg>
+                    <span>المتابعة باستخدام Google</span>
+                  </button>
                   <div class="email-auth-tabs" role="group">
                     <button type="button" class="active" data-auth-mode="login">تسجيل الدخول</button>
                     <button type="button" data-auth-mode="register">إنشاء حساب جديد</button>
                   </div>
                   <input type="text" id="auth-name-input" class="field-input" placeholder="الاسم (اختياري)" style="display:none;" />
                   <input type="email" id="auth-email-input" class="field-input" placeholder="name@example.com" dir="ltr" required />
-                  <input type="password" id="auth-pass-input" class="field-input" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="ltr" minlength="6" required />
+                  <input type="password" id="auth-pass-input" class="field-input" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="rtl" minlength="6" required />
                   <div class="email-auth-footer">
                     <button type="submit" class="primary-btn" id="auth-submit-btn">تسجيل الدخول</button>
+                    <button type="button" id="settings-forgot-btn" class="settings-forgot-link">نسيت كلمة المرور؟</button>
                     <span class="auth-feedback" id="email-auth-feedback"></span>
                   </div>
                 </form>

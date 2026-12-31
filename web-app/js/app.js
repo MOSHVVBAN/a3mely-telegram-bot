@@ -52,9 +52,10 @@ function syncUserBadge() {
 
   const nameEl = document.getElementById('sidebar-user-name');
   const avEl = document.getElementById('user-avatar');
-  const userBadgeRow = nameEl?.closest('.user-badge');
+  const userPill = document.getElementById('sidebar-user-pill') || nameEl?.closest('.user-pill');
   const sidebarLoginCta = document.getElementById('sidebar-login-cta');
-  const guestWelcomeCard = document.getElementById('guest-welcome-card');
+  const settingsHeaderLoginBtn = document.getElementById('settings-header-login-btn');
+  const editNameBtn = document.getElementById('edit-user-name-btn');
   const sNameEl = document.getElementById('settings-user-name');
   const sAvEl = document.getElementById('settings-avatar');
   const syncBadge = document.getElementById('account-sync-badge');
@@ -67,9 +68,10 @@ function syncUserBadge() {
 
   if (nameEl) nameEl.textContent = name;
   if (avEl) avEl.textContent = initial;
-  if (userBadgeRow) userBadgeRow.style.display = anyLinked ? '' : 'none';
+  if (userPill) userPill.style.display = anyLinked ? '' : 'none';
   if (sidebarLoginCta) sidebarLoginCta.style.display = anyLinked ? 'none' : 'inline-flex';
-  if (guestWelcomeCard) guestWelcomeCard.style.display = anyLinked ? 'none' : '';
+  if (settingsHeaderLoginBtn) settingsHeaderLoginBtn.style.display = anyLinked ? 'none' : 'inline-flex';
+  if (editNameBtn) editNameBtn.style.display = anyLinked ? '' : 'none';
   if (sNameEl) sNameEl.textContent = name;
   if (sAvEl) sAvEl.textContent = initial;
 
@@ -537,8 +539,8 @@ document.addEventListener('DOMContentLoaded', () => {
     inp.select();
   });
 
-  const triggerAuthModal = () => {
-    openAuthModal('login', {
+  const triggerAuthModal = (initialMode = 'login') => {
+    openAuthModal(initialMode, {
       onSuccess: async () => {
         syncUserBadge();
         await loadInitialState();
@@ -549,8 +551,10 @@ document.addEventListener('DOMContentLoaded', () => {
       },
     });
   };
-  document.getElementById('sidebar-login-cta')?.addEventListener('click', triggerAuthModal);
-  document.getElementById('guest-welcome-login-btn')?.addEventListener('click', triggerAuthModal);
+  document.getElementById('sidebar-login-cta')?.addEventListener('click', () => triggerAuthModal('login'));
+  document.getElementById('settings-header-login-btn')?.addEventListener('click', () => triggerAuthModal('login'));
+  document.getElementById('settings-google-btn')?.addEventListener('click', () => triggerAuthModal('login'));
+  document.getElementById('settings-forgot-btn')?.addEventListener('click', () => triggerAuthModal('forgot'));
 
   bindEmailAuthAndPrefs();
   bindChatComposer();
