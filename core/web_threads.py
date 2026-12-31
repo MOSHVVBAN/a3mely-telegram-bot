@@ -13,6 +13,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from core.thread_titles import sanitize_thread_title
+
 _DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 _URL_RE = re.compile(r"https?://\S+", re.I)
 
@@ -173,7 +175,7 @@ def list_user_threads(user_id: int, limit: int = 40) -> list[dict[str, Any]]:
                 out.append(
                     {
                         "id": str(tid),
-                        "title": str(title or "محادثة"),
+                        "title": sanitize_thread_title(str(title or "محادثة")),
                         "messages": msgs,
                         "updatedAt": int(float(uat or 0) * 1000) if float(uat or 0) < 1e12 else int(float(uat or 0)),
                         "pinned": bool(pinned),
@@ -216,7 +218,7 @@ def upsert_user_thread(
     uat = float(updated_at or time.time())
     if uat > 1e12:
         uat = uat / 1000.0
-    clean_title = (title or "محادثة جديدة").strip()[:80]
+    clean_title = sanitize_thread_title(title or "محادثة جديدة", max_len=60)
     compact = _compact_messages(messages)
     with _threads_db() as conn:
         existing = conn.execute(
@@ -250,6 +252,24 @@ def upsert_user_thread(
             ),
         )
         conn.commit()
+
+
+def update_thread_title(user_id: int, thread_id: str, title: str) -> bool:
+    """Update a thread's title in DB with strict Markdown sanitization."""
+    tid = (thread_id or "").strip()[:64]
+    clean = sanitize_thread_title(title, max_len=60)
+    if not tid or not clean:
+        return False
+    try:
+        with _threads_db() as conn:
+            conn.execute(
+                "UPDATE web_user_threads SET title = ?, updated_at = ? WHERE user_id = ? AND thread_id = ? AND COALESCE(deleted_at, 0) = 0",
+                (clean, time.time(), int(user_id), tid),
+            )
+            conn.commit()
+        return True
+    except Exception:
+        return False
 
 
 def delete_user_thread(user_id: int, thread_id: str) -> None:

@@ -293,6 +293,22 @@ class TestRepoIntegrity(unittest.TestCase):
         self.assertEqual(compute_adaptive_turn_timeout("لخص المحاضرات دي", has_file=True), 300.0)
         self.assertEqual(compute_adaptive_turn_timeout("افتح كروم على الكمبيوتر"), 300.0)
 
+    def test_sanitize_thread_title_strips_markdown_and_cuts_on_word_boundary(self) -> None:
+        from core.thread_titles import sanitize_thread_title
+
+        self.assertEqual(sanitize_thread_title('**I have uploaded** `6` _PDFs_ #UML > notes...'), "I have uploaded 6 PDFs UML notes")
+        self.assertEqual(sanitize_thread_title('"دليل رسم مخططات UML."'), "دليل رسم مخططات UML")
+        self.assertEqual(sanitize_thread_title("Line1\nLine2\t**bold**"), "Line1 Line2 bold")
+        # Word-boundary truncation (never cuts mid-word or leaves dangling symbols)
+        long_title = "SQL provides three set operators UNION INTERSECT EXCEPT for queries"
+        trimmed = sanitize_thread_title(long_title, max_len=28)
+        self.assertLessEqual(len(trimmed), 28)
+        self.assertFalse(trimmed.endswith((" ", "*", "_", ".", "-")))
+        self.assertTrue(long_title.startswith(trimmed))
+        # Ensure header connection pill is removed
+        index_html = (_ROOT / "web-app" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("conn-status-pill", index_html)
+
 
 if __name__ == "__main__":
     unittest.main()

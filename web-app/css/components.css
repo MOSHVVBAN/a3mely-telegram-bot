@@ -758,28 +758,34 @@
   background: var(--danger);
 }
 
-/* --- Billing Plan Bar & Upgrade Modal (Warm Neutral, Light & Dark Contrast-Safe) --- */
-.billing-plan-bar { flex-direction: row !important; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 13px 18px !important; }
-.billing-plan-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
-.billing-plan-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.billing-plan-heading { font-size: 13.5px; font-weight: 700; color: var(--text-primary); line-height: 1.25; }
-.billing-plan-badge { font-size: 11.5px; font-weight: 700; padding: 4px 11px; border-radius: 999px; background: var(--bg-subtle); border: 1px solid var(--border); color: var(--text-primary); letter-spacing: 0.3px; }
-.billing-plan-badge.is-pro { background: var(--brand-blue); border-color: transparent; color: var(--brand-on-primary); }
+/* --- Billing Plan Header & Upgrade Modal (Mobile-First, Light & Dark Contrast-Safe) --- */
+.billing-plan-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 14px; margin-bottom: 4px; border-bottom: 1px solid var(--border-subtle, var(--border)); }
+.billing-plan-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.billing-plan-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.billing-plan-heading { font-size: 14px; font-weight: 700; color: var(--text-primary); line-height: 1.25; }
+.billing-plan-pill { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--surface-hover, var(--bg-subtle)); color: var(--text-secondary); line-height: 1.4; }
+.billing-plan-pill.is-pro { background: rgba(37, 99, 235, 0.14); color: var(--brand-blue); }
 .billing-plan-expiry { font-size: 12px; color: var(--text-muted); }
-.billing-upgrade-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px !important; border-radius: 11px !important; font-size: 13px !important; font-weight: 700 !important; background: var(--brand-blue) !important; color: var(--brand-on-primary) !important; border: 1px solid transparent !important; transition: background 0.16s ease, transform 0.12s ease; }
+.billing-upgrade-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 35px; padding: 0 14px !important; border-radius: 10px !important; font-size: 13px !important; font-weight: 500 !important; background: var(--brand-blue) !important; color: var(--brand-on-primary) !important; border: none !important; cursor: pointer; white-space: nowrap; transition: background 0.16s ease; }
 .billing-upgrade-btn:hover { background: var(--brand-blue-hover) !important; }
-.billing-modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.56); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; z-index: 950; padding: 16px; }
+.billing-upgrade-btn .ico { width: 14px; height: 14px; }
+.billing-modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.56); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; z-index: 950; padding: 12px; }
 .billing-modal-backdrop.open { display: flex; }
-.billing-modal { width: 100%; max-width: min(440px, calc(100vw - 24px)); background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.32); }
+.billing-modal { width: 100%; max-width: min(440px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto; background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.32); }
 .billing-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--border); color: var(--text-primary); }
 .billing-modal-title-wrap { display: flex; align-items: center; gap: 8px; color: var(--text-primary); }
 .billing-modal-title-wrap .ico { color: var(--brand-blue); }
 .billing-modal-title-wrap h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary); }
 .billing-modal-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
-.billing-price-banner { font-size: 13px; font-weight: 600; padding: 10px 12px; border-radius: 10px; background: var(--bg-active); border: 1px solid var(--border); color: var(--text-primary); }
+.billing-price-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 11px 14px; border-radius: 12px; background: var(--bg-subtle); border: 1px solid var(--border-subtle, var(--border)); }
+.billing-price-main { display: flex; align-items: baseline; gap: 5px; }
+.billing-price-amount { font-size: 18px; font-weight: 800; color: var(--text-primary); }
+.billing-price-period { font-size: 12.5px; font-weight: 500; color: var(--text-muted); }
+.billing-price-chip { font-size: 11.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--surface-hover, var(--bg-active)); color: var(--brand-blue); white-space: nowrap; }
 .billing-pending-banner { font-size: 12px; padding: 9px 12px; border-radius: 10px; background: var(--warning-soft); border: 1px solid var(--border-subtle); color: var(--text-primary); }
 .billing-transfer-box { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; background: var(--bg-subtle); border: 1px solid var(--border); }
 .billing-transfer-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.billing-transfer-row[hidden] { display: none !important; }
 .billing-transfer-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .billing-transfer-label { font-size: 11px; color: var(--text-muted); }
 .billing-transfer-val { font-size: 13.5px; font-weight: 700; color: var(--text-primary); direction: ltr; text-align: left; word-break: break-all; }

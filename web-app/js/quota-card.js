@@ -7,6 +7,7 @@ const AR_MONTHS = [
   'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
 ];
 
+const PLANS_CACHE_KEY = 'a3mely_billing_plans_cache_v1';
 let _plansLoaded = false;
 let _lastQuota = null;
 
@@ -81,7 +82,7 @@ function renderPlanHeader(q) {
     } else if (isPro) {
       expEl.textContent = 'باقة Pro مفعّلة';
     } else {
-      expEl.textContent = 'الباقة المجانية';
+      expEl.textContent = 'الباقة المجانية · حدود استخدام يومية وأسبوعية';
     }
   }
   if (btnLbl) {
@@ -128,25 +129,40 @@ export async function loadUserQuotaCard() {
   } catch (_) {}
 }
 
-async function loadBillingPlans() {
-  if (_plansLoaded) return;
-  const priceEl = document.getElementById('upg-price-label');
+function applyBillingPlansToDom(data) {
+  if (!data || typeof data !== 'object') return;
+  const amtEl = document.getElementById('upg-price-amount');
+  const perEl = document.getElementById('upg-price-period');
+  const chipEl = document.getElementById('upg-price-chip');
   const instaEl = document.getElementById('upg-instapay-val');
   const vfEl = document.getElementById('upg-vfcash-val');
+  if (amtEl && data.pro_price_egp) amtEl.textContent = `${data.pro_price_egp} جنيه`;
+  if (perEl) perEl.textContent = `/ ${data.duration_days || 30} يوم`;
+  if (chipEl) chipEl.textContent = `رصيد استخدام أكبر ${data.multiplier || 5}x`;
+  if (instaEl) instaEl.textContent = data.instapay_handle || 'غير محدد حالياً';
+  if (vfEl) vfEl.textContent = data.vodafone_cash_number || 'غير محدد حالياً';
+}
+
+export async function prefetchBillingPlans() {
+  try {
+    const cached = JSON.parse(localStorage.getItem(PLANS_CACHE_KEY) || 'null');
+    if (cached && cached.ok) applyBillingPlansToDom(cached);
+  } catch (_) {}
   try {
     const resp = await fetch(`${getApiBase()}/api/web/billing/plans`);
     if (!resp.ok) return;
     const data = await resp.json();
     if (!data?.ok) return;
     _plansLoaded = true;
-    if (priceEl) {
-      priceEl.textContent = `${data.pro_price_egp} جنيه / ${data.duration_days || 30} يوم — رصيد استخدام أكبر ${data.multiplier || 5}x`;
-    }
-    if (instaEl) instaEl.textContent = data.instapay_handle || 'غير محدد حالياً';
-    if (vfEl) vfEl.textContent = data.vodafone_cash_number || 'غير محدد حالياً';
-  } catch (_) {
-    if (priceEl) priceEl.textContent = 'تعذر تحميل بيانات الباقة، حاول مرة أخرى.';
-  }
+    applyBillingPlansToDom(data);
+    try { localStorage.setItem(PLANS_CACHE_KEY, JSON.stringify(data)); } catch (_) {}
+  } catch (_) {}
+}
+
+function syncTransferMethodPanels(method) {
+  document.querySelectorAll('[data-method-panel]').forEach((row) => {
+    row.hidden = row.getAttribute('data-method-panel') !== method;
+  });
 }
 
 function openUpgradeModal() {
@@ -154,7 +170,9 @@ function openUpgradeModal() {
   if (!backdrop) return;
   backdrop.classList.add('open');
   if (_lastQuota) renderPlanHeader(_lastQuota);
-  loadBillingPlans();
+  const curMethod = document.getElementById('upg-method')?.value || 'instapay';
+  syncTransferMethodPanels(curMethod);
+  if (!_plansLoaded) prefetchBillingPlans();
 }
 
 function closeUpgradeModal() {
@@ -234,6 +252,7 @@ export function bindUserQuotaCard() {
       btn.addEventListener('click', () => {
         const val = btn.getAttribute('data-method') || 'instapay';
         if (methodHidden) methodHidden.value = val;
+        syncTransferMethodPanels(val);
         methodSeg.querySelectorAll('.billing-method-opt').forEach((b) => {
           const isAct = b === btn;
           b.classList.toggle('active', isAct);

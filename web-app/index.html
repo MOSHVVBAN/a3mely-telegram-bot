@@ -119,10 +119,6 @@
             <svg class="ico" viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
           </button>
           <span class="topbar-title" id="topbar-title">A3MELY | اعملي</span>
-          <span class="conn-status-pill" title="حالة الاتصال بالسيرفر" aria-live="polite">
-            <span class="status-dot" id="status-dot"></span>
-            <span class="conn-status-text" id="status-text"></span>
-          </span>
         </div>
         <div class="topbar-actions" style="display:flex;align-items:center;gap:6px;">
           <button type="button" class="hdr-dev-pill" id="hdr-devices-pill" title="الأجهزة المتصلة والتحكم السريع" aria-label="الأجهزة">
@@ -287,24 +283,21 @@
           </div>
 
           <div class="quota-cards-stack" id="user-quota-card" data-settings-panel="general">
-            <div class="quota-pill-card billing-plan-bar">
-              <div class="billing-plan-meta">
-                <span class="billing-plan-badge" id="quota-plan-badge">Free</span>
-                <div class="billing-plan-text">
-                  <span class="billing-plan-heading">خطتك الحالية</span>
-                  <span class="billing-plan-expiry" id="quota-plan-expiry">الباقة المجانية</span>
-                </div>
-                <span class="status-badge is-pending" id="quota-pending-badge" style="display:none;">طلبك قيد المراجعة</span>
-              </div>
-              <button type="button" class="small-btn primary billing-upgrade-btn" id="open-upgrade-modal-btn">
-                <svg class="ico" viewBox="0 0 24 24" width="15" height="15"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-                <span id="open-upgrade-modal-label">ترقية لـ Pro</span>
-              </button>
-            </div>
             <div class="quota-pill-card quota-unified-card">
-              <div class="quota-unified-head">
-                <span class="quota-unified-heading">الاستخدام</span>
-                <span class="status-badge is-linked" id="quota-unlimited-badge" style="display:none;">غير محدود</span>
+              <div class="billing-plan-header">
+                <div class="billing-plan-meta">
+                  <div class="billing-plan-title-row">
+                    <span class="billing-plan-heading">خطتك الحالية</span>
+                    <span class="billing-plan-pill" id="quota-plan-badge">Free</span>
+                    <span class="status-badge is-pending" id="quota-pending-badge" style="display:none;">طلبك قيد المراجعة</span>
+                    <span class="status-badge is-linked" id="quota-unlimited-badge" style="display:none;">غير محدود</span>
+                  </div>
+                  <span class="billing-plan-expiry" id="quota-plan-expiry">الباقة المجانية · حدود استخدام يومية وأسبوعية</span>
+                </div>
+                <button type="button" class="billing-upgrade-btn" id="open-upgrade-modal-btn">
+                  <svg class="ico" viewBox="0 0 24 24" width="14" height="14"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  <span id="open-upgrade-modal-label">ترقية لـ Pro</span>
+                </button>
               </div>
 
               <div class="quota-section">
@@ -585,31 +578,14 @@
         </button>
       </div>
       <div class="billing-modal-body">
-        <div class="billing-price-banner" id="upg-price-label">جاري تحميل تفاصيل الباقة...</div>
-        <div class="billing-pending-banner" id="upg-pending-banner" style="display:none;"></div>
-
-        <div class="billing-transfer-box">
-          <div class="billing-transfer-row">
-            <div class="billing-transfer-info">
-              <span class="billing-transfer-label">InstaPay</span>
-              <strong class="billing-transfer-val" id="upg-instapay-val">—</strong>
-            </div>
-            <button type="button" class="small-btn billing-copy-btn" data-copy-target="upg-instapay-val" title="نسخ">
-              <svg class="ico" viewBox="0 0 24 24" width="14" height="14"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              <span>نسخ</span>
-            </button>
+        <div class="billing-price-banner" id="upg-price-label">
+          <div class="billing-price-main">
+            <strong class="billing-price-amount" id="upg-price-amount">200 جنيه</strong>
+            <span class="billing-price-period" id="upg-price-period">/ 30 يوم</span>
           </div>
-          <div class="billing-transfer-row">
-            <div class="billing-transfer-info">
-              <span class="billing-transfer-label">Vodafone Cash</span>
-              <strong class="billing-transfer-val" id="upg-vfcash-val">—</strong>
-            </div>
-            <button type="button" class="small-btn billing-copy-btn" data-copy-target="upg-vfcash-val" title="نسخ">
-              <svg class="ico" viewBox="0 0 24 24" width="14" height="14"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              <span>نسخ</span>
-            </button>
-          </div>
+          <span class="billing-price-chip" id="upg-price-chip">رصيد استخدام أكبر 5x</span>
         </div>
+        <div class="billing-pending-banner" id="upg-pending-banner" style="display:none;"></div>
 
         <form id="upg-receipt-form" class="billing-form">
           <div class="billing-field">
@@ -620,6 +596,30 @@
               <button type="button" class="billing-method-opt" data-method="vodafone_cash" role="radio" aria-checked="false">Vodafone Cash</button>
             </div>
           </div>
+
+          <div class="billing-transfer-box">
+            <div class="billing-transfer-row" data-method-panel="instapay">
+              <div class="billing-transfer-info">
+                <span class="billing-transfer-label">حساب InstaPay</span>
+                <strong class="billing-transfer-val" id="upg-instapay-val">—</strong>
+              </div>
+              <button type="button" class="small-btn billing-copy-btn" data-copy-target="upg-instapay-val" title="نسخ">
+                <svg class="ico" viewBox="0 0 24 24" width="14" height="14"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span>نسخ</span>
+              </button>
+            </div>
+            <div class="billing-transfer-row" data-method-panel="vodafone_cash" hidden>
+              <div class="billing-transfer-info">
+                <span class="billing-transfer-label">رقم Vodafone Cash</span>
+                <strong class="billing-transfer-val" id="upg-vfcash-val">—</strong>
+              </div>
+              <button type="button" class="small-btn billing-copy-btn" data-copy-target="upg-vfcash-val" title="نسخ">
+                <svg class="ico" viewBox="0 0 24 24" width="14" height="14"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span>نسخ</span>
+              </button>
+            </div>
+          </div>
+
           <label class="billing-field">
             <span>رقم المرجع أو رقم المحول (اختياري)</span>
             <input type="text" id="upg-sender-ref" class="billing-input" maxlength="80" placeholder="مثال: 010xxxxxxxx أو رقم العملية" />

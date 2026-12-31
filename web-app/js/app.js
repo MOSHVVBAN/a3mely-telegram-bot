@@ -35,7 +35,8 @@ import {
 import { bindShareAndExportMenu, renderPublicShareBanner } from './chat-share-export.js';
 import { initProactiveFeatures, checkProactiveAlerts } from './proactive.js';
 import { initTelemetryAndFlags } from './telemetry.js';
-import { bindUserQuotaCard, loadUserQuotaCard } from './quota-card.js';
+import { bindUserQuotaCard, loadUserQuotaCard, prefetchBillingPlans } from './quota-card.js';
+import { refreshDynamicSuggestions } from './chat-suggestions.js';
 import { closeDrawer, initTheme, setConnectionStatus, setTheme, showToast, switchView, toggleDrawer } from './ui.js';
 import { formatClockTime } from './timefmt.js';
 import { startAutoUpdateWatcher } from './updater.js';
@@ -338,6 +339,8 @@ async function loadInitialState() {
     fetchDashboard(),
     fetchCloudThreads(),
     loadUserQuotaCard(),
+    prefetchBillingPlans(),
+    refreshDynamicSuggestions(),
     preloadGoogleAuthConfig(),
   ]);
   if (healthRes.status === 'fulfilled') {

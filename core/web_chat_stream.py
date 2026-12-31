@@ -112,6 +112,14 @@ def build_web_chat_stream_router() -> APIRouter:
                     extra_tokens = max(0, (len(str(prep.get("msg") or "")) + len(str(clean_reply or ""))) // 3 - 900)
                     if extra_tokens > 0:
                         record_user_tokens(auth_uid, extra_tokens)
+                    if suggested_title:
+                        queue.put_nowait(
+                            {
+                                "type": "thread_title_updated",
+                                "thread_id": req.thread_id or "",
+                                "title": suggested_title,
+                            }
+                        )
                     queue.put_nowait(
                         {
                             "type": "done",

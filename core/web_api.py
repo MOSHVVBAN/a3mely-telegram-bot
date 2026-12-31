@@ -251,9 +251,10 @@ async def finalize_web_chat_turn(
     if reply and reply.strip() != "__SILENT__":
         await save_message(auth_uid, "model", reply)
     suggested_title = ""
-    if req.want_title:
+    should_title = bool(req.want_title) or (bool(req.thread_id) and len(req.history or []) <= 1)
+    if should_title:
         try:
-            from core.web_threads import generate_smart_thread_title
+            from core.thread_titles import generate_smart_thread_title
 
             suggested_title = await generate_smart_thread_title(
                 (req.message or "").strip() or transcript,
@@ -265,11 +266,19 @@ async def finalize_web_chat_turn(
     clean_reply = "" if reply == "__SILENT__" else reply
     if req.thread_id and (clean_reply or bot_payload.get("files") or bot_payload.get("images")):
         try:
-            from core.web_threads import append_model_reply_to_thread
+            from core.web_threads import append_model_reply_to_thread, update_thread_title
 
             append_model_reply_to_thread(auth_uid, req.thread_id, clean_reply, bot_payload)
+            if suggested_title:
+                update_thread_title(auth_uid, req.thread_id, suggested_title)
         except Exception:
             pass
+    try:
+        from core.web_suggestions_api import invalidate_suggestions_cache
+
+        invalidate_suggestions_cache(auth_uid)
+    except Exception:
+        pass
     return clean_reply, suggested_title
 
 

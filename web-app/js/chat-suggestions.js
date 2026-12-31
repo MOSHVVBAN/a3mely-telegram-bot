@@ -1,7 +1,9 @@
-// Persona Mode Chip & Dynamic Hero / Contextual Per-Chat Suggestions
+// Persona Mode Chip & Dynamic Personalized Hero Suggestions
+import { fetchDynamicSuggestions } from './api.js';
 import { QUICK_PROMPTS } from './config.js';
-import { getActiveThread } from './threads.js';
 import { showToast } from './ui.js';
+
+const SUGG_CACHE_KEY = 'a3mely_suggestions_cache_v1';
 
 const PERSONA_MODES = [
   { id: 'general', label: 'عام', prefix: '' },
@@ -18,7 +20,22 @@ try {
 } catch (_) {}
 
 let activeSuggestions = QUICK_PROMPTS.slice(0, 4);
+try {
+  const cached = JSON.parse(localStorage.getItem(SUGG_CACHE_KEY) || 'null');
+  if (Array.isArray(cached) && cached.length >= 2) activeSuggestions = cached.slice(0, 4);
+} catch (_) {}
 let onPickSuggestionCb = null;
+
+export async function refreshDynamicSuggestions() {
+  try {
+    const res = await fetchDynamicSuggestions();
+    if (Array.isArray(res?.suggestions) && res.suggestions.length >= 2) {
+      activeSuggestions = res.suggestions.slice(0, 4);
+      try { localStorage.setItem(SUGG_CACHE_KEY, JSON.stringify(activeSuggestions)); } catch (_) {}
+      renderSuggestionsBar();
+    }
+  } catch (_) {}
+}
 
 export function setSuggestionPickHandler(fn) {
   onPickSuggestionCb = fn;

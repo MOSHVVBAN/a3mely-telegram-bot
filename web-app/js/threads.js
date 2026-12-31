@@ -6,6 +6,21 @@ const STORAGE_KEY = 'a3mely_web_threads_v1';
 const ACTIVE_KEY = 'a3mely_active_thread_id';
 const DELETED_KEY = 'a3mely_deleted_thread_ids_v1';
 
+export function sanitizeThreadTitle(raw, maxLen = 44) {
+  let s = String(raw || '').replace(/[\r\n\t]+/g, ' ');
+  s = s.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  s = s.replace(/[*_`~#>]+/g, ' ').replace(/["'«»“”‘’]+/g, '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^(?:[-•●▪▫*+]|\d+[.)])\s+/, '').replace(/^[\s.,،:;!\-_/*~`#)\]}\u200f\u200e]+/, '');
+  s = s.replace(/[\s.,،:;!؟?\-_/*~`#(\[{\u200f\u200e]+$/, '');
+  if (s.length > maxLen) {
+    const cut = s.slice(0, maxLen + 1);
+    const sp = cut.lastIndexOf(' ');
+    s = sp >= Math.max(8, Math.floor(maxLen / 3)) ? cut.slice(0, sp) : s.slice(0, maxLen);
+    s = s.replace(/[\s.,،:;!؟?\-_/*~`#(\[{\u200f\u200e]+$/, '');
+  }
+  return s.trim() || 'محادثة جديدة';
+}
+
 let threads = [];
 let activeThreadId = null;
 let showArchived = false;
@@ -438,8 +453,9 @@ export function renderThreadsSidebar() {
       const titleSpan = document.createElement('span');
       titleSpan.className = 'thread-title-text';
       titleSpan.setAttribute('dir', 'auto');
-      titleSpan.textContent = t.title || 'محادثة';
-      titleSpan.title = t.title || 'محادثة';
+      const cleanTitle = sanitizeThreadTitle(t.title || 'محادثة');
+      titleSpan.textContent = cleanTitle;
+      titleSpan.title = cleanTitle;
       titleRow.appendChild(titleSpan);
       btn.appendChild(titleRow);
       if (snippet) {

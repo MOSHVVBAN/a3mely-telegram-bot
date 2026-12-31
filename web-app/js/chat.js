@@ -27,6 +27,7 @@ import { createChatQueue } from './chat-queue.js';
 import { clearActiveQuote, consumeActiveQuote, initChatExtras } from './chat-extras.js';
 import {
   getActivePersonaPrefix,
+  refreshDynamicSuggestions,
   renderSuggestionsBar,
   setDynamicSuggestions,
   setSuggestionPickHandler,
@@ -115,6 +116,7 @@ function finishModelResponse(thinkingBubble, res, originThreadId) {
     renderSuggestionsBar(getActiveThread()?.messages || []);
   }
   fetchDashboard().then(renderDashboardData).catch(() => {});
+  refreshDynamicSuggestions().catch(() => {});
 }
 
 function getActiveThreadHistory(limit = 12) {
@@ -159,6 +161,12 @@ async function runStreamingTurn({ payload, thinkingBubble, thinkingCtx, userBubb
         applyReactionToBubble(userBubble, ev.reaction);
       }
       setThreadMessageReactionAt(originThreadId, msgIndex, ev.reaction);
+    } else if (ev.type === 'thread_title_updated' && ev.title) {
+      const targetTid = ev.thread_id || originThreadId;
+      setThreadTitle(targetTid, ev.title);
+      if (isViewingThread(targetTid)) {
+        updateDocumentTitle({ name: 'chat', threadId: targetTid }, ev.title);
+      }
     } else if (ev.type === 'status' && (ev.label || ev.text)) {
       stopThinking?.pushStep?.(ev.label || ev.text);
     } else if (ev.type === 'delta' && ev.text) {

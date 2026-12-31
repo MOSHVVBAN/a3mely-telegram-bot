@@ -468,6 +468,10 @@ export async function confirmPasswordReset({ email, code, newPassword }) {
   );
 }
 
+export async function fetchDynamicSuggestions() {
+  return requestJson('/api/web/suggestions');
+}
+
 export async function fetchProactiveAlerts() {
   return requestJson('/api/web/proactive/alerts');
 }
