@@ -54,6 +54,17 @@ function appendBidiInline(targetEl, rawSegment) {
   }
 }
 
+function appendTableCellContent(el, rawCell) {
+  const clean = String(rawCell || '').trim();
+  el.setAttribute('dir', detectDir(clean));
+  const lines = clean.split(/<br\s*\/?>/gi);
+  lines.forEach((part, idx) => {
+    if (idx > 0) el.appendChild(document.createElement('br'));
+    const seg = part.trim();
+    if (seg) appendRichInline(el, seg);
+  });
+}
+
 function appendMarkdownTable(container, rows) {
   if (rows.length < 2) return false;
   const parseCells = (ln) =>
@@ -76,7 +87,7 @@ function appendMarkdownTable(container, rows) {
   const htr = document.createElement('tr');
   parseCells(rows[0]).forEach((h) => {
     const th = document.createElement('th');
-    appendBidiInline(th, h);
+    appendTableCellContent(th, h);
     htr.appendChild(th);
   });
   thead.appendChild(htr);
@@ -87,7 +98,7 @@ function appendMarkdownTable(container, rows) {
     const tr = document.createElement('tr');
     parseCells(r).forEach((cell) => {
       const td = document.createElement('td');
-      appendBidiInline(td, cell);
+      appendTableCellContent(td, cell);
       tr.appendChild(td);
     });
     tbody.appendChild(tr);

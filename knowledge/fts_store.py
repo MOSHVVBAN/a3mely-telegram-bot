@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from core.db import get_db
+from core.db import get_db, is_postgres_enabled
 from knowledge.text_utils import (
     PERSONAL_ANSWER_LEAKS,
     extract_meaningful_tokens,
@@ -22,8 +22,10 @@ async def purge_polluted_personal_kb_entries() -> int:
         a = normalize_text(str(r["answer"] or ""))
         if is_personal_or_contextual_query(q) or any(leak in a for leak in PERSONAL_ANSWER_LEAKS):
             bad_ids.append(int(r["id"]))
+    use_fts = not is_postgres_enabled()
     for bid in bad_ids:
-        await db.execute("DELETE FROM kb_fts WHERE rowid = ?", (bid,))
+        if use_fts:
+            await db.execute("DELETE FROM kb_fts WHERE rowid = ?", (bid,))
         await db.execute("DELETE FROM kb_entries WHERE id = ?", (bid,))
     if bad_ids:
         await db.commit()
@@ -48,14 +50,16 @@ async def init_knowledge_tables() -> None:
         )
         """
     )
-    await db.execute(
-        """
-        CREATE VIRTUAL TABLE IF NOT EXISTS kb_fts USING fts5(
-            tokens_str,
-            norm_query
+    use_fts = not is_postgres_enabled()
+    if use_fts:
+        await db.execute(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS kb_fts USING fts5(
+                tokens_str,
+                norm_query
+            )
+            """
         )
-        """
-    )
     await db.execute(
         """
         CREATE TABLE IF NOT EXISTS kb_votes (
@@ -109,7 +113,7 @@ async def init_knowledge_tables() -> None:
                     "INSERT OR IGNORE INTO kb_entries (norm_query, tokens_str, answer, score, hits, expires_at) VALUES (?, ?, ?, 1, ?, ?)",
                     (r["norm_query"], r["tokens_str"], r["answer"], r["hits"], exp),
                 )
-                if cur.lastrowid:
+                if cur.lastrowid and use_fts:
                     await db.execute(
                         "INSERT INTO kb_fts(rowid, tokens_str, norm_query) VALUES (?, ?, ?)",
                         (cur.lastrowid, r["tokens_str"], r["norm_query"]),
@@ -170,7 +174,9 @@ async def search_knowledge_base(raw_query: str) -> tuple[int, str] | None:
         await db.commit()
         return exact_row["id"], exact_row["answer"]
 
-    # 2. High-precision FTS5 BM25 candidate retrieval + strict token overlap check
+    # 2. High-precision FTS5 BM25 candidate retrieval (SQLite local cache only)
+    if is_postgres_enabled():
+        return None
     # Queries with <= 2 meaningful tokens MUST match exact only to avoid unrelated topic hijacks!
     query_tokens = extract_meaningful_tokens(norm)
     if len(query_tokens) < 3:
@@ -250,17 +256,19 @@ async def store_knowledge_entry(
         await db.execute("SELECT id FROM kb_entries WHERE norm_query = ?", (norm,))
     ).fetchone()
 
+    use_fts = not is_postgres_enabled()
     if existing:
         entry_id = existing["id"]
         await db.execute(
             "UPDATE kb_entries SET answer = ?, tokens_str = ?, expires_at = ? WHERE id = ?",
             (clean_answer, tokens_str, expires_at, entry_id),
         )
-        await db.execute("DELETE FROM kb_fts WHERE rowid = ?", (entry_id,))
-        await db.execute(
-            "INSERT INTO kb_fts(rowid, tokens_str, norm_query) VALUES (?, ?, ?)",
-            (entry_id, tokens_str, norm),
-        )
+        if use_fts:
+            await db.execute("DELETE FROM kb_fts WHERE rowid = ?", (entry_id,))
+            await db.execute(
+                "INSERT INTO kb_fts(rowid, tokens_str, norm_query) VALUES (?, ?, ?)",
+                (entry_id, tokens_str, norm),
+            )
     else:
         cur = await db.execute(
             """
@@ -270,10 +278,11 @@ async def store_knowledge_entry(
             (norm, tokens_str, clean_answer, expires_at),
         )
         entry_id = cur.lastrowid
-        await db.execute(
-            "INSERT INTO kb_fts(rowid, tokens_str, norm_query) VALUES (?, ?, ?)",
-            (entry_id, tokens_str, norm),
-        )
+        if use_fts and entry_id:
+            await db.execute(
+                "INSERT INTO kb_fts(rowid, tokens_str, norm_query) VALUES (?, ?, ?)",
+                (entry_id, tokens_str, norm),
+            )
 
     # Prune expired or overflow beyond MAX_KB_ENTRIES (100,000)
     now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
@@ -281,7 +290,8 @@ async def store_knowledge_entry(
         await db.execute("SELECT id FROM kb_entries WHERE expires_at <= ?", (now_str,))
     ).fetchall()
     for er in expired_rows:
-        await db.execute("DELETE FROM kb_fts WHERE rowid = ?", (er["id"],))
+        if use_fts:
+            await db.execute("DELETE FROM kb_fts WHERE rowid = ?", (er["id"],))
         await db.execute("DELETE FROM kb_entries WHERE id = ?", (er["id"],))
 
     await db.commit()
@@ -318,7 +328,8 @@ async def vote_knowledge_entry(cache_id: int, user_id: int, is_upvote: bool) -> 
     await db.execute("UPDATE kb_entries SET score = score + ? WHERE id = ?", (delta, cache_id))
     row = await (await db.execute("SELECT score FROM kb_entries WHERE id = ?", (cache_id,))).fetchone()
     if row and row["score"] <= -1:
-        await db.execute("DELETE FROM kb_fts WHERE rowid = ?", (cache_id,))
+        if not is_postgres_enabled():
+            await db.execute("DELETE FROM kb_fts WHERE rowid = ?", (cache_id,))
         await db.execute("DELETE FROM kb_entries WHERE id = ?", (cache_id,))
         await db.commit()
         return "شكراً لملاحظتك، هحسّن الرد المرة الجاية 🙏"

@@ -380,10 +380,12 @@ async def ingest_semantic_memory_event(
         ),
     )
     node_id = int(cur.lastrowid)
-    await db.execute(
-        "INSERT INTO semantic_memory_fts(rowid, title, summary, topics_str) VALUES (?, ?, ?, ?)",
-        (node_id, final_title, summary_txt[:700], topics_str),
-    )
+    from core.db import is_postgres_enabled
+    if not is_postgres_enabled():
+        await db.execute(
+            "INSERT INTO semantic_memory_fts(rowid, title, summary, topics_str) VALUES (?, ?, ?, ?)",
+            (node_id, final_title, summary_txt[:700], topics_str),
+        )
 
     # Link semantic & temporal graph edges to existing user memory nodes
     concepts_set = set(concepts)
@@ -464,9 +466,10 @@ async def query_semantic_memory_graph(
     if not rows:
         return {"memories": [], "proactive_alerts": []}
 
-    # Lexical FTS5 boost set
+    # Lexical FTS5 boost set (SQLite only)
+    from core.db import is_postgres_enabled
     fts_ids: set[int] = set()
-    if q_tokens:
+    if q_tokens and not is_postgres_enabled():
         fts_expr = " OR ".join(f'"{t}"' for t in q_tokens[:8])
         try:
             fts_rows = await (

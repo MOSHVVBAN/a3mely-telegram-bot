@@ -7,7 +7,7 @@ export const FILE_ACCEPT = 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.js
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 export const MAX_ATTACH_FILES = 3;
 
-let pendingFiles = []; // [{ id, base64, mime, name, size, fileId, statusText, pct, uploading, abortCtrl }]
+let pendingFiles = []; // [{ id, base64, previewUrl, mime, name, size, fileId, statusText, pct, uploading, uploadPromise, onProgressChange, cancelled, detached, abortCtrl }]
 
 export function getPendingFiles() {
   return [...pendingFiles];
@@ -22,17 +22,41 @@ function syncSendBtnForUploads(isSendingFn = null) {
   if (!sendBtn) return;
   const currentlySending = typeof isSendingFn === 'function' ? isSendingFn() : sendBtn.classList.contains('is-streaming');
   if (!currentlySending) {
-    sendBtn.disabled = hasPendingUploads();
+    // Never block Send while files upload — sending detaches them and continues upload in-chat!
+    sendBtn.disabled = false;
   }
+}
+
+export function detachPendingFilesForSend() {
+  const detached = pendingFiles.map((pf) => {
+    pf.detached = true;
+    return pf;
+  });
+  pendingFiles = [];
+  ['image-file-input', 'gallery-file-input', 'camera-file-input'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  const chipsHost = document.getElementById('attach-chips');
+  if (chipsHost) chipsHost.innerHTML = '';
+  document.getElementById('attach-preview')?.classList.remove('show');
+  syncSendBtnForUploads();
+  return detached;
 }
 
 export function clearAttachment() {
   pendingFiles.forEach((pf) => {
+    pf.cancelled = true;
     try { pf.abortCtrl?.abort(); } catch (_) {}
+    if (pf.previewUrl) {
+      try { URL.revokeObjectURL(pf.previewUrl); } catch (_) {}
+    }
   });
   pendingFiles = [];
-  const fileInput = document.getElementById('image-file-input');
-  if (fileInput) fileInput.value = '';
+  ['image-file-input', 'gallery-file-input', 'camera-file-input'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
   const chipsHost = document.getElementById('attach-chips');
   if (chipsHost) chipsHost.innerHTML = '';
   document.getElementById('attach-preview')?.classList.remove('show');
@@ -124,10 +148,10 @@ export function renderAttachChips() {
     const isImg = Boolean(pf.mime?.startsWith('image/'));
     const top = document.createElement('div');
     top.className = 'attach-chip-top';
-    if (isImg && pf.base64) {
+    if (isImg && (pf.base64 || pf.previewUrl)) {
       const th = document.createElement('img');
       th.className = 'attach-chip-thumb';
-      th.src = pf.base64;
+      th.src = pf.base64 || pf.previewUrl;
       th.alt = pf.name || 'image';
       top.appendChild(th);
     }
@@ -145,6 +169,7 @@ export function renderAttachChips() {
     rm.textContent = '✕';
     rm.onclick = (e) => {
       e.stopPropagation();
+      pf.cancelled = true;
       try { pf.abortCtrl?.abort(); } catch (_) {}
       pendingFiles = pendingFiles.filter((x) => x.id !== pf.id);
       renderAttachChips();
@@ -181,72 +206,94 @@ export async function handleSelectedFile(rawFile, { suggestedPrompt = '', isSend
   const input = document.getElementById('chat-input');
   const tempId = `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const abortCtrl = new AbortController();
+  const isImg = String(rawFile.type || '').startsWith('image/');
+  const previewUrl = isImg ? URL.createObjectURL(rawFile) : '';
   const entry = {
     id: tempId,
     name: rawFile.name || 'ملف مرفق',
     mime: rawFile.type || '',
     size: rawFile.size || 0,
     base64: '',
+    previewUrl,
     fileId: '',
     pct: 0,
     statusText: '0%',
     uploading: true,
+    uploadError: false,
+    cancelled: false,
+    detached: false,
+    onProgressChange: null,
+    uploadPromise: null,
     abortCtrl,
   };
-  const isStillPending = () => !abortCtrl.signal.aborted && pendingFiles.some((x) => x.id === tempId);
+  const isAlive = () => !abortCtrl.signal.aborted && !entry.cancelled;
+  const notifyProgress = () => {
+    if (!entry.detached) renderAttachChips();
+    try { entry.onProgressChange?.(entry); } catch (_) {}
+  };
   pendingFiles.push(entry);
   syncSendBtnForUploads(isSending);
   renderAttachChips();
 
-  try {
-    const file = await compressImageIfNeeded(rawFile);
-    if (!isStillPending()) return;
-    const localObj = await readFileAsDataUrl(file, (pct) => {
-      if (!isStillPending()) return;
-      entry.pct = Math.round(pct * 0.25);
-      entry.statusText = `${entry.pct}%`;
-      renderAttachChips();
-    });
-    if (!isStillPending()) return;
-    entry.base64 = localObj.base64;
-    entry.mime = localObj.mime;
-    entry.size = localObj.size;
-    const up = await uploadAttachmentFile({
-      fileBase64: localObj.base64,
-      fileMime: localObj.mime,
-      fileName: localObj.name,
-      signal: abortCtrl.signal,
-      onUploadProgress: (pct) => {
-        if (!isStillPending()) return;
-        const totalPct = 25 + Math.round(pct * 0.75);
-        entry.pct = totalPct;
-        entry.statusText = totalPct < 100 ? `${totalPct}%` : 'جاهز';
-        renderAttachChips();
-      },
-    });
-    if (!isStillPending()) return;
-    entry.fileId = up.file_id;
-    entry.pct = 100;
-    entry.uploading = false;
-    const kb = Math.max(1, Math.round((localObj.size || 0) / 1024));
-    const sizeTxt = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
-    entry.statusText = `${sizeTxt} ✓`;
-    renderAttachChips();
-    if (suggestedPrompt && input && !input.value.trim()) {
-      input.value = suggestedPrompt;
+  entry.uploadPromise = (async () => {
+    try {
+      const file = await compressImageIfNeeded(rawFile);
+      if (!isAlive()) return entry;
+      const localObj = await readFileAsDataUrl(file, (pct) => {
+        if (!isAlive()) return;
+        entry.pct = Math.round(pct * 0.25);
+        entry.statusText = `${entry.pct}%`;
+        notifyProgress();
+      });
+      if (!isAlive()) return entry;
+      entry.base64 = localObj.base64;
+      entry.mime = localObj.mime;
+      entry.size = localObj.size;
+      const up = await uploadAttachmentFile({
+        fileBase64: localObj.base64,
+        fileMime: localObj.mime,
+        fileName: localObj.name,
+        signal: abortCtrl.signal,
+        onUploadProgress: (pct) => {
+          if (!isAlive()) return;
+          const totalPct = 25 + Math.round(pct * 0.75);
+          entry.pct = totalPct;
+          entry.statusText = totalPct < 100 ? `${totalPct}%` : 'جاهز';
+          notifyProgress();
+        },
+      });
+      if (!isAlive()) return entry;
+      entry.fileId = up.file_id;
+      entry.pct = 100;
+      entry.uploading = false;
+      const kb = Math.max(1, Math.round((localObj.size || 0) / 1024));
+      const sizeTxt = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
+      entry.statusText = `${sizeTxt} ✓`;
+      notifyProgress();
+      if (!entry.detached && suggestedPrompt && input && !input.value.trim()) {
+        input.value = suggestedPrompt;
+      }
+      if (!entry.detached && (suggestedPrompt || rawFile.name?.startsWith('lens_'))) {
+        input?.focus();
+      }
+      return entry;
+    } catch (err) {
+      entry.uploading = false;
+      entry.uploadError = err?.name !== 'AbortError';
+      if (err?.name !== 'AbortError' && isAlive()) {
+        showToast('تعذّر رفع الملف — حاول مرة أخرى');
+        if (!entry.detached) {
+          pendingFiles = pendingFiles.filter((x) => x.id !== tempId);
+          renderAttachChips();
+        }
+      }
+      notifyProgress();
+      return entry;
+    } finally {
+      entry.uploading = false;
+      syncSendBtnForUploads(isSending);
     }
-    if (suggestedPrompt || rawFile.name?.startsWith('lens_')) {
-      input?.focus();
-    }
-  } catch (err) {
-    entry.uploading = false;
-    if (err?.name !== 'AbortError' && isStillPending()) {
-      showToast('تعذّر رفع الملف — حاول مرة أخرى');
-      pendingFiles = pendingFiles.filter((x) => x.id !== tempId);
-      renderAttachChips();
-    }
-  } finally {
-    entry.uploading = false;
-    syncSendBtnForUploads(isSending);
-  }
+  })();
+
+  await entry.uploadPromise;
 }

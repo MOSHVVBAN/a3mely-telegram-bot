@@ -2,9 +2,9 @@
 import { fetchDashboard, sendChatMessage, streamChatMessage } from './api.js';
 import {
   clearAttachment,
+  detachPendingFilesForSend,
   getPendingFiles,
   handleSelectedFile,
-  hasPendingUploads,
   MAX_ATTACH_FILES,
 } from './attachments.js';
 import { initInlineCamera } from './camera.js';
@@ -75,7 +75,7 @@ function setSendButtonMode(mode) {
     sendBtn.innerHTML = SEND_ICON_HTML;
     sendBtn.title = 'إرسال';
     sendBtn.classList.remove('is-streaming');
-    sendBtn.disabled = hasPendingUploads();
+    sendBtn.disabled = false;
   }
 }
 
@@ -224,22 +224,19 @@ async function runStreamingTurn({ payload, thinkingBubble, thinkingCtx, userBubb
 }
 
 async function sendTextWithAttachment(rawText, filesList = []) {
-  if (sending || hasPendingUploads()) return;
+  if (sending) return;
   const list = Array.isArray(filesList) ? filesList.filter(Boolean) : [];
   if (!rawText && !list.length) return;
   const input = document.getElementById('chat-input');
 
   const historyPayload = getActiveThreadHistory(12);
   const userImages = list
-    .filter((f) => f.mime?.startsWith('image/') && f.base64)
-    .map((f) => ({ data_url: f.base64, caption: f.name }));
+    .filter((f) => f.mime?.startsWith('image/') && (f.base64 || f.previewUrl))
+    .map((f) => ({ data_url: f.base64 || f.previewUrl, caption: f.name }));
   const userFiles = list
     .filter((f) => !f.mime?.startsWith('image/'))
-    .map((f) => ({ filename: f.name, mime: f.mime, data_url: f.base64, size_kb: 0, is_user_chip: true }));
+    .map((f) => ({ filename: f.name, mime: f.mime, data_url: f.base64, size_kb: Math.max(0, Math.round((f.size || 0) / 1024)), is_user_chip: true }));
 
-  const firstObj = list[0] || null;
-  const firstIsImg = Boolean(firstObj?.mime?.startsWith('image/'));
-  const uploadedIds = list.map((f) => f.fileId).filter(Boolean);
   const fallbackLabel = list.map((f) => f.name).join(' + ');
   const originThread = ensureActiveThread(rawText || `[مرفق: ${fallbackLabel}]`);
   const originThreadId = originThread.id;
@@ -251,26 +248,66 @@ async function sendTextWithAttachment(rawText, filesList = []) {
 
   const prefix = getActivePersonaPrefix();
   const outgoingMessage = rawText && prefix ? `${prefix}${rawText}` : rawText;
-  const payload = {
-    message: outgoingMessage,
-    threadId: originThreadId,
-    fileId: uploadedIds.length === 1 ? uploadedIds[0] : null,
-    fileIds: uploadedIds.length ? uploadedIds : null,
-    imageBase64: !uploadedIds.length && firstIsImg ? firstObj.base64 : null,
-    imageMime: !uploadedIds.length && firstIsImg ? firstObj.mime : null,
-    fileBase64: !uploadedIds.length && firstObj ? firstObj.base64 : null,
-    fileMime: firstObj ? firstObj.mime : null,
-    fileName: firstObj ? firstObj.name : null,
-    history: historyPayload,
-    wantTitle: isFirstTurn,
-  };
   const thinkingCtx = { text: rawText, fileCount: list.length, hasImage: userImages.length > 0, hasDoc: userFiles.length > 0 };
+
+  const buildPayloadFromList = () => {
+    const readyList = list.filter((f) => !f.uploadError && !f.cancelled);
+    const firstObj = readyList[0] || null;
+    const firstIsImg = Boolean(firstObj?.mime?.startsWith('image/'));
+    const uploadedIds = readyList.map((f) => f.fileId).filter(Boolean);
+    return {
+      message: outgoingMessage,
+      threadId: originThreadId,
+      fileId: uploadedIds.length === 1 ? uploadedIds[0] : null,
+      fileIds: uploadedIds.length ? uploadedIds : null,
+      imageBase64: !uploadedIds.length && firstIsImg ? firstObj.base64 : null,
+      imageMime: !uploadedIds.length && firstIsImg ? firstObj.mime : null,
+      fileBase64: !uploadedIds.length && firstObj ? firstObj.base64 : null,
+      fileMime: firstObj ? firstObj.mime : null,
+      fileName: firstObj ? firstObj.name : null,
+      history: historyPayload,
+      wantTitle: isFirstTurn,
+    };
+  };
 
   const executeAttempt = async () => {
     if (sending) return;
     sending = true;
     const thinkingBubble = isViewingThread(originThreadId) ? appendBubble('model', '') : null;
     try {
+      const inflight = list.filter((f) => f.uploading && f.uploadPromise);
+      if (inflight.length) {
+        setSendButtonMode('stop');
+        const uploadAbort = new AbortController();
+        activeAbort = uploadAbort;
+        uploadAbort.signal.addEventListener('abort', () => {
+          inflight.forEach((f) => {
+            f.cancelled = true;
+            try { f.abortCtrl?.abort(); } catch (_) {}
+          });
+        });
+        const renderUploadPct = () => {
+          if (!thinkingBubble?.isConnected) return;
+          const avg = Math.round(list.reduce((s, f) => s + (Number(f.pct) || 0), 0) / Math.max(1, list.length));
+          thinkingBubble.textContent = `جاري رفع المرفقات (${Math.min(99, avg)}%)...`;
+        };
+        renderUploadPct();
+        inflight.forEach((f) => { f.onProgressChange = renderUploadPct; });
+        await Promise.allSettled(inflight.map((f) => f.uploadPromise));
+        inflight.forEach((f) => { f.onProgressChange = null; });
+        activeAbort = null;
+        if (uploadAbort.signal.aborted) {
+          thinkingBubble?.closest('.msg-row')?.remove();
+          return;
+        }
+        if (!rawText && !list.some((f) => f.fileId || f.base64)) {
+          if (thinkingBubble?.isConnected) thinkingBubble.textContent = 'تعذّر رفع المرفقات — حاول مرة أخرى.';
+          return;
+        }
+        if (thinkingBubble?.isConnected) thinkingBubble.textContent = '';
+      }
+
+      const payload = buildPayloadFromList();
       await runStreamingTurn({
         payload,
         thinkingBubble,
@@ -326,7 +363,7 @@ async function resendOrphanUserMessage(rawText) {
 export async function triggerSend(overrideText = null, { mode = 'auto' } = {}) {
   const input = document.getElementById('chat-input');
   let rawText = (overrideText !== null ? overrideText : input?.value || '').trim();
-  const files = getPendingFiles();
+  const files = detachPendingFilesForSend();
   if (!rawText && !files.length) return;
   if (typeof window.__a3melyPendingShareFork === 'function') {
     const forkFn = window.__a3melyPendingShareFork;
@@ -341,7 +378,6 @@ export async function triggerSend(overrideText = null, { mode = 'auto' } = {}) {
     input.value = '';
     autoGrowComposer(input);
   }
-  clearAttachment();
   if (sending) {
     const item = { id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text: rawText, files };
     if (mode === 'interrupt') {
