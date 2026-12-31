@@ -170,6 +170,25 @@ export function bindUserQuotaCard() {
   const feedback = document.getElementById('upg-feedback');
   const submitBtn = document.getElementById('upg-submit-btn');
 
+  const infoBtn = document.getElementById('quota-info-btn');
+  const infoPopover = document.getElementById('quota-info-popover');
+  if (infoBtn && infoPopover && !infoBtn.dataset.bound) {
+    infoBtn.dataset.bound = '1';
+    infoBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const willOpen = !infoPopover.classList.contains('open');
+      infoPopover.classList.toggle('open', willOpen);
+      infoBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    });
+    document.addEventListener('click', (ev) => {
+      if (!infoPopover.classList.contains('open')) return;
+      if (!infoPopover.contains(ev.target) && ev.target !== infoBtn) {
+        infoPopover.classList.remove('open');
+        infoBtn.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+
   if (openBtn && !openBtn.dataset.bound) {
     openBtn.dataset.bound = '1';
     openBtn.addEventListener('click', () => {

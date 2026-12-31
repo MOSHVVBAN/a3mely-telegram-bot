@@ -667,19 +667,53 @@
   color: var(--text-primary);
 }
 .quota-info-dot {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  border: 1.5px solid var(--text-muted);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 700;
+  cursor: pointer;
+  padding: 0;
   line-height: 1;
-  cursor: help;
-  user-select: none;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.quota-info-dot:hover,
+.quota-info-dot[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--brand-blue);
+}
+.quota-info-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.quota-info-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  inset-inline-start: 0;
+  width: min(260px, 72vw);
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+  font-size: 12px;
+  line-height: 1.55;
+  font-weight: 500;
+  z-index: 60;
+  display: none;
+}
+.quota-info-popover.open {
+  display: block;
 }
 .quota-pill-pct {
   font-size: 13.5px;
@@ -720,12 +754,14 @@
 }
 
 /* --- Billing Plan Bar & Upgrade Modal (Warm Neutral, Light & Dark Contrast-Safe) --- */
-.billing-plan-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.billing-plan-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.billing-plan-badge { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: var(--bg-subtle); border: 1px solid var(--border); color: var(--text-primary); letter-spacing: 0.3px; }
+.billing-plan-bar { flex-direction: row !important; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 13px 18px !important; }
+.billing-plan-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.billing-plan-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.billing-plan-heading { font-size: 13.5px; font-weight: 700; color: var(--text-primary); line-height: 1.25; }
+.billing-plan-badge { font-size: 11.5px; font-weight: 700; padding: 4px 11px; border-radius: 999px; background: var(--bg-subtle); border: 1px solid var(--border); color: var(--text-primary); letter-spacing: 0.3px; }
 .billing-plan-badge.is-pro { background: var(--brand-blue); border-color: transparent; color: #ffffff; }
 .billing-plan-expiry { font-size: 12px; color: var(--text-muted); }
-.billing-upgrade-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--brand-blue) !important; color: #ffffff !important; border: 1px solid transparent !important; }
+.billing-upgrade-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px !important; border-radius: 11px !important; font-size: 13px !important; font-weight: 700 !important; background: var(--brand-blue) !important; color: #ffffff !important; border: 1px solid transparent !important; transition: background 0.16s ease, transform 0.12s ease; }
 .billing-upgrade-btn:hover { background: var(--brand-blue-hover) !important; }
 .billing-modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.56); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; z-index: 950; padding: 16px; }
 .billing-modal-backdrop.open { display: flex; }

@@ -258,7 +258,10 @@
             <div class="quota-pill-card billing-plan-bar">
               <div class="billing-plan-meta">
                 <span class="billing-plan-badge" id="quota-plan-badge">Free</span>
-                <span class="billing-plan-expiry" id="quota-plan-expiry">الباقة المجانية</span>
+                <div class="billing-plan-text">
+                  <span class="billing-plan-heading">خطتك الحالية</span>
+                  <span class="billing-plan-expiry" id="quota-plan-expiry">الباقة المجانية</span>
+                </div>
                 <span class="status-badge is-pending" id="quota-pending-badge" style="display:none;">طلبك قيد المراجعة</span>
               </div>
               <button type="button" class="small-btn primary billing-upgrade-btn" id="open-upgrade-modal-btn">
@@ -270,7 +273,10 @@
               <div class="quota-pill-head">
                 <div class="quota-pill-title-wrap">
                   <strong class="quota-pill-title">الاستخدام الحالي</strong>
-                  <span class="quota-info-dot" title="يتجدّد رصيدك تلقائياً كل 5 ساعات من أول استخدام" aria-label="يتجدّد رصيدك تلقائياً كل 5 ساعات من أول استخدام">i</span>
+                  <span class="quota-info-wrap">
+                    <button type="button" class="quota-info-dot" id="quota-info-btn" aria-expanded="false" aria-controls="quota-info-popover" aria-label="تفاصيل تجديد الرصيد">i</button>
+                    <div class="quota-info-popover" id="quota-info-popover" role="tooltip">يتجدّد رصيد الاستخدام تلقائياً كل 5 ساعات من أول رسالة، ويتجدّد السقف الأسبوعي كل يوم اثنين.</div>
+                  </span>
                   <span class="status-badge is-linked" id="quota-unlimited-badge" style="display:none;">غير محدود</span>
                 </div>
                 <span class="quota-pill-pct" id="quota-5h-pct">تم استخدام 0%</span>

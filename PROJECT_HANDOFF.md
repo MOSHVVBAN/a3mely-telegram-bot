@@ -65,7 +65,7 @@
 | `web-app/js/chat.js`, `chat-bubbles.js`, `chat-suggestions.js`, `chat-extras.js`, `chat-share-export.js`, `threads.js`, `attachments.js` | Thread-bound SSE chat, auto-grow BiDi composer (`240px`), welcome-only suggestions, share/export |
 | `web-app/js/call/voice-call.js`, `call-template.js`, `call-actions.js`, `study/audio-engine.js`, `study/room.js` | Floating Voice Call HUD (`SILENT_TEXT_REPLY=true`, `runningWatchdog`), Clean Silence Tail mic engine, Study Room UI |
 | `web-app/js/devices.js`, `device-pills.js`, `proactive.js` | Device status/pairing, persistent Settings tab, Android update bridge trigger |
-| `web-app/css/` | `tokens.css`, `layout.css`, `chat.css` (6px arrowless scrollbar), `components.css`, `brand-identity.css`, `voice-call.css`, `study-room.css` |
+| `web-app/css/` | `tokens.css` (Warm Neutral Light `#F9F8F6` / Dark `#141413`, solid `#0F766E` accent, zero gradients/glows), `layout.css`, `chat.css` (6px arrowless scrollbar), `components.css` (billing bar, upgrade modal, custom file dropzone, interactive quota info popover), `brand-identity.css` (soft segmented tabs), `voice-call.css`, `study-room.css` |
 
 ### D. Features, Knowledge, Handlers & Training (`features/`, `knowledge/`, `handlers/`, `training/`)
 

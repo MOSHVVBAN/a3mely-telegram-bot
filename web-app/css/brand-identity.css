@@ -563,9 +563,10 @@
   width: 100%;
   margin: 2px auto 6px !important;
   padding: 4px !important;
-  border-radius: 12px !important;
+  border-radius: 14px !important;
   background: var(--bg-subtle) !important;
   border: 1px solid var(--border) !important;
+  gap: 4px !important;
 }
 
 .settings-card {
@@ -644,9 +645,22 @@
   color: #ffffff !important;
 }
 
+.prio-segmented button {
+  border-radius: 10px !important;
+  padding: 7px 14px !important;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease !important;
+}
+
 .prio-segmented button.active {
-  background: var(--brand-blue) !important;
-  color: #ffffff !important;
+  background: var(--bg-surface) !important;
+  color: var(--text-primary) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08) !important;
+}
+
+[data-theme="dark"] .prio-segmented button.active {
+  background: var(--bg-hover) !important;
+  color: var(--text-primary) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28) !important;
 }
 
 .sr-recap-box {
