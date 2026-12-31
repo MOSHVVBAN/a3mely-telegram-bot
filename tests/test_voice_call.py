@@ -130,10 +130,12 @@ class TestVoiceCall(unittest.TestCase):
             root / "core/voice_call_tools.py",
             root / "core/voice_call_protocol.py",
             root / "core/voice_call_ws.py",
+            root / "core/voice_call_trace.py",
             root / "web-app/css/voice-call.css",
             root / "web-app/js/call/call-template.js",
             root / "web-app/js/call/call-actions.js",
             root / "web-app/js/call/voice-call.js",
+            root / "web-app/js/call/voice-trace.js",
         ]
         for path in files:
             self.assertTrue(path.exists(), f"Missing {path}")
@@ -156,6 +158,43 @@ class TestVoiceCall(unittest.TestCase):
         pc_actions = {ev["pc_action"] for ev in events}
         self.assertEqual(pc_actions, {"app_launch", "media_control", "window_control", "system_stats", "capture_screen"})
         self.assertEqual(len(resp["toolResponse"]["functionResponses"]), 5)
+
+    def test_voice_turn_tracer_end_to_end_summary(self) -> None:
+        from core.voice_call_trace import VoiceTurnTracer, record_device_relay_timing
+
+        # No-op outside active trace context
+        record_device_relay_timing(50, 120)
+
+        tracer = VoiceTurnTracer(user_id=42, emit_stdout=False)
+        tok = tracer.bind_context()
+        try:
+            tid = tracer.start_turn("ab12cd", vad_ms=350, source="voice")
+            self.assertEqual(tid, "ab12cd")
+            tracer.mark_stt()
+            tracer.mark_tool_calls(["open_app"])
+            record_device_relay_timing(140, 820, transport="firebase_pc")
+            tracer.mark_tools_done()
+            tracer.mark_tts_or_reply()
+            with self.assertLogs("a3mely.voice_trace", level="INFO") as cm:
+                summary = tracer.finish_turn()
+        finally:
+            tracer.reset_context(tok)
+
+        self.assertIsNotNone(summary)
+        self.assertEqual(summary["type"], "trace_summary")
+        self.assertEqual(summary["trace_id"], "ab12cd")
+        self.assertEqual(summary["vad_ms"], 350)
+        self.assertEqual(summary["device_dispatch_ms"], 140)
+        self.assertEqual(summary["device_exec_ms"], 820)
+        self.assertEqual(summary["tool"], "open_app")
+        self.assertEqual(summary["transport"], "firebase_pc")
+        self.assertGreaterEqual(summary["total_ms"], 350)
+        line = summary["summary"]
+        self.assertIn("[VOICE_TRACE id=ab12cd]", line)
+        self.assertIn("dispatch=140ms", line)
+        self.assertIn("exec=820ms", line)
+        self.assertIn("tool=open_app", line)
+        self.assertTrue(any("[VOICE_TRACE id=ab12cd]" in rec for rec in cm.output))
 
 
 if __name__ == "__main__":

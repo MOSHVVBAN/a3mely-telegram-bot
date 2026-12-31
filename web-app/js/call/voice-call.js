@@ -5,6 +5,7 @@ import { getSessionToken, getUserName, getWsBase } from '../config.js';
 import { StudyAudioEngine } from '../study/audio-engine.js';
 import { setConnectionStatus, showToast } from '../ui.js';
 import { executeVoiceCallAction } from './call-actions.js';
+import { VoiceCallTracer } from './voice-trace.js';
 import {
   appendCallCaption,
   buildVoiceCallHtml,
@@ -15,23 +16,12 @@ import {
   updateWaveBars,
 } from './call-template.js';
 
-let overlay = null;
-let ws = null;
-let audioEngine = null;
-let isMuted = false;
-let callMode = 'drive';
-let isClosing = false;
-let isReady = false;
-let reconnectAttempts = 0;
-let pingInterval = null;
-let runningWatchdog = null;
-let pillResizeObserver = null;
-let usingNativeMic = false;
-let aiSpeakingUntil = 0;
-let aiTurnText = '';
-let pendingCallText = '';
-let onOnlineHandler = null;
-let onOfflineHandler = null;
+let overlay = null, ws = null, audioEngine = null, tracer = null;
+let isMuted = false, callMode = 'drive', isClosing = false, isReady = false, usingNativeMic = false;
+let reconnectAttempts = 0, aiSpeakingUntil = 0;
+let pingInterval = null, runningWatchdog = null, pillResizeObserver = null;
+let aiTurnText = '', pendingCallText = '';
+let onOnlineHandler = null, onOfflineHandler = null;
 const SILENT_TEXT_REPLY = true;
 
 function stopPing() {
@@ -101,11 +91,7 @@ function connectSocket() {
   socket.onmessage = (ev) => {
     if (socket !== ws) return;
     let msg;
-    try {
-      msg = JSON.parse(ev.data);
-    } catch (_) {
-      return;
-    }
+    try { msg = JSON.parse(ev.data); } catch (_) { return; }
     const bar = overlay?.querySelector('#vc-pill-bar');
 
     if (msg.type === 'ready') {
@@ -126,6 +112,7 @@ function connectSocket() {
     }
     if (msg.type === 'audio' && msg.data) {
       bar?.classList.remove('is-running');
+      tracer?.onAudioOrReply();
       if (!SILENT_TEXT_REPLY) {
         const approxBytes = Math.floor((String(msg.data).length * 3) / 4);
         const chunkMs = Math.max(80, Math.round((approxBytes / 48000) * 1000));
@@ -142,10 +129,12 @@ function connectSocket() {
       return;
     }
     if (msg.type === 'user_transcript' && msg.text) {
+      tracer?.onUserTranscript();
       appendCallCaption(overlay, 'user', msg.text);
       return;
     }
     if (msg.type === 'ai_transcript' && msg.text) {
+      tracer?.onAudioOrReply();
       const piece = String(msg.text || '');
       const needsSp = aiTurnText && !/[\s\n]$/.test(aiTurnText) && !/^[\s.,،؟!]/.test(piece);
       aiTurnText = (aiTurnText + (needsSp ? ' ' : '') + piece).trim();
@@ -154,6 +143,7 @@ function connectSocket() {
       return;
     }
     if (msg.type === 'tools_running') {
+      tracer?.onToolsRunning(msg.names);
       bar?.classList.add('is-running');
       setCallStatus(overlay, 'جاري التنفيذ...');
       armRunningWatchdog(22000);
@@ -181,21 +171,29 @@ function connectSocket() {
       return;
     }
     if (msg.type === 'call_action') {
+      if (msg.exec_id) tracer?.onLocalActionReceived(msg.exec_id);
       executeVoiceCallAction(overlay, msg, (execId, ok, message, data) => {
+        const execMs = tracer?.onLocalActionFinished(execId) || 0;
         if (!ok && message) showCallFeedback(overlay, message, true);
         if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'local_exec_result', exec_id: execId, ok, message, data: data || {} }));
+          ws.send(JSON.stringify({ type: 'local_exec_result', exec_id: execId, ok, message, data: data || {}, exec_ms: execMs, trace_id: tracer?.getActiveTraceId() || '' }));
         }
       });
       syncDesktopPillHeight();
       return;
     }
     if (msg.type === 'call_feedback' && msg.message) {
+      tracer?.onAudioOrReply();
       showCallFeedback(overlay, msg.message, !msg.ok);
       syncDesktopPillHeight();
       return;
     }
+    if (msg.type === 'trace_summary') {
+      tracer?.onServerSummary(msg);
+      return;
+    }
     if (msg.type === 'turn_complete') {
+      tracer?.onTurnCompleteFallback();
       clearRunningWatchdog();
       bar?.classList.remove('is-running');
       finishCallCaptionTurn(overlay);
@@ -250,6 +248,8 @@ function closeVoiceCall() {
   delete window.__a3melyOnNativeMic;
   try { audioEngine?.destroy(); } catch (_) {}
   audioEngine = null;
+  tracer?.reset();
+  tracer = null;
   try { pillResizeObserver?.disconnect(); } catch (_) {}
   pillResizeObserver = null;
   if (onOnlineHandler) { window.removeEventListener('online', onOnlineHandler); onOnlineHandler = null; }
@@ -269,27 +269,12 @@ function closeVoiceCall() {
 }
 
 async function openVoiceCall() {
-  if (overlay) {
-    closeVoiceCall();
-    return;
-  }
-  if (!getSessionToken()) {
-    try {
-      await ensureSessionToken();
-    } catch (_) {}
-  }
-  if (!getSessionToken()) {
-    showToast('سجّل دخولك أولاً لبدء المكالمة');
-    return;
-  }
+  if (overlay) { closeVoiceCall(); return; }
+  if (!getSessionToken()) { try { await ensureSessionToken(); } catch (_) {} }
+  if (!getSessionToken()) { showToast('سجّل دخولك أولاً لبدء المكالمة'); return; }
 
-  isClosing = false;
-  isMuted = false;
-  isReady = false;
-  callMode = 'drive';
-  usingNativeMic = false;
-  let micReady = false;
-  reconnectAttempts = 0;
+  isClosing = false; isMuted = false; isReady = false; callMode = 'drive'; usingNativeMic = false;
+  let micReady = false; reconnectAttempts = 0;
 
   overlay = document.createElement('div');
   overlay.className = 'vc-overlay';
@@ -313,6 +298,9 @@ async function openVoiceCall() {
     try { window.A3melyAndroid.setCallMode(true); } catch (_) {}
   }
 
+  tracer = new VoiceCallTracer((payload) => {
+    if (ws && ws.readyState === WebSocket.OPEN && isReady) ws.send(JSON.stringify(payload));
+  });
   audioEngine = new StudyAudioEngine({
     silenceGate: true,
     onPcmChunk: (b64) => {
@@ -321,6 +309,7 @@ async function openVoiceCall() {
       }
     },
     onLevel: (rms) => updateWaveBars(overlay, rms),
+    onSpeechEnd: (vadMs) => tracer?.startTurn({ source: 'voice', vadMs, notifyServer: true }),
     onSpeakingChange: (speaking) => {
       overlay?.querySelector('#vc-pill-bar')?.classList.toggle('is-speaking', !!speaking);
     },
@@ -365,6 +354,7 @@ async function openVoiceCall() {
             return;
           }
           updateWaveBars(overlay, rms);
+          tracer?.onNativeMicRms(rms);
           if (chunk.b64 && isReady && ws && ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'audio', data: chunk.b64 }));
           }
@@ -456,7 +446,8 @@ async function openVoiceCall() {
     overlay?.querySelector('#vc-pill-bar')?.classList.add('is-running');
     setCallStatus(overlay, 'جاري التنفيذ...');
     armRunningWatchdog(18000);
-    ws.send(JSON.stringify({ type: 'text', text: clean }));
+    const traceId = tracer?.startTurn({ source: 'text', vadMs: 0, notifyServer: false }) || '';
+    ws.send(JSON.stringify({ type: 'text', text: clean, trace_id: traceId }));
     appendCallCaption(overlay, 'user', clean);
     syncDesktopPillHeight();
   };
@@ -464,16 +455,10 @@ async function openVoiceCall() {
   window.__a3melyCallText = (txt) => sendCallText(txt);
   window.__a3melyCallStop = () => closeVoiceCall();
   window.__a3melyCallToggleMute = () => {
-    if (!micReady) {
-      tryStartMic();
-      return;
-    }
+    if (!micReady) { tryStartMic(); return; }
     isMuted = !isMuted;
-    if (usingNativeMic) {
-      window.pywebview?.api?.set_native_mic_muted?.(isMuted);
-    } else {
-      audioEngine?.setMuted(isMuted);
-    }
+    if (usingNativeMic) window.pywebview?.api?.set_native_mic_muted?.(isMuted);
+    else audioEngine?.setMuted(isMuted);
     updateMicUi();
   };
 

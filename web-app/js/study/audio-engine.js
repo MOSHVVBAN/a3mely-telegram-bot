@@ -53,10 +53,11 @@ function base64ToInt16(b64) {
 }
 
 export class StudyAudioEngine {
-  constructor({ onPcmChunk, onLevel, onSpeakingChange, silenceGate = true }) {
+  constructor({ onPcmChunk, onLevel, onSpeakingChange, onSpeechEnd = null, silenceGate = true }) {
     this.onPcmChunk = onPcmChunk;
     this.onLevel = onLevel;
     this.onSpeakingChange = onSpeakingChange;
+    this.onSpeechEnd = onSpeechEnd;
     this.silenceGate = silenceGate;
 
     this.inputCtx = null;
@@ -70,6 +71,7 @@ export class StudyAudioEngine {
     this.activeSources = new Set();
     this.speakingTimer = null;
     this.lastVoiceAt = 0;
+    this.speechEndFired = false;
     this.destroyed = false;
   }
 
@@ -129,9 +131,14 @@ export class StudyAudioEngine {
         const now = performance.now();
         if (rms >= 0.0055) {
           this.lastVoiceAt = now;
+          this.speechEndFired = false;
         } else {
           const silentMs = now - this.lastVoiceAt;
           if (!this.lastVoiceAt || silentMs > 950) return;
+          if (!this.speechEndFired && silentMs >= 350) {
+            this.speechEndFired = true;
+            this.onSpeechEnd?.(Math.round(silentMs));
+          }
           const zeroPcm = new Int16Array(input.length);
           this.onPcmChunk?.(int16ToBase64(zeroPcm));
           return;

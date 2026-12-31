@@ -76,7 +76,9 @@ async def send_command_via_firebase(
     res_path = f"devices/{device_token}/results/{cmd_id}"
     payload = {"cmd_id": cmd_id, "action": action, "params": params or {}, "ts": int(time.time())}
 
+    t_put = time.monotonic()
     ok_put = await asyncio.to_thread(_fb_put, cmd_path, payload)
+    dispatch_ms = int((time.monotonic() - t_put) * 1000)
     if not ok_put:
         return False, "⚠️ تعذر الاتصال حالياً — جرب تاني بعد لحظات."
 
@@ -86,6 +88,8 @@ async def send_command_via_firebase(
         while time.monotonic() < deadline:
             res = await asyncio.to_thread(_fb_get, res_path)
             if isinstance(res, dict):
+                from core.voice_call_trace import record_device_relay_timing
+                record_device_relay_timing(dispatch_ms, int((time.monotonic() - t0) * 1000), transport="firebase_phone")
                 ok = bool(res.get("ok", True))
                 msg = str(res.get("message") or "")
                 if ok:

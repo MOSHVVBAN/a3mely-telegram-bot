@@ -70,7 +70,9 @@ async def send_pc_command_via_firebase(
     }
     envelope = encrypt_payload(raw_cmd, session_secret)
 
+    t_put = time.monotonic()
     ok_put = await asyncio.to_thread(_fb_put, cmd_path, envelope)
+    dispatch_ms = int((time.monotonic() - t_put) * 1000)
     if not ok_put:
         return False, "⚠️ تعذر الاتصال بسحابة الربط حالياً — جرب تاني بعد لحظات.", {}
 
@@ -80,6 +82,8 @@ async def send_pc_command_via_firebase(
         while time.monotonic() < deadline:
             res_raw = await asyncio.to_thread(_fb_get, res_path)
             if isinstance(res_raw, dict):
+                from core.voice_call_trace import record_device_relay_timing
+                record_device_relay_timing(dispatch_ms, int((time.monotonic() - t0) * 1000), transport="firebase_pc")
                 res = decrypt_payload(res_raw, session_secret)
                 if not isinstance(res, dict):
                     return False, "⚠️ فشل التحقق من تشفير رد الكمبيوتر — جرب إعادة الربط من /pc.", {}
