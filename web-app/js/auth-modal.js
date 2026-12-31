@@ -209,15 +209,19 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
         });
       }
       const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-      const btnWidth = Math.max(220, Math.min(Math.floor(googleHost.clientWidth || 300), 360));
-      googleHost.innerHTML = '';
-      window.google.accounts.id.renderButton(googleHost, {
-        theme: isDark ? 'filled_black' : 'outline',
-        size: 'large',
-        shape: 'pill',
-        text: 'continue_with',
-        width: btnWidth,
-        locale: 'ar',
+      requestAnimationFrame(() => {
+        if (!document.body.contains(backdrop)) return;
+        const rectW = Math.floor((googleHost.getBoundingClientRect().width || googleHost.clientWidth || 280) - 4);
+        const btnWidth = Math.max(200, Math.min(rectW, 340));
+        googleHost.innerHTML = '';
+        window.google.accounts.id.renderButton(googleHost, {
+          theme: isDark ? 'filled_black' : 'outline',
+          size: 'large',
+          shape: 'pill',
+          text: 'continue_with',
+          width: btnWidth,
+          locale: 'ar',
+        });
       });
       if (promptOnFallback) {
         try { window.google.accounts.id.prompt(); } catch (_) {}

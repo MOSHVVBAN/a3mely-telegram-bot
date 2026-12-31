@@ -823,7 +823,8 @@ input[type="email"].field-input:placeholder-shown { direction: rtl; text-align: 
 .auth-modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .auth-modal-brand { display: flex; align-items: center; gap: 8px; font-size: 15px; }
 .auth-google-wrap { display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; width: 100%; max-width: 100%; }
-.auth-google-slot { display: flex; align-items: center; justify-content: center; width: 100%; max-width: 100%; height: 44px; min-height: 44px; max-height: 44px; overflow: hidden; }
+.auth-google-slot { direction: ltr; display: flex; align-items: center; justify-content: center; width: 100%; max-width: 100%; height: 48px; min-height: 48px; max-height: 48px; overflow: hidden; }
+.settings-brand-avatar { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--border-subtle); flex-shrink: 0; object-fit: cover; }
 @media (max-width: 480px) {
   .auth-modal-dialog { padding: 16px; }
   .billing-modal-head, .billing-modal-body { padding: 13px 14px; }

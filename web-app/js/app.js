@@ -47,7 +47,7 @@ function syncUserBadge() {
   const emailLinked = isEmailLinked();
   const linkedEmail = getLinkedEmail();
   const anyLinked = tgLinked || emailLinked;
-  const name = anyLinked ? (getUserName() || 'حسابك') : 'أهلاً بك في A3MELY';
+  const name = anyLinked ? (getUserName() || 'حسابك') : 'سجّل دخولك في A3MELY';
   const initial = (anyLinked ? (name.trim()[0] || 'A') : 'A').toUpperCase();
 
   const nameEl = document.getElementById('sidebar-user-name');
@@ -58,6 +58,7 @@ function syncUserBadge() {
   const editNameBtn = document.getElementById('edit-user-name-btn');
   const sNameEl = document.getElementById('settings-user-name');
   const sAvEl = document.getElementById('settings-avatar');
+  const sBrandAvEl = document.getElementById('settings-brand-avatar');
   const syncBadge = document.getElementById('account-sync-badge');
   const syncDesc = document.getElementById('account-sync-desc');
   const tgStatus = document.getElementById('tg-link-status');
@@ -73,16 +74,21 @@ function syncUserBadge() {
   if (settingsHeaderLoginBtn) settingsHeaderLoginBtn.style.display = anyLinked ? 'none' : 'inline-flex';
   if (editNameBtn) editNameBtn.style.display = anyLinked ? '' : 'none';
   if (sNameEl) sNameEl.textContent = name;
-  if (sAvEl) sAvEl.textContent = initial;
+  if (sAvEl) {
+    sAvEl.textContent = initial;
+    sAvEl.style.display = anyLinked ? '' : 'none';
+  }
+  if (sBrandAvEl) sBrandAvEl.style.display = anyLinked ? 'none' : '';
 
   if (syncBadge) {
-    syncBadge.textContent = anyLinked ? 'الحساب متزامن' : 'غير مسجّل';
+    syncBadge.style.display = anyLinked ? '' : 'none';
+    syncBadge.textContent = 'الحساب متزامن';
     syncBadge.classList.toggle('is-linked', anyLinked);
   }
   if (syncDesc) {
     syncDesc.textContent = anyLinked
       ? 'محادثاتك ومهامك ومراقباتك متزامنة تلقائياً بين أجهزتك.'
-      : 'سجّل دخولك بـ Google أو البريد الإلكتروني لحفظ محادثاتك ومزامنة أجهزتك.';
+      : 'احفظ محادثاتك واربط أجهزتك عبر Google أو البريد الإلكتروني.';
   }
   if (tgStatus) {
     tgStatus.textContent = tgLinked ? 'متصل' : 'غير مربوط';
