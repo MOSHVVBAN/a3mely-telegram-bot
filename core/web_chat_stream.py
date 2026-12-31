@@ -21,6 +21,9 @@ from core.web_bot_adapter import WebBotAdapter
 from core.web_security import client_ip, enforce_rate_limit, require_authenticated_user
 
 
+_SSE_HEARTBEAT_SEC = 10.0
+
+
 def _sse_pack(payload: dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
@@ -79,16 +82,28 @@ def build_web_chat_stream_router() -> APIRouter:
 
             async def _run_turn() -> None:
                 try:
-                    reply, _ = await run_agent(
-                        web_bot,  # type: ignore[arg-type]
-                        auth_uid,
-                        auth_uid,
-                        user_message=prep["msg"],
-                        user_first_name=(req.user_name or "صديقي")[:40],
-                        media_bytes=prep["media_bytes"],
-                        media_mime_type=prep["media_mime"],
-                        history_override=prep["safe_history"],
-                        on_stream_chunk=on_chunk,
+                    from core.agent_runtime.helpers import compute_adaptive_turn_timeout
+
+                    turn_timeout = compute_adaptive_turn_timeout(
+                        prep["msg"],
+                        has_media=bool(prep["media_bytes"] or prep["has_image"] or prep["has_audio"]),
+                        has_file=bool(prep["has_file"]),
+                    )
+                    if prep["has_file"] or prep["has_image"]:
+                        on_progress("جاري قراءة وتحليل الملفات المرفقة...")
+                    reply, _ = await asyncio.wait_for(
+                        run_agent(
+                            web_bot,  # type: ignore[arg-type]
+                            auth_uid,
+                            auth_uid,
+                            user_message=prep["msg"],
+                            user_first_name=(req.user_name or "صديقي")[:40],
+                            media_bytes=prep["media_bytes"],
+                            media_mime_type=prep["media_mime"],
+                            history_override=prep["safe_history"],
+                            on_stream_chunk=on_chunk,
+                        ),
+                        timeout=turn_timeout,
                     )
                     bot_payload = web_bot.to_payload()
                     clean_reply, suggested_title = await finalize_web_chat_turn(
@@ -147,6 +162,7 @@ def build_web_chat_stream_router() -> APIRouter:
             react_task = asyncio.create_task(_run_reaction())
             turn_task = asyncio.create_task(_run_turn())
             try:
+                yield ": ping\n\n"
                 if prep["transcript"]:
                     yield _sse_pack({"type": "transcript", "transcript": prep["transcript"]})
                 while True:
@@ -154,7 +170,7 @@ def build_web_chat_stream_router() -> APIRouter:
                         turn_task.cancel()
                         break
                     try:
-                        item = await asyncio.wait_for(queue.get(), timeout=12.0)
+                        item = await asyncio.wait_for(queue.get(), timeout=_SSE_HEARTBEAT_SEC)
                     except asyncio.TimeoutError:
                         yield ": ping\n\n"
                         continue

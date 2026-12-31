@@ -272,6 +272,16 @@ class TestRepoIntegrity(unittest.TestCase):
                         broken.append(f"{jf.relative_to(_ROOT)} imports missing '{orig}' from {rel}")
         self.assertEqual(broken, [], f"Broken Web App ES imports:\n" + "\n".join(broken))
 
+    def test_adaptive_turn_timeout_and_sse_heartbeat(self) -> None:
+        from core.agent_runtime.helpers import compute_adaptive_turn_timeout
+        from core.web_chat_stream import _SSE_HEARTBEAT_SEC
+
+        self.assertEqual(_SSE_HEARTBEAT_SEC, 10.0)
+        self.assertEqual(compute_adaptive_turn_timeout("ازيك عامل ايه؟"), 90.0)
+        self.assertEqual(compute_adaptive_turn_timeout("اعمل ملف PDF شامل مع diagrams"), 300.0)
+        self.assertEqual(compute_adaptive_turn_timeout("لخص المحاضرات دي", has_file=True), 300.0)
+        self.assertEqual(compute_adaptive_turn_timeout("افتح كروم على الكمبيوتر"), 300.0)
+
 
 if __name__ == "__main__":
     unittest.main()

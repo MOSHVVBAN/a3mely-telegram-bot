@@ -200,6 +200,8 @@ async function runStreamingTurn({ payload, thinkingBubble, thinkingCtx, userBubb
       if (isViewingThread(originThreadId)) {
         appendBubble('model', stoppedText, { msgIndex: idx });
       }
+    } else if (err?.isIdleTimeout) {
+      renderFriendlyErrorBubble(thinkingBubble, retry);
     } else if (!sawAnyEvent) {
       try {
         const res = await sendChatMessage({ ...payload, signal: controller.signal });

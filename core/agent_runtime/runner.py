@@ -384,8 +384,13 @@ async def run_agent(
                                 history=chat_history,
                                 config=gen_config,
                             )
-                            has_web_or_tools = bool(tools) or ("http://" in (user_text or "").lower() or "https://" in (user_text or "").lower())
-                            chat_timeout = 150.0 if is_long_doc_or_prompt else (120.0 if has_web_or_tools else 55.0)
+                            from core.agent_runtime.helpers import compute_adaptive_turn_timeout
+
+                            chat_timeout = compute_adaptive_turn_timeout(
+                                trimmed_msg,
+                                has_media=bool(media_bytes),
+                                is_long_doc=is_long_doc_or_prompt,
+                            )
                             response, raw_text = await asyncio.wait_for(
                                 send_chat_message_maybe_streaming(chat, message_parts, on_stream_chunk),
                                 timeout=chat_timeout,

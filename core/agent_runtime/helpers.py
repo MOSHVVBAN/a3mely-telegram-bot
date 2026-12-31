@@ -130,6 +130,35 @@ def _is_model_not_found_error(exc: Exception) -> bool:
     return "404" in s or "NOT_FOUND" in s or "NOT FOUND" in s
 
 
+_HEAVY_TASK_HINTS = (
+    "pdf", "بي دي اف", "بي دي إف", "diagram", "مخطط", "plantuml", "mermaid",
+    "graphviz", "docx", "word", "excel", "xlsx", "تقرير", "ملخص شامل",
+    "بحث عميق", "deep research", "محاضر", "شابتر", "chapter", "سلايد",
+    "presentation", "cv", "سيرة ذاتية", "على الكمبيوتر", "على اللاب", "على الموبايل",
+    "[محتوى الملف المرفق:", "[ملفات المحادثة",
+)
+
+
+def compute_adaptive_turn_timeout(
+    user_text: str = "",
+    *,
+    has_media: bool = False,
+    has_file: bool = False,
+    is_long_doc: bool = False,
+) -> float:
+    """Return adaptive backend turn timeout: 90s for normal chat, 300s (5m) for heavy tasks."""
+    low = (user_text or "").lower()
+    if (
+        has_media
+        or has_file
+        or is_long_doc
+        or len(low) > 600
+        or any(h in low for h in _HEAVY_TASK_HINTS)
+    ):
+        return 300.0
+    return 90.0
+
+
 _genai_clients_by_key: dict[str, genai.Client] = {}
 
 

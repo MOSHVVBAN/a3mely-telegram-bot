@@ -431,9 +431,10 @@ async def build_editorial_pdf_bytes(
 ) -> bytes | None:
     """Generate a rich, multi-page, topic-themed PDF via Gemini -> Groq cascade + WeasyPrint."""
     try:
+        editorial_timeout = 150.0 if len(draft_text or "") > 4000 else 110.0
         frag = await asyncio.wait_for(
             asyncio.to_thread(_generate_editorial_html_sync, title, user_request, draft_text),
-            timeout=65.0,
+            timeout=editorial_timeout,
         )
         if not frag:
             return None

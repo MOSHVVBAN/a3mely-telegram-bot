@@ -424,15 +424,25 @@ def build_web_api_router() -> APIRouter:
             )
         )
         try:
-            reply, _ = await run_agent(
-                web_bot,  # type: ignore[arg-type]
-                auth_uid,
-                auth_uid,
-                user_message=prep["msg"],
-                user_first_name=(req.user_name or "صديقي")[:40],
-                media_bytes=prep["media_bytes"],
-                media_mime_type=prep["media_mime"],
-                history_override=prep["safe_history"],
+            from core.agent_runtime.helpers import compute_adaptive_turn_timeout
+
+            turn_timeout = compute_adaptive_turn_timeout(
+                prep["msg"],
+                has_media=bool(prep["media_bytes"] or prep["has_image"] or prep["has_audio"]),
+                has_file=bool(prep["has_file"]),
+            )
+            reply, _ = await asyncio.wait_for(
+                run_agent(
+                    web_bot,  # type: ignore[arg-type]
+                    auth_uid,
+                    auth_uid,
+                    user_message=prep["msg"],
+                    user_first_name=(req.user_name or "صديقي")[:40],
+                    media_bytes=prep["media_bytes"],
+                    media_mime_type=prep["media_mime"],
+                    history_override=prep["safe_history"],
+                ),
+                timeout=turn_timeout,
             )
             try:
                 user_reaction = (await asyncio.wait_for(react_task, timeout=0.5)) or ""

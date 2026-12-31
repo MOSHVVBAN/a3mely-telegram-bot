@@ -239,12 +239,23 @@ export async function streamChatMessage(
     history = null,
     wantTitle = false,
   },
-  { signal = null, onEvent = null } = {}
+  { signal = null, onEvent = null, idleTimeoutMs = 55000 } = {}
 ) {
   const t0 = performance.now();
   const tok = await ensureSessionToken();
   const headers = { 'Content-Type': 'application/json' };
   if (tok) headers.Authorization = `Bearer ${tok}`;
+  const streamCtrl = new AbortController();
+  let idleTimer = null, idleTimedOut = false;
+  const clearIdle = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } };
+  const resetIdle = () => {
+    clearIdle();
+    if (idleTimeoutMs > 0) idleTimer = setTimeout(() => { idleTimedOut = true; streamCtrl.abort(); }, idleTimeoutMs);
+  };
+  const onExtAbort = () => streamCtrl.abort();
+  if (signal?.aborted) streamCtrl.abort();
+  else signal?.addEventListener('abort', onExtAbort, { once: true });
+  resetIdle();
 
   const bodyStr = JSON.stringify({
     user_id: getUserId(),
@@ -264,51 +275,40 @@ export async function streamChatMessage(
     want_title: wantTitle,
   });
 
-  let resp = await fetch(`${getApiBase()}/api/web/chat/stream`, {
-    method: 'POST',
-    headers,
-    signal,
-    body: bodyStr,
-  });
-  if (resp.status === 401) {
-    if (isAuthenticatedAccount()) {
-      notifySessionExpired();
-      throw new Error('انتهت صلاحية جلستك — يرجى إعادة تسجيل الدخول');
-    }
-    setSessionToken('');
-    const freshTok = await ensureSessionToken();
-    if (freshTok) {
-      headers.Authorization = `Bearer ${freshTok}`;
-      resp = await fetch(`${getApiBase()}/api/web/chat/stream`, {
-        method: 'POST',
-        headers,
-        signal,
-        body: bodyStr,
-      });
-    }
-  }
-  if (!resp.ok || !resp.body) {
-    throw new Error(`HTTP ${resp.status}`);
-  }
-
-  const reader = resp.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-  let finalDone = null;
-
-  const processPart = (part) => {
-    const line = part.split('\n').find((l) => l.startsWith('data:'));
-    if (!line) return;
-    try {
-      const ev = JSON.parse(line.slice(5).trim());
-      if (typeof onEvent === 'function') onEvent(ev);
-      if (ev?.type === 'done') finalDone = ev;
-    } catch (_) {}
-  };
-
   try {
+    let resp = await fetch(`${getApiBase()}/api/web/chat/stream`, { method: 'POST', headers, signal: streamCtrl.signal, body: bodyStr });
+    resetIdle();
+    if (resp.status === 401) {
+      if (isAuthenticatedAccount()) {
+        notifySessionExpired();
+        throw new Error('انتهت صلاحية جلستك — يرجى إعادة تسجيل الدخول');
+      }
+      setSessionToken('');
+      const freshTok = await ensureSessionToken();
+      if (freshTok) {
+        headers.Authorization = `Bearer ${freshTok}`;
+        resp = await fetch(`${getApiBase()}/api/web/chat/stream`, { method: 'POST', headers, signal: streamCtrl.signal, body: bodyStr });
+        resetIdle();
+      }
+    }
+    if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`);
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '', finalDone = null;
+    const processPart = (part) => {
+      const line = part.split('\n').find((l) => l.startsWith('data:'));
+      if (!line) return;
+      try {
+        const ev = JSON.parse(line.slice(5).trim());
+        if (typeof onEvent === 'function') onEvent(ev);
+        if (ev?.type === 'done') finalDone = ev;
+      } catch (_) {}
+    };
+
     while (true) {
       const { value, done } = await reader.read();
+      resetIdle();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const parts = buffer.split('\n\n');
@@ -321,7 +321,15 @@ export async function streamChatMessage(
     return finalDone;
   } catch (err) {
     trackPerf('web_chat_stream', performance.now() - t0, false);
+    if (idleTimedOut && !signal?.aborted) {
+      const idleErr = new Error('انقطع تدفق الرد من السيرفر مؤقتاً — جرّب إعادة الإرسال.');
+      idleErr.isIdleTimeout = true;
+      throw idleErr;
+    }
     throw err;
+  } finally {
+    clearIdle();
+    signal?.removeEventListener('abort', onExtAbort);
   }
 }
 
