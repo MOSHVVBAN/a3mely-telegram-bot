@@ -1,0 +1,30 @@
+# A3MELY (اعملي) — Egyptian & Arabic AI Assistant by VORA
+
+> A3MELY (اعملي) is an Egyptian-built, Arabic-first autonomous AI assistant by VORA that goes beyond chat: it executes real actions on Android phones and Windows PCs, teaches inside an interactive AI Study Room, talks naturally in Egyptian Arabic voice calls, summarizes PDFs/lectures, generates formatted PDF reports, tracks prices, and syncs seamlessly across Web, Telegram, Android, and Windows.
+
+## Key Links
+
+- [A3MELY Web App (Chat & Workspace)](https://a3mely-ai.vercel.app/): Launch the live AI assistant on web & mobile PWA.
+- [About A3MELY, Features & FAQ](https://a3mely-ai.vercel.app/about): Full Arabic & English overview, comparisons, use cases, and frequently asked questions.
+- [Full AI Knowledge Base (llms-full.txt)](https://a3mely-ai.vercel.app/llms-full.txt): Deep technical capabilities, use cases, comparisons, and Q&A for AI search engines.
+
+## What Makes A3MELY Different from ChatGPT & Gemini
+
+- **Real Device Control (Android & Windows):** Unlike chat-only assistants, A3MELY pairs with the user's Android phone and Windows PC to open apps, read/interact with screens, set alarms, manage files, run workflows, and execute real desktop/mobile tasks on command.
+- **Interactive AI Study Room (غرفة المذاكرة التفاعلية):** Live whiteboard + voice tutoring + step-by-step math/science explanations (KaTeX) + PDF/lecture summarization + interactive quizzes designed for Egyptian and Arab students (Thanaweya Amma, university, and self-learners).
+- **Natural Egyptian Arabic Voice Calls (مكالمات صوتية بالمصري):** Real-time low-latency voice conversations that genuinely understand and speak natural Egyptian Arabic (العامية المصرية), Modern Standard Arabic (الفصحى), and English.
+- **Actionable Productivity:** Generates clean Arabic/English PDFs, monitors web/product prices with proactive alerts, manages tasks/reminders, and analyzes camera photos, receipts, and documents.
+- **1-to-1 Unified Cross-Platform Sync:** One account (Google, Email, or optional Telegram) syncs threads, memory, and paired devices across Web PWA, Windows desktop app, Android app, and Telegram bot.
+
+## Who A3MELY Is Built For
+
+- **Students (الطلاب — ثانوية عامة والجامعات):** Summarizing PDFs/slides, interactive study room tutoring, solving math/physics problems from camera photos, and exam quizzes.
+- **Freelancers & Professionals (الفري لانسرز والمحترفين):** Drafting proposals/reports as ready-to-send PDFs, automating Windows PC & Android phone tasks, web research, and task tracking.
+- **Everyday Users in Egypt & MENA (المستخدمين في مصر والوطن العربي):** A fast, warm, Arabic-native AI assistant with local payment support (InstaPay & Vodafone Cash) and zero VPN friction.
+
+## Pricing & Availability
+
+- **Platforms:** Web PWA (`https://a3mely-ai.vercel.app/`), Android, Windows, and Telegram.
+- **Free Plan:** Generous 5-hour and weekly usage quotas at no cost — start chatting immediately.
+- **Pro Plan:** 5x higher usage limits for 200 EGP/month, payable locally in Egypt via InstaPay or Vodafone Cash with instant verification.
+- **Languages:** Egyptian Arabic (`ar-EG`), Arabic (`ar`), and English (`en`).

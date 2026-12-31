@@ -141,11 +141,12 @@
 13. **Security & Anti-Enumeration (Site-Wide):**
     - **Zero Information Disclosure:** NEVER reveal in any API response or UI message whether an email exists, belongs to an admin (`IMMUTABLE_ADMIN_EMAIL`), is linked to Telegram, or failed only on password. Login always returns uniform `401` `"بيانات الدخول غير صحيحة."` (with constant-time dummy `scrypt` check on missing emails); Register always returns uniform `400` `"تعذّر إنشاء الحساب بهذه البيانات، جرّب تسجيل الدخول أو استخدام بريد آخر."`; `/forgot-password` always returns `"إذا كان البريد مسجلاً لدينا فستصلك رسالة قريباً."`.
     - **No Raw Exceptions to Users:** All `core/web_*.py` endpoints log raw exceptions/stack traces server-side only and return clean generic Arabic messages (zero table names, SQL, or exception text).
-    - **Strong Password Storage:** `core/web_auth.py` uses `scrypt(n=2**15, r=8, p=1, dklen=64)` + 32-byte random salt + optional `PASSWORD_PEPPER` (`v2$` prefix) with `hmac.compare_digest` and transparent legacy `v1` re-hash on login; passwords are NEVER logged or sent to telemetry.
-14. **Mobile-First & Multi-Screen Responsiveness (`web-app/`):**
+    - **Strong Password Storage & Policy:** `core/web_auth.py` uses `scrypt(n=2**15, r=8, p=1, dklen=64)` + 32-byte random salt + optional `PASSWORD_PEPPER` (`v2$` prefix) with `hmac.compare_digest` and transparent legacy `v1` re-hash on login; `core/anti_bot.py` enforces strong passwords (`>= 8` chars, letters + digits, anti-repetition, common-password blocklist) on register/change/reset; passwords are NEVER logged or sent to telemetry.
+14. **Mobile-First, Multi-Screen Responsiveness & SEO/GEO (`web-app/`):**
     - Every UI change in `web-app/` MUST be fully responsive from `320px` (small mobile) up to `1440px+` (desktop) with **zero horizontal scroll** and **zero fixed-px widths** that overflow narrow viewports.
     - All modals MUST enforce `max-width: min(<desktop_max>, calc(100vw - 24px))` and all embedded third-party widgets (such as Google GSI `renderButton`) MUST calculate width dynamically from their container (`Math.max(220, Math.min(el.clientWidth || 300, 360))`) inside `width: 100%; max-width: 100%; overflow: hidden;`.
     - Always declare FastAPI `BaseModel` request schemas at **module level** (never inside router builder functions when `from __future__ import annotations` is active, otherwise FastAPI treats them as query params and returns `422`).
+    - **SEO & GEO/AIO Assets:** Keep `web-app/robots.txt`, `web-app/sitemap.xml`, `web-app/llms.txt`, `web-app/llms-full.txt`, static landing page `web-app/about.html` (`/about` & `/features`), JSON-LD (`Organization` + `SoftwareApplication` + `FAQPage`), and `web-app/assets/og-cover.jpg` in sync with product features/pricing; load Google Fonts & KaTeX asynchronously so hard refresh never blocks First Paint.
 
 ---
 

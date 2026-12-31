@@ -1,0 +1,54 @@
+# A3MELY (اعملي) — Search Engine & AI Crawler Policy
+# Explicitly welcoming Search Engines & AI Answer Engines (SEO + GEO/AIO)
+
+User-agent: Googlebot
+Allow: /
+Disallow: /api/
+Disallow: /download/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /api/
+Disallow: /download/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /api/
+Disallow: /download/
+
+User-agent: GPTBot
+Allow: /
+Disallow: /api/
+Disallow: /download/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /download/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /api/
+Disallow: /download/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /api/
+Disallow: /download/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+Disallow: /download/
+
+User-agent: Applebot
+Allow: /
+Disallow: /api/
+Disallow: /download/
+
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /download/
+
+Sitemap: https://a3mely-ai.vercel.app/sitemap.xml
