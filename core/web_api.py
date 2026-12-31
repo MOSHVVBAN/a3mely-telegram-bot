@@ -363,7 +363,7 @@ def build_web_api_router() -> APIRouter:
     @router.post("/upload")
     async def web_upload(req: UploadRequest, request: Request) -> dict[str, Any]:
         auth_uid = require_authenticated_user(request)
-        enforce_rate_limit(f"upload:{auth_uid}", max_hits=20, window_sec=60)
+        enforce_rate_limit(f"upload:{auth_uid}", max_hits=20, window_sec=3600, ip=client_ip(request), endpoint="/api/web/upload")
         validate_base64_limit(req.file_base64)
         try:
             raw_b64 = req.file_base64.split(",", 1)[-1]

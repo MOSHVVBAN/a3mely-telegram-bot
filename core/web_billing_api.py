@@ -44,7 +44,14 @@ def build_web_billing_router() -> APIRouter:
         receipt: UploadFile = File(...),
     ) -> dict[str, Any]:
         auth_uid = require_authenticated_user(request)
-        enforce_rate_limit(f"billing_receipt:{auth_uid}", max_hits=5, window_sec=300)
+        from core.web_security import client_ip
+        enforce_rate_limit(
+            f"billing_receipt:{auth_uid}",
+            max_hits=5,
+            window_sec=3600,
+            ip=client_ip(request),
+            endpoint="/api/web/billing/submit-receipt",
+        )
         auth_name = ""
         try:
             from core.web_auth import get_account_identity

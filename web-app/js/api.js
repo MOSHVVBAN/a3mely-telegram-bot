@@ -376,12 +376,26 @@ export async function syncCloudThread({ action = 'upsert', thread = null, thread
   });
 }
 
-export async function registerWithEmail({ email, password, userName = '' }) {
+export async function registerWithEmail({
+  email,
+  password,
+  userName = '',
+  hpField = '',
+  formOpenedAt = 0,
+  turnstileToken = '',
+}) {
   return requestJson(
     '/api/web/auth/register',
     {
       method: 'POST',
-      body: JSON.stringify({ email, password, user_name: userName }),
+      body: JSON.stringify({
+        email,
+        password,
+        user_name: userName,
+        hp_field: hpField,
+        form_opened_at: formOpenedAt,
+        turnstile_token: turnstileToken,
+      }),
     },
     { requireAuth: Boolean(getSessionToken()) && !isEmailLinked() }
   );

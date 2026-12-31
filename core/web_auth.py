@@ -21,6 +21,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from core import anti_bot as _ab
 from core.web_security import (
     client_ip,
     enforce_rate_limit,
@@ -56,50 +57,12 @@ def _auth_db() -> Any:
 _GENERIC_LOGIN_ERR = "بيانات الدخول غير صحيحة."
 _GENERIC_REGISTER_ERR = "تعذّر إنشاء الحساب بهذه البيانات، جرّب تسجيل الدخول أو استخدام بريد آخر."
 _GENERIC_FORGOT_MSG = "إذا كان البريد مسجلاً لدينا فستصلك رسالة قريباً."
-_SCRYPT_V2_PREFIX = "v2$"
 _DUMMY_SALT_HEX = "00" * 32
 
-
-def _password_material(password: str) -> bytes:
-    pepper = os.getenv("PASSWORD_PEPPER", "")
-    return f"{password}{pepper}".encode("utf-8")
-
-
-def hash_password(password: str, salt_hex: str | None = None) -> tuple[str, str]:
-    """Hash password with scrypt (n=2**15, r=8, p=1, dklen=64), 32-byte salt, and optional PASSWORD_PEPPER."""
-    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(32)
-    dk = hashlib.scrypt(
-        _password_material(password),
-        salt=salt,
-        n=2**15,
-        r=8,
-        p=1,
-        maxmem=64 * 1024 * 1024,
-        dklen=64,
-    )
-    return salt.hex(), f"{_SCRYPT_V2_PREFIX}{dk.hex()}"
-
-
-def _hash_password_legacy_v1(password: str, salt_hex: str) -> str:
-    salt = bytes.fromhex(salt_hex)
-    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32)
-    return dk.hex()
-
-
-def needs_password_rehash(stored_hash: str) -> bool:
-    return not str(stored_hash or "").startswith(_SCRYPT_V2_PREFIX)
-
-
-def verify_password(password: str, salt_hex: str, expected_hex: str) -> bool:
-    """Constant-time password verification supporting both v2$ (32B salt + pepper) and legacy v1 hashes."""
-    try:
-        if str(expected_hex or "").startswith(_SCRYPT_V2_PREFIX):
-            _, dk_v2 = hash_password(password, salt_hex=salt_hex)
-            return hmac.compare_digest(dk_v2, expected_hex)
-        dk_v1 = _hash_password_legacy_v1(password, salt_hex=salt_hex)
-        return hmac.compare_digest(dk_v1, expected_hex)
-    except Exception:
-        return False
+hash_password = _ab.hash_password
+_hash_password_legacy_v1 = _ab._hash_password_legacy_v1
+needs_password_rehash = _ab.needs_password_rehash
+verify_password = _ab.verify_password
 
 
 def is_telegram_uid(user_id: int) -> bool:
@@ -155,6 +118,9 @@ class EmailAuthRequest(BaseModel):
     email: str = ""
     password: str = ""
     user_name: str = ""
+    hp_field: str = ""
+    form_opened_at: float = 0
+    turnstile_token: str = ""
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -171,11 +137,14 @@ def build_web_auth_router() -> APIRouter:
 
     @router.post("/register")
     async def web_auth_register(req: EmailAuthRequest, request: Request) -> dict[str, Any]:
-        enforce_rate_limit(f"auth_reg:{client_ip(request)}", max_hits=10, window_sec=60)
+        ip = client_ip(request)
+        enforce_rate_limit(f"auth_reg:{ip}", max_hits=6, window_sec=300, ip=ip, endpoint="/api/web/auth/register")
+        _ab.validate_human_submission(req.hp_field, req.form_opened_at)
+        _ab.verify_turnstile_token(req.turnstile_token, ip)
         email = (req.email or "").strip().lower()
         password = req.password or ""
-        if not _EMAIL_RE.match(email):
-            raise HTTPException(status_code=400, detail="البريد الإلكتروني غير صالح")
+        if not _EMAIL_RE.match(email) or _ab.is_disposable_email(email):
+            raise HTTPException(status_code=400, detail=_GENERIC_REGISTER_ERR)
         if len(password) < 6:
             raise HTTPException(status_code=400, detail="كلمة المرور يجب أن تكون 6 أحرف على الأقل")
 
@@ -245,11 +214,13 @@ def build_web_auth_router() -> APIRouter:
 
     @router.post("/login")
     async def web_auth_login(req: EmailAuthRequest, request: Request) -> dict[str, Any]:
-        enforce_rate_limit(f"auth_login:{client_ip(request)}", max_hits=15, window_sec=60)
+        ip = client_ip(request)
         email = (req.email or "").strip().lower()
+        _ab.check_auth_lockout(ip, email)
+        enforce_rate_limit(f"auth_login:{ip}", max_hits=15, window_sec=60, ip=ip, endpoint="/api/web/auth/login")
         password = req.password or ""
         if not email or not password:
-            raise HTTPException(status_code=400, detail="أدخل البريد الإلكتروني وكلمة المرور")
+            raise HTTPException(status_code=401, detail=_GENERIC_LOGIN_ERR)
 
         with _auth_db() as conn:
             row = conn.execute(
@@ -257,12 +228,14 @@ def build_web_auth_router() -> APIRouter:
                 (email,),
             ).fetchone()
             if not row:
-                # Constant-time dummy scrypt derivation prevents timing-based email enumeration
                 hash_password(password, salt_hex=_DUMMY_SALT_HEX)
+                _ab.record_auth_failure(ip, email)
                 raise HTTPException(status_code=401, detail=_GENERIC_LOGIN_ERR)
             stored_salt, stored_hash = str(row[2]), str(row[3])
             if not verify_password(password, stored_salt, stored_hash):
+                _ab.record_auth_failure(ip, email)
                 raise HTTPException(status_code=401, detail=_GENERIC_LOGIN_ERR)
+            _ab.clear_auth_failures(ip, email)
             if needs_password_rehash(stored_hash):
                 new_salt, new_hash = hash_password(password)
                 conn.execute(
@@ -331,8 +304,6 @@ def build_web_auth_router() -> APIRouter:
             conn.commit()
         return {"ok": True}
 
-    _RESET_CODES: dict[str, tuple[str, float]] = {}
-
     class GoogleAuthRequest(BaseModel):
         credential: str = ""
         code: str = ""
@@ -349,14 +320,21 @@ def build_web_auth_router() -> APIRouter:
     @router.get("/google/config")
     async def web_auth_google_config() -> dict[str, Any]:
         cid = os.getenv("GOOGLE_CLIENT_ID", "").strip()
-        return {"ok": True, "enabled": bool(cid), "client_id": cid}
+        return {
+            "ok": True,
+            "enabled": bool(cid),
+            "client_id": cid,
+            "turnstile_enabled": _ab.is_turnstile_enabled(),
+            "turnstile_site_key": _ab.get_turnstile_site_key(),
+        }
 
     @router.post("/google")
     async def web_auth_google(req: GoogleAuthRequest, request: Request) -> dict[str, Any]:
         import asyncio
         import requests as _req
 
-        enforce_rate_limit(f"auth_google:{client_ip(request)}", max_hits=15, window_sec=60)
+        ip = client_ip(request)
+        enforce_rate_limit(f"auth_google:{ip}", max_hits=10, window_sec=300, ip=ip, endpoint="/api/web/auth/google")
         client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
         client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
         if not client_id:
@@ -454,16 +432,18 @@ def build_web_auth_router() -> APIRouter:
 
     @router.post("/forgot-password")
     async def web_auth_forgot_password(req: ForgotPasswordRequest, request: Request) -> dict[str, Any]:
-        enforce_rate_limit(f"auth_forgot:{client_ip(request)}", max_hits=5, window_sec=300)
+        ip = client_ip(request)
         email = (req.email or "").strip().lower()
+        enforce_rate_limit(f"auth_forgot_ip:{ip}", max_hits=3, window_sec=3600, ip=ip, endpoint="/api/web/auth/forgot-password")
+        if email:
+            enforce_rate_limit(f"auth_forgot_em:{email}", max_hits=3, window_sec=3600, ip=ip, endpoint="/api/web/auth/forgot-password")
         if not _EMAIL_RE.match(email):
-            raise HTTPException(status_code=400, detail="أدخل بريداً إلكترونياً صالحاً")
+            return {"ok": True, "message": _GENERIC_FORGOT_MSG}
 
         with _auth_db() as conn:
             row = conn.execute("SELECT user_name FROM web_accounts WHERE email = ?", (email,)).fetchone()
         if row:
-            code = f"{secrets.randbelow(900000) + 100000}"
-            _RESET_CODES[email] = (code, time.time() + 900)
+            code = _ab.issue_reset_code(email)
             try:
                 from core.email_service import send_email_bg
                 send_email_bg(
@@ -471,7 +451,7 @@ def build_web_auth_router() -> APIRouter:
                     to_name=str(row[0] or ""),
                     subject="رمز استعادة كلمة المرور — A3MELY",
                     title="رمز إعادة تعيين كلمة المرور",
-                    message=f"رمز التحقق الخاص بك هو: {code} (صالح لمدة 15 دقيقة). لو لم تطلب ذلك تجاهل هذه الرسالة.",
+                    message=f"رمز التحقق الخاص بك هو: {code} (صالح لمدة 10 دقائق). لو لم تطلب ذلك تجاهل هذه الرسالة.",
                 )
             except Exception:
                 pass
@@ -479,20 +459,20 @@ def build_web_auth_router() -> APIRouter:
 
     @router.post("/reset-password")
     async def web_auth_reset_password(req: ResetPasswordRequest, request: Request) -> dict[str, Any]:
-        enforce_rate_limit(f"auth_reset:{client_ip(request)}", max_hits=10, window_sec=300)
+        ip = client_ip(request)
+        enforce_rate_limit(f"auth_reset:{ip}", max_hits=10, window_sec=3600, ip=ip, endpoint="/api/web/auth/reset-password")
         email = (req.email or "").strip().lower()
         code = (req.code or "").strip()
         new_pwd = req.new_password or ""
         if len(new_pwd) < 6:
             raise HTTPException(status_code=400, detail="كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل")
-        entry = _RESET_CODES.get(email)
-        if not entry or entry[1] < time.time() or not hmac.compare_digest(entry[0], code):
+        if not _ab.verify_and_burn_reset_code(email, code):
             raise HTTPException(status_code=400, detail="رمز التحقق غير صحيح أو منتهي الصلاحية")
         salt_hex, hash_hex = hash_password(new_pwd)
         with _auth_db() as conn:
             conn.execute("UPDATE web_accounts SET pwd_salt = ?, pwd_hash = ? WHERE email = ?", (salt_hex, hash_hex, email))
             conn.commit()
-        _RESET_CODES.pop(email, None)
+        _ab.clear_auth_failures(ip, email)
         return {"ok": True, "message": "تم تحديث كلمة المرور بنجاح — يمكنك تسجيل الدخول الآن."}
 
     return router

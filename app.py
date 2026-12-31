@@ -338,6 +338,30 @@ async def _finish_oauth(uid: int, code: str) -> str:
 
 api = FastAPI()
 _EXTRA_ORIGIN = os.getenv("WEB_APP_ORIGIN", "").strip()
+_MAX_JSON_BODY_BYTES = 2 * 1024 * 1024  # 2 MB limit for JSON API requests
+_UPLOAD_EXEMPT_PREFIXES = ("/api/web/upload", "/api/web/billing/submit-receipt", "/api/device/", "/api/pc/")
+
+
+@api.middleware("http")
+async def _security_and_body_limit_middleware(request, call_next):
+    path = request.url.path or ""
+    ctype = (request.headers.get("content-type") or "").lower()
+    if (
+        request.method in ("POST", "PUT", "PATCH")
+        and "application/json" in ctype
+        and not any(path.startswith(p) for p in _UPLOAD_EXEMPT_PREFIXES)
+    ):
+        cl_raw = request.headers.get("content-length", "").strip()
+        if cl_raw.isdigit() and int(cl_raw) > _MAX_JSON_BODY_BYTES:
+            return JSONResponse({"detail": "Payload Too Large"}, status_code=413)
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()")
+    return resp
+
+
 api.add_middleware(
     CORSMiddleware,
     allow_origins=[o for o in [_EXTRA_ORIGIN] if o],

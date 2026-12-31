@@ -88,21 +88,39 @@ def optional_authenticated_user(request: Request) -> int | None:
 
 
 def client_ip(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for", "")
-    if fwd:
-        return fwd.split(",")[0].strip()[:64]
+    """Safely extract caller IP behind HF Spaces / Vercel / Cloudflare proxies."""
+    for hdr in ("cf-connecting-ip", "x-real-ip", "x-forwarded-for"):
+        raw = request.headers.get(hdr, "").strip()
+        if raw:
+            first = raw.split(",")[0].strip()
+            if first and first.lower() != "unknown":
+                return first[:64]
     return (request.client.host if request.client else "unknown")[:64]
 
 
-def enforce_rate_limit(bucket_key: str, *, max_hits: int, window_sec: int = 60) -> None:
-    """Sliding-window in-memory rate limiter raising HTTP 429 when exceeded."""
+def enforce_rate_limit(
+    bucket_key: str,
+    *,
+    max_hits: int,
+    window_sec: int = 60,
+    ip: str = "",
+    endpoint: str = "",
+) -> None:
+    """Sliding-window in-memory rate limiter raising HTTP 429 and notifying Owner on abuse."""
     now = time.time()
     cutoff = now - window_sec
     q = _RATE_BUCKETS[bucket_key]
     while q and q[0] < cutoff:
         q.popleft()
     if len(q) >= max_hits:
-        raise HTTPException(status_code=429, detail="Too many requests — please wait a moment.")
+        try:
+            from core.anti_bot import record_security_violation
+            eff_ip = ip or (bucket_key.split(":", 1)[1] if ":" in bucket_key else bucket_key)
+            eff_ep = endpoint or bucket_key.split(":", 1)[0]
+            record_security_violation(eff_ip, eff_ep)
+        except Exception:
+            pass
+        raise HTTPException(status_code=429, detail="محاولات كثيرة جداً — يرجى المحاولة بعد قليل.")
     q.append(now)
 
 

@@ -57,7 +57,7 @@
 | Path | Responsibility |
 |---|---|
 | `core/web_api.py`, `core/web_chat_stream.py` | Main `/api/web/*` router (`/chat`, `/chat/stream` SSE — both enforce & record 5h/weekly token quotas via `core/limiter.py`, `/quota`, `/threads`, `/upload`) |
-| `core/web_auth.py`, `core/web_security.py`, `core/web_devices_api.py`, `core/email_service.py`, `core/media_storage.py` | Email/password `scrypt` auth + Google Sign-In (`/api/web/auth/google`) + EmailJS welcome/reset (`/forgot-password`, `/reset-password`), unified 1-to-1 Email↔Telegram identity (`get_account_identity`, `is_telegram_uid`), Cloudinary signed media storage (`a3mely/receipts`, `a3mely/uploads`), HMAC-SHA256 tokens, rate limiter |
+| `core/web_auth.py`, `core/web_security.py`, `core/anti_bot.py`, `core/web_devices_api.py`, `core/email_service.py`, `core/media_storage.py` | Email/password `scrypt v2` auth + Google Sign-In (`/api/web/auth/google`) + EmailJS welcome/reset, Honeypot + Timing + Disposable Email filter + Optional Turnstile + 5-fail Progressive Lockout + 5-try Reset Code Burn + Owner Telegram intrusion alerts (30m cooldown), unified 1-to-1 Email↔Telegram identity, Cloudinary signed storage, HMAC-SHA256 tokens |
 | `core/web_threads.py`, `core/web_share.py`, `core/web_uploads.py`, `core/web_file_parser.py`, `core/web_bot_adapter.py` | Cloud-synced threads, public share links, multi-file parser (PDF/DOCX/XLSX/IMG), Telegram-to-Web adapter |
 | `core/web_dashboard_api.py`, `core/web_proactive_api.py`, `core/web_billing_api.py`, `core/web_telemetry.py`, `core/web_telemetry_api.py` | Tasks/reminders/monitors API, proactive alerts, Free/Pro billing (`/api/web/billing/plans`, `/submit-receipt`, `/webhook`), internal telemetry & flags |
 | `web-app/index.html`, `web-app/version.json`, `web-app/vercel.json` | PWA shell (pre-paint `data-initial-view="settings"` zero-flash guard, guest Login CTA in sidebar/settings header, zero-overflow topbar, Google Sign-In + EmailJS reset, Gemini-style Usage cards, auto-hidden dossier), version manifest, COOP + CSP headers for Google GSI |
@@ -148,9 +148,9 @@
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Core + DB + Billing + Voice + Autonomous + Integrity suite (64 tests, ~5s)
+# 1. Core + DB + Billing + Security + Voice + Autonomous + Integrity suite (71 tests, ~5s)
 python3 -m compileall -q app.py core features phone pc voice handlers && \
-python3 -m unittest tests/test_db_pg.py tests/test_subscriptions.py tests/test_voice_call.py tests/test_control_overhaul.py tests/test_freefall_control.py tests/test_study_live_resilience.py tests/test_study_voice_fallback.py tests/test_repo_integrity.py -v
+python3 -m unittest tests/test_db_pg.py tests/test_subscriptions.py tests/test_security_hardening.py tests/test_voice_call.py tests/test_control_overhaul.py tests/test_freefall_control.py tests/test_study_live_resilience.py tests/test_study_voice_fallback.py tests/test_repo_integrity.py -v
 
 # 2. JS syntax check
 node --check web-app/js/app.js web-app/js/chat.js web-app/js/ui.js web-app/js/devices.js web-app/js/quota-card.js web-app/js/call/voice-call.js

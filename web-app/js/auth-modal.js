@@ -60,6 +60,8 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
   document.getElementById('a3mely-auth-modal')?.remove();
 
   let mode = ['register', 'forgot', 'reset'].includes(initialMode) ? initialMode : 'login';
+  const formOpenedAt = Date.now();
+  let turnstileToken = '';
   const backdrop = document.createElement('div');
   backdrop.id = 'a3mely-auth-modal';
   backdrop.className = 'auth-modal-backdrop';
@@ -99,6 +101,7 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
       </div>
 
       <form id="am-form" class="auth-modal-form">
+        <input type="text" id="am-hp-field" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;" />
         <input type="text" id="am-name" class="field-input" placeholder="الاسم (اختياري)" style="${mode === 'register' ? '' : 'display:none;'}" />
         <input type="email" id="am-email" class="field-input" placeholder="name@example.com" dir="ltr" required />
         <input type="password" id="am-pass" class="field-input" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="rtl" minlength="6" ${mode === 'forgot' ? 'style="display:none;"' : 'required'} />
@@ -285,7 +288,14 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
       const res =
         mode === 'login'
           ? await loginWithEmail({ email, password })
-          : await registerWithEmail({ email, password, userName });
+          : await registerWithEmail({
+              email,
+              password,
+              userName,
+              hpField: backdrop.querySelector('#am-hp-field')?.value || '',
+              formOpenedAt,
+              turnstileToken,
+            });
       await completeAuth(
         res,
         userName,
