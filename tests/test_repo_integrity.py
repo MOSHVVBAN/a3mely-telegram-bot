@@ -153,15 +153,20 @@ class TestRepoIntegrity(unittest.TestCase):
         lib_rs = (tauri_src / "lib.rs").read_text(encoding="utf-8")
         self.assertIn("on_navigation", lib_rs, "Tauri WebView must enforce strict origin navigation lock")
 
+        from core.versions import DESKTOP_VERSION_CODE
+        from scripts.bump_version import load_manifest
+
+        expected_pc = int(load_manifest(_ROOT)["desktop"]["version_code"])
         cfg_rs = (tauri_src / "config.rs").read_text(encoding="utf-8")
         bridge_py = (_ROOT / "pc" / "pc_bridge.py").read_text(encoding="utf-8")
         wf_yml = (_ROOT / ".github" / "workflows" / "build_desktop_tauri.yml").read_text(encoding="utf-8")
 
         ver_rs = int(re.search(r"PC_AGENT_VERSION:\s*u32\s*=\s*(\d+)", cfg_rs).group(1))
-        ver_py = int(re.search(r"LATEST_PC_AGENT_VERSION\s*=\s*(\d+)", bridge_py).group(1))
         ver_wf = int(re.search(r"'version_code':\s*(\d+)", wf_yml).group(1))
-        self.assertEqual(ver_rs, ver_py, "PC_AGENT_VERSION (Rust) != LATEST_PC_AGENT_VERSION (Python)")
-        self.assertEqual(ver_rs, ver_wf, "PC_AGENT_VERSION (Rust) != version_code (build_desktop_tauri.yml)")
+        self.assertIn("DESKTOP_VERSION_CODE", bridge_py, "pc/pc_bridge.py must read DESKTOP_VERSION_CODE from core/versions.py")
+        self.assertEqual(DESKTOP_VERSION_CODE, expected_pc, "core/versions.py != versions.json desktop.version_code")
+        self.assertEqual(ver_rs, expected_pc, "PC_AGENT_VERSION (Rust) != versions.json desktop.version_code")
+        self.assertEqual(ver_wf, expected_pc, "build_desktop_tauri.yml != versions.json desktop.version_code")
 
         # Phase 1 parity & security invariants: all server PC actions wired + SSRF/traversal/secret guards
         win_actions_rs = (tauri_src / "win_actions.rs").read_text(encoding="utf-8")
@@ -212,6 +217,10 @@ class TestRepoIntegrity(unittest.TestCase):
             self.assertEqual(cleaned.count("{"), cleaned.count("}"), f"Unbalanced braces in {jf.name}")
             self.assertEqual(cleaned.count("("), cleaned.count(")"), f"Unbalanced parens in {jf.name}")
 
+        from core.versions import ANDROID_VERSION_CODE
+        from scripts.bump_version import check_versions, load_manifest
+
+        expected_apk = int(load_manifest(_ROOT)["android"]["version_code"])
         ver_manifest = int(re.search(r'android:versionCode="(\d+)"', manifest).group(1))
         bridge_java = (java_dir / "BridgeService.java").read_text(encoding="utf-8")
         main_java = (java_dir / "MainActivity.java").read_text(encoding="utf-8")
@@ -221,12 +230,14 @@ class TestRepoIntegrity(unittest.TestCase):
         ver_bridge = int(re.search(r"APP_VERSION_CODE\s*=\s*(\d+)", bridge_java).group(1))
         ver_main = int(re.search(r'info\.put\("ver",\s*(\d+)\)', main_java).group(1))
         ver_web = int(re.search(r"APP_VERSION_CODE\s*=\s*(\d+)", web_java).group(1))
-        ver_py = int(re.search(r"LATEST_APK_VERSION\s*=\s*(\d+)", bridge_py).group(1))
 
-        self.assertEqual(ver_manifest, ver_bridge, "AndroidManifest versionCode != BridgeService APP_VERSION_CODE")
-        self.assertEqual(ver_manifest, ver_main, "AndroidManifest versionCode != MainActivity ver")
-        self.assertEqual(ver_manifest, ver_web, "AndroidManifest versionCode != A3melyWebAppActivity APP_VERSION_CODE")
-        self.assertEqual(ver_manifest, ver_py, "AndroidManifest versionCode != phone/android_bridge.py LATEST_APK_VERSION")
+        self.assertIn("ANDROID_VERSION_CODE", bridge_py, "phone/android_bridge.py must read ANDROID_VERSION_CODE from core/versions.py")
+        self.assertEqual(ANDROID_VERSION_CODE, expected_apk, "core/versions.py != versions.json android.version_code")
+        self.assertEqual(ver_manifest, expected_apk, "AndroidManifest versionCode != versions.json android.version_code")
+        self.assertEqual(ver_bridge, expected_apk, "BridgeService APP_VERSION_CODE != versions.json android.version_code")
+        self.assertEqual(ver_main, expected_apk, "MainActivity ver != versions.json android.version_code")
+        self.assertEqual(ver_web, expected_apk, "A3melyWebAppActivity APP_VERSION_CODE != versions.json android.version_code")
+        self.assertEqual(check_versions(_ROOT), [], "Version drift detected by scripts/bump_version.py --check")
 
         # Hardened WebView origin-lock checks
         self.assertIn("isTrustedAppUrl", web_java)

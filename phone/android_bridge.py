@@ -22,9 +22,10 @@ import hashlib
 import json
 from pathlib import Path
 
+from core.versions import ANDROID_VERSION_CODE
 from phone.apk_version import read_apk_version_code
 
-LATEST_APK_VERSION = 96
+LATEST_APK_VERSION = ANDROID_VERSION_CODE
 device_router = APIRouter(prefix="/api/device")
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 _apk_info_cache: dict = {"key": None, "info": None}

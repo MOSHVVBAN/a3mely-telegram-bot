@@ -183,7 +183,8 @@ async def handle_pc_callback(callback: CallbackQuery, bot: Bot) -> None:
         if exe_info["exists"] and exe_info["is_valid_binary"]:
             from aiogram.types import FSInputFile
 
-            ver_name = str(exe_info.get("version_name") or "5.20").strip()
+            from core.versions import DESKTOP_VERSION_NAME
+            ver_name = str(exe_info.get("version_name") or DESKTOP_VERSION_NAME).strip()
             await callback.answer("جاري إرسال تطبيق الكمبيوتر 💻")
             await bot.send_document(
                 chat_id=chat_id,

@@ -11,6 +11,7 @@ from typing import Any
 
 from core.brain_backup import backup_db_snapshot
 from core.db import get_db
+from core.versions import DESKTOP_VERSION_CODE
 from pc.firebase_relay import (
     clear_pc_firebase_node,
     fetch_pc_device_info,
@@ -19,7 +20,7 @@ from pc.firebase_relay import (
     send_pc_command_via_firebase,
 )
 
-LATEST_PC_AGENT_VERSION = 53
+LATEST_PC_AGENT_VERSION = DESKTOP_VERSION_CODE
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
