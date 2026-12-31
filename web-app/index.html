@@ -255,6 +255,17 @@
           </div>
 
           <div class="quota-cards-stack" id="user-quota-card" data-settings-panel="general">
+            <div class="quota-pill-card billing-plan-bar">
+              <div class="billing-plan-meta">
+                <span class="billing-plan-badge" id="quota-plan-badge">Free</span>
+                <span class="billing-plan-expiry" id="quota-plan-expiry">الباقة المجانية</span>
+                <span class="status-badge is-pending" id="quota-pending-badge" style="display:none;">طلبك قيد المراجعة</span>
+              </div>
+              <button type="button" class="small-btn primary billing-upgrade-btn" id="open-upgrade-modal-btn">
+                <svg class="ico" viewBox="0 0 24 24" width="15" height="15"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                <span id="open-upgrade-modal-label">ترقية لـ Pro</span>
+              </button>
+            </div>
             <div class="quota-pill-card">
               <div class="quota-pill-head">
                 <div class="quota-pill-title-wrap">
@@ -499,6 +510,69 @@
         <button type="button" class="sm-sort-btn" id="search-modal-sort">الأكثر صلة</button>
       </div>
       <div class="sm-results" id="search-modal-results"></div>
+    </div>
+  </div>
+  <div class="billing-modal-backdrop" id="upgrade-modal-backdrop" role="dialog" aria-modal="true" aria-label="الترقية إلى باقة A3MELY Pro">
+    <div class="billing-modal">
+      <div class="billing-modal-head">
+        <div class="billing-modal-title-wrap">
+          <svg class="ico" viewBox="0 0 24 24" width="20" height="20"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <h3>الترقية إلى A3MELY Pro</h3>
+        </div>
+        <button type="button" class="sm-close-btn" id="upgrade-modal-close" title="إغلاق">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="billing-modal-body">
+        <div class="billing-price-banner" id="upg-price-label">جاري تحميل تفاصيل الباقة...</div>
+        <div class="billing-pending-banner" id="upg-pending-banner" style="display:none;"></div>
+
+        <div class="billing-transfer-box">
+          <div class="billing-transfer-row">
+            <div class="billing-transfer-info">
+              <span class="billing-transfer-label">InstaPay</span>
+              <strong class="billing-transfer-val" id="upg-instapay-val">—</strong>
+            </div>
+            <button type="button" class="small-btn billing-copy-btn" data-copy-target="upg-instapay-val" title="نسخ">
+              <svg class="ico" viewBox="0 0 24 24" width="14" height="14"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>نسخ</span>
+            </button>
+          </div>
+          <div class="billing-transfer-row">
+            <div class="billing-transfer-info">
+              <span class="billing-transfer-label">Vodafone Cash</span>
+              <strong class="billing-transfer-val" id="upg-vfcash-val">—</strong>
+            </div>
+            <button type="button" class="small-btn billing-copy-btn" data-copy-target="upg-vfcash-val" title="نسخ">
+              <svg class="ico" viewBox="0 0 24 24" width="14" height="14"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>نسخ</span>
+            </button>
+          </div>
+        </div>
+
+        <form id="upg-receipt-form" class="billing-form">
+          <label class="billing-field">
+            <span>طريقة التحويل</span>
+            <select id="upg-method" class="billing-input">
+              <option value="instapay">InstaPay</option>
+              <option value="vodafone_cash">Vodafone Cash</option>
+            </select>
+          </label>
+          <label class="billing-field">
+            <span>رقم المرجع أو رقم المحول (اختياري)</span>
+            <input type="text" id="upg-sender-ref" class="billing-input" maxlength="80" placeholder="مثال: 010xxxxxxxx أو رقم العملية" />
+          </label>
+          <label class="billing-field">
+            <span>صورة إيصال التحويل</span>
+            <input type="file" id="upg-receipt-file" class="billing-input" accept="image/*" required />
+          </label>
+          <div class="billing-feedback" id="upg-feedback" aria-live="polite"></div>
+          <button type="submit" class="primary billing-submit-btn" id="upg-submit-btn">
+            <svg class="ico" viewBox="0 0 24 24" width="16" height="16"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>إرسال الإيصال للمراجعة</span>
+          </button>
+        </form>
+      </div>
     </div>
   </div>
   <div class="toast" id="toast"></div>

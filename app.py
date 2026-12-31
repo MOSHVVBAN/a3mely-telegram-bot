@@ -356,6 +356,7 @@ from core.web_telemetry_api import build_web_telemetry_router
 from core.study_live_ws import build_study_live_router
 from core.voice_call_ws import build_voice_call_router
 from core.web_devices_api import build_web_devices_router
+from core.web_billing_api import build_web_billing_router
 api.include_router(build_web_api_router())
 api.include_router(build_web_chat_stream_router())
 api.include_router(build_web_auth_router())
@@ -365,6 +366,7 @@ api.include_router(build_web_telemetry_router())
 api.include_router(build_study_live_router())
 api.include_router(build_voice_call_router())
 api.include_router(build_web_devices_router())
+api.include_router(build_web_billing_router())
 
 
 @api.get("/health")

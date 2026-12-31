@@ -718,3 +718,31 @@
 .quota-fill.is-full {
   background: #ef4444;
 }
+
+/* --- Billing Plan Bar & Upgrade Modal --- */
+.billing-plan-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.billing-plan-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.billing-plan-badge { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: var(--surface-2, rgba(255,255,255,0.08)); color: var(--text-1, #fff); letter-spacing: 0.3px; }
+.billing-plan-badge.is-pro { background: linear-gradient(135deg, #2563eb, #7c3aed); color: #fff; }
+.billing-plan-expiry { font-size: 12px; color: var(--text-2, #9ca3af); }
+.billing-upgrade-btn { display: inline-flex; align-items: center; gap: 6px; }
+.billing-modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.62); backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; z-index: 950; padding: 16px; }
+.billing-modal-backdrop.open { display: flex; }
+.billing-modal { width: 100%; max-width: 440px; background: var(--surface-1, #14171f); border: 1px solid var(--border, rgba(255,255,255,0.1)); border-radius: 16px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,0.45); }
+.billing-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--border, rgba(255,255,255,0.08)); }
+.billing-modal-title-wrap { display: flex; align-items: center; gap: 8px; }
+.billing-modal-title-wrap h3 { margin: 0; font-size: 15px; }
+.billing-modal-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.billing-price-banner { font-size: 13px; font-weight: 600; padding: 10px 12px; border-radius: 10px; background: rgba(37,99,235,0.14); border: 1px solid rgba(59,130,246,0.3); color: var(--text-1, #fff); }
+.billing-pending-banner { font-size: 12px; padding: 9px 12px; border-radius: 10px; background: rgba(245,158,11,0.14); border: 1px solid rgba(245,158,11,0.35); color: #fbbf24; }
+.billing-transfer-box { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2, rgba(255,255,255,0.04)); border: 1px solid var(--border, rgba(255,255,255,0.08)); }
+.billing-transfer-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.billing-transfer-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.billing-transfer-label { font-size: 11px; color: var(--text-2, #9ca3af); }
+.billing-transfer-val { font-size: 13px; direction: ltr; text-align: left; word-break: break-all; }
+.billing-copy-btn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.billing-form { display: flex; flex-direction: column; gap: 10px; }
+.billing-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2, #9ca3af); }
+.billing-input { width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--border, rgba(255,255,255,0.12)); background: var(--surface-2, rgba(255,255,255,0.05)); color: var(--text-1, #fff); font-size: 13px; }
+.billing-feedback { font-size: 12px; color: var(--text-2, #d1d5db); min-height: 16px; }
+.billing-submit-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 10px 14px; border-radius: 10px; border: 0; cursor: pointer; font-weight: 600; }

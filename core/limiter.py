@@ -103,6 +103,25 @@ def record_user_tokens(user_id: int, tokens: int) -> None:
     _get_weekly_bucket(user_id)["tokens"] += t
 
 
+def _resolve_user_limits(user_id: int) -> tuple[str, int, int, int]:
+    """Return `(plan, limit_5h, limit_wk, limit_auto_5h)` dynamically based on Free/Pro plan."""
+    free_5h = max(1, int(os.getenv("USER_5H_TOKEN_LIMIT", "60000")))
+    free_wk = max(1, int(os.getenv("USER_WEEKLY_TOKEN_LIMIT", "500000")))
+    free_auto = max(1, int(os.getenv("USER_5H_AUTONOMOUS_LIMIT", "25")))
+    plan = "free"
+    try:
+        from core.subscriptions import get_user_plan
+        plan = get_user_plan(user_id)
+    except Exception:
+        plan = "free"
+    if plan == "pro":
+        pro_5h = max(free_5h, int(os.getenv("PRO_5H_TOKEN_LIMIT", str(free_5h * 5))))
+        pro_wk = max(free_wk, int(os.getenv("PRO_WEEKLY_TOKEN_LIMIT", str(free_wk * 5))))
+        pro_auto = max(free_auto, int(os.getenv("PRO_5H_AUTONOMOUS_LIMIT", str(free_auto * 5))))
+        return "pro", pro_5h, pro_wk, pro_auto
+    return "free", free_5h, free_wk, free_auto
+
+
 def check_user_daily_quota(user_id: int, kind: str = "chat", *, consume: bool = True) -> tuple[bool, str]:
     """Fair per-user 5-hour rolling + weekly token & task quota (owner/admin exempt from blocking)."""
     b5 = _get_5h_bucket(user_id)
@@ -110,9 +129,7 @@ def check_user_daily_quota(user_id: int, kind: str = "chat", *, consume: bool = 
     bw = _get_weekly_bucket(user_id, wk)
     exempt = _is_quota_exempt(user_id)
 
-    limit_5h = int(os.getenv("USER_5H_TOKEN_LIMIT", "60000"))
-    limit_wk = int(os.getenv("USER_WEEKLY_TOKEN_LIMIT", "500000"))
-    limit_auto_5h = int(os.getenv("USER_5H_AUTONOMOUS_LIMIT", "25"))
+    _plan, limit_5h, limit_wk, limit_auto_5h = _resolve_user_limits(user_id)
     reset_5h_sec = max(0, int((float(b5["start_ts"]) + _FIVE_HOURS_SEC) - time.time()))
 
     if not exempt:
@@ -137,20 +154,33 @@ def check_user_daily_quota(user_id: int, kind: str = "chat", *, consume: bool = 
 
 
 def get_user_quota_status(user_id: int) -> dict[str, Any]:
-    """Return user's live 5-hour rolling & weekly token quota counters and exact reset timers."""
+    """Return user's live 5-hour rolling & weekly token quota counters, plan, expiry, and pending request."""
     b5 = _get_5h_bucket(user_id)
     wk, wk_reset_sec, wk_reset_ts = _iso_week_info()
     bw = _get_weekly_bucket(user_id, wk)
 
-    limit_5h = max(1, int(os.getenv("USER_5H_TOKEN_LIMIT", "60000")))
-    limit_wk = max(1, int(os.getenv("USER_WEEKLY_TOKEN_LIMIT", "500000")))
+    plan, limit_5h, limit_wk, _limit_auto = _resolve_user_limits(user_id)
     used_5h = int(b5["tokens"])
     used_wk = int(bw["tokens"])
 
     reset_5h_ts = float(b5["start_ts"]) + _FIVE_HOURS_SEC
     reset_5h_sec = max(0, int(reset_5h_ts - time.time()))
 
+    expires_at = None
+    pending_request = None
+    try:
+        from core.subscriptions import get_pending_payment_request, get_user_subscription
+        sub = get_user_subscription(user_id)
+        plan = str(sub.get("plan") or plan)
+        expires_at = sub.get("expires_at")
+        pending_request = get_pending_payment_request(user_id)
+    except Exception:
+        pass
+
     return {
+        "plan": plan,
+        "expires_at": expires_at,
+        "pending_request": pending_request,
         "window_5h": {
             "used": used_5h,
             "limit": limit_5h,

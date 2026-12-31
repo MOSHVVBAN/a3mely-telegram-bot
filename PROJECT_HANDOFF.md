@@ -17,7 +17,7 @@
 | **Windows Desktop** | **`v5.19`** (`version_code=52`, Tauri v2 Rust `desktop-tauri/`), CI: `build_desktop_tauri.yml` |
 | **Device Relay ($0)** | Firebase RTDB REST with persistent keep-alive pooling (`phone/firebase_relay.py`, `pc/firebase_relay.py`) |
 | **AI & Key Pool** | 6-project Round-Robin pool (`core/api_key_pool.py`). Fast GUI decider: `gemini-3.5-flash-lite` → `3.1-flash-lite` → `3-flash-preview` → `gemini-4-hydrogen` → Groq (`openai/gpt-oss-20b`, `120b`). |
-| **User Quotas** | 5-hour rolling (`USER_5H_TOKEN_LIMIT=60000`) + Weekly (`USER_WEEKLY_TOKEN_LIMIT=500000`) in `core/limiter.py` & `GET /api/web/quota`; Gemini-style percentage-only UI with local renewal clock/date (zero raw token counts shown; Owner exempt). |
+| **User Quotas & Billing** | Free / Pro plans (`core/subscriptions.py`, `core/payment_verifier.py`, `core/web_billing_api.py`, `handlers/billing_handlers.py`, Supabase `billing_subscriptions`/`payment_requests`/`subscription_logs`); 5-hour rolling (`USER_5H_TOKEN_LIMIT=60000`) + Weekly (`USER_WEEKLY_TOKEN_LIMIT=500000`), Pro = 5x (`PRO_5H_TOKEN_LIMIT`, `PRO_WEEKLY_TOKEN_LIMIT`); InstaPay/Vodafone Cash receipt upload + Gemini Vision check + 1-click Telegram Owner approve/reject + HMAC Webhook-ready; percentage-only UI (Owner exempt). |
 
 ---
 
@@ -59,7 +59,7 @@
 | `core/web_api.py`, `core/web_chat_stream.py` | Main `/api/web/*` router (`/chat`, `/chat/stream` SSE, `/quota`, `/threads`, `/upload`) |
 | `core/web_auth.py`, `core/web_security.py`, `core/web_devices_api.py` | Email/password `scrypt` auth, unified 1-to-1 Email↔Telegram identity (`get_account_identity`, `is_telegram_uid`), HMAC-SHA256 tokens, rate limiter, Telegram-free device pairing/status |
 | `core/web_threads.py`, `core/web_share.py`, `core/web_uploads.py`, `core/web_file_parser.py`, `core/web_bot_adapter.py` | Cloud-synced threads, public share links, multi-file parser (PDF/DOCX/XLSX/IMG), Telegram-to-Web adapter |
-| `core/web_dashboard_api.py`, `core/web_proactive_api.py`, `core/web_telemetry.py`, `core/web_telemetry_api.py` | Tasks/reminders/monitors API, proactive alerts, internal telemetry & flags |
+| `core/web_dashboard_api.py`, `core/web_proactive_api.py`, `core/web_billing_api.py`, `core/web_telemetry.py`, `core/web_telemetry_api.py` | Tasks/reminders/monitors API, proactive alerts, Free/Pro billing (`/api/web/billing/plans`, `/submit-receipt`, `/webhook`), internal telemetry & flags |
 | `web-app/index.html`, `web-app/version.json`, `web-app/server.ts` | PWA shell (pre-paint `data-initial-view="settings"` zero-flash guard, public Admin removed, Gemini-style Usage cards, auto-hidden dossier), version manifest, CSP headers |
 | `web-app/js/app.js`, `ui.js`, `api.js`, `auth-modal.js`, `quota-card.js`, `dashboard.js` | Bootstrap, cross-device `syncAccountIdentityFromServer` (hides `tg-link-btn` once linked), auto-recovering connection pill, percentage-only usage cards, auto-hiding dossier card |
 | `web-app/js/chat.js`, `chat-bubbles.js`, `chat-suggestions.js`, `chat-extras.js`, `chat-share-export.js`, `threads.js`, `attachments.js` | Thread-bound SSE chat, auto-grow BiDi composer (`240px`), welcome-only suggestions, share/export |
@@ -75,7 +75,7 @@
 | `features/` — **Web, Search & Automation** | `cloud_web_reader.py`, `live_search_engines.py`, `live_article_reader.py`, `deep_research.py`, `browser_agent.py`, `playwright_navigator.py`, `playwright_interactive.py`, `web_session_agent.py`, `web_hitl_handoff.py`, `web_cookie_store.py`, `secure_login_vault.py`, `lexmount_client.py`, `web_workflows.py`, `proactive_web_monitor.py`, `vision_screen_agent.py`, `vision_macro_engine.py` |
 | `features/` — **Productivity & Life** | `exam_coach.py`, `study_planner.py`, `flashcards.py`, `quiz_maker.py`, `smart_summarizer.py`, `pomodoro.py`, `goal_agent.py`, `freelance_radar.py`, `job_apply_engine.py`, `price_hunter.py`, `price_watchdog.py`, `bills_splitter.py`, `med_tracker.py`, `habits.py`, `daily_negotiator.py`, `islamic_hub.py`, `weather_service.py`, `gold_currency.py`, `user_dossier.py`, `smart_profile.py` |
 | `knowledge/` | `semantic_memory_graph.py`, `custom_personas.py`, `episodic_consolidation.py` (`episodic/`), `fts_store.py`, `style_learner.py`, `feedback_trainer.py`, `intent_miner.py`, `distillation/` (LoRA flywheel & exporter) |
-| `handlers/` | `bot_callbacks.py`, `bot_feature_handlers.py`, `bot_media_handlers.py`, `islamic_habit_handlers.py`, `ui_views.py` |
+| `handlers/` | `bot_callbacks.py`, `billing_handlers.py` (`/upgrade`, `/grant_pro`, `/revoke_pro`, `sub_approve`/`sub_reject`), `bot_feature_handlers.py`, `bot_media_handlers.py`, `islamic_habit_handlers.py`, `ui_views.py` |
 | `training/` | `eval_suite.py`, `colab_train_a3mely.ipynb`, `kaggle/` (LoRA training notebooks) |
 
 ### E. Android & Windows Companion Apps (`android-app/`, `phone/`, `desktop-tauri/`, `pc/`)
@@ -144,9 +144,9 @@
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Core + DB + Voice + Autonomous + Integrity suite (56 tests, ~5s)
-python3 -m compileall -q app.py core features phone pc voice && \
-python3 -m unittest tests/test_db_pg.py tests/test_voice_call.py tests/test_control_overhaul.py tests/test_freefall_control.py tests/test_study_live_resilience.py tests/test_study_voice_fallback.py tests/test_repo_integrity.py -v
+# 1. Core + DB + Billing + Voice + Autonomous + Integrity suite (62 tests, ~5s)
+python3 -m compileall -q app.py core features phone pc voice handlers && \
+python3 -m unittest tests/test_db_pg.py tests/test_subscriptions.py tests/test_voice_call.py tests/test_control_overhaul.py tests/test_freefall_control.py tests/test_study_live_resilience.py tests/test_study_voice_fallback.py tests/test_repo_integrity.py -v
 
 # 2. JS syntax check
 node --check web-app/js/app.js web-app/js/chat.js web-app/js/ui.js web-app/js/devices.js web-app/js/quota-card.js web-app/js/call/voice-call.js

@@ -24,6 +24,7 @@ from pc.pc_bridge import init_pc_tables
 from pc.pc_inbox_sync import pc_firebase_inbox_poll_loop
 from pc.pc_ui import render_pc_hub_view
 from handlers.bot_callbacks import callbacks_router
+from handlers.billing_handlers import billing_router
 from handlers.bot_feature_handlers import feature_router
 from handlers.bot_media_handlers import handle_reply_shortcut, media_router
 from knowledge.distillation.owner_train_commands import (
@@ -130,6 +131,7 @@ logging.basicConfig(level=logging.INFO)
 dp = Dispatcher()
 dp.include_router(feature_router)
 dp.include_router(callbacks_router)
+dp.include_router(billing_router)
 dp.include_router(media_router)
 
 
@@ -538,6 +540,7 @@ async def _process_text_message(message: Message, bot: Bot, user_text: str) -> N
 async def _register_commands(bot: Bot) -> None:
     commands = [
         BotCommand(command="start", description="ابدأ المحادثة مع اعملي"),
+        BotCommand(command="upgrade", description="الترقية إلى باقة A3MELY Pro"),
         BotCommand(command="phone", description="ربط والتحكم في الموبايل"),
         BotCommand(command="pc", description="ربط والتحكم في الكمبيوتر"),
     ]
