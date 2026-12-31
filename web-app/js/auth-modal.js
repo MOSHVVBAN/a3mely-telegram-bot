@@ -18,7 +18,14 @@ let _gsiActiveCallback = null;
 
 export function preloadGoogleAuthConfig() {
   if (!_googleCfgPromise) {
-    _googleCfgPromise = fetchGoogleAuthConfig().catch(() => null);
+    _googleCfgPromise = fetchGoogleAuthConfig()
+      .then((cfg) => {
+        if (cfg?.enabled && cfg.client_id) {
+          loadGoogleGsiScript().catch(() => {});
+        }
+        return cfg;
+      })
+      .catch(() => null);
   }
   return _googleCfgPromise;
 }
@@ -89,7 +96,7 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
               <path fill="#FBBC05" d="M5.27 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.28v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.1z"/>
               <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.62l3.98 3.1c.95-2.85 3.6-4.97 6.73-4.97z"/>
             </svg>
-            <span>المتابعة باستخدام Google</span>
+            <span>المواصلة باستخدام Google</span>
           </button>
         </div>
         <div class="auth-or-divider">
