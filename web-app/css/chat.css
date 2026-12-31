@@ -66,7 +66,7 @@
   margin: 0;
 }
 .chat-scroll > * {
-  max-width: 1080px;
+  max-width: 760px;
   width: 100%;
   margin-inline: auto;
 }
@@ -113,7 +113,7 @@
 .panel-scroll::-webkit-scrollbar-thumb:hover,
 .threads-list::-webkit-scrollbar-thumb:hover,
 .composer-input::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 112, 243, 0.62);
+  background: rgba(113, 113, 122, 0.55);
 }
 [data-theme="dark"] .chat-scroll::-webkit-scrollbar-thumb,
 [data-theme="dark"] .panel-scroll::-webkit-scrollbar-thumb,
@@ -162,10 +162,10 @@
 .msg-row.user .msg-bubble {
   position: relative;
   background: var(--bg-subtle);
+  border: none;
   color: var(--text-primary);
   padding: 11px 16px;
   border-radius: 18px;
-  border-bottom-right-radius: 5px;
   max-width: 100%;
   font-size: 14.5px;
   line-height: 1.75;
@@ -344,15 +344,14 @@
 }
 
 .msg-row.model .msg-bubble {
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--card-shadow);
+  background: transparent;
+  border: none;
+  box-shadow: none;
   color: var(--text-primary);
-  padding: 14px 20px;
-  border-radius: 16px;
-  border-top-right-radius: 4px;
+  padding: 4px 0;
+  border-radius: 0;
   max-width: 100%;
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
@@ -712,29 +711,34 @@
 .action-link-btn:hover { background: var(--brand-blue-hover); }
 
 
-/* Dynamic Context-Aware Thinking Indicator */
+/* Clean Borderless Thinking / Status Indicator (quiet muted gray + soft pulse dot) */
 .thinking-row {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 24px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 2px 0;
 }
 
 .thinking-dots {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
 }
 .thinking-dots i {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--text-muted);
   display: block;
-  animation: thinkPulse 1.2s ease-in-out infinite;
+  animation: thinkPulse 1.4s ease-in-out infinite;
 }
-.thinking-dots i:nth-child(2) { animation-delay: 0.16s; }
-.thinking-dots i:nth-child(3) { animation-delay: 0.32s; }
+.thinking-dots i:nth-child(2),
+.thinking-dots i:nth-child(3) {
+  display: none;
+}
 
 @keyframes thinkPulse {
   0%, 80%, 100% { transform: scale(0.75); opacity: 0.35; }

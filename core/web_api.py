@@ -501,6 +501,16 @@ def build_web_api_router() -> APIRouter:
             "deleted_ids": list_deleted_thread_ids(auth_uid),
         }
 
+    @router.get("/threads/{thread_id}")
+    async def web_thread_get_one(thread_id: str, request: Request) -> dict[str, Any]:
+        auth_uid = require_authenticated_user(request)
+        enforce_rate_limit(f"threads_get_one:{auth_uid}", max_hits=60, window_sec=60)
+        from core.web_threads import list_user_threads
+
+        tid = (thread_id or "").strip()
+        match = next((t for t in list_user_threads(auth_uid, limit=60) if t.get("id") == tid), None)
+        return {"ok": True, "thread": match}
+
     @router.post("/threads/sync")
     async def web_threads_sync(req: ThreadSyncRequest, request: Request) -> dict[str, Any]:
         auth_uid = require_authenticated_user(request)

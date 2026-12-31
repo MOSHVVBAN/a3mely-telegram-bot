@@ -185,10 +185,6 @@ export function renderWelcomeAndHistory(messages = []) {
     const lastUser = messages[messages.length - 1];
     const row = document.createElement('div');
     row.className = 'msg-row model';
-    const av = document.createElement('img');
-    av.className = 'model-avatar';
-    av.src = '/assets/icon.png';
-    av.alt = 'A3MELY';
     const bubble = document.createElement('div');
     bubble.className = 'msg-bubble';
     const bar = document.createElement('div');
@@ -205,7 +201,7 @@ export function renderWelcomeAndHistory(messages = []) {
     };
     bar.append(txt, retryBtn);
     bubble.appendChild(bar);
-    row.append(av, bubble);
+    row.append(bubble);
     wrap.appendChild(row);
   }
   requestAnimationFrame(() => {
@@ -235,18 +231,13 @@ export function appendBubble(role, text, attachments = {}) {
   bubble.appendChild(textBox);
 
   if (role === 'model') {
-    const av = document.createElement('img');
-    av.className = 'model-avatar';
-    av.src = '/assets/icon.png';
-    av.alt = 'A3MELY';
-
     const modelWrap = document.createElement('div');
     modelWrap.className = 'msg-model-wrap';
     const head = document.createElement('div');
     head.className = 'msg-model-head';
     const nameEl = document.createElement('span');
     nameEl.className = 'msg-model-name';
-    nameEl.textContent = 'A3MELY | اعملي';
+    nameEl.textContent = 'A3MELY';
     head.appendChild(nameEl);
     if (attachments.ts) {
       const d = new Date(Number(attachments.ts));
@@ -336,7 +327,7 @@ export function appendBubble(role, text, attachments = {}) {
       });
       modelWrap.appendChild(bar);
     }
-    row.append(av, modelWrap);
+    row.append(modelWrap);
   } else {
     const userWrap = document.createElement('div');
     userWrap.className = 'msg-user-wrap';

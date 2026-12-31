@@ -368,6 +368,11 @@ export async function fetchCloudThreads() {
   return requestJson('/api/web/threads');
 }
 
+export async function fetchCloudThreadById(threadId) {
+  if (!threadId) return null;
+  return requestJson(`/api/web/threads/${encodeURIComponent(String(threadId))}`);
+}
+
 export async function syncCloudThread({ action = 'upsert', thread = null, threadId = '', threads = null }) {
   return requestJson('/api/web/threads/sync', {
     method: 'POST',

@@ -1,5 +1,5 @@
 // Slim Chat view controller: live SSE streaming + Stop, message dispatch & composer wiring
-import { fetchDashboard, sendChatMessage, streamChatMessage } from './api.js';
+import { fetchCloudThreadById, fetchDashboard, sendChatMessage, streamChatMessage } from './api.js';
 import {
   clearAttachment,
   detachPendingFilesForSend,
@@ -279,10 +279,48 @@ async function sendTextWithAttachment(rawText, filesList = []) {
     };
   };
 
+  let activeAssistantEl = null;
+
+  const recoverOrRetry = async () => {
+    try {
+      const res = await fetchCloudThreadById(originThreadId);
+      const msgs = res?.thread?.messages;
+      if (Array.isArray(msgs) && msgs.length > msgIndex + 1) {
+        const last = msgs[msgs.length - 1];
+        if (last && last.role === 'model' && (last.content || last.files?.length || last.images?.length)) {
+          finishModelResponse(
+            activeAssistantEl,
+            {
+              reply: last.content || '',
+              images: last.images || [],
+              files: last.files || [],
+              polls: last.polls || [],
+              cards: last.cards || [],
+              suggested_title: res.thread.title || '',
+            },
+            originThreadId,
+          );
+          activeAssistantEl = null;
+          return;
+        }
+      }
+    } catch (_) {}
+    await executeAttempt();
+  };
+
   const executeAttempt = async () => {
     if (sending) return;
     sending = true;
-    const thinkingBubble = isViewingThread(originThreadId) ? appendBubble('model', '') : null;
+    const thinkingBubble =
+      activeAssistantEl && activeAssistantEl.isConnected
+        ? activeAssistantEl
+        : isViewingThread(originThreadId)
+          ? appendBubble('model', '')
+          : null;
+    activeAssistantEl = thinkingBubble;
+    if (thinkingBubble?.isConnected) {
+      thinkingBubble.textContent = '';
+    }
     try {
       const inflight = list.filter((f) => f.uploading && f.uploadPromise);
       if (inflight.length) {
@@ -307,6 +345,7 @@ async function sendTextWithAttachment(rawText, filesList = []) {
         activeAbort = null;
         if (uploadAbort.signal.aborted) {
           thinkingBubble?.closest('.msg-row')?.remove();
+          activeAssistantEl = null;
           return;
         }
         if (!rawText && !list.some((f) => f.fileId || f.base64)) {
@@ -324,7 +363,7 @@ async function sendTextWithAttachment(rawText, filesList = []) {
         userBubble,
         msgIndex,
         originThreadId,
-        retry: () => executeAttempt(),
+        retry: () => recoverOrRetry(),
       });
     } finally {
       sending = false;
@@ -345,10 +384,48 @@ async function resendOrphanUserMessage(rawText) {
   const historyPayload = getActiveThreadHistory(12).slice(0, -1);
   const msgIndex = Math.max(0, (originThread.messages || []).length - 1);
 
+  let activeAssistantEl = null;
+
+  const recoverOrRetry = async () => {
+    try {
+      const res = await fetchCloudThreadById(originThreadId);
+      const msgs = res?.thread?.messages;
+      if (Array.isArray(msgs) && msgs.length > msgIndex + 1) {
+        const last = msgs[msgs.length - 1];
+        if (last && last.role === 'model' && (last.content || last.files?.length || last.images?.length)) {
+          finishModelResponse(
+            activeAssistantEl,
+            {
+              reply: last.content || '',
+              images: last.images || [],
+              files: last.files || [],
+              polls: last.polls || [],
+              cards: last.cards || [],
+              suggested_title: res.thread.title || '',
+            },
+            originThreadId,
+          );
+          activeAssistantEl = null;
+          return;
+        }
+      }
+    } catch (_) {}
+    await executeAttempt();
+  };
+
   const executeAttempt = async () => {
     if (sending) return;
     sending = true;
-    const thinkingBubble = isViewingThread(originThreadId) ? appendBubble('model', '') : null;
+    const thinkingBubble =
+      activeAssistantEl && activeAssistantEl.isConnected
+        ? activeAssistantEl
+        : isViewingThread(originThreadId)
+          ? appendBubble('model', '')
+          : null;
+    activeAssistantEl = thinkingBubble;
+    if (thinkingBubble?.isConnected) {
+      thinkingBubble.textContent = '';
+    }
     try {
       await runStreamingTurn({
         payload: { message: clean, threadId: originThreadId, history: historyPayload },
@@ -357,7 +434,7 @@ async function resendOrphanUserMessage(rawText) {
         userBubble: null,
         msgIndex,
         originThreadId,
-        retry: () => executeAttempt(),
+        retry: () => recoverOrRetry(),
       });
     } finally {
       sending = false;
