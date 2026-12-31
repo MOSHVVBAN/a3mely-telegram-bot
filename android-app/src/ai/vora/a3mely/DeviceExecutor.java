@@ -196,6 +196,26 @@ public class DeviceExecutor {
                     );
                 case "open_url":
                     return runIntentAction("url", params.optString("url", ""), "", "");
+                case "open_uri":
+                case "launch_intent": {
+                    String rawUri = params.optString("uri", "").trim();
+                    if (rawUri.isEmpty()) rawUri = params.optString("url", "").trim();
+                    String pkg = params.optString("package", "").trim();
+                    String lowUri = rawUri.toLowerCase();
+                    if (rawUri.isEmpty() || !rawUri.contains(":")
+                            || lowUri.startsWith("file:") || lowUri.startsWith("content:")
+                            || lowUri.startsWith("javascript:") || lowUri.startsWith("data:")) {
+                        return new ExecResult(false, "رابط أو URI غير صالح.");
+                    }
+                    Intent uriIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(rawUri));
+                    if (!pkg.isEmpty()) {
+                        uriIntent.setPackage(pkg);
+                        if (uriIntent.resolveActivity(ctx.getPackageManager()) == null) {
+                            uriIntent.setPackage(null);
+                        }
+                    }
+                    return launchActivityFromBg(uriIntent, "تم الفتح بنجاح ✅");
+                }
                 case "maps_search": {
                     String mq = params.optString("query", "").trim();
                     if (mq.isEmpty()) mq = params.optString("q", "").trim();

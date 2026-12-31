@@ -196,35 +196,46 @@ class TestVoiceCall(unittest.TestCase):
         self.assertIn("tool=open_app", line)
         self.assertTrue(any("[VOICE_TRACE id=ab12cd]" in rec for rec in cm.output))
 
-    def test_android_device_first_routing_and_instant_maps_search(self) -> None:
-        from core.voice_call_mobile import exec_phone_screen_action, extract_maps_search_query
+    def test_android_device_first_routing_and_universal_open_uri(self) -> None:
+        from core.voice_call_mobile import exec_open_uri, exec_phone_screen_action
 
         setup_ph = build_voice_call_setup(is_android=True, pc_available=False)["setup"]
         names_ph = {d["name"] for d in setup_ph["tools"][0]["functionDeclarations"]}
         self.assertNotIn("computer_action", names_ph)
         self.assertNotIn("see_screen", names_ph)
         self.assertNotIn("open_file_or_project", names_ph)
+        self.assertIn("open_uri", names_ph)
         self.assertIn("phone_screen_action", names_ph)
         sys_txt = setup_ph["systemInstruction"]["parts"][0]["text"]
         self.assertIn("تطبيق الأندرويد", sys_txt)
+        self.assertIn("open_uri", sys_txt)
 
         setup_both = build_voice_call_setup(is_android=True, pc_available=True)["setup"]
         comp_decl = next(d for d in setup_both["tools"][0]["functionDeclarations"] if d["name"] == "computer_action")
         self.assertIn("ONLY use when the user EXPLICITLY says PC/Laptop/Windows", comp_decl["description"])
 
-        self.assertEqual(extract_maps_search_query("Google Maps", "افتح جوجل ماب وسرش عن قصر الكبابجي"), "قصر الكبابجي")
-        ev, msg = asyncio.run(
-            exec_phone_screen_action(
+        ev, _ = asyncio.run(
+            exec_open_uri(
                 1001,
-                {"action": "run_task", "app_name": "Google Maps", "goal": "افتح جوجل ماب وسرش عن قصر الكبابجي"},
+                {"uri": "geo:0,0?q=قصر+الكبابجي", "package": "com.google.android.apps.maps"},
                 is_android=True,
             )
         )
         self.assertIsNotNone(ev)
         self.assertEqual(ev["action"], "android_local_exec")
-        self.assertEqual(ev["android_action"], "maps_search")
-        self.assertEqual(ev["params"]["query"], "قصر الكبابجي")
-        self.assertIn("قصر الكبابجي", msg)
+        self.assertEqual(ev["android_action"], "open_uri")
+        self.assertEqual(ev["params"]["uri"], "geo:0,0?q=قصر+الكبابجي")
+        self.assertEqual(ev["params"]["package"], "com.google.android.apps.maps")
+
+        ev_read, _ = asyncio.run(exec_phone_screen_action(1001, {"action": "read"}, is_android=True))
+        self.assertEqual(ev_read["action"], "android_local_exec")
+        self.assertEqual(ev_read["android_action"], "screen_read")
+
+        ev_auto, _ = asyncio.run(
+            exec_phone_screen_action(1001, {"action": "automate", "steps_json": '[{"type":"click","text":"بحث"}]'}, is_android=True)
+        )
+        self.assertEqual(ev_auto["action"], "android_local_exec")
+        self.assertEqual(ev_auto["android_action"], "screen_automate")
 
 
 if __name__ == "__main__":

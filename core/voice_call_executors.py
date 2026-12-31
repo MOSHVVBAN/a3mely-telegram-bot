@@ -78,6 +78,9 @@ async def exec_open_website(
     raw = str(args.get("url_or_name") or args.get("url") or "").strip()
     target = str(args.get("target") or "auto").strip().lower()
     browser = str(args.get("browser") or "").strip()
+    if re.match(r"^(?:geo|tel|sms|mailto|whatsapp|tg|spotify|market):", raw, re.I):
+        from core.voice_call_mobile import exec_open_uri
+        return await exec_open_uri(user_id, {"uri": raw, "target": target}, is_desktop=is_desktop, is_android=is_android)
     url, label = await resolve_call_url_smart(raw)
     if not url: return None, "يرجى تحديد اسم الموقع أو الرابط."
     if is_desktop and target in ("auto", "pc", "browser", "web", "here"):

@@ -30,11 +30,15 @@ _ACTIVE_TASK_USERS: set[int] = set()
 _STEERING_QUEUES: dict[int, list[str]] = {}
 _PROGRESS_EMITTERS: dict[int, Callable[[str], Awaitable[None]]] = {}
 _PC_LOCAL_RUNNERS: dict[int, Callable[[str, dict[str, Any], float], Awaitable[tuple[bool, str, dict[str, Any]]]]] = {}
+_PHONE_LOCAL_RUNNERS: dict[int, Callable[[str, dict[str, Any], float], Awaitable[tuple[bool, str]]]] = {}
 
 
 def register_pc_local_runner(user_id: int, fn: Callable[[str, dict[str, Any], float], Awaitable[tuple[bool, str, dict[str, Any]]]]) -> None:
     _PC_LOCAL_RUNNERS[int(user_id)] = fn
 def unregister_pc_local_runner(user_id: int) -> None: _PC_LOCAL_RUNNERS.pop(int(user_id), None)
+def register_phone_local_runner(user_id: int, fn: Callable[[str, dict[str, Any], float], Awaitable[tuple[bool, str]]]) -> None:
+    _PHONE_LOCAL_RUNNERS[int(user_id)] = fn
+def unregister_phone_local_runner(user_id: int) -> None: _PHONE_LOCAL_RUNNERS.pop(int(user_id), None)
 def register_progress_emitter(user_id: int, fn: Callable[[str], Awaitable[None]]) -> None: _PROGRESS_EMITTERS[int(user_id)] = fn
 def unregister_progress_emitter(user_id: int) -> None: _PROGRESS_EMITTERS.pop(int(user_id), None)
 def is_autonomous_task_active(user_id: int) -> bool:
@@ -89,6 +93,14 @@ async def run_autonomous_mobile_task(
     if not ok_q:
         return False, q_msg
     from phone.android_bridge import send_command_to_phone
+    local_ph = _PHONE_LOCAL_RUNNERS.get(int(user_id))
+
+    async def _phone_dispatch(uid: int, action: str, params: dict[str, Any], timeout_sec: float = 12.0) -> tuple[bool, str]:
+        if local_ph is not None:
+            ok_l, msg_l = await local_ph(action, params, min(timeout_sec, 4.0))
+            if ok_l or "انتهت مهلة" not in (msg_l or ""):
+                return ok_l, msg_l
+        return await send_command_to_phone(uid, action, params, timeout_sec=timeout_sec)
 
     trace = ControlTrace(platform="Android", goal=clean_goal)
     abort_ev = _fresh_abort_event(user_id)
@@ -98,7 +110,7 @@ async def run_autonomous_mobile_task(
         return await _run_autonomous_mobile_task_inner(
             user_id=user_id, clean_goal=clean_goal, app_name=app_name,
             max_steps=max_steps, budget_sec=budget_sec,
-            send_command_to_phone=send_command_to_phone,
+            send_command_to_phone=_phone_dispatch,
             trace=trace, abort_ev=abort_ev, history=history,
         )
     finally:

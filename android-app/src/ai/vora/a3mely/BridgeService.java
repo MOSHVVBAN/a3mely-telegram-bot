@@ -30,7 +30,7 @@ import java.util.Scanner;
 
 public class BridgeService extends Service {
     private static final String CH_ID = "a3mely_bridge_channel";
-    private static final int APP_VERSION_CODE = 95;
+    private static final int APP_VERSION_CODE = 96;
     private static volatile long lastUpdateCheckMs = 0L;
     public static final String ACTION_EMERGENCY_PEEK = "ai.vora.a3mely.ACTION_EMERGENCY_PEEK";
     private int peekTapCount = 0;
@@ -39,12 +39,15 @@ public class BridgeService extends Service {
     private static long volPeekFirstMs = 0L;
     private boolean lastNotifLocked = false;
     private volatile boolean running = false;
+    private volatile boolean sseConnected = false;
     private volatile long lastActivityMs = 0L;
     private volatile HttpURLConnection activeConn;
+    private volatile HttpURLConnection activeSseConn;
     private final java.util.LinkedHashSet<String> seenCmdIds = new java.util.LinkedHashSet<String>(128);
     private final java.util.concurrent.ExecutorService asyncNetExec =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private Thread pollThread;
+    private Thread sseThread;
     private PowerManager.WakeLock wakeLock;
     private ConnectivityManager.NetworkCallback networkCallback;
     private DeviceExecutor executor;
@@ -92,6 +95,8 @@ public class BridgeService extends Service {
         }
         if (!running) {
             running = true;
+            sseThread = new Thread(this::sseLoop, "A3melySseThread");
+            sseThread.start();
             pollThread = new Thread(this::pollLoop, "A3melyPollThread");
             pollThread.start();
             new Thread(this::focusLockGuardLoop, "A3melyFocusGuard").start();
@@ -229,8 +234,18 @@ public class BridgeService extends Service {
         } catch (Exception ignored) {
         }
         try {
+            HttpURLConnection sc = activeSseConn;
+            if (sc != null) sc.disconnect();
+        } catch (Exception ignored) {
+        }
+        try {
             Thread t = pollThread;
             if (t != null) t.interrupt();
+        } catch (Exception ignored) {
+        }
+        try {
+            Thread st = sseThread;
+            if (st != null) st.interrupt();
         } catch (Exception ignored) {
         }
     }
@@ -318,6 +333,77 @@ public class BridgeService extends Service {
         }
     }
 
+    private void sseLoop() {
+        int errStreak = 0;
+        while (running) {
+            String token = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                    .getString("device_token", "");
+            if (token.isEmpty()) {
+                sseConnected = false;
+                sleepMs(4000);
+                continue;
+            }
+            if (!isNetworkAvailable()) {
+                sseConnected = false;
+                sleepMs(6000);
+                continue;
+            }
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(MainActivity.SERVER_URL + "/devices/" + token + "/cmds.json");
+                conn = (HttpURLConnection) url.openConnection();
+                activeSseConn = conn;
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("Accept", "text/event-stream");
+                conn.setRequestProperty("Cache-Control", "no-cache");
+                conn.setConnectTimeout(10_000);
+                conn.setReadTimeout(70_000);
+
+                int status = conn.getResponseCode();
+                if (status == 200) {
+                    errStreak = 0;
+                    sseConnected = true;
+                    java.io.BufferedReader br = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(conn.getInputStream(), "UTF-8"));
+                    try {
+                        String currentEvent = "";
+                        String line;
+                        while (running && (line = br.readLine()) != null) {
+                            if (line.startsWith("event:")) {
+                                currentEvent = line.substring(6).trim();
+                            } else if (line.startsWith("data:")) {
+                                String payload = line.substring(5).trim();
+                                if ("put".equals(currentEvent) || "patch".equals(currentEvent)) {
+                                    if (!payload.isEmpty() && !"null".equals(payload)) {
+                                        handleFirebaseEvent(token, payload);
+                                    }
+                                } else if ("cancel".equals(currentEvent) || "auth_revoked".equals(currentEvent)) {
+                                    break;
+                                }
+                            }
+                        }
+                    } finally {
+                        try { br.close(); } catch (Exception ignored) {}
+                    }
+                } else {
+                    errStreak = Math.min(errStreak + 1, 4);
+                }
+            } catch (Exception ignored) {
+                errStreak = Math.min(errStreak + 1, 4);
+            } finally {
+                sseConnected = false;
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Exception ignored) {}
+                }
+                activeSseConn = null;
+            }
+            if (running) {
+                long backoffMs = errStreak == 0 ? 1500L : Math.min(15_000L, 1500L << (errStreak - 1));
+                sleepMs(backoffMs);
+            }
+        }
+    }
+
     private void pollLoop() {
         long lastHeartbeatMs = 0L;
         int consecutiveErrors = 0;
@@ -379,7 +465,7 @@ public class BridgeService extends Service {
                             }
                         }
                     }
-                    sleepMs(computeAdaptivePollIntervalMs());
+                    sleepMs(sseConnected ? 30_000L : computeAdaptivePollIntervalMs());
                     maybeCheckAppUpdateAsync();
                 } else {
                     consecutiveErrors = Math.min(consecutiveErrors + 1, 4);
@@ -404,12 +490,18 @@ public class BridgeService extends Service {
     private void handleFirebaseEvent(String token, String eventJson) {
         try {
             JSONObject ev = new JSONObject(eventJson);
+            String path = ev.optString("path", "/");
             Object dataObj = ev.opt("data");
             if (dataObj == null || dataObj == JSONObject.NULL) return;
             if (dataObj instanceof JSONObject) {
+                lastActivityMs = System.currentTimeMillis();
+                pulseWakeLock(25_000L);
                 JSONObject obj = (JSONObject) dataObj;
-                if (obj.has("cmd_id") && obj.has("action")) {
-                    executeAndReply(token, obj);
+                if (obj.has("action")) {
+                    if (!obj.has("cmd_id") && path.length() > 1) {
+                        obj.put("cmd_id", path.substring(1).split("/")[0]);
+                    }
+                    if (obj.has("cmd_id")) executeAndReply(token, obj);
                 } else {
                     java.util.Iterator<String> keys = obj.keys();
                     while (keys.hasNext()) {

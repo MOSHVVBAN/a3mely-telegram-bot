@@ -126,28 +126,33 @@ def build_voice_call_router() -> APIRouter:
             "suppress_audio": False, "last_user_wants_voice": False, "call_mode": init_mode,
         }
         from core.autonomous_device_executor import (
-            register_pc_local_runner, register_progress_emitter,
-            unregister_pc_local_runner, unregister_progress_emitter,
+            register_pc_local_runner, register_phone_local_runner, register_progress_emitter,
+            unregister_pc_local_runner, unregister_phone_local_runner, unregister_progress_emitter,
         )
         async def _emit_ws_progress(txt: str) -> None:
             await websocket.send_json({"type": "call_progress", "text": txt})
         register_progress_emitter(uid, _emit_ws_progress)
+        loc_seq = 0
         if is_desktop:
-            pc_exec_seq = 0
             async def _ws_local_pc_runner(pc_act: str, params: dict[str, Any], wait_sec: float = 10.0) -> tuple[bool, str, dict[str, Any]]:
-                nonlocal pc_exec_seq
-                pc_exec_seq += 1
-                eid = f"auto_{pc_exec_seq}_{int(time.monotonic() * 1000)}"
-                fut = asyncio.get_running_loop().create_future()
-                pending_local_exec[eid] = fut
-                tracer.mark_local_dispatch(eid)
+                nonlocal loc_seq
+                loc_seq += 1; eid = f"auto_{loc_seq}_{int(time.monotonic() * 1000)}"
+                fut = asyncio.get_running_loop().create_future(); pending_local_exec[eid] = fut; tracer.mark_local_dispatch(eid)
                 await websocket.send_json({"type": "call_action", "action": "pc_local_exec", "pc_action": pc_act, "params": params, "label": pc_act, "exec_id": eid})
-                try:
-                    return await asyncio.wait_for(fut, timeout=wait_sec)
-                except Exception:
-                    pending_local_exec.pop(eid, None)
-                    return False, "انتهت مهلة التنفيذ المحلي على الكمبيوتر.", {}
+                try: return await asyncio.wait_for(fut, timeout=wait_sec)
+                except Exception: pending_local_exec.pop(eid, None); return False, "انتهت مهلة التنفيذ المحلي على الكمبيوتر.", {}
             register_pc_local_runner(uid, _ws_local_pc_runner)
+        if is_android:
+            async def _ws_local_ph_runner(ph_act: str, params: dict[str, Any], wait_sec: float = 4.0) -> tuple[bool, str]:
+                nonlocal loc_seq
+                loc_seq += 1; eid = f"autoph_{loc_seq}_{int(time.monotonic() * 1000)}"
+                fut = asyncio.get_running_loop().create_future(); pending_local_exec[eid] = fut; tracer.mark_local_dispatch(eid)
+                await websocket.send_json({"type": "call_action", "action": "android_local_exec", "android_action": ph_act, "params": params, "label": ph_act, "exec_id": eid})
+                try:
+                    ok_l, msg_l, _ = await asyncio.wait_for(fut, timeout=wait_sec)
+                    return ok_l, msg_l
+                except Exception: pending_local_exec.pop(eid, None); return False, "انتهت مهلة التنفيذ المحلي على الموبايل."
+            register_phone_local_runner(uid, _ws_local_ph_runner)
         session_deadline = time.monotonic() + VOICE_CALL_MAX_SECONDS
         silent_retries = 0
         max_silent_retries = 6
@@ -393,11 +398,7 @@ def build_voice_call_router() -> APIRouter:
                                 if tool_resp:
                                     tool_names = [str(fc.get("name") or "") for fc in fn_calls]
                                     all_control = bool(tool_names) and all(n not in _INFO_SPEAKING_TOOLS for n in tool_names)
-                                    failed_msgs = [
-                                        str((fr.get("response") or {}).get("result") or "")
-                                        for fr in fn_resps
-                                        if any(w in str((fr.get("response") or {}).get("result") or "") for w in ("فشل", "تعذر", "غير موجود", "غير مربوط", "غير معروف", "not allowed"))
-                                    ]
+                                    failed_msgs = [str((fr.get("response") or {}).get("result") or "") for fr in fn_resps if any(w in str((fr.get("response") or {}).get("result") or "") for w in ("فشل", "تعذر", "غير موجود", "غير مربوط", "غير معروف", "not allowed"))]
                                     if failed_msgs:
                                         await websocket.send_json({"type": "call_feedback", "ok": False, "message": failed_msgs[0][:160]})
                                     elif all_control:
@@ -428,21 +429,16 @@ def build_voice_call_router() -> APIRouter:
                     code = getattr(exc, "code", None) or getattr(getattr(exc, "rcvd", None), "code", None)
                     logger.warning("voice_call gemini_to_client ended (model=%s, code=%s): %s", model_name, code, exc)
                     if code == 1007:
-                        session_state["handle"] = ""
-                        session_state["handle_model"] = ""
-                        session_state["enable_compression"] = False
+                        session_state["handle"] = ""; session_state["handle_model"] = ""; session_state["enable_compression"] = False
                     elif code == 1008:
-                        session_state["handle"] = ""
-                        session_state["handle_model"] = ""
+                        session_state["handle"] = ""; session_state["handle_model"] = ""
                     if got_ready and not client_closed and code in (1000, 1001, 1006, 1007, 1008, 1011, 1012, 1013, None):
                         transient_drop = True
 
-            t1 = asyncio.create_task(_client_to_gemini())
-            t2 = asyncio.create_task(_gemini_to_client())
+            t1 = asyncio.create_task(_client_to_gemini()); t2 = asyncio.create_task(_gemini_to_client())
             try:
                 _, pending = await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
-                for p in pending:
-                    p.cancel()
+                for p in pending: p.cancel()
                 await asyncio.gather(*pending, return_exceptions=True)
             finally:
                 tracer.reset_context(trace_tok)
@@ -490,6 +486,7 @@ def build_voice_call_router() -> APIRouter:
 
         unregister_progress_emitter(uid)
         unregister_pc_local_runner(uid)
+        unregister_phone_local_runner(uid)
         try: await websocket.close()
         except Exception: pass
 

@@ -25,6 +25,19 @@ logger = logging.getLogger("a3mely.voice_call_tools")
 
 VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
     {
+        "name": "open_uri",
+        "description": "Open ANY universal Deep Link or Android Intent URI directly (geo:0,0?q=..., tel:..., sms:..., mailto:..., https://wa.me/..., https://www.youtube.com/results?search_query=..., spotify:search:..., market://...) with optional target app package.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "uri": {"type": "STRING", "description": "Full URI/Deep Link (e.g. 'geo:0,0?q=قصر+الكبابجي', 'tel:01012345678', 'https://wa.me/2010...')."},
+                "package": {"type": "STRING", "description": "Optional Android package name (e.g. 'com.google.android.apps.maps', 'com.whatsapp')."},
+                "target": {"type": "STRING", "enum": ["auto", "phone", "pc", "browser"]},
+            },
+            "required": ["uri"],
+        },
+    },
+    {
         "name": "open_website",
         "description": (
             "Open any website, URL, or online service immediately in the browser or on the user's PC/Phone. "
@@ -270,36 +283,27 @@ async def _run_single_tool(
     t0 = time.monotonic()
 
     try:
-        if name == "open_website":
+        if name == "open_uri":
+            from core.voice_call_mobile import exec_open_uri
+            client_ev, result_text = await exec_open_uri(user_id, args, is_desktop=is_desktop, is_android=is_android)
+        elif name == "open_website":
             kw = {"is_desktop": True} if is_desktop else ({"is_android": True} if is_android else {})
             client_ev, result_text = await exec_open_website(user_id, args, **kw)
         elif name == "open_app":
             kw = {"is_desktop": True} if is_desktop else ({"is_android": True} if is_android else {})
             client_ev, result_text = await exec_open_app(user_id, args, **kw)
         elif name == "open_file_or_project":
-            q_name = str(args.get("name") or "").strip()
-            a_name = str(args.get("app_name") or "").strip()
+            q_name, a_name = str(args.get("name") or "").strip(), str(args.get("app_name") or "").strip()
             if is_desktop:
-                client_ev = {
-                    "type": "call_action",
-                    "action": "pc_local_exec",
-                    "pc_action": "file_open",
-                    "params": {"query": q_name, "app_name": a_name},
-                    "label": f"فتح {q_name}",
-                }
+                client_ev = {"type": "call_action", "action": "pc_local_exec", "pc_action": "file_open", "params": {"query": q_name, "app_name": a_name}, "label": f"فتح {q_name}"}
                 result_text = f"تم فتح {q_name}."
             else:
                 from pc.pc_bridge import send_command_to_pc
-
                 ok, msg, _ = await send_command_to_pc(user_id, "file_open", {"query": q_name, "app_name": a_name}, timeout_sec=10.0)
                 client_ev = {"type": "call_action", "action": "badge", "label": f"تم فتح {q_name}"} if ok else None
                 result_text = msg or f"تم فتح {q_name}."
         elif name == "play_media_or_video":
-            client_ev, result_text = (
-                await exec_play_media(user_id, args, is_desktop=True)
-                if is_desktop
-                else await exec_play_media(user_id, args)
-            )
+            client_ev, result_text = await exec_play_media(user_id, args, is_desktop=True) if is_desktop else await exec_play_media(user_id, args)
         elif name == "manage_alarm_or_timer":
             client_ev, result_text = await exec_alarm_or_timer(user_id, args, is_desktop=is_desktop, is_android=is_android)
         elif name == "manage_tasks_and_notes":
@@ -352,17 +356,10 @@ async def _run_single_tool(
                     result_text = msg or f"تم تنفيذ {lbl}."
         elif name == "see_screen":
             if is_desktop:
-                client_ev = {
-                    "type": "call_action",
-                    "action": "pc_local_exec",
-                    "pc_action": "capture_screen",
-                    "params": {},
-                    "label": "رؤية الشاشة",
-                }
+                client_ev = {"type": "call_action", "action": "pc_local_exec", "pc_action": "capture_screen", "params": {}, "label": "رؤية الشاشة"}
                 result_text = "تم التقاط الشاشة."
             else:
                 from pc.pc_bridge import send_command_to_pc
-
                 ok, msg, _ = await send_command_to_pc(user_id, "capture_screen", {}, timeout_sec=10.0)
                 client_ev = {"type": "call_action", "action": "badge", "label": "رؤية الشاشة"} if ok else None
                 result_text = msg or "تم التقاط الشاشة."
