@@ -131,7 +131,7 @@ def isolate_ltr_in_html(html_body: str) -> str:
             out.append(part)
             continue
         wrapped = _LTR_RUN_RE.sub(
-            lambda m: f'<span dir="ltr" style="unicode-bidi:isolate;display:inline-block;">{m.group(0)}</span>',
+            lambda m: f'<span dir="ltr" style="unicode-bidi:embed;display:inline-block;">{m.group(0)}</span>',
             part,
         )
         out.append(wrapped)

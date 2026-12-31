@@ -114,7 +114,7 @@ for _quiet_logger in (
     "huggingface_hub.utils._http",
     "transformers",
     "urllib3",
-    "primp",
+    "primp", "google_genai.types",
 ):
     logging.getLogger(_quiet_logger).setLevel(logging.ERROR)
 

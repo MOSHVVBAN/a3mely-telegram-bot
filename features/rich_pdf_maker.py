@@ -198,7 +198,7 @@ ul, ol { margin: 4px 0 10px 0; padding-right: 20px; }
 li { margin-bottom: 4.5px; line-height: 1.65; }
 code {
   direction: ltr;
-  unicode-bidi: isolate;
+  unicode-bidi: embed;
   background: #f1f5f9;
   color: #0f172a;
   border: 1px solid #e2e8f0;
@@ -317,7 +317,7 @@ hr { border: none; border-top: 1px solid #e2e8f0; margin: 8px 0; }
 }
 .pdf-math-inline {
   direction: ltr;
-  unicode-bidi: isolate;
+  unicode-bidi: embed;
   display: inline-block;
   font-family: 'DejaVu Sans', serif;
   padding: 0 2px;
