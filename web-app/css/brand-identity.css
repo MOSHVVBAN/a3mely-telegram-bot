@@ -195,78 +195,70 @@
   width: 34px !important;
   height: 34px !important;
   border-radius: 10px !important;
-  border: 1px solid var(--border) !important;
-  background: var(--bg-surface) !important;
+  border: 1px solid var(--border-subtle) !important;
+  background: var(--surface) !important;
   color: var(--text-secondary) !important;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  box-shadow: none !important;
+  transition: background var(--ease-smooth), border-color var(--ease-smooth), color var(--ease-smooth) !important;
 }
 
 .hdr-dev-pill:hover,
 #share-chat-btn:hover {
   border-color: var(--border-strong) !important;
   color: var(--text-primary) !important;
-  background: var(--bg-hover) !important;
+  background: var(--surface-hover) !important;
 }
 
 .hdr-dev-pill.is-online {
-  border-color: rgba(20, 184, 166, 0.42) !important;
+  border-color: var(--border-subtle) !important;
   color: var(--text-primary) !important;
 }
 
 .vc-header-btn,
 .study-header-btn {
   height: 34px !important;
-  padding: 0 13px !important;
+  padding: 0 12px !important;
   border-radius: 10px !important;
-  font-size: 12.5px !important;
-  font-weight: 700 !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
   gap: 6px !important;
   line-height: 1 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s ease, border-color 0.14s ease !important;
-}
-
-.vc-header-btn {
-  background: var(--brand-blue) !important;
-  color: var(--brand-on-primary) !important;
-  border: 1px solid transparent !important;
-}
-
-.vc-header-btn:hover {
-  background: var(--brand-blue-hover) !important;
-}
-
-.study-header-btn {
-  background: var(--bg-surface) !important;
+  background: var(--surface) !important;
   color: var(--text-primary) !important;
-  border: 1px solid var(--border-strong) !important;
+  border: 1px solid var(--border-subtle) !important;
+  box-shadow: none !important;
+  transition: background var(--ease-smooth), border-color var(--ease-smooth), color var(--ease-smooth) !important;
 }
 
-.study-header-btn .sr-call-ico {
-  color: var(--brand-teal);
-}
-
-.study-header-btn:hover {
-  background: var(--bg-hover) !important;
+.vc-header-btn:hover,
+.study-header-btn:hover,
+[data-theme="dark"] .vc-header-btn:hover,
+[data-theme="dark"] .study-header-btn:hover {
+  background: var(--surface-hover) !important;
   border-color: var(--border-strong) !important;
   color: var(--text-primary) !important;
 }
 
-[data-theme="dark"] .study-header-btn {
-  background: var(--bg-subtle) !important;
-  color: var(--text-primary) !important;
-  border-color: var(--border) !important;
+.vc-header-btn .vc-ico,
+.study-header-btn .sr-call-ico,
+.hdr-dev-pill .ico,
+#share-chat-btn .ico {
+  width: 16px !important;
+  height: 16px !important;
+  stroke-width: 1.75 !important;
+  color: currentColor !important;
 }
 
-[data-theme="dark"] .study-header-btn .sr-call-ico {
-  color: var(--brand-teal);
-}
-
-[data-theme="dark"] .study-header-btn:hover {
-  background: var(--bg-hover) !important;
+[data-theme="dark"] .vc-header-btn,
+[data-theme="dark"] .study-header-btn,
+[data-theme="dark"] .hdr-dev-pill,
+[data-theme="dark"] #share-chat-btn {
+  background: var(--surface) !important;
   color: var(--text-primary) !important;
+  border-color: var(--border-subtle) !important;
 }
 
 /* 4. Wide Horizontal Hero Greeting & Compact Composer */

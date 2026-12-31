@@ -12,27 +12,27 @@
     },
     {
       "source": "/features",
-      "destination": "/about.html"
+      "destination": "/about"
     },
     {
       "source": "/c/:id*",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
       "source": "/settings",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
       "source": "/settings/:tab*",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
       "source": "/study",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
       "source": "/s/:id*",
-      "destination": "/index.html"
+      "destination": "/"
     }
   ],
   "headers": [
