@@ -395,6 +395,7 @@ def _render_weasyprint_pdf(full_text: str, title: str) -> bytes | None:
         import markdown
         from weasyprint import HTML
 
+        from features.diagram_renderer import DIAGRAM_CSS, render_diagrams_in_text
         from features.pdf_markdown_normalizer import (
             apply_auto_paragraph_bidi,
             isolate_ltr_in_html,
@@ -403,16 +404,11 @@ def _render_weasyprint_pdf(full_text: str, title: str) -> bytes | None:
             split_inline_bullets,
         )
 
-        cleaned_text = split_inline_bullets(render_latex_math_in_markdown(full_text))
+        # Render ```plantuml, ```mermaid, ```dot/graphviz, and ```svg blocks BEFORE Markdown conversion
+        diagram_text, _ = render_diagrams_in_text(full_text)
+        cleaned_text = split_inline_bullets(render_latex_math_in_markdown(diagram_text))
         cleaned_text = _clean_latex_symbols(cleaned_text)
         cleaned_text = normalize_pipe_lists_to_markdown_tables(cleaned_text)
-        # Unwrap ```svg ... ``` code fences so WeasyPrint renders inline <svg> as real vector diagrams!
-        cleaned_text = re.sub(
-            r"```(?:svg|xml|html)?\s*\n?(<svg[\s\S]*?</svg>)\s*\n?```",
-            r"\n\1\n",
-            cleaned_text,
-            flags=re.IGNORECASE,
-        )
 
         # Pre-format special Arabic callout lines & ensure blank line before Markdown tables
         processed_lines: list[str] = []
@@ -446,7 +442,7 @@ def _render_weasyprint_pdf(full_text: str, title: str) -> bytes | None:
         banner_html = "" if has_top_h1 else f'<div class="hero-banner">{html_lib.escape(_clean_latex_symbols(title))}</div>'
         full_html = (
             f'<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
-            f"<style>{_STUDY_PDF_CSS}</style></head><body>"
+            f"<style>{_STUDY_PDF_CSS}\n{DIAGRAM_CSS}</style></head><body>"
             f"{banner_html}{html_body}</body></html>"
         )
         return HTML(string=full_html).write_pdf()

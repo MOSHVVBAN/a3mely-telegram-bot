@@ -285,7 +285,7 @@ STRICT QUALITY BAR:
    - `.callout` and `.callout.warn` boxes for core principles & key notes
    - `.timeline-item` (with `.timeline-badge`) for chronological history, stages, or step-by-step plans
    - `.two-col` with two `.col-card` boxes where comparisons help
-   - **NEVER output `<svg>` elements containing Arabic text** (WeasyPrint breaks Arabic ligatures inside SVG `<text>`!). Use clean HTML/CSS layouts (`.stat-grid`, `.timeline-item`, `.two-col`, `<table>`, `.callout`) for ALL diagrams, charts, and timelines instead — Arabic renders flawlessly in HTML!
+   - **Real Technical Diagrams (UML, Use Case, Class, Sequence, ERD, DFD, Flowcharts):** Whenever a diagram helps, emit a fenced ```plantuml, ```mermaid, or ```dot code block directly in your output — our renderer automatically converts it via Kroki into a crisp embedded diagram image! (Avoid raw `<svg>` containing Arabic text because WeasyPrint disconnects Arabic ligatures inside SVG `<text>`.)
 4. Language: Write in fluent, polished Modern Standard Arabic (or English if requested in English).
 5. Output ONLY valid, closed HTML fragment tags."""
 
@@ -408,15 +408,17 @@ def _generate_editorial_html_sync(title: str, user_request: str, draft_text: str
 
 def _render_weasyprint_sync(title: str, body_html: str, is_rtl: bool = True) -> bytes:
     from weasyprint import HTML
+    from features.diagram_renderer import DIAGRAM_CSS, render_diagrams_in_text
 
-    theme = _pick_theme(f"{title} {body_html[:600]}")
-    css = _build_css(title, theme, is_rtl)
+    body_with_diagrams, _ = render_diagrams_in_text(body_html)
+    theme = _pick_theme(f"{title} {body_with_diagrams[:600]}")
+    css = _build_css(title, theme, is_rtl) + "\n" + DIAGRAM_CSS
     dir_attr = "rtl" if is_rtl else "ltr"
     lang = "ar" if is_rtl else "en"
     full_html = (
         f'<!DOCTYPE html><html lang="{lang}" dir="{dir_attr}">'
         f'<head><meta charset="utf-8"><title>{title}</title><style>{css}</style></head>'
-        f"<body>{body_html}</body></html>"
+        f"<body>{body_with_diagrams}</body></html>"
     )
     return HTML(string=full_html).write_pdf()
 

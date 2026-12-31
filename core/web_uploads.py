@@ -102,3 +102,68 @@ def get_web_upload(file_id: str, user_id: int) -> tuple[str, str, bytes] | None:
         return fname, fmime, raw
     except Exception:
         return None
+
+
+# Per-thread uploaded document memory so follow-up messages can access ALL previously
+# uploaded files in the same conversation (e.g. 6+ lectures uploaded across multiple turns).
+_THREAD_DOCS_TTL_SEC = 3 * 3600
+_MAX_DOCS_PER_THREAD = 12
+_MAX_THREADS_CACHED = 80
+# (user_id, thread_id) -> list[{"filename": str, "text": str, "ts": float}]
+_THREAD_DOCS: dict[tuple[int, str], list[dict[str, Any]]] = {}
+
+
+def remember_thread_document(user_id: int, thread_id: str, filename: str, extracted_text: str) -> None:
+    """Remember extracted text of an uploaded document for follow-up turns in the same thread."""
+    clean_text = (extracted_text or "").strip()
+    if not clean_text:
+        return
+    tid = (thread_id or "default").strip()[:64] or "default"
+    fname = (filename or "document").strip()[:120]
+    now = time.time()
+    key = (int(user_id), tid)
+
+    # Evict expired threads
+    for k in list(_THREAD_DOCS.keys()):
+        docs = [d for d in _THREAD_DOCS[k] if (now - float(d.get("ts", 0))) < _THREAD_DOCS_TTL_SEC]
+        if docs:
+            _THREAD_DOCS[k] = docs
+        else:
+            _THREAD_DOCS.pop(k, None)
+    if key not in _THREAD_DOCS and len(_THREAD_DOCS) >= _MAX_THREADS_CACHED:
+        oldest_k = min(_THREAD_DOCS.items(), key=lambda kv: kv[1][-1]["ts"])[0]
+        _THREAD_DOCS.pop(oldest_k, None)
+
+    bucket = _THREAD_DOCS.setdefault(key, [])
+    # Deduplicate by filename (update in place if re-uploaded)
+    bucket = [d for d in bucket if d.get("filename") != fname]
+    bucket.append({"filename": fname, "text": clean_text[:16000], "ts": now})
+    _THREAD_DOCS[key] = bucket[-_MAX_DOCS_PER_THREAD:]
+
+
+def list_thread_documents(user_id: int, thread_id: str) -> list[dict[str, Any]]:
+    tid = (thread_id or "default").strip()[:64] or "default"
+    now = time.time()
+    docs = _THREAD_DOCS.get((int(user_id), tid), [])
+    return [d for d in docs if (now - float(d.get("ts", 0))) < _THREAD_DOCS_TTL_SEC]
+
+
+def get_thread_documents_context(
+    user_id: int,
+    thread_id: str,
+    *,
+    exclude_filenames: set[str] | None = None,
+    max_total_chars: int = 24000,
+) -> str:
+    """Return a compact, structured context block of all earlier uploaded documents in this thread."""
+    docs = list_thread_documents(user_id, thread_id)
+    if exclude_filenames:
+        docs = [d for d in docs if d.get("filename") not in exclude_filenames]
+    if not docs:
+        return ""
+    per_doc_cap = max(2000, max_total_chars // len(docs))
+    parts: list[str] = [f"[ملفات مرفوعة سابقاً في هذه المحادثة ({len(docs)} ملف):]"]
+    for idx, d in enumerate(docs, 1):
+        txt = str(d.get("text") or "")[:per_doc_cap]
+        parts.append(f"--- ملف سابق {idx}: {d.get('filename', 'document')} ---\n{txt}")
+    return "\n\n".join(parts)

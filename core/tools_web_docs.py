@@ -387,6 +387,7 @@ def build_web_and_doc_tools(
 - Otherwise:
   - For `file_format='docx'` (or `'word'`): pass rich, well-researched, comprehensive Markdown text (`#`, `##`, `###`, `- ` ONE bullet per line, `**bold**`) in `content_or_table_json` — write thorough multi-section content (NOT a tiny 5-line summary!).
   - For `file_format='pdf'`: pass rich, thorough, well-structured report/summary text in `content_or_table_json` (NEVER cram multiple `•` bullets onto one line; put every `- ` bullet on its own line!). For ANY schedule, comparison, or tabular data (e.g. exam schedules, products, prices), ALWAYS format it as a clean Markdown table (`| Col1 | Col2 | Col3 |` with `|---|---|---|` header) so it renders as a real styled grid!
+    - **REAL UML / ERD / DFD / Flowchart Diagrams ARE SUPPORTED!** You can draw real diagrams (Use Case, Class, Sequence, Activity, State, Component, Deployment, ERD, DFD, Flowcharts) directly inside any PDF by embedding fenced ```plantuml, ```mermaid, or ```dot code blocks inside `content_or_table_json` — this tool automatically renders them into crisp embedded images inside the PDF! NEVER apologize or say PDFs only support text/tables.
   - For `file_format='xlsx'`: pass JSON string `{"headers": ["Col1", "Col2"], "rows": [["A", 100]], "sum_col": 2}` in `content_or_table_json`."""
         _mark(
             "generate_excel_or_pdf_file",
@@ -500,11 +501,16 @@ def build_web_and_doc_tools(
             else:
                 body_text = recent_long
 
+        from features.diagram_renderer import get_last_diagram_report, has_diagram_blocks, inspect_pdf_bytes
+
         resolved_title = (title or "").strip() or "مستند اعملي"
         raw_pdf: bytes | None = None
+        has_explicit_diagrams = has_diagram_blocks(body_text)
+        get_last_diagram_report(reset=True)
         is_new_editorial_pdf = (
             not use_recent_user_text
             and not export_user_expenses
+            and not has_explicit_diagrams
             and not is_pdf_transform_or_edit_request(user_message)
             and len(body_text) < 4000
         )
@@ -521,7 +527,7 @@ def build_web_and_doc_tools(
                 raw_pdf, resolved_title = await build_full_lecture_pdf_bytes(
                     body_text,
                     title=title or None,
-                    allow_ai_structuring=bool(use_recent_user_text or len(body_text) >= 1200),
+                    allow_ai_structuring=bool(not has_explicit_diagrams and (use_recent_user_text or len(body_text) >= 1200)),
                 )
             except Exception:
                 raw_pdf = await asyncio.to_thread(build_arabic_pdf_bytes, resolved_title, [body_text])
@@ -532,7 +538,10 @@ def build_web_and_doc_tools(
             doc = BufferedInputFile(raw_pdf, filename=pdf_name)
             await bot.send_document(chat_id=chat_id, document=doc, caption=f"📄 {resolved_title}")
         _sent_doc_formats.add("pdf")
-        return "PDF (.pdf) file generated and sent!"
+        pdf_meta = inspect_pdf_bytes(raw_pdf)
+        diag_rep = get_last_diagram_report(reset=True)
+        diag_note = f", {diag_rep.to_summary()}" if diag_rep and diag_rep.total_blocks else ""
+        return f"PDF (.pdf) file generated and sent! (Pages: {pdf_meta['pages']}, Size: {pdf_meta['size_kb']} KB{diag_note})"
 
     async def edit_or_rewrite_recent_pdf(
         action: str,
@@ -547,7 +556,7 @@ def build_web_and_doc_tools(
   - `'rewrite_style'` — rewrite 100% of the PDF content in the requested style (e.g. Egyptian Arabic / 'بطريقتي' / 'بالمصري') while keeping all headings & technical English terms.
   - `'add_section'` — append a new structured section to the existing full PDF.
   - `'edit'` — apply a targeted modification while preserving the rest of the PDF.
-- `instruction`: User's editing or style instruction (e.g. 'اكتب الكلام بالعامية المصرية بطريقتي').
+- `instruction`: User's editing or style instruction (e.g. 'اكتب الكلام بالعامية المصرية بطريقتي' or adding/fixing ```plantuml / ```mermaid UML, ERD, DFD, Flowchart diagrams — automatically rendered as crisp embedded diagrams!).
 - `target_snippet`: The exact or approximate heading/text of the part to remove or edit."""
         _mark(
             "edit_or_rewrite_recent_pdf",
@@ -591,7 +600,10 @@ def build_web_and_doc_tools(
             if new_title.strip() or not active_doc.get("filename") or active_doc.get("filename") in ("a3mely_document.pdf", "A3MELY_Lecture.pdf")
             else active_doc["filename"]
         )
-        # allow_ai_structuring=False guarantees our Egyptian rewrite / surgical deletion is NOT overwritten!
+        from features.diagram_renderer import get_last_diagram_report, inspect_pdf_bytes
+
+        get_last_diagram_report(reset=True)
+        # allow_ai_structuring=False guarantees our Egyptian rewrite / surgical deletion / diagram code is NOT overwritten!
         try:
             raw_pdf, resolved_title = await build_full_lecture_pdf_bytes(
                 updated_text,
@@ -609,7 +621,14 @@ def build_web_and_doc_tools(
                 document=doc,
                 caption=f"📄 {resolved_title}\n{status_note} ✅",
             )
-        return f"PDF_UPDATED_AND_SENT: {status_note} (preserved {len(updated_text):,} chars from {len(active_doc['content']):,} chars)"
+        pdf_meta = inspect_pdf_bytes(raw_pdf)
+        diag_rep = get_last_diagram_report(reset=True)
+        diag_note = f", {diag_rep.to_summary()}" if diag_rep and diag_rep.total_blocks else ""
+        return (
+            f"PDF_UPDATED_AND_SENT: {status_note} "
+            f"(Pages: {pdf_meta['pages']}, Size: {pdf_meta['size_kb']} KB{diag_note}, "
+            f"preserved {len(updated_text):,} chars from {len(active_doc['content']):,} chars)"
+        )
 
     return [
         schedule_google_meet,

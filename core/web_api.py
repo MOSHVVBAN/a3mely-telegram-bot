@@ -106,7 +106,7 @@ async def prepare_web_chat_turn(req: ChatRequest, auth_uid: int) -> dict[str, An
     validate_base64_limit(req.audio_base64)
 
     from core.web_file_parser import extract_uploaded_file_for_agent
-    from core.web_uploads import get_web_upload
+    from core.web_uploads import get_thread_documents_context, get_web_upload, remember_thread_document
 
     msg = (req.message or "").strip()
     uploaded_b64 = req.file_base64 or req.image_base64
@@ -138,6 +138,7 @@ async def prepare_web_chat_turn(req: ChatRequest, auth_uid: int) -> dict[str, An
                 media_bytes = m_bytes
                 media_mime = m_mime
             if extracted_txt:
+                remember_thread_document(auth_uid, req.thread_id or "default", clean_name, extracted_txt)
                 trimmed = extracted_txt[:per_file_cap]
                 if len(preuploads) == 1:
                     try:
@@ -175,6 +176,7 @@ async def prepare_web_chat_turn(req: ChatRequest, auth_uid: int) -> dict[str, An
                 raw_bytes, filename=fname, mime=fmime
             )
             if extracted_txt:
+                remember_thread_document(auth_uid, req.thread_id or "default", fname or "document.pdf", extracted_txt)
                 try:
                     from features.pdf_editor import save_active_pdf_doc
 
@@ -204,6 +206,17 @@ async def prepare_web_chat_turn(req: ChatRequest, auth_uid: int) -> dict[str, An
                 media_mime = (req.audio_mime or "audio/webm").split(";")[0].strip()
         except Exception:
             media_bytes = None
+
+    # Inject earlier uploaded thread documents (e.g., 6 lectures uploaded across turns) so follow-ups never lose them
+    current_upload_names = {lbl for lbl in attached_label.split(" + ") if lbl}
+    prev_docs_ctx = get_thread_documents_context(
+        auth_uid,
+        req.thread_id or "default",
+        exclude_filenames=current_upload_names,
+        max_total_chars=18000 if preuploads else 24000,
+    )
+    if prev_docs_ctx:
+        msg = f"{msg}\n\n{prev_docs_ctx}".strip()
 
     return {
         "msg": msg,
