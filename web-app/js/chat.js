@@ -35,6 +35,7 @@ import {
 import {
   appendBubble,
   applyReactionToBubble,
+  attachVideoBadgesToBubble,
   configureBubbleHooks,
   renderFriendlyErrorBubble,
   renderWelcomeAndHistory,
@@ -166,6 +167,10 @@ async function runStreamingTurn({ payload, thinkingBubble, thinkingCtx, userBubb
       setThreadTitle(targetTid, ev.title);
       if (isViewingThread(targetTid)) {
         updateDocumentTitle({ name: 'chat', threadId: targetTid }, ev.title);
+      }
+    } else if (ev.type === 'video_ready' && Array.isArray(ev.videos) && ev.videos.length) {
+      if (userBubble?.isConnected && isViewingThread(originThreadId)) {
+        attachVideoBadgesToBubble(userBubble, ev.videos);
       }
     } else if (ev.type === 'status' && (ev.label || ev.text)) {
       stopThinking?.pushStep?.(ev.label || ev.text);

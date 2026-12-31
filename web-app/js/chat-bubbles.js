@@ -231,6 +231,26 @@ export function renderWelcomeAndHistory(messages = []) {
   });
 }
 
+export function attachVideoBadgesToBubble(bubble, videos = []) {
+  if (!bubble || !Array.isArray(videos) || !videos.length) return;
+  let host = bubble.querySelector('.video-badges-row');
+  if (!host) {
+    host = document.createElement('div');
+    host.className = 'video-badges-row';
+    bubble.prepend(host);
+  }
+  host.innerHTML = '';
+  videos.forEach((v) => {
+    const chip = document.createElement('span');
+    chip.className = 'video-badge-chip';
+    chip.innerHTML = '<svg class="ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>';
+    const lbl = document.createElement('span');
+    lbl.textContent = String(v?.name || 'فيديو Google Drive').slice(0, 42);
+    chip.appendChild(lbl);
+    host.appendChild(chip);
+  });
+}
+
 export function appendBubble(role, text, attachments = {}) {
   const body = document.getElementById('chat-view-body');
   const wrap = document.getElementById('chat-messages');
@@ -251,6 +271,9 @@ export function appendBubble(role, text, attachments = {}) {
   const textBox = document.createElement('div');
   textBox.className = 'msg-text';
   renderFormattedText(textBox, text || '');
+  if (role === 'user' && /https?:\/\/drive(?:\.usercontent)?\.google\.com\//i.test(text || '')) {
+    attachVideoBadgesToBubble(bubble, [{ name: 'فيديو Google Drive' }]);
+  }
   bubble.appendChild(textBox);
 
   if (role === 'model') {

@@ -65,6 +65,7 @@ def build_gemini_generation_config(
     max_output_tokens: int = 4096,
     is_compound: bool = False,
     relax_thinking: bool = False,
+    media_resolution: str = "",
 ) -> Any:
     """Build a model-aware `GenerateContentConfig`:
     - Gemini 4 series: omits deprecated `temperature`, configures `thinking_config` (`LOW` / `MEDIUM`).
@@ -91,7 +92,16 @@ def build_gemini_generation_config(
         except Exception:
             logging.debug("ThinkingConfig skipped for model %s", model_name, exc_info=True)
 
-    return types_mod.GenerateContentConfig(**kwargs)
+    if media_resolution:
+        res_key = f"MEDIA_RESOLUTION_{media_resolution.upper()}"
+        mr_enum = getattr(types_mod, "MediaResolution", None)
+        kwargs["media_resolution"] = getattr(mr_enum, res_key, res_key) if mr_enum is not None else res_key
+
+    try:
+        return types_mod.GenerateContentConfig(**kwargs)
+    except Exception:
+        kwargs.pop("media_resolution", None)
+        return types_mod.GenerateContentConfig(**kwargs)
 
 
 def response_was_token_starved(response: Any, extracted_text: str) -> bool:

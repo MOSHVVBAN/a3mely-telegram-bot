@@ -786,6 +786,10 @@
 .billing-transfer-box { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; background: var(--bg-subtle); border: 1px solid var(--border); }
 .billing-transfer-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .billing-transfer-row[hidden] { display: none !important; }
+.video-badges-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.video-badge-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 500; background: var(--surface-hover, var(--bg-subtle)); border: 1px solid var(--border-subtle, var(--border)); color: var(--text-primary); max-width: 100%; }
+.video-badge-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.video-badge-chip .ico { width: 14px; height: 14px; color: var(--brand-blue); flex-shrink: 0; }
 .billing-transfer-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .billing-transfer-label { font-size: 11px; color: var(--text-muted); }
 .billing-transfer-val { font-size: 13.5px; font-weight: 700; color: var(--text-primary); direction: ltr; text-align: left; word-break: break-all; }

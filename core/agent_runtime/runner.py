@@ -124,6 +124,7 @@ async def run_agent(
     media_mime_type: str | None = None,
     history_override: list[dict] | None = None,
     on_stream_chunk=None,
+    video_refs: list[dict] | None = None,
 ) -> tuple[str, int | None]:
     """Run agent (with optional Student Shadow/Hybrid/Primary routing) and distill new knowledge.
     Returns (clean_reply, optional_kb_cache_id_for_voting)."""
@@ -340,7 +341,13 @@ async def run_agent(
             last_exc: Exception | None = None
 
             if not served_by_student:
-                client = _get_client()
+                active_videos = [v for v in (video_refs or []) if isinstance(v, dict) and v.get("file_uri")]
+                vid_api_key = str(active_videos[-1].get("api_key") or "") if active_videos else ""
+                if vid_api_key:
+                    from core.api_key_pool import make_genai_client
+                    client = make_genai_client(vid_api_key)
+                else:
+                    client = _get_client()
                 chat_history = [
                     _types.Content(
                         role="user" if m["role"] == "user" else "model",
@@ -349,12 +356,24 @@ async def run_agent(
                     for m in history
                 ]
                 message_parts: list = []
+                for vr in active_videos:
+                    message_parts.append(
+                        _types.Part.from_uri(
+                            file_uri=str(vr["file_uri"]),
+                            mime_type=str(vr.get("mime_type") or "video/mp4"),
+                        )
+                    )
                 if media_bytes and media_mime_type:
                     message_parts.append(_types.Part.from_bytes(data=media_bytes, mime_type=media_mime_type))
                 if is_image:
                     message_parts.append(_types.Part.from_text(text=build_photo_workflow_prompt(trimmed_msg)))
                 elif trimmed_msg:
-                    message_parts.append(_types.Part.from_text(text=trimmed_msg))
+                    prompt_body = trimmed_msg
+                    if active_videos:
+                        prompt_body += "\n\n(ملاحظة: الفيديوهات المرفقة متاحة صوتاً وصورة؛ أجب مباشرة على طلب المستخدم، ويمكنك ذكر التوقيتات بصيغة [MM:SS] عندما تكون مفيدة للإجابة.)"
+                    message_parts.append(_types.Part.from_text(text=prompt_body))
+                elif active_videos:
+                    message_parts.append(_types.Part.from_text(text="حلّل الفيديو المرفق صوتاً وصورة ووضّح أهم ما فيه مع ذكر التوقيتات [MM:SS] عند الحاجة."))
                 elif media_bytes:
                     prompt_hint = (
                         "اسمع الرسالة الصوتية دي كويس ورد عليها بشكل طبيعي ومختصر، ولو فيها طلب نفذه فوراً."
@@ -371,6 +390,8 @@ async def run_agent(
                     attempt = 0
                     while attempt < max_attempts:
                         try:
+                            from core.media_video_ingest import should_use_low_media_resolution
+                            vid_res = "LOW" if should_use_low_media_resolution(active_videos) else ""
                             gen_config = build_gemini_generation_config(
                                 _types,
                                 candidate_model,
@@ -378,6 +399,7 @@ async def run_agent(
                                 tools,
                                 max_output_tokens=max_output_tokens,
                                 is_compound=is_compound,
+                                media_resolution=vid_res,
                             )
                             chat = client.aio.chats.create(
                                 model=candidate_model,
@@ -388,7 +410,7 @@ async def run_agent(
 
                             chat_timeout = compute_adaptive_turn_timeout(
                                 trimmed_msg,
-                                has_media=bool(media_bytes),
+                                has_media=bool(media_bytes or active_videos),
                                 is_long_doc=is_long_doc_or_prompt,
                             )
                             response, raw_text = await asyncio.wait_for(

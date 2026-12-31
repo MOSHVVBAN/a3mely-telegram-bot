@@ -135,7 +135,8 @@ _HEAVY_TASK_HINTS = (
     "graphviz", "docx", "word", "excel", "xlsx", "تقرير", "ملخص شامل",
     "بحث عميق", "deep research", "محاضر", "شابتر", "chapter", "سلايد",
     "presentation", "cv", "سيرة ذاتية", "على الكمبيوتر", "على اللاب", "على الموبايل",
-    "[محتوى الملف المرفق:", "[ملفات المحادثة",
+    "[محتوى الملف المرفق:", "[ملفات المحادثة", "drive.google.com", "drive.usercontent.google.com",
+    "فيديو", "video",
 )
 
 

@@ -434,10 +434,21 @@ def build_web_api_router() -> APIRouter:
         )
         try:
             from core.agent_runtime.helpers import compute_adaptive_turn_timeout
+            from core.media_video_ingest import VideoIngestError, ingest_turn_videos
 
+            raw_mime = str(prep.get("media_mime") or "")
+            is_direct_video = raw_mime.startswith("video/")
+            video_refs, _ = await ingest_turn_videos(
+                auth_uid,
+                req.thread_id or "",
+                prep["msg"],
+                direct_video_bytes=(prep["media_bytes"] if is_direct_video else None),
+                direct_video_mime=(raw_mime if is_direct_video else ""),
+                direct_video_name=(prep.get("attached_label") or ""),
+            )
             turn_timeout = compute_adaptive_turn_timeout(
                 prep["msg"],
-                has_media=bool(prep["media_bytes"] or prep["has_image"] or prep["has_audio"]),
+                has_media=bool(prep["media_bytes"] or prep["has_image"] or prep["has_audio"] or video_refs),
                 has_file=bool(prep["has_file"]),
                 is_long_doc=len(str(prep.get("msg") or "")) > 600 or "[ملفات المحادثة" in str(prep.get("msg") or ""),
             )
@@ -448,9 +459,10 @@ def build_web_api_router() -> APIRouter:
                     auth_uid,
                     user_message=prep["msg"],
                     user_first_name=(req.user_name or "صديقي")[:40],
-                    media_bytes=prep["media_bytes"],
-                    media_mime_type=prep["media_mime"],
+                    media_bytes=(None if is_direct_video else prep["media_bytes"]),
+                    media_mime_type=(None if is_direct_video else prep["media_mime"]),
                     history_override=prep["safe_history"],
+                    video_refs=video_refs or None,
                 ),
                 timeout=turn_timeout + 30.0,
             )
@@ -486,9 +498,13 @@ def build_web_api_router() -> APIRouter:
             except Exception:
                 pass
             friendly = (
-                "الطلب أخذ وقتاً أطول من المعتاد — جرّب تقسيمه أو إعادة الإرسال."
-                if isinstance(exc, TimeoutError)
-                else "حصل خطأ مؤقت أثناء معالجة طلبك — جرّب مرة تانية بعد لحظات."
+                str(exc)
+                if type(exc).__name__ in ("VideoIngestError", "DriveAccessDeniedError")
+                else (
+                    "الطلب أخذ وقتاً أطول من المعتاد — جرّب تقسيمه أو إعادة الإرسال."
+                    if isinstance(exc, TimeoutError)
+                    else "حصل خطأ مؤقت أثناء معالجة طلبك — جرّب مرة تانية بعد لحظات."
+                )
             )
             return {
                 "ok": False,
