@@ -142,13 +142,14 @@ export function renderWelcomeAndHistory(messages = []) {
     const hero = document.createElement('div');
     hero.className = 'hero-greeting';
     const h2 = document.createElement('h2');
+    h2.setAttribute('dir', 'rtl');
     const hl = cachedHeroGreeting.headline;
     if (cachedHeroGreeting.name && typeof hl === 'object') {
       h2.append(document.createTextNode(hl.before));
       const bdi = document.createElement('bdi');
       bdi.textContent = cachedHeroGreeting.name;
       h2.append(bdi);
-      if (hl.after) h2.append(document.createTextNode(hl.after));
+      if (hl.after) h2.append(document.createTextNode(`\u200F${hl.after}`));
     } else {
       h2.textContent = typeof hl === 'object' ? hl.before : String(hl || '');
     }

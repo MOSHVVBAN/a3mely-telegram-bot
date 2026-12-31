@@ -147,6 +147,8 @@
     - All modals MUST enforce `max-width: min(<desktop_max>, calc(100vw - 24px))` and all embedded third-party widgets (such as Google GSI `renderButton`) MUST calculate width dynamically from their container (`Math.max(220, Math.min(el.clientWidth || 300, 360))`) inside `width: 100%; max-width: 100%; overflow: hidden;`.
     - Always declare FastAPI `BaseModel` request schemas at **module level** (never inside router builder functions when `from __future__ import annotations` is active, otherwise FastAPI treats them as query params and returns `422`).
     - **SEO & GEO/AIO Assets:** Keep `web-app/robots.txt`, `web-app/sitemap.xml`, `web-app/llms.txt`, `web-app/llms-full.txt`, static landing page `web-app/about.html` (`/about` & `/features`), JSON-LD (`Organization` + `SoftwareApplication` + `FAQPage`), and `web-app/assets/og-cover.jpg` in sync with product features/pricing; load Google Fonts & KaTeX asynchronously so hard refresh never blocks First Paint.
+    - **Crisp Neutral + Solid Brand Accent (`tokens.css`):** Keep `#FFFFFF`/`#F7F7F8` (light) and `#09090B`/`#111113`/`#18181B` (dark) neutral surfaces with solid Cobalt Blue `--accent` (`#2563EB` light / `#3B82F6` dark, zero gradients), true green `--success` (`#16A34A` / `#22C55E`) for online/connected indicators, `<bdi>` + `\u200F` (RLM) for mixed RTL/LTR greeting punctuation, and rich Markdown (`appendRichInline` + `<br>` splitting) inside table cells (`renderers.js`).
+    - **SQLite FTS5 Guard on Postgres:** Always guard `kb_fts` and `semantic_memory_fts` queries/writes with `not is_postgres_enabled()` (`knowledge/fts_store.py`, `knowledge/semantic_memory_graph.py`).
 
 ---
 

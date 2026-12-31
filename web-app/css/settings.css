@@ -76,15 +76,15 @@
   color: var(--text-muted);
 }
 .status-badge.is-linked {
-  background: rgba(16, 185, 129, 0.12);
-  color: #059669;
+  background: var(--success-soft);
+  color: var(--success);
 }
 .status-badge.is-linked::before {
   content: '';
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #10B981;
+  background: var(--success);
 }
 
 .settings-card {

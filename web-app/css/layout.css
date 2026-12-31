@@ -581,7 +581,7 @@
   background: #F59E0B;
   display: inline-block;
 }
-.status-dot.online { background: var(--brand-teal); }
+.status-dot.online { background: var(--success); }
 .status-dot.offline { background: var(--brand-danger); }
 
 /* Main Workspace */

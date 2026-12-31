@@ -30,10 +30,21 @@
 }
 
 .brand-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-size: 17px;
   font-weight: 800;
   letter-spacing: 0.3px;
   color: var(--text-primary);
+}
+.brand-name::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
 }
 
 .brand-sub {
