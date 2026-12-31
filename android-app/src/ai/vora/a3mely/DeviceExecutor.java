@@ -196,6 +196,17 @@ public class DeviceExecutor {
                     );
                 case "open_url":
                     return runIntentAction("url", params.optString("url", ""), "", "");
+                case "maps_search": {
+                    String mq = params.optString("query", "").trim();
+                    if (mq.isEmpty()) mq = params.optString("q", "").trim();
+                    if (mq.isEmpty()) return openApp("com.google.android.apps.maps", "Google Maps");
+                    Intent gm = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(mq)));
+                    gm.setPackage("com.google.android.apps.maps");
+                    if (gm.resolveActivity(ctx.getPackageManager()) == null) {
+                        gm.setPackage(null);
+                    }
+                    return launchActivityFromBg(gm, "تم فتح البحث في خرائط جوجل عن «" + mq + "» ✅");
+                }
                 case "web_logout":
                     BackgroundWebReader.clearAllSessions(ctx);
                     return new ExecResult(true, "تم تسجيل الخروج ومسح جلسات التصفح المحفوظة على موبايلك بالكامل ✅");
@@ -1166,8 +1177,12 @@ public class DeviceExecutor {
         }
 
         // 3. Google Maps
-        if (appNorm.contains("maps") || appNorm.contains("خرائط") || appNorm.contains("مابس")) {
+        if (appNorm.contains("map") || appNorm.contains("خرائط") || appNorm.contains("ماب")) {
             Intent gm = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + enc));
+            gm.setPackage("com.google.android.apps.maps");
+            if (gm.resolveActivity(pm) == null) {
+                gm.setPackage(null);
+            }
             return launchActivityFromBg(gm, "تم فتح البحث في خرائط جوجل عن «" + query + "» ✅");
         }
 

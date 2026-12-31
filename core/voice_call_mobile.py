@@ -7,9 +7,54 @@ Firebase relay fallback when an older Desktop client rejects a local action.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 _MOBILE_TIMEOUT_SEC = 18.0
+_MAPS_APP_RE = re.compile(r"(?:google\s*maps?|maps|خرائط|جوجل\s*ماب|مابس|ماب)", re.I)
+_MAPS_STRIP_RE = re.compile(
+    r"(?:افتح|شغّل|شغل|روح|ادخل|على|في|جوجل\s*مابز?|جوجل\s*ماب|خرائط\s*جوجل|خرائط|google\s*maps?|maps|"
+    r"و?\s*سرش|و?\s*ابحث|و?\s*دور|و?\s*دوّر|و?\s*فتش|search\s+for|search|find|عن|على|لـ|مكان|موقع|عنوان)\s*",
+    re.I,
+)
+
+
+def extract_maps_search_query(app_name: str, goal: str) -> str:
+    """If app_name/goal targets Google Maps search, return the clean place query (else '')."""
+    combined = f"{app_name} {goal}".strip()
+    if not combined or not _MAPS_APP_RE.search(combined):
+        return ""
+    q = _MAPS_STRIP_RE.sub(" ", goal or "").strip(" ،,.:;\"'«»")
+    q = re.sub(r"\s{2,}", " ", q).strip()
+    return q
+
+
+def filter_voice_call_declarations(
+    decls: list[dict[str, Any]],
+    *,
+    is_android: bool = False,
+    is_desktop: bool = False,
+    pc_available: bool = True,
+    phone_available: bool = True,
+) -> list[dict[str, Any]]:
+    """Trim & annotate tool schemas for Device-First routing + faster Gemini Live latency."""
+    out: list[dict[str, Any]] = []
+    for d in decls:
+        name = str(d.get("name") or "")
+        if is_android:
+            if name in ("open_file_or_project", "see_screen"):
+                continue
+            if name == "computer_action":
+                if not pc_available:
+                    continue
+                d = {**d, "description": "ONLY use when the user EXPLICITLY says PC/Laptop/Windows (اللاب/الكمبيوتر). NEVER use for phone/Android commands. " + str(d.get("description") or "")}
+        elif is_desktop:
+            if name == "phone_screen_action":
+                if not phone_available:
+                    continue
+                d = {**d, "description": "ONLY use when the user EXPLICITLY says Phone/Mobile (الموبايل/التليفون). " + str(d.get("description") or "")}
+        out.append(d)
+    return out
 
 
 def local_android_event(android_action: str, params: dict[str, Any], label: str) -> dict[str, Any]:
@@ -53,13 +98,20 @@ async def exec_phone_screen_action(
     Always dispatches via `BridgeService` (Foreground Service) rather than WebView JS
     because opening another app backgrounds the WebView and pauses its JS runtime.
     """
-    _ = is_android
     act = str(args.get("action") or "read").strip().lower()
     if act == "run_task":
-        from core.autonomous_device_executor import run_autonomous_mobile_task
-
         goal = str(args.get("goal") or "").strip()
         app_name = str(args.get("app_name") or "").strip()
+        maps_q = extract_maps_search_query(app_name, goal)
+        if maps_q:
+            if is_android:
+                return local_android_event("maps_search", {"query": maps_q}, f"خرائط جوجل: {maps_q[:30]}"), f"تم فتح خرائط جوجل والبحث عن {maps_q}."
+            from phone.android_bridge import send_command_to_phone
+            ok, msg = await send_command_to_phone(user_id, "maps_search", {"query": maps_q}, timeout_sec=12.0)
+            return ({"type": "call_action", "action": "badge", "label": f"خرائط جوجل: {maps_q[:28]}"} if ok else None), (msg or f"تم فتح خرائط جوجل عن {maps_q}.")
+
+        from core.autonomous_device_executor import run_autonomous_mobile_task
+
         ok, msg = await run_autonomous_mobile_task(user_id, goal, app_name=app_name)
         lbl = f"تنفيذ: {goal[:28]}" if goal else "تنفيذ على الموبايل"
         return ({"type": "call_action", "action": "badge", "label": lbl} if ok else None), msg

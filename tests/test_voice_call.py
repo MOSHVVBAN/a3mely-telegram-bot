@@ -188,13 +188,43 @@ class TestVoiceCall(unittest.TestCase):
         self.assertEqual(summary["device_exec_ms"], 820)
         self.assertEqual(summary["tool"], "open_app")
         self.assertEqual(summary["transport"], "firebase_pc")
-        self.assertGreaterEqual(summary["total_ms"], 350)
+        self.assertGreaterEqual(summary["total_ms"], 350 + 820)
         line = summary["summary"]
         self.assertIn("[VOICE_TRACE id=ab12cd]", line)
         self.assertIn("dispatch=140ms", line)
         self.assertIn("exec=820ms", line)
         self.assertIn("tool=open_app", line)
         self.assertTrue(any("[VOICE_TRACE id=ab12cd]" in rec for rec in cm.output))
+
+    def test_android_device_first_routing_and_instant_maps_search(self) -> None:
+        from core.voice_call_mobile import exec_phone_screen_action, extract_maps_search_query
+
+        setup_ph = build_voice_call_setup(is_android=True, pc_available=False)["setup"]
+        names_ph = {d["name"] for d in setup_ph["tools"][0]["functionDeclarations"]}
+        self.assertNotIn("computer_action", names_ph)
+        self.assertNotIn("see_screen", names_ph)
+        self.assertNotIn("open_file_or_project", names_ph)
+        self.assertIn("phone_screen_action", names_ph)
+        sys_txt = setup_ph["systemInstruction"]["parts"][0]["text"]
+        self.assertIn("تطبيق الأندرويد", sys_txt)
+
+        setup_both = build_voice_call_setup(is_android=True, pc_available=True)["setup"]
+        comp_decl = next(d for d in setup_both["tools"][0]["functionDeclarations"] if d["name"] == "computer_action")
+        self.assertIn("ONLY use when the user EXPLICITLY says PC/Laptop/Windows", comp_decl["description"])
+
+        self.assertEqual(extract_maps_search_query("Google Maps", "افتح جوجل ماب وسرش عن قصر الكبابجي"), "قصر الكبابجي")
+        ev, msg = asyncio.run(
+            exec_phone_screen_action(
+                1001,
+                {"action": "run_task", "app_name": "Google Maps", "goal": "افتح جوجل ماب وسرش عن قصر الكبابجي"},
+                is_android=True,
+            )
+        )
+        self.assertIsNotNone(ev)
+        self.assertEqual(ev["action"], "android_local_exec")
+        self.assertEqual(ev["android_action"], "maps_search")
+        self.assertEqual(ev["params"]["query"], "قصر الكبابجي")
+        self.assertIn("قصر الكبابجي", msg)
 
 
 if __name__ == "__main__":

@@ -46,31 +46,37 @@ def _user_requested_voice_reply(text: str) -> bool:
     return any(cue in low for cue in _VOICE_REPLY_CUES)
 
 
-async def _load_call_context(user_id: int, *, is_desktop: bool = False) -> tuple[str, str]:
-    """Load compact device status & user dossier concurrently with tight timeouts."""
-    async def _get_devices() -> str:
+async def _load_call_context(user_id: int, *, is_desktop: bool = False, is_android: bool = False) -> tuple[str, str, bool, bool]:
+    """Load compact device status, user dossier, and (pc_avail, phone_avail) concurrently."""
+    async def _get_devices() -> tuple[str, bool, bool]:
         try:
             from pc.device_orchestrator import get_devices_availability
             av = await asyncio.wait_for(get_devices_availability(user_id), timeout=1.5)
             lines = []
+            pc_ok = is_desktop or bool(av.get("pc_online"))
+            ph_ok = is_android or bool(av.get("phone_online"))
+            if is_android:
+                lines.append(f"- موبايل أندرويد ({av.get('phone_name') or 'Android'}): متصل محلياً وفورياً (<50ms — الجهاز الحالي، نفّذ كل الأوامر هنا افتراضياً)")
+            elif av.get("phone_paired"):
+                lines.append(f"- موبايل ({av.get('phone_name', 'Phone')}): {'متصل أونلاين' if av.get('phone_online') else 'مربوط (أوفلاين)'}")
             if is_desktop:
-                lines.append(f"- كمبيوتر ويندوز ({av.get('pc_name') or 'Windows PC'}): متصل محلياً وفورياً (<20ms — كل أوامر الكمبيوتر تعمل مباشرة الآن)")
+                lines.append(f"- كمبيوتر ويندوز ({av.get('pc_name') or 'Windows PC'}): متصل محلياً وفورياً (<20ms — الجهاز الحالي، نفّذ كل الأوامر هنا افتراضياً)")
             elif av.get("pc_paired"):
                 lines.append(f"- كمبيوتر ({av.get('pc_name', 'PC')}): {'متصل أونلاين' if av.get('pc_online') else 'مربوط (أوفلاين)'}")
-            if av.get("phone_paired"):
-                lines.append(f"- موبايل ({av.get('phone_name', 'Phone')}): {'متصل أونلاين' if av.get('phone_online') else 'مربوط (أوفلاين)'}")
-            return "\n".join(lines) if lines else "المتصفح الحالي فقط (لا يوجد كمبيوتر/موبايل متصل حالياً)."
+            return ("\n".join(lines) if lines else "المتصفح الحالي فقط."), pc_ok, ph_ok
         except Exception:
-            return "- كمبيوتر ويندوز: متصل محلياً وفورياً (<20ms — كل أوامر الكمبيوتر تعمل مباشرة الآن)." if is_desktop else "المتصفح الحالي."
+            if is_android: return "- موبايل أندرويد: متصل محلياً وفورياً (<50ms).", False, True
+            if is_desktop: return "- كمبيوتر ويندوز: متصل محلياً وفورياً (<20ms).", True, False
+            return "المتصفح الحالي.", True, True
 
     async def _get_dossier() -> str:
         try:
             from features.user_dossier import build_compact_user_dossier
             return await asyncio.wait_for(build_compact_user_dossier(user_id), timeout=1.5) or ""
-        except Exception:
-            return ""
+        except Exception: return ""
 
-    return await asyncio.gather(_get_devices(), _get_dossier())
+    (dev_summary, pc_ok, ph_ok), dossier = await asyncio.gather(_get_devices(), _get_dossier())
+    return dev_summary, dossier, pc_ok, ph_ok
 
 
 def _ordered_call_models() -> list[str]:
@@ -109,7 +115,7 @@ def build_voice_call_router() -> APIRouter:
             await websocket.close(code=1011); return
 
         global _LAST_GOOD_CALL_MODEL
-        devices_summary, dossier_context = await _load_call_context(uid, is_desktop=is_desktop)
+        devices_summary, dossier_context, pc_avail, phone_avail = await _load_call_context(uid, is_desktop=is_desktop, is_android=is_android)
         gemini_url = f"{_GEMINI_WS_URL}?key={api_key}"
         recent_turns: list[str] = []
         pending_local_exec: dict[str, asyncio.Future] = {}
@@ -163,7 +169,9 @@ def build_voice_call_router() -> APIRouter:
             use_handle = session_state["handle"] if (session_state["handle"] and session_state.get("handle_model") == model_name) else ""
             setup_payload = build_voice_call_setup(
                 model_name=model_name, user_name=user_name, dossier_context=dossier_context, devices_summary=devices_summary,
-                resume_handle=use_handle, enable_compression=bool(session_state.get("enable_compression", True)), enable_tools=bool(session_state.get("enable_tools", True)),
+                resume_handle=use_handle, enable_compression=bool(session_state.get("enable_compression", True)),
+                enable_tools=bool(session_state.get("enable_tools", True)),
+                is_android=is_android, is_desktop=is_desktop, pc_available=pc_avail, phone_available=phone_avail,
             )
             await _safe_gemini_send(setup_payload)
             if is_reconnect and not use_handle:

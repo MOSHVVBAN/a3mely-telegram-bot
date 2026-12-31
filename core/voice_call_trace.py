@@ -61,7 +61,7 @@ class _TurnSpan:
 class VoiceTurnTracer:
     """Stateful per-WebSocket-session tracer for voice command turns."""
 
-    def __init__(self, user_id: int, *, emit_stdout: bool = True) -> None:
+    def __init__(self, user_id: int, *, emit_stdout: bool = False) -> None:
         self.user_id = int(user_id)
         self._emit_stdout = emit_stdout
         self._span: _TurnSpan | None = None
@@ -193,9 +193,10 @@ class VoiceTurnTracer:
         dispatch_ms = max(0, int(span.dispatch_ms))
         exec_ms = max(0, int(span.exec_ms))
         tts_base = span.t_tools_done or span.t_llm or span.t_start
-        tts_ms = max(0, int(((span.t_tts or now) - tts_base) * 1000)) if span.t_tts else 0
-        end_ts = span.t_tts or span.t_tools_done or now
-        total_ms = max(0, int((end_ts - span.t_start) * 1000)) + span.vad_ms
+        tts_ms = max(0, int((span.t_tts - tts_base) * 1000)) if (span.t_tts and span.t_tts >= tts_base) else 0
+        end_ts = max(t for t in (span.t_tts, span.t_tools_done, now) if t is not None)
+        wall_total = max(0, int((end_ts - span.t_start) * 1000)) + span.vad_ms
+        total_ms = max(wall_total, span.vad_ms + stt_ms + llm_ms + exec_ms + tts_ms)
         tool_str = ",".join(span.tool_names) if span.tool_names else "none"
 
         line = (

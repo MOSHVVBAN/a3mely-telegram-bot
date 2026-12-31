@@ -14,6 +14,8 @@ def build_voice_call_prompt(
     user_name: str = "",
     dossier_context: str = "",
     devices_summary: str = "",
+    is_android: bool = False,
+    is_desktop: bool = False,
 ) -> str:
     """Build a crisp, low-latency system prompt for a general voice assistant call."""
     try:
@@ -72,6 +74,25 @@ def build_voice_call_prompt(
             "- قاعدة الصدق الصارمة: ممنوع نهائياً تقول 'تم' أو 'ظبطت الصوت' أو 'فتحته' على أي جزء من الطلب إلا لو فعلاً استدعيت أداته واستلمت نجاحها في نفس الدور!"
         ),
     ]
+
+    if is_android:
+        parts.insert(
+            2,
+            (
+                "قاعدة الجهاز الحالي (إلزامية 100% — المستخدم يتكلم الآن من تطبيق الأندرويد على موبايله):\n"
+                "- أي أمر فتح تطبيق، بحث في خرائط جوجل (Google Maps)، اتصال، واتساب، منبه/تايمر، صوت، سطوع، أو تحكم عام بدون ذكر «اللاب» أو «الكمبيوتر» أو «ويندوز» صراحةً -> يُنفَّذ فوراً على الموبايل فقط (`target='phone'` في `open_app`/`open_website`/`device_quick_control`، أو `phone_screen_action`)!\n"
+                "- للبحث عن مكان أو عنوان في خرائط جوجل على الموبايل -> استدعِ `phone_screen_action(action='run_task', app_name='Google Maps', goal='<اسم المكان>')` فوراً (بيفتح خرائط جوجل بالـ Intent المباشر في أقل من 100ms).\n"
+                "- ممنوع نهائياً استخدام `computer_action` إلا لو المستخدم قال صراحةً «على اللاب» أو «على الكمبيوتر» أو «على ويندوز»!"
+            ),
+        )
+    elif is_desktop:
+        parts.insert(
+            2,
+            (
+                "قاعدة الجهاز الحالي (إلزامية 100% — المستخدم يتكلم الآن من تطبيق الديسكتوب على كمبيوتر ويندوز):\n"
+                "- الأولوية الفورية لتنفيذ كل الأوامر محلياً على الكمبيوتر (`target='pc'`، `computer_action`) إلا لو المستخدم قال صراحةً «على الموبايل» أو «على التليفون»."
+            ),
+        )
 
     if user_name.strip():
         parts.append(f"اسم المستخدم: {user_name.strip()[:40]}.")

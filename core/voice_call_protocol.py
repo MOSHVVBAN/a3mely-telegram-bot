@@ -10,7 +10,7 @@ from typing import Any
 
 from core.study_live_protocol import _FALLBACK_LIVE_MODELS, _GEMINI_WS_URL, _LIVE_MODEL
 from core.voice_call_prompts import build_voice_call_prompt
-from core.voice_call_tools import VOICE_CALL_TOOL_DECL
+from core.voice_call_tools import VOICE_CALL_TOOL_DECL, get_voice_call_tool_decl
 
 VOICE_CALL_MAX_SECONDS = int(os.getenv("VOICE_CALL_MAX_SECONDS", "900"))
 
@@ -25,6 +25,10 @@ def build_voice_call_setup(
     resume_handle: str = "",
     enable_compression: bool = True,
     enable_tools: bool = True,
+    is_android: bool = False,
+    is_desktop: bool = False,
+    pc_available: bool = True,
+    phone_available: bool = True,
 ) -> dict[str, Any]:
     """Build Gemini Live setup payload with snappy VAD for instant command response."""
     resolved_voice = (voice_name or os.getenv("VOICE_CALL_VOICE", "Zephyr")).strip() or "Zephyr"
@@ -60,13 +64,22 @@ def build_voice_call_setup(
                         user_name=user_name,
                         dossier_context=dossier_context,
                         devices_summary=devices_summary,
+                        is_android=is_android,
+                        is_desktop=is_desktop,
                     )
                 }
             ]
         },
     }
     if enable_tools:
-        setup["tools"] = [VOICE_CALL_TOOL_DECL]
+        setup["tools"] = [
+            get_voice_call_tool_decl(
+                is_android=is_android,
+                is_desktop=is_desktop,
+                pc_available=pc_available,
+                phone_available=phone_available,
+            )
+        ]
     if enable_compression and os.getenv("VOICE_CALL_COMPRESSION", "1").strip() == "1":
         setup["contextWindowCompression"] = {
             "triggerTokens": "80000",

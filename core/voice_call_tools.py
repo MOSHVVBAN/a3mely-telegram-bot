@@ -245,6 +245,17 @@ VOICE_CALL_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
 VOICE_CALL_TOOL_DECL: dict[str, Any] = {"functionDeclarations": VOICE_CALL_FUNCTION_DECLARATIONS}
 
 
+def get_voice_call_tool_decl(
+    *, is_android: bool = False, is_desktop: bool = False, pc_available: bool = True, phone_available: bool = True
+) -> dict[str, Any]:
+    from core.voice_call_mobile import filter_voice_call_declarations
+
+    return {"functionDeclarations": filter_voice_call_declarations(
+        VOICE_CALL_FUNCTION_DECLARATIONS,
+        is_android=is_android, is_desktop=is_desktop, pc_available=pc_available, phone_available=phone_available,
+    )}
+
+
 async def _run_single_tool(
     user_id: int,
     fc: dict[str, Any],
@@ -260,17 +271,11 @@ async def _run_single_tool(
 
     try:
         if name == "open_website":
-            client_ev, result_text = (
-                await exec_open_website(user_id, args, is_desktop=True)
-                if is_desktop
-                else await exec_open_website(user_id, args)
-            )
+            kw = {"is_desktop": True} if is_desktop else ({"is_android": True} if is_android else {})
+            client_ev, result_text = await exec_open_website(user_id, args, **kw)
         elif name == "open_app":
-            client_ev, result_text = (
-                await exec_open_app(user_id, args, is_desktop=True)
-                if is_desktop
-                else await exec_open_app(user_id, args)
-            )
+            kw = {"is_desktop": True} if is_desktop else ({"is_android": True} if is_android else {})
+            client_ev, result_text = await exec_open_app(user_id, args, **kw)
         elif name == "open_file_or_project":
             q_name = str(args.get("name") or "").strip()
             a_name = str(args.get("app_name") or "").strip()

@@ -73,20 +73,19 @@ async def resolve_call_url_smart(raw: str) -> tuple[str, str]:
 
 
 async def exec_open_website(
-    user_id: int, args: dict[str, Any], *, is_desktop: bool = False
+    user_id: int, args: dict[str, Any], *, is_desktop: bool = False, is_android: bool = False
 ) -> tuple[dict[str, Any] | None, str]:
     raw = str(args.get("url_or_name") or args.get("url") or "").strip()
     target = str(args.get("target") or "auto").strip().lower()
     browser = str(args.get("browser") or "").strip()
     url, label = await resolve_call_url_smart(raw)
-    if not url:
-        return None, "يرجى تحديد اسم الموقع أو الرابط."
-
+    if not url: return None, "يرجى تحديد اسم الموقع أو الرابط."
     if is_desktop and target in ("auto", "pc", "browser", "web", "here"):
-        pc_p: dict[str, Any] = {"url": url}
-        if browser:
-            pc_p["browser"] = browser
+        pc_p: dict[str, Any] = {"url": url, **({"browser": browser} if browser else {})}
         return _local_pc_event("web_open", pc_p, f"{label} (الكمبيوتر)"), f"تم فتح {label} على الكمبيوتر."
+    if is_android and target in ("auto", "phone"):
+        from core.voice_call_mobile import local_android_event
+        return local_android_event("open_url", {"url": url}, f"{label} (الموبايل)"), f"تم فتح {label} على الموبايل."
 
     dispatched: list[str] = []
     client_action: dict[str, Any] | None = None
@@ -126,18 +125,19 @@ async def exec_open_website(
 
 
 async def exec_open_app(
-    user_id: int, args: dict[str, Any], *, is_desktop: bool = False
+    user_id: int, args: dict[str, Any], *, is_desktop: bool = False, is_android: bool = False
 ) -> tuple[dict[str, Any] | None, str]:
     app_name = str(args.get("app_name") or "").strip()
     action = str(args.get("action") or "open").strip().lower()
     target = str(args.get("target") or "auto").strip().lower()
-    if not app_name:
-        return None, "حدد اسم التطبيق المطلوب."
-
+    if not app_name: return None, "حدد اسم التطبيق المطلوب."
     if is_desktop and target in ("auto", "pc"):
         pc_act = "app_close" if action == "close" else "app_launch"
         verb = "إغلاق" if action == "close" else "فتح"
         return _local_pc_event(pc_act, {"query": app_name}, f"{verb} {app_name}"), f"تم {verb} {app_name} على الكمبيوتر."
+    if is_android and target in ("auto", "phone"):
+        from core.voice_call_mobile import local_android_event
+        return local_android_event("open_app", {"label": app_name, "app_name": app_name}, f"فتح {app_name}"), f"تم فتح {app_name} على الموبايل."
 
     from pc.device_orchestrator import choose_best_device
 
