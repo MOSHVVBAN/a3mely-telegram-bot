@@ -236,10 +236,16 @@
       <!-- View 2: Settings & Linked Accounts -->
       <section class="view-container" data-view="settings">
         <div class="panel-scroll settings-shell">
+          <div class="settings-top-nav">
+            <button type="button" class="small-btn settings-back-btn" data-nav="chat">
+              <svg class="ico" viewBox="0 0 24 24" width="15" height="15"><polyline points="9 18 15 12 9 6"/></svg>
+              <span>العودة للمحادثة</span>
+            </button>
+          </div>
           <div class="settings-header-card">
             <div class="settings-profile-left">
               <div class="settings-avatar" id="settings-avatar" style="display:none;">A</div>
-              <img src="/assets/icon.png" alt="A3MELY" class="settings-brand-avatar" id="settings-brand-avatar" width="44" height="44" />
+              <img src="/assets/icon.png" alt="A3MELY" class="settings-brand-avatar" id="settings-brand-avatar" width="42" height="42" />
               <div class="settings-profile-meta">
                 <div class="settings-name-row">
                   <h2 id="settings-user-name">سجّل دخولك في A3MELY</h2>
@@ -251,13 +257,10 @@
                 <p id="account-sync-desc">احفظ محادثاتك واربط أجهزتك عبر Google أو البريد الإلكتروني.</p>
               </div>
             </div>
-            <div class="settings-header-actions">
-              <button type="button" class="primary-btn settings-header-login-btn" id="settings-header-login-btn">
-                <svg class="ico" viewBox="0 0 24 24" width="15" height="15"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
-                <span>تسجيل دخول</span>
-              </button>
-              <button type="button" class="small-btn" data-nav="chat">العودة للمحادثة</button>
-            </div>
+            <button type="button" class="primary-btn settings-header-login-btn" id="settings-header-login-btn">
+              <svg class="ico" viewBox="0 0 24 24" width="15" height="15"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+              <span>تسجيل دخول</span>
+            </button>
           </div>
           <script>
             (function(){try{var linked=localStorage.getItem('a3mely_email_linked')==='1'||localStorage.getItem('a3mely_tg_linked')==='1';if(!linked)return;var n=(localStorage.getItem('a3mely_user_name')||'').trim()||'حسابك';var av=document.getElementById('settings-avatar'),br=document.getElementById('settings-brand-avatar'),nm=document.getElementById('settings-user-name'),ed=document.getElementById('edit-user-name-btn'),bg=document.getElementById('account-sync-badge'),lg=document.getElementById('settings-header-login-btn');if(av){av.textContent=n.charAt(0).toUpperCase();av.style.display='';}if(br)br.style.display='none';if(nm)nm.textContent=n;if(ed)ed.style.display='';if(bg){bg.style.display='';bg.classList.add('is-linked');}if(lg)lg.style.display='none';}catch(_){}})();
@@ -283,31 +286,35 @@
                 <span id="open-upgrade-modal-label">ترقية لـ Pro</span>
               </button>
             </div>
-            <div class="quota-pill-card">
-              <div class="quota-pill-head">
-                <div class="quota-pill-title-wrap">
-                  <strong class="quota-pill-title">الاستخدام الحالي</strong>
-                  <span class="quota-info-wrap">
-                    <button type="button" class="quota-info-dot" id="quota-info-btn" aria-expanded="false" aria-controls="quota-info-popover" aria-label="تفاصيل تجديد الرصيد">i</button>
-                    <div class="quota-info-popover" id="quota-info-popover" role="tooltip">يتجدّد رصيد الاستخدام تلقائياً كل 5 ساعات من أول رسالة، ويتجدّد السقف الأسبوعي كل يوم اثنين.</div>
-                  </span>
-                  <span class="status-badge is-linked" id="quota-unlimited-badge" style="display:none;">غير محدود</span>
-                </div>
-                <span class="quota-pill-pct" id="quota-5h-pct">تم استخدام 0%</span>
+            <div class="quota-pill-card quota-unified-card">
+              <div class="quota-unified-head">
+                <span class="quota-unified-heading">الاستخدام</span>
+                <span class="status-badge is-linked" id="quota-unlimited-badge" style="display:none;">غير محدود</span>
               </div>
-              <div class="quota-track"><div class="quota-fill" id="quota-5h-bar" style="width:0%;"></div></div>
-              <div class="quota-pill-reset" id="quota-5h-reset">جاري التحميل...</div>
-            </div>
 
-            <div class="quota-pill-card">
-              <div class="quota-pill-head is-weekly-head">
-                <div class="quota-weekly-meta">
-                  <strong class="quota-pill-title">السقف الأسبوعي</strong>
-                  <div class="quota-pill-reset" id="quota-wk-reset">جاري التحميل...</div>
+              <div class="quota-section">
+                <div class="quota-pill-head">
+                  <div class="quota-pill-title-wrap">
+                    <strong class="quota-pill-title">الاستخدام الحالي</strong>
+                    <span class="quota-info-wrap">
+                      <button type="button" class="quota-info-dot" id="quota-info-btn" aria-expanded="false" aria-controls="quota-info-popover" aria-label="تفاصيل تجديد الرصيد">i</button>
+                      <div class="quota-info-popover" id="quota-info-popover" role="tooltip">يتجدّد رصيد الاستخدام تلقائياً كل 5 ساعات من أول رسالة، ويتجدّد السقف الأسبوعي كل يوم اثنين.</div>
+                    </span>
+                  </div>
+                  <span class="quota-pill-pct" id="quota-5h-pct">تم استخدام 0%</span>
                 </div>
-                <span class="quota-pill-pct" id="quota-wk-pct">تم استخدام 0%</span>
+                <div class="quota-track"><div class="quota-fill" id="quota-5h-bar" style="width:0%;"></div></div>
+                <div class="quota-pill-reset" id="quota-5h-reset">جاري التحميل...</div>
               </div>
-              <div class="quota-track is-slim"><div class="quota-fill is-weekly" id="quota-wk-bar" style="width:0%;"></div></div>
+
+              <div class="quota-section quota-section-divider">
+                <div class="quota-pill-head">
+                  <strong class="quota-pill-title">السقف الأسبوعي</strong>
+                  <span class="quota-pill-pct" id="quota-wk-pct">تم استخدام 0%</span>
+                </div>
+                <div class="quota-track is-slim"><div class="quota-fill is-weekly" id="quota-wk-bar" style="width:0%;"></div></div>
+                <div class="quota-pill-reset" id="quota-wk-reset">جاري التحميل...</div>
+              </div>
             </div>
           </div>
 
@@ -318,17 +325,17 @@
 
             <div class="auth-methods">
               <div class="auth-row auth-email-block">
-                <div class="auth-row-head">
-                  <div class="auth-row-info">
+                <div class="auth-email-header">
+                  <div class="auth-email-title-row">
                     <strong class="pref-title">البريد الإلكتروني وكلمة المرور</strong>
-                    <p class="pref-desc" id="email-link-desc">سجّل دخولك أو أنشئ حساب جديد في ثواني</p>
-                  </div>
-                  <div class="auth-row-actions">
                     <span class="status-badge" id="email-link-status">غير مسجّل</span>
-                    <button type="button" class="small-btn" id="change-pass-toggle-btn" style="display:none;">تغيير كلمة المرور</button>
-                    <button type="button" class="small-btn" id="email-switch-btn" style="display:none;">تبديل الحساب</button>
-                    <button type="button" class="small-btn danger" id="account-logout-btn" style="display:none;">تسجيل الخروج</button>
                   </div>
+                  <p class="pref-desc" id="email-link-desc">سجّل دخولك أو أنشئ حساب جديد في ثواني</p>
+                </div>
+                <div class="auth-email-actions">
+                  <button type="button" class="small-btn" id="change-pass-toggle-btn" style="display:none;">تغيير كلمة المرور</button>
+                  <button type="button" class="small-btn" id="email-switch-btn" style="display:none;">تبديل الحساب</button>
+                  <button type="button" class="small-btn auth-logout-calm" id="account-logout-btn" style="display:none;">تسجيل الخروج</button>
                 </div>
                 <form id="change-pass-form" class="email-auth-form" style="display:none;">
                   <input type="password" id="cp-current-input" class="field-input" placeholder="كلمة المرور الحالية" dir="rtl" minlength="6" required />

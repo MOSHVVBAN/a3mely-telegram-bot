@@ -849,3 +849,26 @@ input:-webkit-autofill:active {
   caret-color: var(--text-primary) !important;
   transition: background-color 9999s ease-in-out 0s;
 }
+
+/* --- Settings Polish: Compact Profile, Top Back Row, Unified Usage Card & Mobile Email Actions --- */
+.settings-top-nav { display: flex; align-items: center; justify-content: flex-start; margin-bottom: -4px; }
+.settings-back-btn { display: inline-flex; align-items: center; gap: 5px; padding: 6px 12px !important; border-radius: 10px !important; font-size: 12.5px !important; font-weight: 600; background: var(--surface) !important; border: 1px solid var(--border-subtle) !important; color: var(--text-secondary) !important; }
+.settings-back-btn:hover { background: var(--surface-hover) !important; color: var(--text-primary) !important; }
+.settings-header-card { padding: 14px 16px !important; gap: 12px !important; }
+.quota-unified-card { gap: 0 !important; padding: 15px 18px !important; }
+.quota-unified-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.quota-unified-heading { font-size: 12px; font-weight: 700; color: var(--text-muted); letter-spacing: 0.2px; }
+.quota-section { display: flex; flex-direction: column; gap: 8px; }
+.quota-section-divider { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-subtle); }
+.auth-email-header { display: flex; flex-direction: column; gap: 3px; width: 100%; }
+.auth-email-title-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
+.auth-email-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.auth-email-actions:not(:has(button:not([style*="display:none"]):not([style*="display: none"]))) { display: none; }
+.auth-email-actions button { white-space: nowrap; padding: 7px 13px !important; border-radius: 9px !important; font-size: 12.5px !important; font-weight: 600; }
+.auth-logout-calm { background: transparent !important; color: var(--danger) !important; border: 1px solid var(--border-subtle) !important; }
+.auth-logout-calm:hover { background: var(--danger-soft) !important; border-color: transparent !important; }
+@media (max-width: 540px) {
+  .auth-email-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+  .auth-email-actions button { width: 100%; justify-content: center; text-align: center; }
+  .auth-email-actions .auth-logout-calm { grid-column: 1 / -1; }
+}
