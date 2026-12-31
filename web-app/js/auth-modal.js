@@ -219,13 +219,16 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
       const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
       requestAnimationFrame(() => {
         if (!document.body.contains(backdrop)) return;
-        const rectW = Math.floor((googleHost.getBoundingClientRect().width || googleHost.clientWidth || 280) - 4);
-        const btnWidth = Math.max(200, Math.min(rectW, 340));
-        googleHost.innerHTML = '';
-        window.google.accounts.id.renderButton(googleHost, {
+        const rectW = Math.floor(googleHost.getBoundingClientRect().width || googleHost.clientWidth || 320);
+        const btnWidth = Math.max(220, Math.min(rectW, 380));
+        googleHost.querySelector('.auth-google-gsi-overlay')?.remove();
+        const gsiLayer = document.createElement('div');
+        gsiLayer.className = 'auth-google-gsi-overlay';
+        googleHost.appendChild(gsiLayer);
+        window.google.accounts.id.renderButton(gsiLayer, {
           theme: isDark ? 'filled_black' : 'outline',
           size: 'large',
-          shape: 'pill',
+          shape: 'rectangular',
           text: 'continue_with',
           width: btnWidth,
           locale: 'ar',

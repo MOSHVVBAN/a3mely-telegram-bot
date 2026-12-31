@@ -25,9 +25,8 @@
 
 .brand-title-col {
   display: inline-flex;
-  flex-direction: row;
   align-items: center;
-  gap: 8px;
+  height: 34px;
   line-height: 1;
   white-space: nowrap;
 }
@@ -36,22 +35,13 @@
   display: inline-flex;
   align-items: center;
   font-size: 16px;
-  font-weight: 800;
-  letter-spacing: 0.25px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   color: var(--text-primary);
 }
 .brand-name::before {
   display: none !important;
   content: none !important;
-}
-
-.brand-sub {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-muted);
-  margin-top: 0;
-  padding-inline-start: 8px;
-  border-inline-start: 1px solid var(--border-subtle);
 }
 
 .new-chat-btn {

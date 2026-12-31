@@ -284,10 +284,23 @@ class TestRepoIntegrity(unittest.TestCase):
         self.assertEqual(broken, [], f"Broken Web App ES imports:\n" + "\n".join(broken))
 
     def test_adaptive_turn_timeout_and_sse_heartbeat(self) -> None:
-        from core.agent_runtime.helpers import compute_adaptive_turn_timeout
-        from core.web_chat_stream import _SSE_HEARTBEAT_SEC
+        import re
 
-        self.assertEqual(_SSE_HEARTBEAT_SEC, 10.0)
+        helpers_src = (_ROOT / "core" / "agent_runtime" / "helpers.py").read_text(encoding="utf-8")
+        tree = ast.parse(helpers_src)
+        nodes = [
+            n for n in tree.body
+            if (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_HEAVY_TASK_HINTS" for t in n.targets))
+            or (isinstance(n, ast.FunctionDef) and n.name == "compute_adaptive_turn_timeout")
+        ]
+        ns: dict = {}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), "helpers.py", "exec"), ns)
+        compute_adaptive_turn_timeout = ns["compute_adaptive_turn_timeout"]
+
+        stream_src = (_ROOT / "core" / "web_chat_stream.py").read_text(encoding="utf-8")
+        m_hb = re.search(r"_SSE_HEARTBEAT_SEC\s*=\s*([0-9.]+)", stream_src)
+        self.assertIsNotNone(m_hb)
+        self.assertEqual(float(m_hb.group(1)), 10.0)
         self.assertEqual(compute_adaptive_turn_timeout("ازيك عامل ايه؟"), 90.0)
         self.assertEqual(compute_adaptive_turn_timeout("اعمل ملف PDF شامل مع diagrams"), 300.0)
         self.assertEqual(compute_adaptive_turn_timeout("لخص المحاضرات دي", has_file=True), 300.0)

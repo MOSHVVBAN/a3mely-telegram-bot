@@ -821,9 +821,10 @@
 .settings-forgot-link { background: none; border: none; color: var(--text-muted); font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline; padding: 4px 6px; }
 .settings-forgot-link:hover { color: var(--text-primary); }
 .google-fallback-btn,
-.telegram-auth-btn { width: 100%; max-width: 360px; height: 40px; margin: 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 10px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-primary); font-family: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; transition: background var(--ease-smooth), border-color var(--ease-smooth); }
+.telegram-auth-btn { width: 100%; height: 42px; display: flex; align-items: center; justify-content: center; gap: 10px; border-radius: 10px; border: 1px solid var(--border-subtle); background: var(--surface); color: var(--text-primary); font-family: inherit; font-size: 14px; font-weight: 500; cursor: pointer; transition: background var(--ease-smooth), border-color var(--ease-smooth); }
 .google-fallback-btn:hover,
-.telegram-auth-btn:hover { background: var(--surface-hover); border-color: var(--accent); }
+.telegram-auth-btn:hover,
+.auth-google-slot:hover .google-fallback-btn { background: var(--surface-hover); border-color: var(--border-strong); }
 input[type="password"].field-input { direction: rtl; text-align: right; }
 input[type="email"].field-input { direction: ltr; text-align: right; }
 input[type="email"].field-input:placeholder-shown { direction: rtl; text-align: right; }
@@ -834,8 +835,9 @@ input[type="email"].field-input:placeholder-shown { direction: rtl; text-align: 
 .auth-modal-dialog { width: 100%; max-width: min(408px, calc(100vw - 24px)); background: var(--surface); color: var(--text-primary); border: 1px solid var(--border-subtle); border-radius: 16px; padding: 20px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28); overflow: hidden; }
 .auth-modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .auth-modal-brand { display: flex; align-items: center; gap: 8px; font-size: 15px; }
-.auth-google-wrap { display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; width: 100%; max-width: 100%; }
-.auth-google-slot { direction: ltr; display: flex; align-items: center; justify-content: center; width: 100%; max-width: 100%; height: 48px; min-height: 48px; max-height: 48px; overflow: hidden; }
+.auth-google-wrap { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; width: 100%; max-width: 100%; }
+.auth-google-slot { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; max-width: 100%; height: 42px; border-radius: 10px; overflow: hidden; }
+.auth-google-gsi-overlay { position: absolute; inset: 0; opacity: 0.01; display: flex; align-items: center; justify-content: center; cursor: pointer; z-index: 2; }
 .settings-brand-avatar { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--border-subtle); flex-shrink: 0; object-fit: cover; }
 @media (max-width: 480px) {
   .auth-modal-dialog { padding: 16px; }
@@ -847,10 +849,10 @@ input[type="email"].field-input:placeholder-shown { direction: rtl; text-align: 
 .auth-or-divider { display: flex; align-items: center; gap: 10px; color: var(--text-muted); font-size: 11.5px; }
 .auth-or-divider span:first-child, .auth-or-divider span:last-child { flex: 1; height: 1px; background: var(--border-subtle); }
 .auth-modal-form { display: flex; flex-direction: column; gap: 10px; }
-.email-auth-tabs { width: 100% !important; display: grid !important; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 12px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); }
-.email-auth-tabs button { width: 100%; padding: 8px 12px; border-radius: 9px; border: none; background: transparent; color: var(--text-muted); font-size: 13px; font-weight: 700; cursor: pointer; transition: background var(--ease-smooth), color var(--ease-smooth); }
-.email-auth-tabs button.active { background: var(--surface); color: var(--text-primary); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08); }
-[data-theme="dark"] .email-auth-tabs button.active { background: var(--surface-hover); color: var(--text-primary); }
+.email-auth-tabs { width: 100% !important; display: grid !important; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px !important; border-radius: 10px !important; background: var(--surface-hover) !important; border: 1px solid var(--border-subtle) !important; }
+.email-auth-tabs button { width: 100%; padding: 8px 12px; border-radius: 8px !important; border: none !important; background: transparent !important; color: var(--text-muted) !important; font-size: 13px; font-weight: 500 !important; cursor: pointer; transition: background var(--ease-smooth), color var(--ease-smooth), box-shadow var(--ease-smooth); }
+.email-auth-tabs button.active { background: var(--surface) !important; color: var(--text-primary) !important; font-weight: 600 !important; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important; }
+[data-theme="dark"] .email-auth-tabs button.active { background: var(--bg-surface) !important; color: var(--text-primary) !important; }
 input:-webkit-autofill,
 input:-webkit-autofill:hover,
 input:-webkit-autofill:focus,
