@@ -134,7 +134,7 @@ export function bindShareAndExportMenu() {
       try {
         const res = await shareConversation({ title: cur.title || 'محادثة A3MELY', messages: cur.messages });
         if (res?.ok && res.share_id) {
-          const shareUrl = `${window.location.origin}/?share=${res.share_id}`;
+          const shareUrl = `${window.location.origin}/s/${encodeURIComponent(res.share_id)}`;
           await navigator.clipboard?.writeText(shareUrl);
           showToast('تم نسخ رابط المشاركة العام');
         }

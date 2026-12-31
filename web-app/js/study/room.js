@@ -368,6 +368,7 @@ export function closeStudyRoom() {
     overlayEl.remove();
     overlayEl = null;
   }
+  window.dispatchEvent(new CustomEvent('a3mely:study-close'));
 }
 
 export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
@@ -488,6 +489,7 @@ export async function openStudyRoom({ mode = 'explain', topic = '' } = {}) {
   });
 
   audioEngine.unlockAudio();
+  window.dispatchEvent(new CustomEvent('a3mely:study-open'));
   connectLive();
 }
 

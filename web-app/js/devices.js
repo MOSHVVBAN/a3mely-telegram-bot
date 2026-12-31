@@ -1,6 +1,7 @@
 // Telegram-free PC & Android Companion pairing UI inside Web App Settings.
 import { getApiBase, getSessionToken, getUserId } from './config.js';
 import { showToast } from './ui.js';
+import { navigateTo } from './router.js';
 
 let _desktopAutoPairRunning = false;
 let _lastForcePairAt = 0;
@@ -367,15 +368,18 @@ export function initAndroidNativeFeel() {
   } catch (_) {}
 }
 
-let _activeSettingsTab = 'general';
+let _activeSettingsTab = window.location.pathname.startsWith('/settings/devices') ? 'devices' : 'general';
 try {
   const savedTab = sessionStorage.getItem('a3mely_settings_tab');
   if (savedTab === 'general' || savedTab === 'devices') _activeSettingsTab = savedTab;
 } catch (_) {}
 
-export function applySettingsTab(tabName) {
+export function applySettingsTab(tabName, { syncUrl = false } = {}) {
   _activeSettingsTab = (tabName === 'devices') ? 'devices' : 'general';
   try { sessionStorage.setItem('a3mely_settings_tab', _activeSettingsTab); } catch (_) {}
+  if (syncUrl) {
+    navigateTo({ name: 'settings', tab: _activeSettingsTab });
+  }
   document.querySelectorAll('#settings-tabs [data-settings-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.settingsTab === _activeSettingsTab);
   });
@@ -408,7 +412,7 @@ export function initWebDevicesSettings() {
   if (tabsEl && tabsEl.dataset.bound !== '1') {
     tabsEl.dataset.bound = '1';
     tabsEl.querySelectorAll('[data-settings-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => applySettingsTab(btn.dataset.settingsTab));
+      btn.addEventListener('click', () => applySettingsTab(btn.dataset.settingsTab, { syncUrl: true }));
     });
   }
   applySettingsTab(_activeSettingsTab);

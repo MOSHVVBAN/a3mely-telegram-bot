@@ -62,6 +62,8 @@ export function logoutCurrentAccount() {
   keys.forEach((k) => {
     try { localStorage.removeItem(k); } catch (_) {}
   });
+  try { sessionStorage.removeItem('a3mely_active_view'); } catch (_) {}
+  try { window.history.replaceState({}, '', '/'); } catch (_) {}
   window.location.reload();
 }
 

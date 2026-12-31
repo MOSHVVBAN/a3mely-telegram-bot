@@ -21,6 +21,7 @@ import {
   updateThreadMessageContentAt,
 } from './threads.js';
 import { showToast, switchView } from './ui.js';
+import { navigateTo, updateDocumentTitle } from './router.js';
 import { initNetworkResilience, isLikelyNetworkError, queueAutoResumeOnOnline } from './net-resilience.js';
 import { createChatQueue } from './chat-queue.js';
 import { clearActiveQuote, consumeActiveQuote, initChatExtras } from './chat-extras.js';
@@ -103,7 +104,12 @@ function finishModelResponse(thinkingBubble, res, originThreadId) {
   const targetThread = getThreadById(originThreadId) || getActiveThread();
   const msgIndex = (targetThread?.messages || []).length;
   appendMessageToThread(originThreadId, 'model', replyText, payload);
-  if (res.suggested_title) setThreadTitle(originThreadId, res.suggested_title);
+  if (res.suggested_title) {
+    setThreadTitle(originThreadId, res.suggested_title);
+    if (isViewingThread(originThreadId)) {
+      updateDocumentTitle({ name: 'chat', threadId: originThreadId }, res.suggested_title);
+    }
+  }
   if (isViewingThread(originThreadId)) {
     appendBubble('model', replyText, { ...payload, msgIndex, ts: Date.now() });
     renderSuggestionsBar(getActiveThread()?.messages || []);
@@ -241,6 +247,9 @@ async function sendTextWithAttachment(rawText, filesList = []) {
   const originThread = ensureActiveThread(rawText || `[مرفق: ${fallbackLabel}]`);
   const originThreadId = originThread.id;
   const isFirstTurn = !originThread.messages?.length;
+  if (isFirstTurn) {
+    navigateTo({ name: 'chat', threadId: originThreadId }, { replace: true, title: originThread.title });
+  }
   const msgIndex = (originThread.messages || []).length;
 
   const userBubble = appendBubble('user', rawText, { msgIndex, images: userImages, files: userFiles });
@@ -490,6 +499,7 @@ export function bindChatComposer() {
     activeAbort?.abort();
     createNewThread();
     switchView('chat');
+    navigateTo('/');
     renderWelcomeAndHistory([]);
     input?.focus();
   });

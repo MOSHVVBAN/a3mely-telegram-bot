@@ -15,16 +15,19 @@ import { logoutCurrentAccount, openAuthModal, preloadGoogleAuthConfig } from './
 import { bindChatComposer, renderWelcomeAndHistory, setDynamicSuggestions } from './chat.js';
 import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailLinked, setTelegramLinked, setUserName, syncAccountIdentityFromServer } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
-import { initWebDevicesSettings, syncDesktopAppAutoPair } from './devices.js';
+import { applySettingsTab, initWebDevicesSettings, syncDesktopAppAutoPair } from './devices.js';
+import { initRouter, navigateTo, parseRoute, updateDocumentTitle } from './router.js';
 import { initSearchModal } from './search-modal.js';
 import { initLiveDevicePills } from './device-pills.js';
 import {
   appendMessageToActiveThread,
   createNewThread,
   getActiveThread,
+  getThreadById,
   initThreads,
   mergeCloudThreads,
   renderThreadsSidebar,
+  selectThread,
   setActiveThreadTitle,
   setThreadSelectHandler,
   toggleShowArchived,
@@ -37,7 +40,7 @@ import { closeDrawer, initTheme, setConnectionStatus, setTheme, showToast, switc
 import { formatClockTime } from './timefmt.js';
 import { startAutoUpdateWatcher } from './updater.js';
 import { initVoiceCallButton } from './call/voice-call.js';
-import { initStudyRoomButton } from './study/room.js';
+import { closeStudyRoom, initStudyRoomButton, openStudyRoom } from './study/room.js';
 import { initVoiceButton } from './voice.js';
 
 let linkPollTimer = null;
@@ -251,19 +254,14 @@ async function loadInitialState() {
   renderThreadsSidebar();
   syncUserBadge();
   bindUserQuotaCard();
-  const shareId = new URLSearchParams(window.location.search).get('share');
-  if (!shareId) {
-    try {
-      if (sessionStorage.getItem('a3mely_active_view') === 'settings') {
-        switchView('settings');
-      }
-    } catch (_) {}
-  }
+  const route = parseRoute();
+  const shareId = route.name === 'share' ? route.shareId : '';
   window.__a3melyPendingShareFork = null;
   if (shareId) {
     try {
       const shared = await fetchSharedConversation(shareId);
       if (shared?.ok && Array.isArray(shared.messages)) {
+        updateDocumentTitle(route, shared.title || '');
         const forkSharedIntoThread = (s, { focusInput = true, toast = true } = {}) => {
           window.__a3melyPendingShareFork = null;
           document.querySelector('.public-share-banner')?.remove();
@@ -280,7 +278,7 @@ async function loadInitialState() {
           renderThreadsSidebar();
           const cur = getActiveThread();
           renderWelcomeAndHistory(cur?.messages || []);
-          try { window.history.replaceState({}, '', '/'); } catch (_) {}
+          navigateTo(cur ? { name: 'chat', threadId: cur.id } : '/', { replace: true, title: cur?.title || '' });
           if (toast) showToast('تم حفظ المحادثة في محادثاتك — تقدر تكمّل عليها دلوقتي');
           if (focusInput) document.getElementById('chat-input')?.focus();
         };
@@ -291,7 +289,7 @@ async function loadInitialState() {
           onForkThread: (s) => forkSharedIntoThread(s, { focusInput: true, toast: true }),
           onStartFresh: () => {
             window.__a3melyPendingShareFork = null;
-            try { window.history.replaceState({}, '', '/'); } catch (_) {}
+            navigateTo('/', { replace: true });
             createNewThread();
             renderWelcomeAndHistory([]);
             document.getElementById('chat-input')?.focus();
@@ -300,17 +298,38 @@ async function loadInitialState() {
         return;
       }
       showToast('تعذّر تحميل المحادثة المشتركة — قد يكون الرابط غير صالح');
+      navigateTo('/', { replace: true });
     } catch (_) {
       showToast('تعذّر تحميل المحادثة المشتركة — تأكد من الرابط أو الاتصال');
+      navigateTo('/', { replace: true });
     }
   }
 
-  // Render cached local thread IMMEDIATELY so mobile UI opens with zero network wait
-  const localThread = getActiveThread();
-  if (localThread?.messages?.length) {
-    renderWelcomeAndHistory(localThread.messages);
-  } else {
+  let pendingMissingThreadId = '';
+  if (route.name === 'settings') {
+    switchView('settings');
+    applySettingsTab(route.tab || 'general');
+    updateDocumentTitle(route);
+  } else if (route.name === 'chat' && route.threadId) {
+    switchView('chat');
+    const found = getThreadById(route.threadId);
+    if (found) {
+      selectThread(found.id);
+      updateDocumentTitle(route, found.title);
+    } else {
+      pendingMissingThreadId = route.threadId;
+      renderWelcomeAndHistory([]);
+    }
+  } else if (route.name === 'study') {
+    switchView('chat');
     renderWelcomeAndHistory([]);
+    updateDocumentTitle(route);
+    setTimeout(() => openStudyRoom(), 80);
+  } else {
+    switchView('chat');
+    createNewThread();
+    renderWelcomeAndHistory([]);
+    updateDocumentTitle({ name: 'home' });
   }
 
   // Run ALL independent startup network calls in parallel (Zero-Lag Startup)
@@ -342,10 +361,25 @@ async function loadInitialState() {
       pushLocalOnly: true,
       deletedIds: cloudRes.value.deleted_ids || [],
     });
-    if (activeUpdated) {
+    if (pendingMissingThreadId) {
+      const synced = getThreadById(pendingMissingThreadId);
+      if (synced) {
+        selectThread(synced.id);
+        updateDocumentTitle({ name: 'chat', threadId: synced.id }, synced.title);
+      } else {
+        navigateTo('/', { replace: true });
+        createNewThread();
+        renderWelcomeAndHistory([]);
+      }
+      pendingMissingThreadId = '';
+    } else if (activeUpdated) {
       const updatedActive = getActiveThread();
       renderWelcomeAndHistory(updatedActive?.messages || []);
     }
+  } else if (pendingMissingThreadId) {
+    navigateTo('/', { replace: true });
+    createNewThread();
+    renderWelcomeAndHistory([]);
   }
 }
 
@@ -451,6 +485,51 @@ document.addEventListener('DOMContentLoaded', () => {
     window.__a3melyPendingShareFork = null;
     switchView('chat');
     renderWelcomeAndHistory(thread?.messages || []);
+    if (thread?.id) {
+      navigateTo({ name: 'chat', threadId: thread.id }, { title: thread.title });
+    } else {
+      navigateTo('/');
+    }
+  });
+  initRouter((route) => {
+    if (document.getElementById('study-room-overlay') && route.name !== 'study') {
+      closeStudyRoom();
+    }
+    if (route.name === 'settings') {
+      switchView('settings');
+      applySettingsTab(route.tab || 'general');
+      loadUserQuotaCard();
+    } else if (route.name === 'study') {
+      switchView('chat');
+      openStudyRoom();
+    } else if (route.name === 'chat' && route.threadId) {
+      const found = getThreadById(route.threadId);
+      if (found) {
+        switchView('chat');
+        selectThread(found.id);
+        updateDocumentTitle(route, found.title);
+      } else {
+        navigateTo('/', { replace: true });
+        createNewThread();
+        switchView('chat');
+        renderWelcomeAndHistory([]);
+      }
+    } else if (route.name === 'share' && route.shareId) {
+      loadInitialState();
+    } else {
+      createNewThread();
+      switchView('chat');
+      renderWelcomeAndHistory([]);
+    }
+  });
+  window.addEventListener('a3mely:study-open', () => {
+    if (parseRoute().name !== 'study') navigateTo('/study');
+  });
+  window.addEventListener('a3mely:study-close', () => {
+    if (parseRoute().name === 'study') {
+      const cur = getActiveThread();
+      navigateTo(cur?.id ? { name: 'chat', threadId: cur.id } : '/', { replace: true, title: cur?.title || '' });
+    }
   });
   window.addEventListener('a3mely:session-expired', () => {
     showToast('انتهت صلاحية جلستك — يرجى إعادة تسجيل الدخول');
@@ -479,7 +558,14 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       switchView(btn.dataset.nav);
-      if (btn.dataset.nav === 'settings') loadUserQuotaCard();
+      if (btn.dataset.nav === 'settings') {
+        navigateTo('/settings');
+        applySettingsTab('general');
+        loadUserQuotaCard();
+      } else {
+        const cur = getActiveThread();
+        navigateTo(cur?.id ? { name: 'chat', threadId: cur.id } : '/', { title: cur?.title || '' });
+      }
     });
   });
   document.getElementById('menu-btn')?.addEventListener('click', toggleDrawer);
