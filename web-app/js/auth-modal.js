@@ -12,6 +12,14 @@ import { syncDesktopAppAutoPair } from './devices.js';
 import { showToast } from './ui.js';
 
 let _gsiScriptPromise = null;
+let _googleCfgPromise = null;
+
+export function preloadGoogleAuthConfig() {
+  if (!_googleCfgPromise) {
+    _googleCfgPromise = fetchGoogleAuthConfig().catch(() => null);
+  }
+  return _googleCfgPromise;
+}
 
 function loadGoogleGsiScript() {
   if (window.google?.accounts?.id) return Promise.resolve();
@@ -70,8 +78,18 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
         </button>
       </div>
 
-      <div id="am-google-wrap" style="display:none;flex-direction:column;gap:10px;margin-bottom:12px;">
-        <div id="am-google-btn-host" style="display:flex;justify-content:center;min-height:40px;"></div>
+      <div id="am-google-wrap" style="display:flex;flex-direction:column;gap:10px;margin-bottom:12px;">
+        <div id="am-google-btn-host" style="display:flex;justify-content:center;min-height:42px;width:100%;">
+          <button type="button" id="am-google-fallback-btn" class="google-fallback-btn">
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3.01h3.88c2.27-2.09 3.54-5.17 3.54-8.88z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.94-2.91l-3.88-3.01c-1.08.72-2.45 1.16-4.06 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.1A12 12 0 0 0 12 24z"/>
+              <path fill="#FBBC05" d="M5.27 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.28v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.1z"/>
+              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.62l3.98 3.1c.95-2.85 3.6-4.97 6.73-4.97z"/>
+            </svg>
+            <span>المتابعة باستخدام Google</span>
+          </button>
+        </div>
         <div style="display:flex;align-items:center;gap:8px;color:var(--text-muted);font-size:11.5px;">
           <span style="flex:1;height:1px;background:var(--border-subtle);"></span>
           <span>أو بالبريد الإلكتروني</span>
@@ -146,13 +164,16 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
     syncDesktopAppAutoPair();
   };
 
-  // Load Google Sign-In button asynchronously when configured on backend
-  fetchGoogleAuthConfig()
-    .then(async (cfg) => {
-      if (!cfg?.enabled || !cfg.client_id || !googleWrap || !googleHost) return;
+  const initGoogleSignIn = async ({ promptOnFallback = false } = {}) => {
+    try {
+      const cfg = await preloadGoogleAuthConfig();
+      if (cfg && cfg.enabled === false) {
+        if (googleWrap) googleWrap.style.display = 'none';
+        return;
+      }
+      if (!cfg?.client_id || !googleHost) return;
       await loadGoogleGsiScript();
       if (!document.body.contains(backdrop) || !window.google?.accounts?.id) return;
-      googleWrap.style.display = 'flex';
       window.google.accounts.id.initialize({
         client_id: cfg.client_id,
         callback: async (response) => {
@@ -173,6 +194,7 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
         },
       });
       const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      googleHost.innerHTML = '';
       window.google.accounts.id.renderButton(googleHost, {
         theme: isDark ? 'filled_black' : 'outline',
         size: 'large',
@@ -181,8 +203,21 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
         width: 340,
         locale: 'ar',
       });
-    })
-    .catch(() => {});
+      if (promptOnFallback) {
+        try { window.google.accounts.id.prompt(); } catch (_) {}
+      }
+    } catch (_) {
+      if (promptOnFallback && msgEl) {
+        msgEl.style.color = 'var(--text-secondary)';
+        msgEl.textContent = 'جاري تحميل Google... تأكد من السماح بالنوافذ المنبثقة أو جرّب البريد الإلكتروني.';
+      }
+    }
+  };
+
+  backdrop.querySelector('#am-google-fallback-btn')?.addEventListener('click', () => {
+    initGoogleSignIn({ promptOnFallback: true });
+  });
+  initGoogleSignIn();
 
   const setMode = (next) => {
     mode = next;

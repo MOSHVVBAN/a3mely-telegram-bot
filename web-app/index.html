@@ -70,8 +70,12 @@
             <strong id="sidebar-user-name"></strong>
           </div>
         </div>
+        <button type="button" id="sidebar-login-cta" class="primary-btn sidebar-login-cta" style="display:none;">
+          <svg class="ico" viewBox="0 0 24 24" width="15" height="15"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+          <span>تسجيل دخول</span>
+        </button>
         <script>
-          (function(){try{var n=(localStorage.getItem('a3mely_user_name')||'').trim();var u=document.getElementById('sidebar-user-name');var a=document.getElementById('user-avatar');if(u)u.textContent=n||'تسجيل الدخول';if(a)a.textContent=(n||'A').charAt(0).toUpperCase();}catch(_){}})();
+          (function(){try{var linked=localStorage.getItem('a3mely_email_linked')==='1'||localStorage.getItem('a3mely_tg_linked')==='1';var n=(localStorage.getItem('a3mely_user_name')||'').trim();var u=document.getElementById('sidebar-user-name');var a=document.getElementById('user-avatar');var b=document.getElementById('sidebar-login-cta');var row=u&&u.closest('.user-badge');if(linked){if(u)u.textContent=n||'حسابك';if(a)a.textContent=(n||'A').charAt(0).toUpperCase();}else{if(row)row.style.display='none';if(b)b.style.display='inline-flex';}}catch(_){}})();
         </script>
         <div class="sidebar-footer-actions">
           <button class="ghost-icon-btn" id="sidebar-settings-btn" data-nav="settings" title="الإعدادات" aria-label="الإعدادات">
@@ -241,12 +245,25 @@
                   <button type="button" class="ghost-icon-btn edit-name-btn" id="edit-user-name-btn" title="تعديل الاسم" aria-label="تعديل الاسم">
                     <svg class="ico" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                   </button>
-                  <span class="status-badge" id="account-sync-badge">حساب زائر</span>
+                  <span class="status-badge" id="account-sync-badge">غير مسجّل</span>
                 </div>
-                <p id="account-sync-desc">اربط حسابك عشان تتزامن محادثاتك ومهامك ومراقباتك تلقائياً بين اللاب والموبايل.</p>
+                <p id="account-sync-desc">سجّل دخولك بـ Google أو البريد الإلكتروني لحفظ محادثاتك ومزامنة أجهزتك.</p>
               </div>
             </div>
             <button type="button" class="small-btn" data-nav="chat">العودة للمحادثة</button>
+          </div>
+
+          <div class="card settings-card guest-welcome-card" id="guest-welcome-card" data-settings-panel="general" style="display:none;">
+            <div class="guest-welcome-body">
+              <div class="guest-welcome-text">
+                <h3>احفظ محادثاتك واربط أجهزتك</h3>
+                <p>سجّل دخولك بضغطة واحدة عبر Google أو بالبريد الإلكتروني لمزامنة محادثاتك وباقتك بين الموبايل والكمبيوتر.</p>
+              </div>
+              <button type="button" class="primary-btn guest-welcome-btn" id="guest-welcome-login-btn">
+                <svg class="ico" viewBox="0 0 24 24" width="15" height="15"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+                <span>تسجيل دخول</span>
+              </button>
+            </div>
           </div>
 
           <div class="prio-segmented" id="settings-tabs" role="tablist" style="display:flex;width:100%;">

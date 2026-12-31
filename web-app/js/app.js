@@ -11,7 +11,7 @@ import {
   startTelegramLink,
   updateProfileName,
 } from './api.js';
-import { logoutCurrentAccount, openAuthModal } from './auth-modal.js';
+import { logoutCurrentAccount, openAuthModal, preloadGoogleAuthConfig } from './auth-modal.js';
 import { bindChatComposer, renderWelcomeAndHistory, setDynamicSuggestions } from './chat.js';
 import { getLinkedEmail, getUserName, isEmailLinked, isTelegramLinked, setEmailLinked, setTelegramLinked, setUserName, syncAccountIdentityFromServer } from './config.js';
 import { bindDashboardForms, renderDashboardData } from './dashboard.js';
@@ -47,11 +47,14 @@ function syncUserBadge() {
   const emailLinked = isEmailLinked();
   const linkedEmail = getLinkedEmail();
   const anyLinked = tgLinked || emailLinked;
-  const name = getUserName() || (anyLinked ? 'حسابك' : 'حساب زائر');
-  const initial = (name.trim()[0] || 'A').toUpperCase();
+  const name = anyLinked ? (getUserName() || 'حسابك') : 'أهلاً بك في A3MELY';
+  const initial = (anyLinked ? (name.trim()[0] || 'A') : 'A').toUpperCase();
 
   const nameEl = document.getElementById('sidebar-user-name');
   const avEl = document.getElementById('user-avatar');
+  const userBadgeRow = nameEl?.closest('.user-badge');
+  const sidebarLoginCta = document.getElementById('sidebar-login-cta');
+  const guestWelcomeCard = document.getElementById('guest-welcome-card');
   const sNameEl = document.getElementById('settings-user-name');
   const sAvEl = document.getElementById('settings-avatar');
   const syncBadge = document.getElementById('account-sync-badge');
@@ -64,17 +67,20 @@ function syncUserBadge() {
 
   if (nameEl) nameEl.textContent = name;
   if (avEl) avEl.textContent = initial;
+  if (userBadgeRow) userBadgeRow.style.display = anyLinked ? '' : 'none';
+  if (sidebarLoginCta) sidebarLoginCta.style.display = anyLinked ? 'none' : 'inline-flex';
+  if (guestWelcomeCard) guestWelcomeCard.style.display = anyLinked ? 'none' : '';
   if (sNameEl) sNameEl.textContent = name;
   if (sAvEl) sAvEl.textContent = initial;
 
   if (syncBadge) {
-    syncBadge.textContent = anyLinked ? 'الحساب متزامن' : 'حساب زائر';
+    syncBadge.textContent = anyLinked ? 'الحساب متزامن' : 'غير مسجّل';
     syncBadge.classList.toggle('is-linked', anyLinked);
   }
   if (syncDesc) {
     syncDesc.textContent = anyLinked
       ? 'محادثاتك ومهامك ومراقباتك متزامنة تلقائياً بين أجهزتك.'
-      : 'اربط حسابك بتيليجرام أو البريد الإلكتروني لمزامنة محادثاتك بين اللاب والموبايل.';
+      : 'سجّل دخولك بـ Google أو البريد الإلكتروني لحفظ محادثاتك ومزامنة أجهزتك.';
   }
   if (tgStatus) {
     tgStatus.textContent = tgLinked ? 'متصل' : 'غير مربوط';
@@ -247,7 +253,6 @@ async function loadInitialState() {
   renderThreadsSidebar();
   syncUserBadge();
   bindUserQuotaCard();
-  loadUserQuotaCard();
   const shareId = new URLSearchParams(window.location.search).get('share');
   if (!shareId) {
     try {
@@ -310,11 +315,13 @@ async function loadInitialState() {
     renderWelcomeAndHistory([]);
   }
 
-  // Run health + dashboard + cloud threads sync in parallel in the background
+  // Run ALL independent startup network calls in parallel (Zero-Lag Startup)
   const [healthRes, dashRes, cloudRes] = await Promise.allSettled([
     checkHealth(),
     fetchDashboard(),
     fetchCloudThreads(),
+    loadUserQuotaCard(),
+    preloadGoogleAuthConfig(),
   ]);
   if (healthRes.status === 'fulfilled') {
     setConnectionStatus(Boolean(healthRes.value?.ok));
@@ -529,6 +536,21 @@ document.addEventListener('DOMContentLoaded', () => {
     inp.focus();
     inp.select();
   });
+
+  const triggerAuthModal = () => {
+    openAuthModal('login', {
+      onSuccess: async () => {
+        syncUserBadge();
+        await loadInitialState();
+      },
+      onTelegram: () => {
+        switchView('settings');
+        document.getElementById('tg-link-btn')?.click();
+      },
+    });
+  };
+  document.getElementById('sidebar-login-cta')?.addEventListener('click', triggerAuthModal);
+  document.getElementById('guest-welcome-login-btn')?.addEventListener('click', triggerAuthModal);
 
   bindEmailAuthAndPrefs();
   bindChatComposer();
