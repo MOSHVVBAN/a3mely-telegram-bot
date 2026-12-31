@@ -113,7 +113,7 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
         <input type="text" id="am-hp-field" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;" />
         <input type="text" id="am-name" class="field-input" placeholder="الاسم (اختياري)" style="${mode === 'register' ? '' : 'display:none;'}" />
         <input type="email" id="am-email" class="field-input" placeholder="name@example.com" dir="ltr" required />
-        <input type="password" id="am-pass" class="field-input" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="rtl" minlength="6" ${mode === 'forgot' ? 'style="display:none;"' : 'required'} />
+        <input type="password" id="am-pass" class="field-input" placeholder="${mode === 'login' ? 'كلمة المرور' : 'كلمة المرور (8 أحرف على الأقل: حروف وأرقام)'}" dir="rtl" minlength="${mode === 'login' ? '1' : '8'}" ${mode === 'forgot' ? 'style="display:none;"' : 'required'} />
         <input type="text" id="am-reset-code" class="field-input" placeholder="رمز التحقق (6 أرقام)" dir="ltr" maxlength="6" style="${mode === 'reset' ? '' : 'display:none;'}" />
         <div id="am-msg" style="font-size:12.5px;min-height:18px;color:var(--text-secondary);"></div>
         <button type="submit" id="am-submit" class="primary-btn" style="width:100%;padding:10px;">
@@ -158,14 +158,14 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
   const googleWrap = backdrop.querySelector('#am-google-wrap');
   const googleHost = backdrop.querySelector('#am-google-btn-host');
 
-  const completeAuth = async (res, fallbackName, fallbackEmail, toastText) => {
+  const completeAuth = async (res, fallbackName, fallbackEmail, toastText, { clearGuestThreads = false } = {}) => {
     if (!res?.ok || !res.session_token) return;
     setEmailLinked(
       res.user_id,
       res.user_name || fallbackName || (fallbackEmail || '').split('@')[0],
       res.email || fallbackEmail || '',
       res.session_token,
-      { telegramLinked: Boolean(res.telegram_linked) },
+      { telegramLinked: Boolean(res.telegram_linked), clearGuestThreads },
     );
     showToast(toastText);
     close();
@@ -191,7 +191,9 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
         }
         try {
           const res = await loginWithGoogle(response.credential);
-          await completeAuth(res, res?.user_name, res?.email, 'تم تسجيل الدخول عبر Google بنجاح');
+          await completeAuth(res, res?.user_name, res?.email, 'تم تسجيل الدخول عبر Google بنجاح', {
+            clearGuestThreads: !res?.is_new_account,
+          });
         } catch (err) {
           if (msgEl) {
             msgEl.style.color = 'var(--danger)';
@@ -247,7 +249,11 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
     if (passEl) {
       passEl.style.display = mode === 'forgot' ? 'none' : '';
       passEl.required = mode !== 'forgot';
-      passEl.placeholder = mode === 'reset' ? 'كلمة المرور الجديدة (6 أحرف على الأقل)' : 'كلمة المرور (6 أحرف على الأقل)';
+      passEl.minLength = mode === 'login' ? 1 : 8;
+      passEl.placeholder =
+        mode === 'login' ? 'كلمة المرور'
+          : mode === 'reset' ? 'كلمة المرور الجديدة (8 أحرف على الأقل: حروف وأرقام)'
+            : 'كلمة المرور (8 أحرف على الأقل: حروف وأرقام)';
     }
     if (codeEl) {
       codeEl.style.display = mode === 'reset' ? '' : 'none';
@@ -321,6 +327,7 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
         userName,
         email,
         mode === 'login' ? 'تم تسجيل الدخول بنجاح' : 'تم إنشاء حسابك بنجاح',
+        { clearGuestThreads: mode === 'login' },
       );
     } catch (err) {
       if (msgEl) {

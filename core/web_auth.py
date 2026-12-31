@@ -162,8 +162,8 @@ def build_web_auth_router() -> APIRouter:
         password = req.password or ""
         if not _EMAIL_RE.match(email) or _ab.is_disposable_email(email):
             raise HTTPException(status_code=400, detail=_GENERIC_REGISTER_ERR)
-        if len(password) < 6:
-            raise HTTPException(status_code=400, detail="كلمة المرور يجب أن تكون 6 أحرف على الأقل")
+        if pwd_err := _ab.validate_password_strength(password):
+            raise HTTPException(status_code=400, detail=pwd_err)
 
         # If caller already has a valid signed session (e.g. Telegram-linked), preserve their user_id
         existing_uid = verify_web_session_token(request.headers.get("authorization", ""))
@@ -226,6 +226,7 @@ def build_web_auth_router() -> APIRouter:
             "user_name": uname,
             "email": email,
             "telegram_linked": is_telegram_uid(uid),
+            "is_new_account": True,
             "session_token": token,
         }
 
@@ -304,8 +305,8 @@ def build_web_auth_router() -> APIRouter:
         enforce_rate_limit(f"auth_chpwd:{auth_uid}", max_hits=10, window_sec=300)
         cur_pwd = req.current_password or ""
         new_pwd = req.new_password or ""
-        if len(new_pwd) < 6:
-            raise HTTPException(status_code=400, detail="كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل")
+        if pwd_err := _ab.validate_password_strength(new_pwd):
+            raise HTTPException(status_code=400, detail=pwd_err)
         with _auth_db() as conn:
             row = conn.execute(
                 "SELECT email, pwd_salt, pwd_hash FROM web_accounts WHERE user_id = ? LIMIT 1",
@@ -431,6 +432,7 @@ def build_web_auth_router() -> APIRouter:
             "user_name": uname,
             "email": email,
             "telegram_linked": is_telegram_uid(uid),
+            "is_new_account": is_new_account,
             "session_token": token,
         }
 
@@ -468,8 +470,8 @@ def build_web_auth_router() -> APIRouter:
         email = (req.email or "").strip().lower()
         code = (req.code or "").strip()
         new_pwd = req.new_password or ""
-        if len(new_pwd) < 6:
-            raise HTTPException(status_code=400, detail="كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل")
+        if pwd_err := _ab.validate_password_strength(new_pwd):
+            raise HTTPException(status_code=400, detail=pwd_err)
         if not _ab.verify_and_burn_reset_code(email, code):
             raise HTTPException(status_code=400, detail="رمز التحقق غير صحيح أو منتهي الصلاحية")
         salt_hex, hash_hex = hash_password(new_pwd)

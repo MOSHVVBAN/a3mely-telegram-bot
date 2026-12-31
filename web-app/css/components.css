@@ -870,5 +870,4 @@ input:-webkit-autofill:active {
 @media (max-width: 540px) {
   .auth-email-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
   .auth-email-actions button { width: 100%; justify-content: center; text-align: center; }
-  .auth-email-actions .auth-logout-calm { grid-column: 1 / -1; }
 }

@@ -94,6 +94,12 @@ class TestSecurityHardening(unittest.TestCase):
             self.assertTrue(len(r.dependant.body_params) == 1, f"{path} must accept JSON body, not query param")
             self.assertEqual(len(r.dependant.query_params), 0, f"{path} must not require query params")
 
+    def test_password_strength_policy(self):
+        for weak in ("123456", "short1", "12345678", "abcdefgh", "aaaa1111", "password123", "qwerty123", "a3mely123", "a" * 130 + "1"):
+            self.assertIsNotNone(anti_bot.validate_password_strength(weak), f"Should reject weak password: {weak!r}")
+        for strong in ("MyStr0ngPass!", "Cairo2026App", "كلمةسر2026"):
+            self.assertIsNone(anti_bot.validate_password_strength(strong), f"Should accept strong password: {strong!r}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -75,7 +75,7 @@
           <span>تسجيل دخول</span>
         </button>
         <script>
-          (function(){try{var linked=localStorage.getItem('a3mely_email_linked')==='1'||localStorage.getItem('a3mely_tg_linked')==='1';var n=(localStorage.getItem('a3mely_user_name')||'').trim();var u=document.getElementById('sidebar-user-name');var a=document.getElementById('user-avatar');var b=document.getElementById('sidebar-login-cta');var pill=document.getElementById('sidebar-user-pill');if(linked){if(u)u.textContent=n||'حسابك';if(a)a.textContent=(n||'A').charAt(0).toUpperCase();if(pill)pill.style.display='';if(b)b.style.display='none';}else{if(pill)pill.style.display='none';if(b)b.style.display='inline-flex';}}catch(_){}})();
+          (function(){try{var tok=localStorage.getItem('a3mely_session_token')||'';var em=localStorage.getItem('a3mely_email')||'';var tg=localStorage.getItem('a3mely_tg_linked')==='1';var linked=!!(tok&&(em||tg));var n=(localStorage.getItem('a3mely_user_name')||'').trim();var u=document.getElementById('sidebar-user-name');var a=document.getElementById('user-avatar');var b=document.getElementById('sidebar-login-cta');var pill=document.getElementById('sidebar-user-pill');if(linked){if(u)u.textContent=n||'حسابك';if(a)a.textContent=(n||'A').charAt(0).toUpperCase();if(pill)pill.style.display='';if(b)b.style.display='none';}else{if(pill)pill.style.display='none';if(b)b.style.display='inline-flex';}}catch(_){}})();
         </script>
         <div class="sidebar-footer-actions">
           <button class="ghost-icon-btn" id="sidebar-settings-btn" data-nav="settings" title="الإعدادات" aria-label="الإعدادات">
@@ -263,7 +263,7 @@
             </button>
           </div>
           <script>
-            (function(){try{var linked=localStorage.getItem('a3mely_email_linked')==='1'||localStorage.getItem('a3mely_tg_linked')==='1';if(!linked)return;var n=(localStorage.getItem('a3mely_user_name')||'').trim()||'حسابك';var av=document.getElementById('settings-avatar'),br=document.getElementById('settings-brand-avatar'),nm=document.getElementById('settings-user-name'),ed=document.getElementById('edit-user-name-btn'),bg=document.getElementById('account-sync-badge'),lg=document.getElementById('settings-header-login-btn');if(av){av.textContent=n.charAt(0).toUpperCase();av.style.display='';}if(br)br.style.display='none';if(nm)nm.textContent=n;if(ed)ed.style.display='';if(bg){bg.style.display='';bg.classList.add('is-linked');}if(lg)lg.style.display='none';}catch(_){}})();
+            (function(){try{var tok=localStorage.getItem('a3mely_session_token')||'';var em=localStorage.getItem('a3mely_email')||'';var tg=localStorage.getItem('a3mely_tg_linked')==='1';var linked=!!(tok&&(em||tg));if(!linked)return;var n=(localStorage.getItem('a3mely_user_name')||'').trim()||'حسابك';var av=document.getElementById('settings-avatar'),br=document.getElementById('settings-brand-avatar'),nm=document.getElementById('settings-user-name'),ed=document.getElementById('edit-user-name-btn'),bg=document.getElementById('account-sync-badge'),ds=document.getElementById('account-sync-desc'),lg=document.getElementById('settings-header-login-btn');if(av){av.textContent=n.charAt(0).toUpperCase();av.style.display='';}if(br)br.style.display='none';if(nm)nm.textContent=n;if(ed)ed.style.display='';if(bg){bg.style.display='';bg.classList.add('is-linked');}if(ds)ds.textContent='محادثاتك ومهامك ومراقباتك متزامنة تلقائياً بين أجهزتك.';if(lg)lg.style.display='none';}catch(_){}})();
           </script>
 
           <div class="prio-segmented" id="settings-tabs" role="tablist" style="display:flex;width:100%;">
@@ -334,12 +334,11 @@
                 </div>
                 <div class="auth-email-actions">
                   <button type="button" class="small-btn" id="change-pass-toggle-btn" style="display:none;">تغيير كلمة المرور</button>
-                  <button type="button" class="small-btn" id="email-switch-btn" style="display:none;">تبديل الحساب</button>
                   <button type="button" class="small-btn auth-logout-calm" id="account-logout-btn" style="display:none;">تسجيل الخروج</button>
                 </div>
                 <form id="change-pass-form" class="email-auth-form" style="display:none;">
-                  <input type="password" id="cp-current-input" class="field-input" placeholder="كلمة المرور الحالية" dir="rtl" minlength="6" required />
-                  <input type="password" id="cp-new-input" class="field-input" placeholder="كلمة المرور الجديدة (6 أحرف على الأقل)" dir="rtl" minlength="6" required />
+                  <input type="password" id="cp-current-input" class="field-input" placeholder="كلمة المرور الحالية" dir="rtl" minlength="1" required />
+                  <input type="password" id="cp-new-input" class="field-input" placeholder="كلمة المرور الجديدة (8 أحرف على الأقل: حروف وأرقام)" dir="rtl" minlength="8" required />
                   <div class="email-auth-footer">
                     <button type="submit" class="primary-btn" id="cp-submit-btn">حفظ كلمة المرور الجديدة</button>
                     <span class="auth-feedback" id="cp-feedback"></span>
@@ -361,13 +360,16 @@
                   </div>
                   <input type="text" id="auth-name-input" class="field-input" placeholder="الاسم (اختياري)" style="display:none;" />
                   <input type="email" id="auth-email-input" class="field-input" placeholder="name@example.com" dir="ltr" required />
-                  <input type="password" id="auth-pass-input" class="field-input" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="rtl" minlength="6" required />
+                  <input type="password" id="auth-pass-input" class="field-input" placeholder="كلمة المرور" dir="rtl" minlength="1" required />
                   <div class="email-auth-footer">
                     <button type="submit" class="primary-btn" id="auth-submit-btn">تسجيل الدخول</button>
                     <button type="button" id="settings-forgot-btn" class="settings-forgot-link">نسيت كلمة المرور؟</button>
                     <span class="auth-feedback" id="email-auth-feedback"></span>
                   </div>
                 </form>
+                <script>
+                  (function(){try{var tok=localStorage.getItem('a3mely_session_token')||'';var em=localStorage.getItem('a3mely_email')||'';var tg=localStorage.getItem('a3mely_tg_linked')==='1';var emOk=!!(tok&&em);var anyOk=!!(tok&&(em||tg));if(emOk){var f=document.getElementById('email-auth-form'),cp=document.getElementById('change-pass-toggle-btn'),st=document.getElementById('email-link-status'),ds=document.getElementById('email-link-desc');if(f)f.style.display='none';if(cp)cp.style.display='';if(st){st.textContent='متصل';st.classList.add('is-linked');}if(ds)ds.textContent='مسجّل بالبريد: '+em;}if(anyOk){var lo=document.getElementById('account-logout-btn');if(lo)lo.style.display='';}}catch(_){}})();
+                </script>
               </div>
 
               <div class="auth-row">

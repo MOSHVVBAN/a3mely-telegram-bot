@@ -77,12 +77,12 @@ export function isEmailLinked() {
   return Boolean(getLinkedEmail()) && Boolean(getSessionToken());
 }
 
-function clearLocalAccountCachesIfSwitching(nextUserId) {
+function clearLocalAccountCachesIfSwitching(nextUserId, { forceClearGuest = false } = {}) {
   const nextNum = Number(String(nextUserId || '').replace(/\D+/g, ''));
   const prevRaw = localStorage.getItem('a3mely_user_id');
   const prevNum = Number(prevRaw || 0);
   const wasAuthenticated = Boolean(localStorage.getItem('a3mely_email') || localStorage.getItem('a3mely_tg_linked') === '1');
-  if (wasAuthenticated && prevNum > 0 && nextNum > 0 && prevNum !== nextNum) {
+  if ((wasAuthenticated || forceClearGuest) && nextNum > 0 && prevNum !== nextNum) {
     [
       'a3mely_web_threads_v1',
       'a3mely_active_thread_id',
@@ -95,7 +95,7 @@ function clearLocalAccountCachesIfSwitching(nextUserId) {
 }
 
 export function setTelegramLinked(userId, userName, sessionToken = '', opts = {}) {
-  clearLocalAccountCachesIfSwitching(userId);
+  clearLocalAccountCachesIfSwitching(userId, { forceClearGuest: Boolean(opts?.clearGuestThreads) });
   setUserId(userId);
   if (userName) setUserName(userName);
   if (sessionToken) setSessionToken(sessionToken);
@@ -108,7 +108,7 @@ export function setTelegramLinked(userId, userName, sessionToken = '', opts = {}
 }
 
 export function setEmailLinked(userId, userName, email, sessionToken = '', opts = {}) {
-  clearLocalAccountCachesIfSwitching(userId);
+  clearLocalAccountCachesIfSwitching(userId, { forceClearGuest: Boolean(opts?.clearGuestThreads) });
   setUserId(userId);
   if (userName) setUserName(userName);
   if (sessionToken) setSessionToken(sessionToken);

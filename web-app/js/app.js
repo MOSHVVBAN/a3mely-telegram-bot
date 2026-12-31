@@ -114,17 +114,12 @@ function syncUserBadge() {
       : 'سجّل دخولك أو أنشئ حساب جديد في ثواني';
   }
   const emailForm = document.getElementById('email-auth-form');
-  const emailSwitchBtn = document.getElementById('email-switch-btn');
   const changePassBtn = document.getElementById('change-pass-toggle-btn');
   const changePassForm = document.getElementById('change-pass-form');
   const logoutBtn = document.getElementById('account-logout-btn');
   if (emailForm) emailForm.style.display = emailLinked ? 'none' : '';
   if (changePassBtn) changePassBtn.style.display = emailLinked ? '' : 'none';
   if (changePassForm && !emailLinked) changePassForm.style.display = 'none';
-  if (emailSwitchBtn) {
-    emailSwitchBtn.style.display = emailLinked ? '' : 'none';
-    emailSwitchBtn.textContent = 'تبديل الحساب';
-  }
   if (logoutBtn) logoutBtn.style.display = (emailLinked || tgLinked) ? '' : 'none';
 }
 
@@ -132,9 +127,9 @@ function bindEmailAuthAndPrefs() {
   let mode = 'login';
   const form = document.getElementById('email-auth-form');
   const nameInput = document.getElementById('auth-name-input');
+  const passInput = document.getElementById('auth-pass-input');
   const submitBtn = document.getElementById('auth-submit-btn');
   const feedbackEl = document.getElementById('email-auth-feedback');
-  const switchBtn = document.getElementById('email-switch-btn');
   const changePassBtn = document.getElementById('change-pass-toggle-btn');
   const changePassForm = document.getElementById('change-pass-form');
   const cpSubmitBtn = document.getElementById('cp-submit-btn');
@@ -154,7 +149,10 @@ function bindEmailAuthAndPrefs() {
     const newInp = document.getElementById('cp-new-input');
     const currentPassword = curInp?.value || '';
     const newPassword = newInp?.value || '';
-    if (!currentPassword || newPassword.length < 6) return;
+    if (!currentPassword || newPassword.length < 8) {
+      if (cpFeedback) cpFeedback.textContent = 'كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل وتحتوي على حروف وأرقام';
+      return;
+    }
     if (cpSubmitBtn) cpSubmitBtn.disabled = true;
     if (cpFeedback) cpFeedback.textContent = 'جاري التحديث...';
     try {
@@ -175,24 +173,15 @@ function bindEmailAuthAndPrefs() {
     }
   });
 
-  switchBtn?.addEventListener('click', () => {
-    if (!form) return;
-    const isHidden = form.style.display === 'none';
-    if (isHidden) {
-      form.style.display = '';
-      switchBtn.textContent = 'إخفاء';
-      document.querySelector('[data-auth-mode="login"]')?.click();
-    } else {
-      form.style.display = 'none';
-      switchBtn.textContent = 'تبديل الحساب';
-    }
-  });
-
   document.querySelectorAll('[data-auth-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       mode = btn.dataset.authMode || 'register';
       document.querySelectorAll('[data-auth-mode]').forEach((b) => b.classList.toggle('active', b === btn));
       if (nameInput) nameInput.style.display = mode === 'login' ? 'none' : '';
+      if (passInput) {
+        passInput.minLength = mode === 'login' ? 1 : 8;
+        passInput.placeholder = mode === 'login' ? 'كلمة المرور' : 'كلمة المرور (8 أحرف على الأقل: حروف وأرقام)';
+      }
       if (submitBtn) submitBtn.textContent = mode === 'login' ? 'تسجيل الدخول' : 'حفظ وربط البريد';
       if (feedbackEl) feedbackEl.textContent = '';
     });
@@ -214,6 +203,7 @@ function bindEmailAuthAndPrefs() {
       if (res?.ok && res.session_token) {
         setEmailLinked(res.user_id, res.user_name || userName || email.split('@')[0], res.email || email, res.session_token, {
           telegramLinked: Boolean(res.telegram_linked),
+          clearGuestThreads: mode === 'login',
         });
         if (feedbackEl) feedbackEl.textContent = 'تم بنجاح ✓';
         document.getElementById('auth-pass-input').value = '';

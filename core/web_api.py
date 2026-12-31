@@ -328,12 +328,14 @@ def build_web_api_router() -> APIRouter:
                                 "linked": False,
                                 "error": "حساب تيليجرام ده مربوط ببريد إلكتروني تاني بالفعل — سجّل خروج الأول لو حابب تبدّل الحساب",
                             }
-                        for tbl in ("web_accounts", "paired_pcs", "paired_devices", "web_threads"):
+                        for tbl in ("web_accounts", "paired_pcs", "paired_devices", "web_user_threads"):
                             try:
-                                if tbl == "web_threads":
+                                if tbl == "web_user_threads":
                                     conn.execute(
-                                        "UPDATE OR IGNORE web_threads SET user_id = ? WHERE user_id = ?",
-                                        (uid, int(old_uid)),
+                                        "UPDATE web_user_threads SET user_id = ? "
+                                        "WHERE user_id = ? AND thread_id NOT IN ("
+                                        "SELECT thread_id FROM web_user_threads WHERE user_id = ?)",
+                                        (uid, int(old_uid), uid),
                                     )
                                     continue
                                 exists_new = conn.execute(

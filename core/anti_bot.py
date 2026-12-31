@@ -290,3 +290,30 @@ def verify_password(password: str, salt_hex: str, expected_hex: str) -> bool:
         return hmac.compare_digest(_hash_password_legacy_v1(password, salt_hex=salt_hex), expected_hex)
     except Exception:
         return False
+
+
+_COMMON_WEAK_PASSWORDS: frozenset[str] = frozenset(
+    {
+        "12345678", "123456789", "1234567890", "00000000", "11111111",
+        "password", "password1", "password123", "passw0rd", "p@ssword1",
+        "qwerty123", "qwertyui", "abcd1234", "abc12345", "abc123456",
+        "admin123", "admin1234", "welcome1", "welcome123", "letmein1",
+        "iloveyou1", "a3mely123", "a3mely2025", "a3mely2026",
+    }
+)
+
+
+def validate_password_strength(password: str) -> str | None:
+    """Return Arabic error message if password is weak, or None when strong enough."""
+    pwd = str(password or "")
+    if len(pwd) < 8:
+        return "كلمة المرور يجب أن تكون 8 أحرف على الأقل وتحتوي على حروف وأرقام."
+    if len(pwd) > 128:
+        return "كلمة المرور طويلة جداً (الحد الأقصى 128 حرف)."
+    if not any(ch.isalpha() for ch in pwd) or not any(ch.isdigit() for ch in pwd):
+        return "كلمة المرور ضعيفة — يجب أن تحتوي على حروف وأرقام معاً."
+    if len(set(pwd.lower())) < 3:
+        return "كلمة المرور ضعيفة — استخدم مزيجاً متنوعاً من الحروف والأرقام."
+    if pwd.strip().lower() in _COMMON_WEAK_PASSWORDS:
+        return "كلمة المرور شائعة جداً وسهلة التخمين — اختر كلمة مرور أقوى."
+    return None
