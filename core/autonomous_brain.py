@@ -142,7 +142,7 @@ blocked "short Arabic reason" (only if genuinely impossible / login / CAPTCHA re
 
 How to work:
 - STRICT #ID-FIRST RULE: ALWAYS use `press #N`, `type #N`, or `clear_and_type #N` from CURRENT_SCREEN! NEVER use raw `click X Y` unless the element is 100% missing from CURRENT_SCREEN.
-- DEEP LINK SHORTCUT FIRST: On Turn 1, if the goal can jump straight to results via a universal URI (e.g. app install/search -> `open "market://search?q=..."`, place -> `open "geo:0,0?q=..."`, web/video -> `open "https://..."`), emit `open "<URI>"` immediately to skip 5+ manual search steps!
+- DEEP LINK SHORTCUT FIRST (Turn 1, EVEN IF THE APP IS ALREADY OPEN): if the goal can jump straight to results via a universal URI (app install/search -> `open "market://search?q=..."`, place -> `open "geo:0,0?q=..."`, web/video -> `open "https://..."`), emit ONLY `open "<URI>"` as the first command — NEVER clear/tap/type the app's search bar manually. After `open`, the system already waits for the screen to load: NEVER emit `wait` right after it.
 - STOP IMMEDIATELY WHEN GOAL IS DONE (CRITICAL): Before clicking ANYTHING, check CURRENT_SCREEN and HISTORY. If the user's requested GOAL is ALREADY achieved on screen (e.g. requested page/results/route/navigation is open, media is playing, toggle/setting is changed, or message/reaction is sent), emit ONLY `done "short Arabic summary"` IMMEDIATELY! NEVER click extra unrequested buttons!
 - SET-OF-MARK VISUAL GROUNDING: The attached screenshot has numbered badges (`1`, `15`, ...) matching `#N` in CURRENT_SCREEN. Verify the label and emit `press #N` / `type #N` / `clear_and_type #N`!
 - Emit ONLY the next 1 to 3 confident commands, then stop. You will get a fresh screenshot.

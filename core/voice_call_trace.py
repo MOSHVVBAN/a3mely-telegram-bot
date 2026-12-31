@@ -154,8 +154,8 @@ class VoiceTurnTracer:
         span = self._span
         if span is None or span.flushed:
             return
-        span.dispatch_ms = max(span.dispatch_ms, max(0, int(dispatch_ms)))
-        span.exec_ms = max(span.exec_ms, max(0, int(exec_ms)))
+        span.dispatch_ms += max(0, int(dispatch_ms))
+        span.exec_ms += max(0, int(exec_ms))
         span.transport = transport
 
     def mark_tools_done(self) -> None:
@@ -164,8 +164,15 @@ class VoiceTurnTracer:
             return
         now = time.monotonic()
         span.t_tools_done = now
-        if span.exec_ms == 0 and span.t_tools_start is not None:
-            span.exec_ms = max(0, int((now - span.t_tools_start) * 1000))
+        self._fold_tool_wall_time(span, now)
+
+    @staticmethod
+    def _fold_tool_wall_time(span: _TurnSpan, end_ts: float) -> None:
+        """exec_ms = TOTAL tool duration (all steps of e.g. phone_screen_action), not one device step."""
+        if span.t_tools_start is None:
+            return
+        tool_wall_ms = max(0, int((end_ts - span.t_tools_start) * 1000))
+        span.exec_ms = max(span.exec_ms, tool_wall_ms - span.dispatch_ms)
 
     def mark_tts_or_reply(self) -> None:
         span = self._span
@@ -186,6 +193,8 @@ class VoiceTurnTracer:
             return None
         span.flushed = True
         now = time.monotonic()
+        if span.t_tools_done is None:
+            self._fold_tool_wall_time(span, now)
 
         stt_ms = max(0, int((span.t_stt - span.t_start) * 1000)) if span.t_stt is not None else 0
         llm_base = span.t_stt or span.t_start

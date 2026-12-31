@@ -44,6 +44,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
     private static volatile long lastAgentActionMs = 0L;
     private static volatile long lastUiChangeMs = 0L;
     private static volatile long uiChangeSeq = 0L;
+    private static volatile long lastChainClickMs = 0L;
     private static volatile List<NodeEntry> lastSnapshotEntries = new ArrayList<>();
 
     public static void requestEmergencyStop() {
@@ -455,6 +456,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
 
         userAborted = false;
         automationRunning = true;
+        lastChainClickMs = 0L;
         try {
         for (int i = 0; i < maxSteps; i++) {
             if (userAborted) {
@@ -528,7 +530,10 @@ public class A3melyScreenAgentService extends AccessibilityService {
                     clickMatchingNode(svc, target, false);
                 }
                 log.append("• ").append(op).append("(").append(target).append("): ").append(ok ? "OK" : "NOT_FOUND").append("\n");
-                if (ok) succeeded++;
+                if (ok) {
+                    succeeded++;
+                    lastChainClickMs = System.currentTimeMillis();
+                }
                 waitForUiSettle(seq0, 65L, Math.max(110, Math.min(waitMs, 420)));
                 continue;
             }
@@ -722,7 +727,38 @@ public class A3melyScreenAgentService extends AccessibilityService {
         }
     }
 
+    /** Re-query a FRESH accessibility tree for the focused (or first visible) EditText. */
+    private static AccessibilityNodeInfo findLiveEditField(A3melyScreenAgentService svc, long budgetMs) {
+        long deadline = System.currentTimeMillis() + Math.max(0L, budgetMs);
+        do {
+            AccessibilityNodeInfo fresh = getTargetAppRoot(svc);
+            if (fresh != null) {
+                AccessibilityNodeInfo focused = fresh.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                if (focused != null && focused.isEditable()) return focused;
+                List<NodeEntry> live = new ArrayList<>();
+                collectVisibleNodes(fresh, live, 0);
+                for (NodeEntry e : live) {
+                    if (e.editable && e.node != null) return e.node;
+                }
+            }
+            if (System.currentTimeMillis() >= deadline) break;
+            sleepQuiet(150);
+        } while (true);
+        return null;
+    }
+
     private static boolean typeIntoMatchingNode(A3melyScreenAgentService svc, String targetQuery, String textToType, boolean submit, boolean clearFirst) {
+        // Action-chaining fix: after a click in the same chain (e.g. `press #1` then `type #1`), the cached
+        // #N handle points at the OLD tree. Re-query the NEW tree and type into the live EditText instead
+        // of re-clicking the stale node (which opened random menus) or failing with NO_EDIT_FIELD.
+        if (System.currentTimeMillis() - lastChainClickMs < 3000L) {
+            lastChainClickMs = 0L;
+            sleepQuiet(350);
+            AccessibilityNodeInfo live = findLiveEditField(svc, 900L);
+            if (live != null) {
+                return setTextOnNode(svc, live, textToType, submit, clearFirst);
+            }
+        }
         AccessibilityNodeInfo root = getTargetAppRoot(svc);
         if (root == null) {
             sleepQuiet(400);
@@ -843,7 +879,12 @@ public class A3melyScreenAgentService extends AccessibilityService {
             input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
             sleepQuiet(150);
         }
+        return setTextOnNode(svc, input, textToType, submit, clearFirst);
+    }
 
+    private static boolean setTextOnNode(A3melyScreenAgentService svc, AccessibilityNodeInfo input, String textToType, boolean submit, boolean clearFirst) {
+        if (input == null) return false;
+        input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
         if (clearFirst) {
             Bundle clearArgs = new Bundle();
             clearArgs.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "");

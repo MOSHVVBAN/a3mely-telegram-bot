@@ -22,6 +22,7 @@ from core.fast_decision_layer import (
     verify_action_outcome, verify_done_claim,
 )
 from core.freefall_commands import OPEN_AGAIN_COOLDOWN_S, check_destructive_step_guard
+from core.screen_settle import settle_after_open
 from core.freefall_recovery import (
     SCREEN_CHANGING_OPS, IncrementalLineParser, RecoveryTracker, TurnOutcome, step_action_key,
 )
@@ -298,10 +299,8 @@ async def run_streaming_ui_loop(
                     await emit_progress(f"بفتح {open_target[:26]}...")
                     ok_op, msg_op = await open_fn(open_target)
                     history.append(f"Step {step_idx}: open({open_target}) -> {'OK' if ok_op else 'FAILED'}: {msg_op[:80]}")
-                    ok_s, fresh_s = await wait_until_settled(
-                        read_fn, "APP: ai.vora.a3mely" if not is_windows else "", abort_ev,
-                        max_wait_sec=2.0, poll_interval_sec=0.16 if is_windows else 0.20,
-                    )
+                    ok_s, fresh_s = await settle_after_open(
+                        read_fn, "APP: ai.vora.a3mely" if not is_windows else "", abort_ev, current_screen)
                     if ok_s and fresh_s:
                         nxt = extract_current_screen(fresh_s)
                         if compute_screen_diff(current_screen, nxt)["changed"]:
