@@ -1,4 +1,5 @@
 import aiosqlite
+import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -14,36 +15,56 @@ from core.db_pg import (
 DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 
 _db_conn: aiosqlite.Connection | AsyncPGConnectionAdapter | None = None
+# asyncpg pools are bound to the event loop that created them; app.py runs FastAPI and
+# the Telegram bot on separate event loops, so keep one PG pool per active event loop.
+_pg_conns_by_loop: dict[int, tuple[asyncio.AbstractEventLoop, AsyncPGConnectionAdapter]] = {}
 
 
 def is_postgres() -> bool:
     """Return True when the active backend is PostgreSQL (DATABASE_URL configured)."""
-    if isinstance(_db_conn, AsyncPGConnectionAdapter):
+    if _pg_conns_by_loop or isinstance(_db_conn, AsyncPGConnectionAdapter):
         return True
     return is_postgres_enabled()
 
 
 async def get_db() -> Any:
-    """Return a shared asyncpg pool adapter (when DATABASE_URL is set) or WAL SQLite connection."""
+    """Return a loop-bound asyncpg pool adapter (when DATABASE_URL is set) or WAL SQLite connection."""
     global _db_conn
+    dsn = get_database_url()
+    if is_postgres_url(dsn):
+        loop = asyncio.get_running_loop()
+        loop_id = id(loop)
+        # Prune any stale entries from closed event loops
+        for dead_id in [k for k, (lp, _) in list(_pg_conns_by_loop.items()) if lp.is_closed()]:
+            _pg_conns_by_loop.pop(dead_id, None)
+        entry = _pg_conns_by_loop.get(loop_id)
+        if entry is not None and not entry[0].is_closed():
+            return entry[1]
+        adapter = await create_pg_adapter(dsn)
+        _pg_conns_by_loop[loop_id] = (loop, adapter)
+        return adapter
+
     if _db_conn is None:
-        dsn = get_database_url()
-        if is_postgres_url(dsn):
-            _db_conn = await create_pg_adapter(dsn)
-        else:
-            _db_conn = await aiosqlite.connect(DB_PATH, timeout=15.0)
-            _db_conn.row_factory = aiosqlite.Row
-            await _db_conn.execute("PRAGMA journal_mode=WAL")
-            await _db_conn.execute("PRAGMA synchronous=NORMAL")
-            await _db_conn.execute("PRAGMA busy_timeout=10000")
-            await _db_conn.execute("PRAGMA temp_store=MEMORY")
-            await _db_conn.execute("PRAGMA cache_size=-64000")
+        _db_conn = await aiosqlite.connect(DB_PATH, timeout=15.0)
+        _db_conn.row_factory = aiosqlite.Row
+        await _db_conn.execute("PRAGMA journal_mode=WAL")
+        await _db_conn.execute("PRAGMA synchronous=NORMAL")
+        await _db_conn.execute("PRAGMA busy_timeout=10000")
+        await _db_conn.execute("PRAGMA temp_store=MEMORY")
+        await _db_conn.execute("PRAGMA cache_size=-64000")
     return _db_conn
 
 
 async def close_db() -> None:
-    """Close the shared database connection/pool cleanly on shutdown."""
+    """Close the current loop's database connection/pool cleanly on shutdown."""
     global _db_conn
+    try:
+        loop_id = id(asyncio.get_running_loop())
+        entry = _pg_conns_by_loop.pop(loop_id, None)
+        if entry is not None:
+            await entry[1].close()
+    except RuntimeError:
+        pass
     if _db_conn is not None:
         await _db_conn.close()
         _db_conn = None

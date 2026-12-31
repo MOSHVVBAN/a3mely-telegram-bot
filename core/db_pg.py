@@ -400,7 +400,7 @@ async def create_pg_adapter(dsn: str) -> AsyncPGConnectionAdapter:
     pool = await asyncpg.create_pool(
         dsn=dsn,
         min_size=1,
-        max_size=10,
+        max_size=6,
         command_timeout=30.0,
         statement_cache_size=0,  # Mandatory for Supabase Transaction Pooler (PgBouncer port 6543)
         ssl=ssl_opt,

@@ -11,7 +11,7 @@
 | **Product** | `A3MELY \| اعملي` (`@A3mely_bot` on Telegram) — by **VORA** |
 | **Backend Runtime** | Private HF Space `moshvvban/a3mely-bot` (FastAPI + Gradio 6.33, Python 3.12, ZeroGPU) |
 | **Git & CI/CD** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` — push: `env -u GITHUB_TOKEN git push origin main` |
-| **Database & Backup** | Dual backend via `core/db.py`, `core/db_pg.py` (async `asyncpg`, `statement_cache_size=0`) & `core/db_pg_sync.py` (sync `psycopg_pool`, `prepare_threshold=None`): Supabase PostgreSQL (`lbaepplqbffazckblkct`, Transaction Pooler `6543`) for all async + 20 web/feature sync modules, automatic SQLite (`a3mely.db`, WAL) fallback, FTS5 kept on local SQLite cache; `core/brain_backup.py` kept active until verified stable |
+| **Database & Backup** | Primary: **Supabase PostgreSQL** (`lbaepplqbffazckblkct`, Transaction Pooler `6543`) via per-event-loop `asyncpg` (`core/db.py` + `core/db_pg.py`, `statement_cache_size=0`) & sync `psycopg_pool` (`core/db_pg_sync.py`, `prepare_threshold=None`) — 3,404 historical rows migrated & all 48 sequences synced. Automatic SQLite (`a3mely.db`, WAL) fallback when `DATABASE_URL` is unset; FTS5 kept on local SQLite cache; `core/brain_backup.py` auto-skips when PG is active |
 | **Web PWA** | `web-app/` (`version.json: 2026-12-30.21`), Vercel (`https://a3mely-ai.vercel.app/`) |
 | **Android APK** | **`v94.0`** (`versionCode=94`), Pure Java SDK 34 (`minSdk=26`, ZERO `androidx.*`), CI: `build_apk.yml` |
 | **Windows Desktop** | **`v5.19`** (`version_code=52`, Tauri v2 Rust `desktop-tauri/`), CI: `build_desktop_tauri.yml` |
@@ -144,7 +144,7 @@
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Core + DB + Voice + Autonomous + Integrity suite (55 tests, ~5s)
+# 1. Core + DB + Voice + Autonomous + Integrity suite (56 tests, ~5s)
 python3 -m compileall -q app.py core features phone pc voice && \
 python3 -m unittest tests/test_db_pg.py tests/test_voice_call.py tests/test_control_overhaul.py tests/test_freefall_control.py tests/test_study_live_resilience.py tests/test_study_voice_fallback.py tests/test_repo_integrity.py -v
 

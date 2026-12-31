@@ -190,6 +190,14 @@ class TestSyncPGAdapter(unittest.TestCase):
                 self.assertIsInstance(conn, sqlite3.Connection)
                 conn.close()
 
+    def test_brain_backup_skips_when_postgres_active(self):
+        import asyncio
+        from core import brain_backup
+
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example/db"}, clear=False):
+            self.assertFalse(brain_backup.restore_db_on_startup())
+            self.assertFalse(asyncio.run(brain_backup.backup_db_snapshot()))
+
 
 if __name__ == "__main__":
     unittest.main()

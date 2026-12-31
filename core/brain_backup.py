@@ -10,7 +10,7 @@ from pathlib import Path
 
 from huggingface_hub import HfApi, hf_hub_download
 
-from core.db import DB_PATH, get_db
+from core.db import DB_PATH, get_db, is_postgres
 
 DATASET_REPO = os.getenv("BRAIN_BACKUP_REPO", "moshvvban/a3mely-brain-db")
 _BACKUP_LOCK = asyncio.Lock()
@@ -22,6 +22,9 @@ def _get_hf_token() -> str:
 
 def restore_db_on_startup() -> bool:
     """Download latest `a3mely.db` snapshot from private HF Dataset before opening SQLite."""
+    if is_postgres():
+        logging.info("PostgreSQL active (DATABASE_URL set); skipping SQLite HF Dataset restore.")
+        return False
     token = _get_hf_token()
     if not token:
         return False
@@ -49,6 +52,9 @@ def restore_db_on_startup() -> bool:
 
 async def backup_db_snapshot() -> bool:
     """Create a safe SQLite online backup copy and upload it to the private HF Dataset."""
+    if is_postgres():
+        logging.debug("PostgreSQL active (DATABASE_URL set); skipping SQLite HF Dataset backup.")
+        return False
     token = _get_hf_token()
     if not token or not DB_PATH.exists():
         return False
