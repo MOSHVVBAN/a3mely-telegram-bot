@@ -191,6 +191,17 @@ def build_web_auth_router() -> APIRouter:
             conn.commit()
 
         token = issue_web_session_token(uid, ttl_seconds=30 * 86400)
+        try:
+            from core.email_service import send_email_bg
+            send_email_bg(
+                email,
+                to_name=uname,
+                subject="أهلاً بك في A3MELY",
+                title="تم إنشاء حسابك في A3MELY بنجاح",
+                message=f"أهلاً {uname}! تم تفعيل حسابك بنجاح ويمكنك الآن المزامنة عبر كل أجهزتك.",
+            )
+        except Exception:
+            pass
         return {
             "ok": True,
             "user_id": int(uid),
@@ -218,6 +229,17 @@ def build_web_auth_router() -> APIRouter:
 
         uid, uname = int(row[0]), str(row[1] or email.split("@")[0])
         token = issue_web_session_token(uid, ttl_seconds=30 * 86400)
+        try:
+            from core.email_service import send_email_bg
+            send_email_bg(
+                email,
+                to_name=uname,
+                subject="أهلاً بك في A3MELY",
+                title="تم إنشاء حسابك في A3MELY بنجاح",
+                message=f"أهلاً {uname}! تم تفعيل حسابك بنجاح ويمكنك الآن المزامنة عبر كل أجهزتك.",
+            )
+        except Exception:
+            pass
         return {
             "ok": True,
             "user_id": uid,
@@ -266,5 +288,169 @@ def build_web_auth_router() -> APIRouter:
             )
             conn.commit()
         return {"ok": True}
+
+    _RESET_CODES: dict[str, tuple[str, float]] = {}
+
+    class GoogleAuthRequest(BaseModel):
+        credential: str = ""
+        code: str = ""
+        redirect_uri: str = ""
+
+    class ForgotPasswordRequest(BaseModel):
+        email: str = ""
+
+    class ResetPasswordRequest(BaseModel):
+        email: str = ""
+        code: str = ""
+        new_password: str = ""
+
+    @router.get("/google/config")
+    async def web_auth_google_config() -> dict[str, Any]:
+        cid = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+        return {"ok": True, "enabled": bool(cid), "client_id": cid}
+
+    @router.post("/google")
+    async def web_auth_google(req: GoogleAuthRequest, request: Request) -> dict[str, Any]:
+        import asyncio
+        import requests as _req
+
+        enforce_rate_limit(f"auth_google:{client_ip(request)}", max_hits=15, window_sec=60)
+        client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+        client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+        if not client_id:
+            raise HTTPException(status_code=503, detail="تسجيل الدخول عبر Google غير مفعّل حالياً")
+
+        id_token = (req.credential or "").strip()
+        if not id_token and (req.code or "").strip():
+            if not client_secret:
+                raise HTTPException(status_code=503, detail="إعدادات Google OAuth غير مكتملة")
+            def _exchange() -> str:
+                r = _req.post(
+                    "https://oauth2.googleapis.com/token",
+                    data={
+                        "code": req.code.strip(),
+                        "client_id": client_id,
+                        "client_secret": client_secret,
+                        "redirect_uri": (req.redirect_uri or "").strip(),
+                        "grant_type": "authorization_code",
+                    },
+                    timeout=12,
+                )
+                return str(r.json().get("id_token") or "") if r.ok else ""
+            id_token = await asyncio.to_thread(_exchange)
+
+        if not id_token:
+            raise HTTPException(status_code=400, detail="رمز التحقق من Google مفقود")
+
+        def _verify_token() -> dict[str, Any]:
+            r = _req.get("https://oauth2.googleapis.com/tokeninfo", params={"id_token": id_token}, timeout=12)
+            return r.json() if r.ok else {}
+
+        info = await asyncio.to_thread(_verify_token)
+        if not info or str(info.get("aud") or "") != client_id:
+            raise HTTPException(status_code=401, detail="رمز Google غير صالح أو منتهي الصلاحية")
+        if str(info.get("email_verified") or "").lower() not in ("true", "1"):
+            raise HTTPException(status_code=401, detail="بريد Google غير موثّق")
+
+        email = str(info.get("email") or "").strip().lower()
+        g_name = str(info.get("name") or "").strip()[:40] or email.split("@")[0][:30]
+        if not _EMAIL_RE.match(email):
+            raise HTTPException(status_code=400, detail="البريد الإلكتروني من Google غير صالح")
+
+        existing_uid = verify_web_session_token(request.headers.get("authorization", ""))
+        is_new_account = False
+        with _auth_db() as conn:
+            row = conn.execute(
+                "SELECT user_id, user_name FROM web_accounts WHERE email = ?", (email,)
+            ).fetchone()
+            if row:
+                uid = int(row[0])
+                uname = str(row[1] or g_name)
+                if not row[1] and g_name:
+                    conn.execute("UPDATE web_accounts SET user_name = ? WHERE email = ?", (g_name, email))
+                    conn.commit()
+            else:
+                is_new_account = True
+                uid = 800_000_000_000 + secrets.randbelow(89_999_999_999)
+                if existing_uid and existing_uid > 0:
+                    has_em = conn.execute(
+                        "SELECT 1 FROM web_accounts WHERE user_id = ? LIMIT 1", (int(existing_uid),)
+                    ).fetchone()
+                    if not has_em:
+                        uid = int(existing_uid)
+                uname = g_name
+                salt_hex, hash_hex = hash_password(secrets.token_urlsafe(24))
+                conn.execute(
+                    "INSERT INTO web_accounts (email, user_id, user_name, pwd_salt, pwd_hash, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (email, int(uid), uname, salt_hex, hash_hex, time.time()),
+                )
+                conn.commit()
+
+        if is_new_account:
+            try:
+                from core.email_service import send_email_bg
+                send_email_bg(
+                    email,
+                    to_name=uname,
+                    subject="أهلاً بك في A3MELY",
+                    title="تم تسجيل دخولك بحساب Google بنجاح",
+                    message=f"أهلاً {uname}! تم إنشاء حسابك في A3MELY بنجاح وربطه بحساب Google.",
+                )
+            except Exception:
+                pass
+
+        token = issue_web_session_token(uid, ttl_seconds=30 * 86400)
+        return {
+            "ok": True,
+            "user_id": int(uid),
+            "user_name": uname,
+            "email": email,
+            "telegram_linked": is_telegram_uid(uid),
+            "session_token": token,
+        }
+
+    @router.post("/forgot-password")
+    async def web_auth_forgot_password(req: ForgotPasswordRequest, request: Request) -> dict[str, Any]:
+        enforce_rate_limit(f"auth_forgot:{client_ip(request)}", max_hits=5, window_sec=300)
+        email = (req.email or "").strip().lower()
+        if not _EMAIL_RE.match(email):
+            raise HTTPException(status_code=400, detail="أدخل بريداً إلكترونياً صالحاً")
+
+        with _auth_db() as conn:
+            row = conn.execute("SELECT user_name FROM web_accounts WHERE email = ?", (email,)).fetchone()
+        if row:
+            code = f"{secrets.randbelow(900000) + 100000}"
+            _RESET_CODES[email] = (code, time.time() + 900)
+            try:
+                from core.email_service import send_email_bg
+                send_email_bg(
+                    email,
+                    to_name=str(row[0] or ""),
+                    subject="رمز استعادة كلمة المرور — A3MELY",
+                    title="رمز إعادة تعيين كلمة المرور",
+                    message=f"رمز التحقق الخاص بك هو: {code} (صالح لمدة 15 دقيقة). لو لم تطلب ذلك تجاهل هذه الرسالة.",
+                )
+            except Exception:
+                pass
+        return {"ok": True, "message": "لو البريد مسجّل لدينا، تم إرسال رمز تحقق من 6 أرقام إلى بريدك الإلكتروني."}
+
+    @router.post("/reset-password")
+    async def web_auth_reset_password(req: ResetPasswordRequest, request: Request) -> dict[str, Any]:
+        enforce_rate_limit(f"auth_reset:{client_ip(request)}", max_hits=10, window_sec=300)
+        email = (req.email or "").strip().lower()
+        code = (req.code or "").strip()
+        new_pwd = req.new_password or ""
+        if len(new_pwd) < 6:
+            raise HTTPException(status_code=400, detail="كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل")
+        entry = _RESET_CODES.get(email)
+        if not entry or entry[1] < time.time() or not hmac.compare_digest(entry[0], code):
+            raise HTTPException(status_code=400, detail="رمز التحقق غير صحيح أو منتهي الصلاحية")
+        salt_hex, hash_hex = hash_password(new_pwd)
+        with _auth_db() as conn:
+            conn.execute("UPDATE web_accounts SET pwd_salt = ?, pwd_hash = ? WHERE email = ?", (salt_hex, hash_hex, email))
+            conn.commit()
+        _RESET_CODES.pop(email, None)
+        return {"ok": True, "message": "تم تحديث كلمة المرور بنجاح — يمكنك تسجيل الدخول الآن."}
 
     return router

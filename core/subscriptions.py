@@ -67,16 +67,31 @@ def create_payment_request(
             if run_vision
             else {"is_valid_receipt": False, "amount": None, "reference_number": "", "notes": "", "vision_ok": False}
         )
+        receipt_url = ""
+        if notify_owner:
+            try:
+                from core.media_storage import upload_bytes
+                uploaded = upload_bytes(
+                    image_bytes,
+                    folder="a3mely/receipts",
+                    filename=filename or "receipt.jpg",
+                    mime_type=mime_type or "image/jpeg",
+                    public_id=f"rcpt_{receipt_hash[:16]}",
+                )
+                if uploaded:
+                    receipt_url = str(uploaded.get("url") or "")
+            except Exception:
+                receipt_url = ""
         now_iso = _to_iso(_utcnow())
         cur = conn.execute(
             """
             INSERT INTO payment_requests
-            (user_id, plan, amount, method, sender_ref, extracted_ref, extracted_amount, receipt_hash, status, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+            (user_id, plan, amount, method, sender_ref, extracted_ref, extracted_amount, receipt_hash, receipt_url, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
             """,
             (
                 uid, clean_plan, expected_amount, clean_method, clean_ref,
-                str(vision.get("reference_number") or "")[:80], vision.get("amount"), receipt_hash, now_iso,
+                str(vision.get("reference_number") or "")[:80], vision.get("amount"), receipt_hash, receipt_url, now_iso,
             ),
         )
         req_id = int(cur.lastrowid or 0)

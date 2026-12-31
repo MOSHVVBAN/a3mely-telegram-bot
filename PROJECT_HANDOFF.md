@@ -57,7 +57,7 @@
 | Path | Responsibility |
 |---|---|
 | `core/web_api.py`, `core/web_chat_stream.py` | Main `/api/web/*` router (`/chat`, `/chat/stream` SSE — both enforce & record 5h/weekly token quotas via `core/limiter.py`, `/quota`, `/threads`, `/upload`) |
-| `core/web_auth.py`, `core/web_security.py`, `core/web_devices_api.py` | Email/password `scrypt` auth, unified 1-to-1 Email↔Telegram identity (`get_account_identity`, `is_telegram_uid`), HMAC-SHA256 tokens, rate limiter, Telegram-free device pairing/status |
+| `core/web_auth.py`, `core/web_security.py`, `core/web_devices_api.py`, `core/email_service.py`, `core/media_storage.py` | Email/password `scrypt` auth + Google Sign-In (`/api/web/auth/google`) + EmailJS welcome/reset (`/forgot-password`, `/reset-password`), unified 1-to-1 Email↔Telegram identity (`get_account_identity`, `is_telegram_uid`), Cloudinary signed media storage (`a3mely/receipts`, `a3mely/uploads`), HMAC-SHA256 tokens, rate limiter |
 | `core/web_threads.py`, `core/web_share.py`, `core/web_uploads.py`, `core/web_file_parser.py`, `core/web_bot_adapter.py` | Cloud-synced threads, public share links, multi-file parser (PDF/DOCX/XLSX/IMG), Telegram-to-Web adapter |
 | `core/web_dashboard_api.py`, `core/web_proactive_api.py`, `core/web_billing_api.py`, `core/web_telemetry.py`, `core/web_telemetry_api.py` | Tasks/reminders/monitors API, proactive alerts, Free/Pro billing (`/api/web/billing/plans`, `/submit-receipt`, `/webhook`), internal telemetry & flags |
 | `web-app/index.html`, `web-app/version.json`, `web-app/server.ts` | PWA shell (pre-paint `data-initial-view="settings"` zero-flash guard, public Admin removed, Gemini-style Usage cards, auto-hidden dossier), version manifest, CSP headers |
@@ -144,7 +144,7 @@
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Core + DB + Billing + Voice + Autonomous + Integrity suite (62 tests, ~5s)
+# 1. Core + DB + Billing + Voice + Autonomous + Integrity suite (64 tests, ~5s)
 python3 -m compileall -q app.py core features phone pc voice handlers && \
 python3 -m unittest tests/test_db_pg.py tests/test_subscriptions.py tests/test_voice_call.py tests/test_control_overhaul.py tests/test_freefall_control.py tests/test_study_live_resilience.py tests/test_study_voice_fallback.py tests/test_repo_integrity.py -v
 

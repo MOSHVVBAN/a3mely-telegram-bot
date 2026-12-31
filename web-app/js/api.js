@@ -412,6 +412,34 @@ export async function changeEmailPassword({ currentPassword, newPassword }) {
   });
 }
 
+export async function fetchGoogleAuthConfig() {
+  return requestJson('/api/web/auth/google/config', { method: 'GET' }, { requireAuth: false });
+}
+
+export async function loginWithGoogle(credential) {
+  return requestJson(
+    '/api/web/auth/google',
+    { method: 'POST', body: JSON.stringify({ credential }) },
+    { requireAuth: false },
+  );
+}
+
+export async function requestPasswordReset(email) {
+  return requestJson(
+    '/api/web/auth/forgot-password',
+    { method: 'POST', body: JSON.stringify({ email }) },
+    { requireAuth: false },
+  );
+}
+
+export async function confirmPasswordReset({ email, code, newPassword }) {
+  return requestJson(
+    '/api/web/auth/reset-password',
+    { method: 'POST', body: JSON.stringify({ email, code, new_password: newPassword }) },
+    { requireAuth: false },
+  );
+}
+
 export async function fetchProactiveAlerts() {
   return requestJson('/api/web/proactive/alerts');
 }

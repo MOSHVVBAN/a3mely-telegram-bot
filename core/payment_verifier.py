@@ -203,6 +203,23 @@ def notify_user_subscription_event(
     except Exception:
         logging.debug("Could not enqueue web billing alert for %s", user_id, exc_info=True)
 
+    # Transactional email via EmailJS (silent non-blocking fallback if user has no email)
+    try:
+        from core.email_service import send_email_bg
+        from core.web_auth import get_account_identity
+        ident = get_account_identity(int(user_id))
+        email = str(ident.get("email") or "").strip()
+        if email:
+            send_email_bg(
+                email,
+                to_name=str(ident.get("user_name") or ""),
+                subject=title,
+                title=title,
+                message=body,
+            )
+    except Exception:
+        logging.debug("Could not dispatch billing email for %s", user_id, exc_info=True)
+
     token = _tg_bot_token()
     if not token:
         return

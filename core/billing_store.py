@@ -70,6 +70,7 @@ def _ensure_tables(conn: Any, cache_key: str) -> None:
             extracted_ref TEXT NOT NULL DEFAULT '',
             extracted_amount REAL,
             receipt_hash TEXT UNIQUE NOT NULL,
+            receipt_url TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'pending',
             reviewed_by INTEGER,
             review_note TEXT NOT NULL DEFAULT '',
@@ -92,6 +93,10 @@ def _ensure_tables(conn: Any, cache_key: str) -> None:
         )
         """
     )
+    try:
+        conn.execute("ALTER TABLE payment_requests ADD COLUMN receipt_url TEXT NOT NULL DEFAULT ''")
+    except Exception:
+        pass
     conn.commit()
     _INIT_DBS.add(cache_key)
 

@@ -160,6 +160,32 @@ class TestSubscriptionsSystem(unittest.TestCase):
         self.assertTrue(r2["ok"])
         self.assertTrue(r2["duplicate"])
 
+    def test_cloudinary_signature_and_fallback_when_unconfigured(self):
+        from core import media_storage
+
+        sig = media_storage.sign_cloudinary_params({"folder": "a3mely/receipts", "timestamp": 1700000000}, "mysecret")
+        expected = hashlib.sha1(b"folder=a3mely/receipts&timestamp=1700000000mysecret").hexdigest()
+        self.assertEqual(sig, expected)
+
+        with patch.dict(
+            os.environ,
+            {"CLOUDINARY_CLOUD_NAME": "", "CLOUDINARY_API_KEY": "", "CLOUDINARY_API_SECRET": ""},
+            clear=False,
+        ):
+            self.assertFalse(media_storage.is_cloudinary_configured())
+            self.assertIsNone(media_storage.upload_bytes(b"hello", filename="test.jpg", mime_type="image/jpeg"))
+
+    def test_emailjs_silent_fallback_when_unconfigured(self):
+        from core import email_service
+
+        with patch.dict(
+            os.environ,
+            {"EMAILJS_SERVICE_ID": "", "EMAILJS_TEMPLATE_ID": "", "EMAILJS_PUBLIC_KEY": "", "EMAILJS_PRIVATE_KEY": ""},
+            clear=False,
+        ):
+            self.assertFalse(email_service.is_email_configured())
+            self.assertFalse(email_service.send_email("user@example.com", subject="Hi", message="Test"))
+
 
 if __name__ == "__main__":
     unittest.main()
