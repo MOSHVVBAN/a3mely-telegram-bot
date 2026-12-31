@@ -26,19 +26,19 @@
 .brand-title-col {
   display: flex;
   flex-direction: column;
-  line-height: 1.1;
+  line-height: 1.15;
 }
 
 .brand-name {
-  font-size: 15.5px;
+  font-size: 17px;
   font-weight: 800;
-  letter-spacing: 0.2px;
+  letter-spacing: 0.3px;
   color: var(--text-primary);
 }
 
 .brand-sub {
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-muted);
   margin-top: 1px;
 }
@@ -60,7 +60,7 @@
   padding: 4px;
   border-radius: 7px;
   background: var(--brand-gradient);
-  color: #ffffff !important;
+  color: var(--brand-on-primary) !important;
 }
 
 .new-chat-btn:hover {
@@ -146,13 +146,13 @@
 
 .user-avatar {
   background: var(--brand-blue) !important;
-  color: #ffffff !important;
+  color: var(--brand-on-primary) !important;
   font-weight: 800;
 }
 
 /* 3. Clean Topbar & Solid Action Pills */
 .topbar {
-  background: rgba(249, 248, 246, 0.90);
+  background: var(--bg-primary);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
@@ -219,7 +219,7 @@
 
 .vc-header-btn {
   background: var(--brand-blue) !important;
-  color: #ffffff !important;
+  color: var(--brand-on-primary) !important;
   border: 1px solid transparent !important;
 }
 
@@ -349,7 +349,7 @@
 
 .send-circle-btn {
   background: var(--brand-blue) !important;
-  color: #ffffff !important;
+  color: var(--brand-on-primary) !important;
 }
 
 .send-circle-btn:hover:not(:disabled) {
@@ -458,30 +458,29 @@
 }
 
 .chat-view-body:not(.is-empty) .hero-suggestions .suggest-pill:hover {
-  background: var(--bg-surface);
-  border-color: rgba(0, 112, 243, 0.45);
-  color: var(--brand-blue);
-  transform: translateY(-1px);
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
 }
 
 .suggest-pill {
   background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 14px !important;
-  box-shadow: var(--card-shadow);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px !important;
+  box-shadow: none !important;
   padding: 12px 14px !important;
   text-align: right;
   line-height: 1.5;
   display: flex;
   align-items: center;
-  min-height: 56px;
-  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
+  min-height: 54px;
+  transition: border-color var(--ease-smooth), background-color var(--ease-smooth), color var(--ease-smooth);
 }
 
 .suggest-pill:hover {
   border-color: var(--border-strong);
   color: var(--text-primary);
-  background: var(--bg-hover);
+  background: var(--surface-hover);
 }
 
 @media (max-width: 960px) {
@@ -617,13 +616,13 @@
 
 .field-input:focus {
   border-color: var(--brand-blue) !important;
-  box-shadow: 0 0 0 3px rgba(0, 112, 243, 0.12);
+  box-shadow: var(--composer-focus-ring);
 }
 
 .primary-btn {
   background: var(--brand-blue) !important;
   border-color: transparent !important;
-  color: #ffffff !important;
+  color: var(--brand-on-primary) !important;
 }
 
 .primary-btn:hover {
@@ -642,7 +641,7 @@
 
 .settings-avatar {
   background: var(--brand-blue) !important;
-  color: #ffffff !important;
+  color: var(--brand-on-primary) !important;
 }
 
 .prio-segmented button {
@@ -673,7 +672,7 @@
 .sr-recap-btn.primary {
   background: var(--brand-blue) !important;
   border-color: transparent !important;
-  color: #ffffff !important;
+  color: var(--brand-on-primary) !important;
 }
 
 /* 8. Refined Frosted Glass Toast & Unified Popups/Modals */

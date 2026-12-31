@@ -115,18 +115,18 @@ export function renderWelcomeAndHistory(messages = []) {
       const timeGreeting = hour < 12 ? 'صباح الخير' : hour < 18 ? 'أهلاً بك' : 'مساء الخير';
       const headlines = name
         ? [
-            `${timeGreeting}، ${name}`,
-            `بماذا أساعدك اليوم يا ${name}؟`,
-            `ما الذي نعمل عليه الآن يا ${name}؟`,
-            `جاهز لأي فكرة أو مهمة يا ${name}`,
-            `كيف يمكنني مساعدتك، ${name}؟`,
+            { before: `${timeGreeting}، `, after: '' },
+            { before: 'بماذا أساعدك اليوم يا ', after: '؟' },
+            { before: 'ما الذي نعمل عليه الآن يا ', after: '؟' },
+            { before: 'جاهز لأي فكرة أو مهمة يا ', after: '' },
+            { before: 'كيف يمكنني مساعدتك، ', after: '؟' },
           ]
         : [
-            `${timeGreeting} في A3MELY`,
-            'بماذا أساعدك اليوم؟',
-            'ما الذي نعمل عليه الآن؟',
-            'جاهز لأي فكرة أو مهمة',
-            'كيف يمكنني مساعدتك؟',
+            { before: `${timeGreeting} في A3MELY`, after: '' },
+            { before: 'بماذا أساعدك اليوم؟', after: '' },
+            { before: 'ما الذي نعمل عليه الآن؟', after: '' },
+            { before: 'جاهز لأي فكرة أو مهمة', after: '' },
+            { before: 'كيف يمكنني مساعدتك؟', after: '' },
           ];
       const subtitles = [
         'اسأل، لخّص ملفاً، نظّم مهامك، أو ابحث عن أي معلومة.',
@@ -142,7 +142,16 @@ export function renderWelcomeAndHistory(messages = []) {
     const hero = document.createElement('div');
     hero.className = 'hero-greeting';
     const h2 = document.createElement('h2');
-    h2.textContent = cachedHeroGreeting.headline;
+    const hl = cachedHeroGreeting.headline;
+    if (cachedHeroGreeting.name && typeof hl === 'object') {
+      h2.append(document.createTextNode(hl.before));
+      const bdi = document.createElement('bdi');
+      bdi.textContent = cachedHeroGreeting.name;
+      h2.append(bdi);
+      if (hl.after) h2.append(document.createTextNode(hl.after));
+    } else {
+      h2.textContent = typeof hl === 'object' ? hl.before : String(hl || '');
+    }
     const p = document.createElement('p');
     p.textContent = cachedHeroGreeting.subtitle;
     hero.append(h2, p);
