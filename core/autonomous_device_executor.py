@@ -191,8 +191,8 @@ async def _run_autonomous_mobile_task_inner(
         return False, screen_text or "تعذر قراءة شاشة الموبايل."
 
     async def _open_mobile(target: str) -> tuple[bool, str]:
-        if target.startswith(("http://", "https://")):
-            return await send_command_to_phone(user_id, "open_url", {"url": target}, timeout_sec=10.0)
+        if target.lower().startswith(("http://", "https://", "market://", "geo:", "tel:", "sms:", "mailto:", "spotify:", "whatsapp:", "tg:")):
+            return await send_command_to_phone(user_id, "open_uri", {"uri": target}, timeout_sec=10.0)
         return await _open_app_smart(user_id, target)
 
     ok_final, msg_final, final_state = await run_streaming_ui_loop(

@@ -196,7 +196,8 @@ def build_voice_call_router() -> APIRouter:
                         if kind == "ping":
                             await websocket.send_json({"type": "pong"}); continue
                         if kind == "trace_start":
-                            tracer.start_turn(str(msg.get("trace_id") or ""), vad_ms=int(msg.get("vad_ms") or 0), source=str(msg.get("source") or "voice")); continue
+                            if not session_state["tool_busy"]: tracer.start_turn(str(msg.get("trace_id") or ""), vad_ms=int(msg.get("vad_ms") or 0), source=str(msg.get("source") or "voice"))
+                            continue
                         if kind == "set_mode":
                             m = "guide" if str(msg.get("mode") or "").strip().lower() == "guide" else "drive"
                             session_state["call_mode"] = m
@@ -483,10 +484,8 @@ def build_voice_call_router() -> APIRouter:
                 continue
 
             if not connected_this_round and last_err is not None:
-                try:
-                    await websocket.send_json({"type": "error", "message": _extract_ws_error_msg(last_err)})
-                except Exception:
-                    pass
+                try: await websocket.send_json({"type": "error", "message": _extract_ws_error_msg(last_err)})
+                except Exception: pass
             break
 
         unregister_progress_emitter(uid)

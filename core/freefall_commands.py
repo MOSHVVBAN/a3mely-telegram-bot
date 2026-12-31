@@ -209,19 +209,20 @@ def parse_freefall_lines(
                         }
                         step = {"op": op_map[verb], "target": lbl}
 
-        elif verb == "type":
+        elif verb in ("type", "clear_and_type"):
+            clear_first = verb == "clear_and_type"
             el_m = _ELEM_RE.match(rest)
             if el_m:
                 target = f"#{el_m.group(1)}"
                 txt = _extract_quoted_or_rest(el_m.group(2))
                 if txt:
                     submit = txt.endswith("\n")
-                    step = {"op": "type", "target": target, "text": txt.rstrip("\n"), "submit": submit}
+                    step = {"op": "type", "target": target, "text": txt.rstrip("\n"), "submit": submit, **({"clear_first": True} if clear_first else {})}
             else:
                 txt = _extract_quoted_or_rest(rest)
                 if txt:
                     submit = txt.endswith("\n")
-                    step = {"op": "type", "target": "", "text": txt.rstrip("\n"), "submit": submit}
+                    step = {"op": "type", "target": "", "text": txt.rstrip("\n"), "submit": submit, **({"clear_first": True} if clear_first else {})}
 
         elif verb == "key":
             k = _extract_quoted_or_rest(rest).strip().lower()

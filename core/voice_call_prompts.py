@@ -81,7 +81,7 @@ def build_voice_call_prompt(
             (
                 "قاعدة الجهاز الحالي (إلزامية 100% — المستخدم يتكلم الآن من تطبيق الأندرويد على موبايله):\n"
                 "- أي أمر فتح تطبيق، بحث في خرائط جوجل (Google Maps)، اتصال، واتساب، منبه/تايمر، صوت، سطوع، أو تحكم عام بدون ذكر «اللاب» أو «الكمبيوتر» أو «ويندوز» صراحةً -> يُنفَّذ فوراً على الموبايل فقط (`target='phone'` في `open_app`/`open_website`/`device_quick_control`، أو `phone_screen_action`)!\n"
-                "- للبحث عن مكان، اتصال، رسالة، واتساب، يوتيوب، بريد، أو أي Deep Link مباشر (مثل `geo:0,0?q=...` + `package='com.google.android.apps.maps'`، `tel:...`، `sms:...`، `https://wa.me/...`، `https://www.youtube.com/results?search_query=...`، `mailto:...`، `spotify:search:...`) -> استدعِ `open_uri(uri=..., package=...)` مباشرة للتنفيذ الفوري في أقل من 100ms بدون خطوات UI بطيئة!\n"
+                "- للبحث عن مكان، تحميل/بحث تطبيق في متجر جوجل (`market://search?q=...`)، اتصال (`tel:...`)، رسالة (`sms:...`)، واتساب (`https://wa.me/...`)، يوتيوب (`https://www.youtube.com/results?search_query=...`)، بريد (`mailto:...`)، أو أي Deep Link مباشر -> استدعِ `open_uri(uri=..., package=...)` فوراً في خطوة واحدة (`< 100ms`) بدل 5 خطوات بحث يدوية!\n"
                 "- ممنوع نهائياً استخدام `computer_action` إلا لو المستخدم قال صراحةً «على اللاب» أو «على الكمبيوتر» أو «على ويندوز»!"
             ),
         )

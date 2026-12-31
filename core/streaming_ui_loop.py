@@ -420,7 +420,7 @@ async def run_streaming_ui_loop(
                     if parser.status in ("done", "blocked", "replan") or (time.monotonic() - stale_at) >= 0.45:
                         break
                     continue
-                for st in new_steps:
+                for st_i, st in enumerate(new_steps):
                     if dispatched >= 5:
                         break
                     dispatched += 1
@@ -431,12 +431,23 @@ async def run_streaming_ui_loop(
                         await emit_progress("تم التنفيذ ✅")
                         return True, parser.reason or f"تم تنفيذ المطلوب ({goal[:60]}) بنجاح ✅", TaskState.COMPLETED
                     if sig == "STOP_STALE":
+                        # Smart Action Chaining: allow click/tap -> type/clear_and_type in the same turn!
+                        nxt = new_steps[st_i + 1] if (st_i + 1) < len(new_steps) else None
+                        if str(st.get("op") or "") in ("click", "tap_xy") and isinstance(nxt, dict) and str(nxt.get("op") or "") in ("type", "clear_and_type"):
+                            await asyncio.sleep(0.25)
+                            continue
                         stale_stopped = True
                         stale_at = time.monotonic()
                         break
             flushed = parser.flush()
-            if not stale_stopped:
-                for st in flushed:
+            if stale_stopped and flushed and str(flushed[0].get("op") or "") in ("type", "clear_and_type") and dispatched == 1:
+                await asyncio.sleep(0.25)
+                dispatched += 1
+                _, sig = await _dispatch_single(flushed[0])
+                if sig and sig.startswith("ABORT:"):
+                    return False, sig[6:], TaskState.CANCELLED
+            elif not stale_stopped:
+                for st_i, st in enumerate(flushed):
                     if dispatched >= 5:
                         break
                     dispatched += 1
@@ -444,6 +455,10 @@ async def run_streaming_ui_loop(
                     if sig and sig.startswith("ABORT:"):
                         return False, sig[6:], TaskState.CANCELLED
                     if sig == "STOP_STALE":
+                        nxt = flushed[st_i + 1] if (st_i + 1) < len(flushed) else None
+                        if str(st.get("op") or "") in ("click", "tap_xy") and isinstance(nxt, dict) and str(nxt.get("op") or "") in ("type", "clear_and_type"):
+                            await asyncio.sleep(0.25)
+                            continue
                         break
             if trace:
                 trace.llm_total_ms += (time.perf_counter() - t_llm) * 1000.0

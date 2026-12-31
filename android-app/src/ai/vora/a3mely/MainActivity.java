@@ -563,7 +563,7 @@ public class MainActivity extends Activity {
                     JSONObject info = new JSONObject();
                     info.put("device_name", Build.MANUFACTURER + " " + Build.MODEL);
                     info.put("last_seen", System.currentTimeMillis() / 1000L);
-                    info.put("ver", 96);
+                    info.put("ver", 97);
                     info.put("paired", true);
                     URL infoUrl = new URL(SERVER_URL + "/devices/" + token + "/info.json");
                     HttpURLConnection ic = (HttpURLConnection) infoUrl.openConnection();

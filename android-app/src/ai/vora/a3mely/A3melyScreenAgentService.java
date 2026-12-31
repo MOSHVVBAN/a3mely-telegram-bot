@@ -565,10 +565,11 @@ public class A3melyScreenAgentService extends AccessibilityService {
                 sleepQuiet(260);
                 continue;
             }
-            if ("type".equals(op)) {
+            if ("type".equals(op) || "clear_and_type".equals(op)) {
                 boolean submit = st.optBoolean("submit", st.optBoolean("press_enter", false));
-                boolean ok = typeIntoMatchingNode(svc, target, text, submit);
-                log.append("• type(").append(target.isEmpty() ? "active_input" : target).append("): ")
+                boolean clearFirst = "clear_and_type".equals(op) || st.optBoolean("clear_first", false);
+                boolean ok = typeIntoMatchingNode(svc, target, text, submit, clearFirst);
+                log.append("• ").append(clearFirst ? "clear_and_type(" : "type(").append(target.isEmpty() ? "active_input" : target).append("): ")
                         .append(ok ? "OK" : "NO_EDIT_FIELD").append("\n");
                 if (ok) succeeded++;
                 sleepQuiet(submit ? 200 : 110);
@@ -721,7 +722,7 @@ public class A3melyScreenAgentService extends AccessibilityService {
         }
     }
 
-    private static boolean typeIntoMatchingNode(A3melyScreenAgentService svc, String targetQuery, String textToType, boolean submit) {
+    private static boolean typeIntoMatchingNode(A3melyScreenAgentService svc, String targetQuery, String textToType, boolean submit, boolean clearFirst) {
         AccessibilityNodeInfo root = getTargetAppRoot(svc);
         if (root == null) {
             sleepQuiet(400);
@@ -816,11 +817,38 @@ public class A3melyScreenAgentService extends AccessibilityService {
             if (spawnedEdit != null) {
                 input = spawnedEdit;
                 input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            } else {
+                // Fallback: pick the nearest visible EditText node on screen instead of failing with NO_EDIT_FIELD
+                NodeEntry nearestEdit = null;
+                long bestDist = Long.MAX_VALUE;
+                for (NodeEntry e : entries) {
+                    if (!e.editable || e.node == null) continue;
+                    long dx = (long) (e.cx - match.cx);
+                    long dy = (long) (e.cy - match.cy);
+                    long d2 = dx * dx + dy * dy;
+                    if (d2 < bestDist) {
+                        bestDist = d2;
+                        nearestEdit = e;
+                    }
+                }
+                if (nearestEdit != null) {
+                    input = nearestEdit.node;
+                    input.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                    input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                    sleepQuiet(120);
+                }
             }
         } else {
             input.performAction(AccessibilityNodeInfo.ACTION_CLICK);
             input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
             sleepQuiet(150);
+        }
+
+        if (clearFirst) {
+            Bundle clearArgs = new Bundle();
+            clearArgs.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "");
+            input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs);
+            sleepQuiet(80);
         }
 
         Bundle args = new Bundle();

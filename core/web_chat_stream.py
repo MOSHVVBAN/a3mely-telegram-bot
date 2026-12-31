@@ -88,6 +88,7 @@ def build_web_chat_stream_router() -> APIRouter:
                         prep["msg"],
                         has_media=bool(prep["media_bytes"] or prep["has_image"] or prep["has_audio"]),
                         has_file=bool(prep["has_file"]),
+                        is_long_doc=len(str(prep.get("msg") or "")) > 600 or "[ملفات المحادثة" in str(prep.get("msg") or ""),
                     )
                     if prep["has_file"] or prep["has_image"]:
                         on_progress("جاري قراءة وتحليل الملفات المرفقة...")
@@ -103,7 +104,7 @@ def build_web_chat_stream_router() -> APIRouter:
                             history_override=prep["safe_history"],
                             on_stream_chunk=on_chunk,
                         ),
-                        timeout=turn_timeout,
+                        timeout=turn_timeout + 30.0,
                     )
                     bot_payload = web_bot.to_payload()
                     clean_reply, suggested_title = await finalize_web_chat_turn(

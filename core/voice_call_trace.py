@@ -187,9 +187,9 @@ class VoiceTurnTracer:
         span.flushed = True
         now = time.monotonic()
 
-        stt_ms = max(0, int(((span.t_stt or span.t_llm or now) - span.t_start) * 1000))
+        stt_ms = max(0, int((span.t_stt - span.t_start) * 1000)) if span.t_stt is not None else 0
         llm_base = span.t_stt or span.t_start
-        llm_ms = max(0, int(((span.t_llm or now) - llm_base) * 1000))
+        llm_ms = max(0, int(((span.t_llm or now) - llm_base) * 1000)) if span.t_llm is not None else 0
         dispatch_ms = max(0, int(span.dispatch_ms))
         exec_ms = max(0, int(span.exec_ms))
         tts_base = span.t_tools_done or span.t_llm or span.t_start

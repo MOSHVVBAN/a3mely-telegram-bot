@@ -439,6 +439,7 @@ def build_web_api_router() -> APIRouter:
                 prep["msg"],
                 has_media=bool(prep["media_bytes"] or prep["has_image"] or prep["has_audio"]),
                 has_file=bool(prep["has_file"]),
+                is_long_doc=len(str(prep.get("msg") or "")) > 600 or "[ملفات المحادثة" in str(prep.get("msg") or ""),
             )
             reply, _ = await asyncio.wait_for(
                 run_agent(
@@ -451,7 +452,7 @@ def build_web_api_router() -> APIRouter:
                     media_mime_type=prep["media_mime"],
                     history_override=prep["safe_history"],
                 ),
-                timeout=turn_timeout,
+                timeout=turn_timeout + 30.0,
             )
             try:
                 user_reaction = (await asyncio.wait_for(react_task, timeout=0.5)) or ""
