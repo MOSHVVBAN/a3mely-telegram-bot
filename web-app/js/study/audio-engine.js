@@ -71,6 +71,7 @@ export class StudyAudioEngine {
     this.activeSources = new Set();
     this.speakingTimer = null;
     this.lastVoiceAt = 0;
+    this.micStartedAt = 0;
     this.speechEndFired = false;
     this.destroyed = false;
   }
@@ -101,13 +102,20 @@ export class StudyAudioEngine {
       return;
     }
     this.micStream = stream;
+    this.micStream.getAudioTracks().forEach((t) => { t.enabled = !this.muted; });
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     try {
       this.inputCtx = new AudioCtx({ sampleRate: 16000 });
     } catch (_) {
       this.inputCtx = new AudioCtx();
     }
-    if (this.inputCtx.state === 'suspended') await this.inputCtx.resume();
+    try { await this.inputCtx.resume(); } catch (_) {}
+    this.inputCtx.onstatechange = () => {
+      if (!this.destroyed && !this.muted && this.inputCtx?.state === 'suspended') {
+        this.inputCtx.resume().catch(() => {});
+      }
+    };
+    this.micStartedAt = performance.now();
     if (this.destroyed) {
       this.destroy();
       return;
@@ -129,9 +137,12 @@ export class StudyAudioEngine {
       // immediately (~350ms) instead of hanging on ambient room hum, then idles cleanly.
       if (this.silenceGate) {
         const now = performance.now();
-        if (rms >= 0.0055) {
-          this.lastVoiceAt = now;
-          this.speechEndFired = false;
+        const inWarmup = this.micStartedAt > 0 && (now - this.micStartedAt) < 1500;
+        if (rms >= 0.003 || inWarmup) {
+          if (rms >= 0.003) {
+            this.lastVoiceAt = now;
+            this.speechEndFired = false;
+          }
         } else {
           const silentMs = now - this.lastVoiceAt;
           if (!this.lastVoiceAt || silentMs > 950) return;
@@ -230,6 +241,23 @@ export class StudyAudioEngine {
     this.micStream?.getAudioTracks().forEach((t) => {
       t.enabled = !this.muted;
     });
+    if (!this.muted) this.ensureMicAlive().catch(() => {});
+  }
+
+  async ensureMicAlive() {
+    if (this.destroyed || this.muted) return;
+    try {
+      if (this.inputCtx && this.inputCtx.state === 'suspended') {
+        await this.inputCtx.resume();
+      }
+      const tracks = this.micStream?.getAudioTracks?.() || [];
+      const hasLive = tracks.some((t) => t.readyState === 'live');
+      if (!hasLive) {
+        await this.startMic();
+        return;
+      }
+      tracks.forEach((t) => { t.enabled = true; });
+    } catch (_) {}
   }
 
   destroy() {

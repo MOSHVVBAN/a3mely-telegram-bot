@@ -417,13 +417,15 @@ def build_voice_call_router() -> APIRouter:
                                     await _safe_gemini_send(tool_resp)
                             finally:
                                 tracer.mark_tools_done()
+                                was_silent = bool(session_state.get("suppress_audio"))
                                 session_state["tool_busy"] = False
                                 session_state["audio_pause_until"] = 0.0
                                 try:
-                                    await websocket.send_json({"type": "tools_done"})
-                                    if session_state.get("suppress_audio"):
+                                    await websocket.send_json({"type": "tools_done", "silent_ok": was_silent})
+                                    if was_silent:
                                         summary = tracer.finish_turn()
                                         if summary: await websocket.send_json(summary)
+                                        session_state["suppress_audio"] = False
                                 except Exception: pass
                 except Exception as exc:
                     code = getattr(exc, "code", None) or getattr(getattr(exc, "rcvd", None), "code", None)

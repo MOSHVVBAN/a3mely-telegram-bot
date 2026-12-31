@@ -21,7 +21,7 @@ let isMuted = false, callMode = 'drive', isClosing = false, isReady = false, usi
 let reconnectAttempts = 0, aiSpeakingUntil = 0;
 let pingInterval = null, runningWatchdog = null, pillResizeObserver = null;
 let aiTurnText = '', pendingCallText = '';
-let onOnlineHandler = null, onOfflineHandler = null;
+let onOnlineHandler = null, onOfflineHandler = null, onResumeMicHandler = null;
 const SILENT_TEXT_REPLY = true;
 
 function stopPing() {
@@ -152,8 +152,10 @@ function connectSocket() {
     }
     if (msg.type === 'tools_done') {
       clearRunningWatchdog();
+      aiSpeakingUntil = 0;
       bar?.classList.remove('is-running');
       setCallStatus(overlay, isMuted ? 'المايك مكتوم' : '');
+      if (!isMuted && !usingNativeMic) audioEngine?.ensureMicAlive?.();
       syncDesktopPillHeight();
       return;
     }
@@ -195,6 +197,7 @@ function connectSocket() {
     if (msg.type === 'turn_complete') {
       tracer?.onTurnCompleteFallback();
       clearRunningWatchdog();
+      aiSpeakingUntil = 0;
       bar?.classList.remove('is-running');
       finishCallCaptionTurn(overlay);
       if (aiTurnText) {
@@ -202,6 +205,7 @@ function connectSocket() {
         aiTurnText = '';
       }
       setCallStatus(overlay, isMuted ? 'المايك مكتوم' : '');
+      if (!isMuted && !usingNativeMic) audioEngine?.ensureMicAlive?.();
       syncDesktopPillHeight();
       return;
     }
@@ -254,6 +258,11 @@ function closeVoiceCall() {
   pillResizeObserver = null;
   if (onOnlineHandler) { window.removeEventListener('online', onOnlineHandler); onOnlineHandler = null; }
   if (onOfflineHandler) { window.removeEventListener('offline', onOfflineHandler); onOfflineHandler = null; }
+  if (onResumeMicHandler) {
+    document.removeEventListener('visibilitychange', onResumeMicHandler);
+    window.removeEventListener('focus', onResumeMicHandler);
+    onResumeMicHandler = null;
+  }
   pendingCallText = '';
   overlay?.remove();
   overlay = null;
@@ -271,7 +280,7 @@ function closeVoiceCall() {
 async function openVoiceCall() {
   if (overlay) { closeVoiceCall(); return; }
   if (!getSessionToken()) { try { await ensureSessionToken(); } catch (_) {} }
-  if (!getSessionToken()) { showToast('سجّل دخولك أولاً لبدء المكالمة'); return; }
+  if (!getSessionToken()) { showToast('سجّل دخولك أولاً لبدء الأوامر الصوتية'); return; }
 
   isClosing = false; isMuted = false; isReady = false; callMode = 'drive'; usingNativeMic = false;
   let micReady = false; reconnectAttempts = 0;
@@ -324,6 +333,12 @@ async function openVoiceCall() {
   onOfflineHandler = () => { if (!isClosing && overlay) setCallStatus(overlay, 'في انتظار عودة الإنترنت...', true); };
   window.addEventListener('online', onOnlineHandler);
   window.addEventListener('offline', onOfflineHandler);
+  onResumeMicHandler = () => {
+    if (isClosing || !overlay || isMuted || document.visibilityState === 'hidden') return;
+    if (!usingNativeMic) audioEngine?.ensureMicAlive?.();
+  };
+  document.addEventListener('visibilitychange', onResumeMicHandler);
+  window.addEventListener('focus', onResumeMicHandler);
   const tryStartMic = async () => {
     // Primary: Chromium/WebView2 WebRTC getUserMedia (full hardware AEC, noise suppression, AGC — same as Chrome/Edge!)
     try {

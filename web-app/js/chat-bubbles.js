@@ -98,6 +98,11 @@ function toggleSpeakText(text) {
   window.speechSynthesis.speak(u);
 }
 
+function syncShareButtonVisibility(hasMessages) {
+  const btn = document.getElementById('share-chat-btn');
+  if (btn) btn.hidden = !hasMessages;
+}
+
 export function renderWelcomeAndHistory(messages = []) {
   const body = document.getElementById('chat-view-body');
   const wrap = document.getElementById('chat-messages');
@@ -108,6 +113,7 @@ export function renderWelcomeAndHistory(messages = []) {
   bindPersonaChip();
 
   if (!messages.length) {
+    syncShareButtonVisibility(false);
     body.classList.add('is-empty');
     const name = getUserName();
     if (!cachedHeroGreeting || cachedHeroGreeting.name !== name) {
@@ -163,6 +169,7 @@ export function renderWelcomeAndHistory(messages = []) {
 
   cachedHeroGreeting = null;
   body.classList.remove('is-empty');
+  syncShareButtonVisibility(true);
   renderSuggestionsBar(messages);
   const frag = document.createDocumentFragment();
   messages.forEach((m, idx) => {
@@ -216,6 +223,7 @@ export function appendBubble(role, text, attachments = {}) {
 
   const wasEmpty = body?.classList.contains('is-empty');
   body?.classList.remove('is-empty');
+  syncShareButtonVisibility(true);
   wrap.querySelector('.hero-greeting')?.remove();
   cachedHeroGreeting = null;
   if (wasEmpty) renderSuggestionsBar([{ role, content: text }]);

@@ -37,7 +37,7 @@ export function buildVoiceCallHtml() {
         />
       </form>
       <button type="button" class="vc-mode-btn" id="vc-mode-btn" title="تبديل بين وضع نفّذ (تحكم تلقائي) ووضع وجّهني (إرشاد فقط)">نفّذ</button>
-      <button type="button" class="vc-stop-btn" id="vc-hangup-btn" title="إنهاء المكالمة" aria-label="إنهاء">
+      <button type="button" class="vc-stop-btn" id="vc-hangup-btn" title="إنهاء الأوامر الصوتية" aria-label="إنهاء">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
           <line x1="18" y1="6" x2="6" y2="18"/>
           <line x1="6" y1="6" x2="18" y2="18"/>

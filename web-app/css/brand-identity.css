@@ -216,21 +216,24 @@
 
 .vc-header-btn,
 .study-header-btn {
+  width: 34px !important;
   height: 34px !important;
-  padding: 0 12px !important;
+  padding: 0 !important;
   border-radius: 10px !important;
-  font-size: 13px !important;
-  font-weight: 500 !important;
-  gap: 6px !important;
+  gap: 0 !important;
   line-height: 1 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   background: var(--surface) !important;
-  color: var(--text-primary) !important;
+  color: var(--text-secondary) !important;
   border: 1px solid var(--border-subtle) !important;
   box-shadow: none !important;
   transition: background var(--ease-smooth), border-color var(--ease-smooth), color var(--ease-smooth) !important;
+}
+
+#share-chat-btn[hidden] {
+  display: none !important;
 }
 
 .vc-header-btn:hover,
