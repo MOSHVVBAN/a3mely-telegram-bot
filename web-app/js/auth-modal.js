@@ -62,24 +62,22 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
   let mode = ['register', 'forgot', 'reset'].includes(initialMode) ? initialMode : 'login';
   const backdrop = document.createElement('div');
   backdrop.id = 'a3mely-auth-modal';
-  backdrop.style.cssText =
-    'position:fixed;inset:0;z-index:9600;background:rgba(0,0,0,0.52);backdrop-filter:blur(5px);' +
-    'display:flex;align-items:center;justify-content:center;padding:16px;';
+  backdrop.className = 'auth-modal-backdrop';
 
   backdrop.innerHTML = `
-    <div role="dialog" aria-modal="true" aria-label="حساب A3MELY" style="width:min(400px,100%);background:var(--surface,#fff);color:var(--text-primary,#1C1917);border:1px solid var(--border-subtle,#E7E5E4);border-radius:16px;padding:22px;box-shadow:0 20px 50px rgba(0,0,0,0.25);">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
-        <div style="display:flex;align-items:center;gap:8px;">
+    <div role="dialog" aria-modal="true" aria-label="حساب A3MELY" class="auth-modal-dialog">
+      <div class="auth-modal-head">
+        <div class="auth-modal-brand">
           <img src="/assets/icon.png" alt="A3MELY" width="26" height="26" style="border-radius:6px;" />
-          <strong style="font-size:15px;">حساب A3MELY</strong>
+          <strong>حساب A3MELY</strong>
         </div>
         <button type="button" id="am-close" class="ghost-icon-btn" aria-label="إغلاق">
           <svg class="ico" viewBox="0 0 24 24" width="16" height="16"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
 
-      <div id="am-google-wrap" style="display:flex;flex-direction:column;gap:10px;margin-bottom:12px;">
-        <div id="am-google-btn-host" style="display:flex;justify-content:center;min-height:42px;width:100%;">
+      <div id="am-google-wrap" class="auth-google-wrap">
+        <div id="am-google-btn-host" class="auth-google-slot">
           <button type="button" id="am-google-fallback-btn" class="google-fallback-btn">
             <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
               <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3.01h3.88c2.27-2.09 3.54-5.17 3.54-8.88z"/>
@@ -90,10 +88,8 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
             <span>المتابعة باستخدام Google</span>
           </button>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;color:var(--text-muted);font-size:11.5px;">
-          <span style="flex:1;height:1px;background:var(--border-subtle);"></span>
-          <span>أو بالبريد الإلكتروني</span>
-          <span style="flex:1;height:1px;background:var(--border-subtle);"></span>
+        <div class="auth-or-divider">
+          <span></span><span>أو بالبريد الإلكتروني</span><span></span>
         </div>
       </div>
 
@@ -102,7 +98,7 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
         <button type="button" id="am-tab-reg" class="${mode === 'register' ? 'active' : ''}">إنشاء حساب</button>
       </div>
 
-      <form id="am-form" style="display:flex;flex-direction:column;gap:10px;">
+      <form id="am-form" class="auth-modal-form">
         <input type="text" id="am-name" class="field-input" placeholder="الاسم (اختياري)" style="${mode === 'register' ? '' : 'display:none;'}" />
         <input type="email" id="am-email" class="field-input" placeholder="name@example.com" dir="ltr" required />
         <input type="password" id="am-pass" class="field-input" placeholder="كلمة المرور (6 أحرف على الأقل)" dir="rtl" minlength="6" ${mode === 'forgot' ? 'style="display:none;"' : 'required'} />
@@ -125,6 +121,7 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
   `;
 
   document.body.appendChild(backdrop);
+  requestAnimationFrame(() => backdrop.classList.add('is-open'));
 
   const onKeyDown = (e) => {
     if (e.key === 'Escape') close();

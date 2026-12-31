@@ -125,7 +125,7 @@ def build_web_chat_stream_router() -> APIRouter:
                     friendly = (
                         "الطلب أخذ وقتاً أطول من المعتاد — جرّب تقسيمه أو إعادة الإرسال."
                         if isinstance(exc, TimeoutError)
-                        else f"حصل خطأ مؤقت: {err_detail[:180]}"
+                        else "حصل خطأ مؤقت أثناء معالجة طلبك — جرّب مرة تانية بعد لحظات."
                     )
                     queue.put_nowait(
                         {

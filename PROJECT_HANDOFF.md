@@ -138,6 +138,10 @@
     - **BiDi Composer:** Keep `dir="auto"` + `unicode-bidi: plaintext` with `.composer-input:placeholder-shown { direction: rtl; text-align: right; }`.
     - **Test-Enforced `< 500` Line Files:** `core/autonomous_brain.py`, `core/voice_call_ws.py`, `core/voice_call_executors.py`, `core/voice_call_protocol.py`, `core/voice_call_tools.py`, `core/voice_call_prompts.py`, `web-app/js/call/voice-call.js`.
 12. **Startup & Runtime Hygiene (`app.py`):** Guard `if not scheduler.running: scheduler.start()`, shut down `scheduler` & cancel pending tasks in `finally:`, wrap `_register_commands` in `try/except`, and keep the `sys.unraisablehook` filter for Python 3.12 `BaseEventLoop.__del__` fd `-1`.
+13. **Security & Anti-Enumeration (Site-Wide):**
+    - **Zero Information Disclosure:** NEVER reveal in any API response or UI message whether an email exists, belongs to an admin (`IMMUTABLE_ADMIN_EMAIL`), is linked to Telegram, or failed only on password. Login always returns uniform `401` `"بيانات الدخول غير صحيحة."` (with constant-time dummy `scrypt` check on missing emails); Register always returns uniform `400` `"تعذّر إنشاء الحساب بهذه البيانات، جرّب تسجيل الدخول أو استخدام بريد آخر."`; `/forgot-password` always returns `"إذا كان البريد مسجلاً لدينا فستصلك رسالة قريباً."`.
+    - **No Raw Exceptions to Users:** All `core/web_*.py` endpoints log raw exceptions/stack traces server-side only and return clean generic Arabic messages (zero table names, SQL, or exception text).
+    - **Strong Password Storage:** `core/web_auth.py` uses `scrypt(n=2**15, r=8, p=1, dklen=64)` + 32-byte random salt + optional `PASSWORD_PEPPER` (`v2$` prefix) with `hmac.compare_digest` and transparent legacy `v1` re-hash on login; passwords are NEVER logged or sent to telemetry.
 
 ---
 

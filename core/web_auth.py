@@ -53,16 +53,51 @@ def _auth_db() -> Any:
     return conn
 
 
+_GENERIC_LOGIN_ERR = "بيانات الدخول غير صحيحة."
+_GENERIC_REGISTER_ERR = "تعذّر إنشاء الحساب بهذه البيانات، جرّب تسجيل الدخول أو استخدام بريد آخر."
+_GENERIC_FORGOT_MSG = "إذا كان البريد مسجلاً لدينا فستصلك رسالة قريباً."
+_SCRYPT_V2_PREFIX = "v2$"
+_DUMMY_SALT_HEX = "00" * 32
+
+
+def _password_material(password: str) -> bytes:
+    pepper = os.getenv("PASSWORD_PEPPER", "")
+    return f"{password}{pepper}".encode("utf-8")
+
+
 def hash_password(password: str, salt_hex: str | None = None) -> tuple[str, str]:
-    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    """Hash password with scrypt (n=2**15, r=8, p=1, dklen=64), 32-byte salt, and optional PASSWORD_PEPPER."""
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(32)
+    dk = hashlib.scrypt(
+        _password_material(password),
+        salt=salt,
+        n=2**15,
+        r=8,
+        p=1,
+        maxmem=64 * 1024 * 1024,
+        dklen=64,
+    )
+    return salt.hex(), f"{_SCRYPT_V2_PREFIX}{dk.hex()}"
+
+
+def _hash_password_legacy_v1(password: str, salt_hex: str) -> str:
+    salt = bytes.fromhex(salt_hex)
     dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32)
-    return salt.hex(), dk.hex()
+    return dk.hex()
+
+
+def needs_password_rehash(stored_hash: str) -> bool:
+    return not str(stored_hash or "").startswith(_SCRYPT_V2_PREFIX)
 
 
 def verify_password(password: str, salt_hex: str, expected_hex: str) -> bool:
+    """Constant-time password verification supporting both v2$ (32B salt + pepper) and legacy v1 hashes."""
     try:
-        _, dk_hex = hash_password(password, salt_hex=salt_hex)
-        return hmac.compare_digest(dk_hex, expected_hex)
+        if str(expected_hex or "").startswith(_SCRYPT_V2_PREFIX):
+            _, dk_v2 = hash_password(password, salt_hex=salt_hex)
+            return hmac.compare_digest(dk_v2, expected_hex)
+        dk_v1 = _hash_password_legacy_v1(password, salt_hex=salt_hex)
+        return hmac.compare_digest(dk_v1, expected_hex)
     except Exception:
         return False
 
@@ -163,10 +198,7 @@ def build_web_auth_router() -> APIRouter:
                     except Exception:
                         is_owner = False
             if not is_owner:
-                raise HTTPException(
-                    status_code=403,
-                    detail="هذا البريد محجوز لإدارة النظام — اربط حسابك بتيليجرام أولاً أو استخدم تسجيل الدخول",
-                )
+                raise HTTPException(status_code=400, detail=_GENERIC_REGISTER_ERR)
 
         uid = 800_000_000_000 + secrets.randbelow(89_999_999_999)
         uname = (req.user_name or "").strip()[:40] or email.split("@")[0][:30]
@@ -175,7 +207,7 @@ def build_web_auth_router() -> APIRouter:
         with _auth_db() as conn:
             taken = conn.execute("SELECT user_id FROM web_accounts WHERE email = ?", (email,)).fetchone()
             if taken:
-                raise HTTPException(status_code=409, detail="هذا البريد مسجّل بالفعل — جرّب تسجيل الدخول")
+                raise HTTPException(status_code=400, detail=_GENERIC_REGISTER_ERR)
             if existing_uid and existing_uid > 0:
                 uid_already_has_email = conn.execute(
                     "SELECT 1 FROM web_accounts WHERE user_id = ? LIMIT 1",
@@ -224,8 +256,20 @@ def build_web_auth_router() -> APIRouter:
                 "SELECT user_id, user_name, pwd_salt, pwd_hash FROM web_accounts WHERE email = ?",
                 (email,),
             ).fetchone()
-        if not row or not verify_password(password, str(row[2]), str(row[3])):
-            raise HTTPException(status_code=401, detail="البريد الإلكتروني أو كلمة المرور غير صحيحة")
+            if not row:
+                # Constant-time dummy scrypt derivation prevents timing-based email enumeration
+                hash_password(password, salt_hex=_DUMMY_SALT_HEX)
+                raise HTTPException(status_code=401, detail=_GENERIC_LOGIN_ERR)
+            stored_salt, stored_hash = str(row[2]), str(row[3])
+            if not verify_password(password, stored_salt, stored_hash):
+                raise HTTPException(status_code=401, detail=_GENERIC_LOGIN_ERR)
+            if needs_password_rehash(stored_hash):
+                new_salt, new_hash = hash_password(password)
+                conn.execute(
+                    "UPDATE web_accounts SET pwd_salt = ?, pwd_hash = ? WHERE email = ?",
+                    (new_salt, new_hash, email),
+                )
+                conn.commit()
 
         uid, uname = int(row[0]), str(row[1] or email.split("@")[0])
         token = issue_web_session_token(uid, ttl_seconds=30 * 86400)
@@ -277,10 +321,8 @@ def build_web_auth_router() -> APIRouter:
                 "SELECT email, pwd_salt, pwd_hash FROM web_accounts WHERE user_id = ? LIMIT 1",
                 (int(auth_uid),),
             ).fetchone()
-            if not row:
-                raise HTTPException(status_code=404, detail="لا يوجد حساب بريد إلكتروني مرتبط بهذه الجلسة")
-            if not verify_password(cur_pwd, str(row[1]), str(row[2])):
-                raise HTTPException(status_code=401, detail="كلمة المرور الحالية غير صحيحة")
+            if not row or not verify_password(cur_pwd, str(row[1]), str(row[2])):
+                raise HTTPException(status_code=401, detail=_GENERIC_LOGIN_ERR)
             salt_hex, hash_hex = hash_password(new_pwd)
             conn.execute(
                 "UPDATE web_accounts SET pwd_salt = ?, pwd_hash = ? WHERE email = ?",
@@ -433,7 +475,7 @@ def build_web_auth_router() -> APIRouter:
                 )
             except Exception:
                 pass
-        return {"ok": True, "message": "لو البريد مسجّل لدينا، تم إرسال رمز تحقق من 6 أرقام إلى بريدك الإلكتروني."}
+        return {"ok": True, "message": _GENERIC_FORGOT_MSG}
 
     @router.post("/reset-password")
     async def web_auth_reset_password(req: ResetPasswordRequest, request: Request) -> dict[str, Any]:

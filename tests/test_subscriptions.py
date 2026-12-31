@@ -186,6 +186,23 @@ class TestSubscriptionsSystem(unittest.TestCase):
             self.assertFalse(email_service.is_email_configured())
             self.assertFalse(email_service.send_email("user@example.com", subject="Hi", message="Test"))
 
+    def test_password_scrypt_v2_pepper_and_legacy_v1_compat(self):
+        from core import web_auth
+
+        with patch.dict(os.environ, {"PASSWORD_PEPPER": "test-pepper-xyz"}, clear=False):
+            salt_hex, h_v2 = web_auth.hash_password("MyStrongPass123")
+            self.assertEqual(len(bytes.fromhex(salt_hex)), 32)
+            self.assertTrue(h_v2.startswith("v2$"))
+            self.assertFalse(web_auth.needs_password_rehash(h_v2))
+            self.assertTrue(web_auth.verify_password("MyStrongPass123", salt_hex, h_v2))
+            self.assertFalse(web_auth.verify_password("WrongPass123", salt_hex, h_v2))
+
+            # Legacy v1 hash still verifies cleanly and is flagged for transparent re-hash
+            legacy_salt = os.urandom(16).hex()
+            legacy_hash = web_auth._hash_password_legacy_v1("OldPass99", legacy_salt)
+            self.assertTrue(web_auth.needs_password_rehash(legacy_hash))
+            self.assertTrue(web_auth.verify_password("OldPass99", legacy_salt, legacy_hash))
+
 
 if __name__ == "__main__":
     unittest.main()
