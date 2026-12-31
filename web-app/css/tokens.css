@@ -1,33 +1,54 @@
-/* A3MELY | VORA — Warm Neutral Design System (Light & Dark, Zero Gradients / Zero Neon Glow) */
+/* A3MELY | VORA — Warm Neutral Single Source of Truth (Light & Dark, Zero Gradients / Zero Glow) */
 :root {
   --bg-canvas: #F9F8F6;
+  --bg-primary: var(--bg-canvas);
   --bg-sidebar: #FFFFFF;
   --bg-surface: #FFFFFF;
+  --surface: var(--bg-surface);
   --bg-subtle: #F3F2EF;
+  --surface-subtle: var(--bg-subtle);
   --bg-hover: #ECEAE5;
+  --surface-hover: var(--bg-hover);
   --bg-active: rgba(15, 118, 110, 0.10);
+  --accent-soft: var(--bg-active);
 
   --border: #E7E5E4;
+  --border-subtle: var(--border);
   --border-strong: #D6D3D1;
 
   --brand-navy: #1C1917;
   --brand-blue: #0F766E;
+  --accent: var(--brand-blue);
   --brand-blue-hover: #115E59;
+  --accent-hover: var(--brand-blue-hover);
   --brand-on-primary: #FFFFFF;
   --brand-teal: #0F766E;
   --brand-teal-deep: #115E59;
   --brand-gradient: #0F766E;
   --brand-gradient-soft: rgba(15, 118, 110, 0.10);
-  --brand-danger: #DC2626;
+
+  /* Semantic Status Tokens */
+  --danger: #DC2626;
+  --danger-soft: rgba(220, 38, 38, 0.10);
+  --brand-danger: var(--danger);
+  --success: #059669;
+  --success-soft: rgba(5, 150, 105, 0.12);
+  --warning: #D97706;
+  --warning-soft: rgba(217, 119, 6, 0.12);
 
   --text-primary: #1C1917;
   --text-secondary: #57534E;
   --text-muted: #78716C;
 
+  --code-bg: #1A1A18;
+  --code-bar-bg: #232320;
+  --code-text: #F5F5F4;
+
   --ambient-glow: none;
   --composer-shadow: 0 2px 10px rgba(28, 25, 23, 0.05);
   --composer-focus-ring: 0 0 0 2px rgba(15, 118, 110, 0.18);
   --card-shadow: 0 1px 3px rgba(28, 25, 23, 0.04);
+  --ease-smooth: 150ms cubic-bezier(0.2, 0, 0, 1);
 
   --sidebar-w: 272px;
   --font-main: 'Cairo', system-ui, -apple-system, sans-serif;
@@ -35,27 +56,48 @@
 
 [data-theme="dark"] {
   --bg-canvas: #141413;
+  --bg-primary: var(--bg-canvas);
   --bg-sidebar: #1A1A18;
   --bg-surface: #1E1E1C;
+  --surface: var(--bg-surface);
   --bg-subtle: #262624;
+  --surface-subtle: var(--bg-subtle);
   --bg-hover: #2E2E2B;
+  --surface-hover: var(--bg-hover);
   --bg-active: rgba(15, 118, 110, 0.22);
+  --accent-soft: var(--bg-active);
 
   --border: rgba(255, 255, 255, 0.09);
+  --border-subtle: var(--border);
   --border-strong: rgba(255, 255, 255, 0.15);
 
   --brand-navy: #F5F5F4;
   --brand-blue: #0F766E;
+  --accent: var(--brand-blue);
   --brand-blue-hover: #0D9488;
+  --accent-hover: var(--brand-blue-hover);
   --brand-on-primary: #FFFFFF;
   --brand-teal: #14B8A6;
   --brand-teal-deep: #0F766E;
   --brand-gradient: #0F766E;
   --brand-gradient-soft: rgba(15, 118, 110, 0.20);
 
+  /* Semantic Status Tokens (Dark) */
+  --danger: #EF4444;
+  --danger-soft: rgba(239, 68, 68, 0.16);
+  --brand-danger: var(--danger);
+  --success: #10B981;
+  --success-soft: rgba(16, 185, 129, 0.16);
+  --warning: #F59E0B;
+  --warning-soft: rgba(245, 158, 11, 0.16);
+
   --text-primary: #F5F5F4;
   --text-secondary: #D6D3D1;
   --text-muted: #A8A29E;
+
+  --code-bg: #1A1A18;
+  --code-bar-bg: #232320;
+  --code-text: #F5F5F4;
 
   --ambient-glow: none;
   --composer-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
@@ -67,7 +109,7 @@
 
 html, body {
   height: 100%;
-  background: var(--bg-canvas);
+  background: var(--bg-primary);
   color: var(--text-primary);
   font-family: var(--font-main);
   -webkit-font-smoothing: antialiased;
@@ -77,6 +119,41 @@ html, body {
 button, input, textarea, select {
   font-family: inherit;
   color: inherit;
+}
+
+/* Smooth Unified <select> Controls (custom SVG chevron, soft border & focus ring) */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  color: var(--text-primary);
+  padding: 9px 12px;
+  padding-inline-end: 34px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2378716C' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: left 10px center;
+  background-size: 15px 15px;
+  transition: border-color var(--ease-smooth), background-color var(--ease-smooth), box-shadow var(--ease-smooth);
+}
+[dir="ltr"] select {
+  background-position: right 10px center;
+}
+select:hover {
+  background-color: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--composer-focus-ring);
+}
+select option {
+  background: var(--surface);
+  color: var(--text-primary);
 }
 
 svg.ico {

@@ -702,18 +702,23 @@
   width: min(260px, 72vw);
   padding: 10px 12px;
   border-radius: 12px;
-  background: var(--bg-surface);
+  background: var(--surface);
   color: var(--text-secondary);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-subtle);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
   font-size: 12px;
   line-height: 1.55;
   font-weight: 500;
   z-index: 60;
-  display: none;
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+  transition: opacity var(--ease-smooth), transform var(--ease-smooth);
 }
 .quota-info-popover.open {
-  display: block;
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
 }
 .quota-pill-pct {
   font-size: 13.5px;
@@ -750,7 +755,7 @@
   background: #f59e0b;
 }
 .quota-fill.is-full {
-  background: #ef4444;
+  background: var(--danger);
 }
 
 /* --- Billing Plan Bar & Upgrade Modal (Warm Neutral, Light & Dark Contrast-Safe) --- */
@@ -772,7 +777,7 @@
 .billing-modal-title-wrap h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary); }
 .billing-modal-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
 .billing-price-banner { font-size: 13px; font-weight: 600; padding: 10px 12px; border-radius: 10px; background: var(--bg-active); border: 1px solid var(--border); color: var(--text-primary); }
-.billing-pending-banner { font-size: 12px; padding: 9px 12px; border-radius: 10px; background: rgba(217, 119, 6, 0.12); border: 1px solid rgba(217, 119, 6, 0.3); color: var(--text-primary); }
+.billing-pending-banner { font-size: 12px; padding: 9px 12px; border-radius: 10px; background: var(--warning-soft); border: 1px solid var(--border-subtle); color: var(--text-primary); }
 .billing-transfer-box { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; background: var(--bg-subtle); border: 1px solid var(--border); }
 .billing-transfer-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .billing-transfer-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
