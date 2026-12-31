@@ -391,6 +391,11 @@ def build_web_api_router() -> APIRouter:
 
         auth_uid = require_authenticated_user(request)
         enforce_rate_limit(f"chat:{client_ip(request)}:{auth_uid}", max_hits=18, window_sec=60)
+        from core.limiter import check_user_daily_quota, record_user_tokens
+
+        ok_q, q_msg = check_user_daily_quota(auth_uid, kind="chat", consume=True)
+        if not ok_q:
+            raise HTTPException(status_code=429, detail=q_msg)
         prep = await prepare_web_chat_turn(req, auth_uid)
 
         web_bot = WebBotAdapter()
@@ -422,6 +427,9 @@ def build_web_api_router() -> APIRouter:
             clean_reply, suggested_title = await finalize_web_chat_turn(
                 req, auth_uid, reply, prep["transcript"], prep["attached_label"], bot_payload
             )
+            extra_tokens = max(0, (len(str(prep.get("msg") or "")) + len(str(clean_reply or ""))) // 3 - 900)
+            if extra_tokens > 0:
+                record_user_tokens(auth_uid, extra_tokens)
             return {
                 "ok": True,
                 "reply": clean_reply,

@@ -226,6 +226,23 @@ export function bindUserQuotaCard() {
     });
   });
 
+  const methodSeg = document.getElementById('upg-method-seg');
+  const methodHidden = document.getElementById('upg-method');
+  if (methodSeg && !methodSeg.dataset.bound) {
+    methodSeg.dataset.bound = '1';
+    methodSeg.querySelectorAll('.billing-method-opt').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.getAttribute('data-method') || 'instapay';
+        if (methodHidden) methodHidden.value = val;
+        methodSeg.querySelectorAll('.billing-method-opt').forEach((b) => {
+          const isAct = b === btn;
+          b.classList.toggle('active', isAct);
+          b.setAttribute('aria-checked', isAct ? 'true' : 'false');
+        });
+      });
+    });
+  }
+
   const fileInputEl = document.getElementById('upg-receipt-file');
   const fileLabelEl = document.getElementById('upg-file-label');
   const dropzoneEl = document.getElementById('upg-dropzone');

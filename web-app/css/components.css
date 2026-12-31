@@ -787,8 +787,13 @@
 .billing-copy-btn:hover { background: var(--bg-hover) !important; border-color: var(--border-strong) !important; }
 .billing-form { display: flex; flex-direction: column; gap: 11px; }
 .billing-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-muted); }
-.billing-input { width: 100%; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-subtle); color: var(--text-primary); font-size: 13px; outline: none; }
-.billing-input:focus { border-color: var(--brand-blue); }
+.billing-input { width: 100%; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-subtle); color: var(--text-primary); font-size: 13px; outline: none; transition: border-color var(--ease-smooth), box-shadow var(--ease-smooth); }
+.billing-input:focus { border-color: var(--brand-blue); box-shadow: var(--composer-focus-ring); }
+.billing-method-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 12px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); }
+.billing-method-opt { border: none; background: transparent; color: var(--text-muted); font-size: 13px; font-weight: 700; padding: 8px 12px; border-radius: 9px; cursor: pointer; transition: background var(--ease-smooth), color var(--ease-smooth), box-shadow var(--ease-smooth); }
+.billing-method-opt:hover { color: var(--text-primary); background: var(--surface-hover); }
+.billing-method-opt.active { background: var(--surface); color: var(--text-primary); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08); }
+[data-theme="dark"] .billing-method-opt.active { background: var(--surface-hover); color: var(--text-primary); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28); }
 .billing-file-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .billing-dropzone { position: relative; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 14px 12px; border-radius: 11px; border: 1.5px dashed var(--border-strong); background: var(--bg-subtle); color: var(--text-secondary); cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease; text-align: center; }
 .billing-dropzone:hover, .billing-dropzone.has-file { border-color: var(--brand-blue); background: var(--bg-hover); color: var(--text-primary); }

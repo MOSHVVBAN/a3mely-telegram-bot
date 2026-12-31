@@ -43,8 +43,14 @@ def build_web_billing_router() -> APIRouter:
         sender_ref: str = Form(""),
         receipt: UploadFile = File(...),
     ) -> dict[str, Any]:
-        auth_uid, auth_name = require_authenticated_user(request)
+        auth_uid = require_authenticated_user(request)
         enforce_rate_limit(f"billing_receipt:{auth_uid}", max_hits=5, window_sec=300)
+        auth_name = ""
+        try:
+            from core.web_auth import get_account_identity
+            auth_name = str(get_account_identity(auth_uid).get("user_name") or "")
+        except Exception:
+            auth_name = ""
 
         ctype = (receipt.content_type or "image/jpeg").lower()
         if not ctype.startswith("image/"):

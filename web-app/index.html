@@ -557,13 +557,14 @@
         </div>
 
         <form id="upg-receipt-form" class="billing-form">
-          <label class="billing-field">
+          <div class="billing-field">
             <span>طريقة التحويل</span>
-            <select id="upg-method" class="billing-input">
-              <option value="instapay">InstaPay</option>
-              <option value="vodafone_cash">Vodafone Cash</option>
-            </select>
-          </label>
+            <input type="hidden" id="upg-method" value="instapay" />
+            <div class="billing-method-seg" id="upg-method-seg" role="radiogroup" aria-label="طريقة التحويل">
+              <button type="button" class="billing-method-opt active" data-method="instapay" role="radio" aria-checked="true">InstaPay</button>
+              <button type="button" class="billing-method-opt" data-method="vodafone_cash" role="radio" aria-checked="false">Vodafone Cash</button>
+            </div>
+          </div>
           <label class="billing-field">
             <span>رقم المرجع أو رقم المحول (اختياري)</span>
             <input type="text" id="upg-sender-ref" class="billing-input" maxlength="80" placeholder="مثال: 010xxxxxxxx أو رقم العملية" />
