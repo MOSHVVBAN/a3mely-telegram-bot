@@ -280,7 +280,7 @@
 }
 
 .chat-view-body.is-empty .composer-wrap {
-  max-width: 1080px !important;
+  max-width: 880px !important;
 }
 
 .hero-greeting {
@@ -319,7 +319,7 @@
 
 .composer-card {
   width: 100%;
-  max-width: 1080px !important;
+  max-width: 880px !important;
   border-radius: 20px;
   padding: 12px 16px 10px;
   border: 1px solid var(--border-strong);
@@ -436,7 +436,7 @@
 }
 
 .chat-view-body.is-empty .hero-suggestions {
-  max-width: 1080px !important;
+  max-width: 880px !important;
   margin: 14px auto 0 !important;
   display: grid !important;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -446,7 +446,7 @@
 .chat-view-body:not(.is-empty) .hero-suggestions {
   order: -1;
   width: 100%;
-  max-width: 1080px !important;
+  max-width: 880px !important;
   margin: 0 auto 8px !important;
   display: flex !important;
   flex-wrap: nowrap;

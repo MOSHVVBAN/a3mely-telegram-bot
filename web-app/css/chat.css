@@ -21,7 +21,7 @@
 
 .chat-view-body.is-empty .composer-wrap {
   width: 100%;
-  max-width: 920px;
+  max-width: 880px;
   padding: 0;
   background: transparent;
 }
@@ -66,7 +66,7 @@
   margin: 0;
 }
 .chat-scroll > * {
-  max-width: 760px;
+  max-width: 880px;
   width: 100%;
   margin-inline: auto;
 }
@@ -314,7 +314,7 @@
 .msg-model-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
 }
 
@@ -542,9 +542,10 @@
 
 .msg-files {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .user-file-chip {

@@ -5,7 +5,7 @@
 }
 
 .composer-card {
-  max-width: 920px;
+  max-width: 880px;
   margin: 0 auto;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
@@ -621,9 +621,9 @@
 
 .msg-time-label {
   font-size: 11px;
-  color: var(--text-muted);
-  margin-inline-start: 6px;
-  font-weight: 400;
+  color: var(--text-secondary);
+  margin-inline-start: 4px;
+  font-weight: 500;
 }
 
 /* User 5-Hour & Weekly Usage Cards (clean percentage-only design) */
