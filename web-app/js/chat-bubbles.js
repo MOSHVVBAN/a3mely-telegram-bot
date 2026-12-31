@@ -101,12 +101,25 @@ function toggleSpeakText(text) {
 function syncShareButtonVisibility(hasMessages) {
   const btn = document.getElementById('share-chat-btn');
   if (btn) btn.hidden = !hasMessages;
+  const topbar = document.querySelector('.topbar');
+  if (topbar && !hasMessages) topbar.classList.remove('is-scrolled');
+}
+
+let _scrollBound = false;
+function bindTopbarScrollShadow(wrap) {
+  if (_scrollBound || !wrap) return;
+  _scrollBound = true;
+  wrap.addEventListener('scroll', () => {
+    const topbar = document.querySelector('.topbar');
+    if (topbar) topbar.classList.toggle('is-scrolled', wrap.scrollTop > 8);
+  }, { passive: true });
 }
 
 export function renderWelcomeAndHistory(messages = []) {
   const body = document.getElementById('chat-view-body');
   const wrap = document.getElementById('chat-messages');
   if (!wrap || !body) return;
+  bindTopbarScrollShadow(wrap);
   wrap.innerHTML = '';
 
   renderSuggestionsBar();
@@ -152,10 +165,12 @@ export function renderWelcomeAndHistory(messages = []) {
     const hl = cachedHeroGreeting.headline;
     if (cachedHeroGreeting.name && typeof hl === 'object') {
       h2.append(document.createTextNode(hl.before));
-      const bdi = document.createElement('bdi');
-      bdi.textContent = cachedHeroGreeting.name;
-      h2.append(bdi);
-      if (hl.after) h2.append(document.createTextNode(`\u200F${hl.after}`));
+      const nameSpan = document.createElement('span');
+      nameSpan.setAttribute('dir', 'ltr');
+      nameSpan.style.unicodeBidi = 'isolate';
+      nameSpan.textContent = cachedHeroGreeting.name;
+      h2.append(nameSpan);
+      if (hl.after) h2.append(document.createTextNode(hl.after));
     } else {
       h2.textContent = typeof hl === 'object' ? hl.before : String(hl || '');
     }

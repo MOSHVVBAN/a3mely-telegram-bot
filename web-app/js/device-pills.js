@@ -24,21 +24,21 @@ function closePopover() {
 function updateHeroForDevices() {
   const list = [];
   if (deviceState.pcOnline) {
-    list.push('خد لقطة شاشة للكمبيوتر واشرحلي اللي عليها');
-    list.push('فعّل وضع التركيز على اللاب لمدة 25 دقيقة');
+    list.push('لقطة شاشة للكمبيوتر');
+    list.push('وضع التركيز 25 دقيقة');
   }
   if (deviceState.phoneOnline) {
-    list.push('افتح الواتساب على الموبايل وشوف آخر الرسايل');
+    list.push('افتح واتساب على الموبايل');
   }
   const defaults = [
-    'لخّصلي ملف أو محاضرة في نقاط واضحة',
-    'ابحث عن أحدث أخبار الذكاء الاصطناعي اليوم',
-    'اعملّي خطة مذاكرة منظمة ليومي',
-    'اكتب صفحة HTML تفاعلية حديثة',
+    'لخّصلي محاضرة أو PDF',
+    'خطة مذاكرة ليومي',
+    'أحدث أخبار الـ AI',
+    'افتح واتساب على الموبايل',
   ];
   for (const d of defaults) {
     if (list.length >= 4) break;
-    list.push(d);
+    if (!list.includes(d)) list.push(d);
   }
   setDynamicSuggestions(list);
 }

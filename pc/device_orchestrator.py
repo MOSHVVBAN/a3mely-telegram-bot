@@ -2,10 +2,18 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 from pc.pc_bridge import get_paired_pc
 from phone.android_bridge import get_paired_device
+
+_AVAIL_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
+_AVAIL_CACHE_TTL = 15.0
+
+
+def invalidate_devices_cache(user_id: int) -> None:
+    _AVAIL_CACHE.pop(int(user_id), None)
 
 _PC_PREFERRED_APPS = (
     "vs code", "vscode", "visual studio", "pycharm", "intellij", "android studio",
@@ -39,13 +47,28 @@ def _looks_like_mobile_name(name: str) -> bool:
     return any(low.startswith(p) for p in _MOBILE_MODEL_PREFIXES)
 
 
-async def get_devices_availability(user_id: int) -> dict[str, Any]:
-    """Fetch live availability of BOTH the user's paired Windows PC and paired Android phone."""
-    pc_dev, ph_dev = await asyncio.gather(
-        get_paired_pc(user_id),
-        get_paired_device(user_id),
-        return_exceptions=True,
-    )
+async def get_devices_availability(user_id: int, *, force_refresh: bool = False) -> dict[str, Any]:
+    """Fetch live availability of BOTH the user's paired Windows PC and paired Android phone (15s TTL cache)."""
+    uid = int(user_id)
+    now_m = time.monotonic()
+    if not force_refresh:
+        cached = _AVAIL_CACHE.get(uid)
+        if cached and (now_m - cached[0]) < _AVAIL_CACHE_TTL:
+            return dict(cached[1])
+
+    async def _safe_pc() -> Any:
+        try:
+            return await asyncio.wait_for(get_paired_pc(uid), timeout=2.2)
+        except Exception:
+            return None
+
+    async def _safe_ph() -> Any:
+        try:
+            return await asyncio.wait_for(get_paired_device(uid), timeout=2.2)
+        except Exception:
+            return None
+
+    pc_dev, ph_dev = await asyncio.gather(_safe_pc(), _safe_ph(), return_exceptions=True)
     pc = pc_dev if isinstance(pc_dev, dict) else None
     ph = ph_dev if isinstance(ph_dev, dict) else None
 
@@ -74,7 +97,7 @@ async def get_devices_availability(user_id: int) -> dict[str, Any]:
     pc_update = bool(pc_paired and pc_ver > 0 and pc_ver < LATEST_PC_AGENT_VERSION)
     ph_update = bool(ph_paired and ph_ver > 0 and ph_ver < LATEST_APK_VERSION)
 
-    return {
+    res = {
         "pc_paired": pc_paired,
         "pc_online": pc_online,
         "pc_name": raw_pc_name or "الكمبيوتر",
@@ -88,6 +111,8 @@ async def get_devices_availability(user_id: int) -> dict[str, Any]:
         "latest_phone_version": LATEST_APK_VERSION,
         "phone_update_available": ph_update,
     }
+    _AVAIL_CACHE[uid] = (time.monotonic(), res)
+    return dict(res)
 
 
 async def choose_best_device(

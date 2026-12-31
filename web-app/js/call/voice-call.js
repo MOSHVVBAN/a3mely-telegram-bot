@@ -99,13 +99,15 @@ function connectSocket() {
       setConnectionStatus(true);
       clearRunningWatchdog();
       bar?.classList.remove('is-running');
-      setCallStatus(overlay, '');
+      setCallStatus(overlay, isMuted ? 'المايك مكتوم' : 'بيسمعك...');
+      if (!isMuted && !usingNativeMic) audioEngine?.ensureMicAlive?.();
       if (pendingCallText && ws && ws.readyState === WebSocket.OPEN) {
         const queued = pendingCallText;
         pendingCallText = '';
         overlay?.querySelector('#vc-pill-bar')?.classList.add('is-running');
-        setCallStatus(overlay, 'جاري استكمال الأمر...');
-        ws.send(JSON.stringify({ type: 'text', text: queued }));
+        setCallStatus(overlay, 'جاري التنفيذ...');
+        const tid = tracer?.startTurn({ source: 'text', vadMs: 0, notifyServer: false }) || '';
+        ws.send(JSON.stringify({ type: 'text', text: queued, trace_id: tid }));
       }
       syncDesktopPillHeight();
       return;
@@ -448,10 +450,10 @@ async function openVoiceCall() {
   const sendCallText = (txt) => {
     const clean = String(txt || '').trim();
     if (!clean) return;
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
+    if (!ws || ws.readyState !== WebSocket.OPEN || !isReady) {
       pendingCallText = clean;
-      setCallStatus(overlay, 'في انتظار عودة الإنترنت لإرسال الأمر...', true);
-      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      setCallStatus(overlay, !ws || ws.readyState !== WebSocket.OPEN ? 'جاري الاتصال لإرسال الأمر...' : 'جاري تجهيز الاتصال...');
+      if ((!ws || ws.readyState > WebSocket.OPEN) && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
         reconnectAttempts = 0;
         connectSocket();
       }

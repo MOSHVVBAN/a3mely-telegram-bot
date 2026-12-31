@@ -138,8 +138,8 @@ export class StudyAudioEngine {
       if (this.silenceGate) {
         const now = performance.now();
         const inWarmup = this.micStartedAt > 0 && (now - this.micStartedAt) < 1500;
-        if (rms >= 0.003 || inWarmup) {
-          if (rms >= 0.003) {
+        if (rms >= 0.0018 || inWarmup) {
+          if (rms >= 0.0018) {
             this.lastVoiceAt = now;
             this.speechEndFired = false;
           }

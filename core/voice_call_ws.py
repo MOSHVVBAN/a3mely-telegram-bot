@@ -231,6 +231,9 @@ def build_voice_call_router() -> APIRouter:
                         if kind == "text":
                             user_txt = str(msg.get("text") or "").strip()
                             if user_txt:
+                                if not ready_ev.is_set():
+                                    try: await asyncio.wait_for(ready_ev.wait(), timeout=6.0)
+                                    except Exception: pass
                                 tracer.start_turn(str(msg.get("trace_id") or ""), vad_ms=0, source="text")
                                 _append_recent_turn(recent_turns, "المستخدم", user_txt)
                                 from core.autonomous_device_executor import inject_user_steering

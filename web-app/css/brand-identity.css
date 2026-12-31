@@ -186,63 +186,70 @@
   }
 }
 
-.topbar > div:last-child {
-  gap: 8px !important;
+.topbar {
+  border-bottom: 1px solid transparent !important;
+  transition: border-color var(--ease-smooth);
+}
+
+.topbar.is-scrolled {
+  border-bottom-color: var(--border-subtle) !important;
+}
+
+.topbar > div:last-child,
+.topbar-actions {
+  gap: 4px !important;
 }
 
 .hdr-dev-pill,
-#share-chat-btn {
-  width: 34px !important;
-  height: 34px !important;
-  border-radius: 10px !important;
-  border: 1px solid var(--border-subtle) !important;
-  background: var(--surface) !important;
-  color: var(--text-secondary) !important;
-  box-shadow: none !important;
-  transition: background var(--ease-smooth), border-color var(--ease-smooth), color var(--ease-smooth) !important;
-}
-
-.hdr-dev-pill:hover,
-#share-chat-btn:hover {
-  border-color: var(--border-strong) !important;
-  color: var(--text-primary) !important;
-  background: var(--surface-hover) !important;
-}
-
-.hdr-dev-pill.is-online {
-  border-color: var(--border-subtle) !important;
-  color: var(--text-primary) !important;
-}
-
+#share-chat-btn,
 .vc-header-btn,
 .study-header-btn {
   width: 34px !important;
   height: 34px !important;
   padding: 0 !important;
-  border-radius: 10px !important;
+  border-radius: 8px !important;
+  border: none !important;
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+  box-shadow: none !important;
   gap: 0 !important;
   line-height: 1 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  background: var(--surface) !important;
+  transition: background var(--ease-smooth), color var(--ease-smooth) !important;
+}
+
+.hdr-dev-pill:hover,
+#share-chat-btn:hover,
+.vc-header-btn:hover,
+.study-header-btn:hover,
+[data-theme="dark"] .hdr-dev-pill:hover,
+[data-theme="dark"] #share-chat-btn:hover,
+[data-theme="dark"] .vc-header-btn:hover,
+[data-theme="dark"] .study-header-btn:hover {
+  border: none !important;
+  color: var(--text-primary) !important;
+  background: var(--surface-hover) !important;
+  border-radius: 8px !important;
+}
+
+.hdr-dev-pill.is-online {
+  border: none !important;
   color: var(--text-secondary) !important;
-  border: 1px solid var(--border-subtle) !important;
-  box-shadow: none !important;
-  transition: background var(--ease-smooth), border-color var(--ease-smooth), color var(--ease-smooth) !important;
+}
+
+.hdr-dev-pill .hdr-dev-dot {
+  top: 6px !important;
+  right: 6px !important;
+  width: 6px !important;
+  height: 6px !important;
+  border: none !important;
+  outline: 2px solid var(--bg-primary) !important;
 }
 
 #share-chat-btn[hidden] {
   display: none !important;
-}
-
-.vc-header-btn:hover,
-.study-header-btn:hover,
-[data-theme="dark"] .vc-header-btn:hover,
-[data-theme="dark"] .study-header-btn:hover {
-  background: var(--surface-hover) !important;
-  border-color: var(--border-strong) !important;
-  color: var(--text-primary) !important;
 }
 
 .vc-header-btn .vc-ico,
@@ -259,9 +266,9 @@
 [data-theme="dark"] .study-header-btn,
 [data-theme="dark"] .hdr-dev-pill,
 [data-theme="dark"] #share-chat-btn {
-  background: var(--surface) !important;
-  color: var(--text-primary) !important;
-  border-color: var(--border-subtle) !important;
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+  border: none !important;
 }
 
 /* 4. Wide Horizontal Hero Greeting & Compact Composer */
@@ -334,16 +341,25 @@
 
 .composer-toolbar #attach-btn,
 .composer-toolbar #voice-btn {
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  color: var(--text-secondary);
+  background: transparent !important;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  color: var(--text-secondary) !important;
 }
 
 .composer-toolbar #attach-btn:hover,
-.composer-toolbar #voice-btn:hover {
-  border-color: rgba(0, 112, 243, 0.35);
-  color: var(--brand-blue);
-  background: var(--bg-active);
+.composer-toolbar #attach-btn:focus,
+.composer-toolbar #attach-btn:focus-visible,
+.composer-toolbar #attach-btn:active,
+.composer-toolbar #attach-btn.is-open,
+.composer-toolbar #voice-btn:hover,
+.composer-toolbar #voice-btn:focus-visible {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  color: var(--text-primary) !important;
+  background: var(--surface-hover) !important;
 }
 
 .persona-chip-btn {
@@ -362,7 +378,7 @@
   background: var(--brand-blue-hover) !important;
 }
 
-/* 5B. Ultra-Compact Attach Pill Strip (opens cleanly above '+' — NEVER covers persona chip or voice button!) */
+/* 5B. Sleek Vertical Attach Dropdown (opens cleanly above '+') */
 .attach-popover {
   top: auto !important;
   bottom: calc(100% + 8px) !important;
@@ -370,20 +386,20 @@
   inset-inline-start: 0 !important;
   transform: none !important;
   z-index: 60 !important;
-  min-width: auto !important;
-  padding: 4px !important;
+  min-width: 156px !important;
+  padding: 6px !important;
   border-radius: 12px !important;
-  border: 1px solid var(--border-strong) !important;
+  border: 1px solid var(--border-subtle) !important;
   background: var(--bg-surface) !important;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14) !important;
-  gap: 4px !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08) !important;
+  gap: 2px !important;
   white-space: nowrap;
 }
 
 .attach-popover.open {
-  display: inline-flex !important;
-  align-items: center;
-  flex-direction: row !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
   animation: attachInlineIn 0.13s ease;
 }
 
@@ -394,48 +410,68 @@
 
 .attach-opt {
   flex-direction: row !important;
-  justify-content: center;
+  justify-content: flex-start !important;
   align-items: center;
-  width: auto !important;
-  gap: 5px !important;
-  padding: 5px 10px !important;
+  width: 100% !important;
+  gap: 10px !important;
+  padding: 8px 10px !important;
   border-radius: 8px !important;
-  text-align: center !important;
-  font-size: 12px !important;
-  font-weight: 700 !important;
-  border: 1px solid transparent !important;
+  text-align: start !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  color: var(--text-secondary) !important;
+  border: none !important;
   transition: background 0.13s ease, color 0.13s ease !important;
 }
 
-.attach-opt svg.ico {
-  width: 15px !important;
-  height: 15px !important;
+.attach-opt svg.ico,
+.attach-opt[data-pick="camera"] svg.ico,
+.attach-opt[data-pick="gallery"] svg.ico,
+.attach-opt[data-pick="doc"] svg.ico {
+  width: 16px !important;
+  height: 16px !important;
+  stroke-width: 1.75 !important;
   padding: 0;
   border-radius: 0;
   background: transparent !important;
-}
-
-.attach-opt[data-pick="camera"] svg.ico {
-  color: var(--brand-blue);
-}
-.attach-opt[data-pick="gallery"] svg.ico {
-  color: var(--brand-teal-deep);
-}
-.attach-opt[data-pick="doc"] svg.ico {
-  color: #6366f1;
+  color: currentColor !important;
 }
 
 .attach-opt:hover {
-  background: var(--bg-active) !important;
-  color: var(--brand-blue) !important;
+  background: var(--surface-hover) !important;
+  color: var(--text-primary) !important;
 }
 
 .chat-view-body.is-empty .hero-suggestions {
-  max-width: 880px !important;
+  max-width: 780px !important;
   margin: 14px auto 0 !important;
-  display: grid !important;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  justify-content: center !important;
+  gap: 8px !important;
+}
+
+.chat-view-body.is-empty .hero-suggestions .suggest-pill {
+  flex: 0 0 auto !important;
+  width: auto !important;
+  min-height: 0 !important;
+  border-radius: 999px !important;
+  padding: 8px 14px !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  line-height: 1.3 !important;
+  white-space: nowrap !important;
+  border: 1px solid var(--border-subtle) !important;
+  background: transparent !important;
+  color: var(--text-secondary) !important;
+  box-shadow: none !important;
+  transition: background var(--ease-smooth), color var(--ease-smooth), border-color var(--ease-smooth) !important;
+}
+
+.chat-view-body.is-empty .hero-suggestions .suggest-pill:hover {
+  background: var(--surface-hover) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-strong) !important;
 }
 
 .chat-view-body:not(.is-empty) .hero-suggestions {
@@ -1030,19 +1066,22 @@
     padding: 10px 12px 8px !important;
   }
   .chat-view-body.is-empty .hero-suggestions {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: center !important;
     gap: 8px !important;
     margin-top: 10px !important;
   }
   .chat-view-body.is-empty .suggest-pill {
-    min-height: 48px !important;
-    padding: 9px 10px !important;
-    font-size: 11.5px !important;
-    line-height: 1.4 !important;
-    border-radius: 12px !important;
+    min-height: 0 !important;
+    padding: 7px 12px !important;
+    font-size: 12.5px !important;
+    line-height: 1.3 !important;
+    border-radius: 999px !important;
+    white-space: nowrap !important;
   }
   .attach-popover {
-    min-width: 220px !important;
+    min-width: 156px !important;
     max-width: calc(100vw - 24px) !important;
   }
   .toast {

@@ -92,11 +92,21 @@ export async function refreshWebDevicesStatus(opts = {}) {
     }
     return;
   }
+  // Instant paint from localStorage cache (0ms) before background network refresh
+  try {
+    const cached = JSON.parse(localStorage.getItem('a3mely_devices_cache') || 'null');
+    if (cached && typeof cached === 'object') {
+      setBadge('dev-pc-badge', cached.pc_paired, cached.pc_online, cached.pc_name || 'الكمبيوتر');
+      setBadge('dev-phone-badge', cached.phone_paired, cached.phone_online, cached.phone_name || 'الموبايل');
+      window.dispatchEvent(new CustomEvent('a3mely:devices-status', { detail: cached }));
+    }
+  } catch (_) {}
   try {
     const resp = await fetch(`${base}/api/web/devices/status`, { headers: authHeaders() });
     if (!resp.ok) return;
     const data = await resp.json();
     const d = data?.devices || {};
+    try { localStorage.setItem('a3mely_devices_cache', JSON.stringify(d)); } catch (_) {}
     const pcOnlineFinal = Boolean(hasDesktopBridge || d.pc_online);
     const phoneOnlineFinal = Boolean(window.A3melyAndroid?.executeLocalAction || d.phone_online);
     const phoneNameFinal = d.phone_name || 'الموبايل';
