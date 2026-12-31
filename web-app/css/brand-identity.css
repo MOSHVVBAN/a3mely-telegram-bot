@@ -24,34 +24,34 @@
 }
 
 .brand-title-col {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.15;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .brand-name {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 800;
-  letter-spacing: 0.3px;
+  letter-spacing: 0.25px;
   color: var(--text-primary);
 }
 .brand-name::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex-shrink: 0;
+  display: none !important;
+  content: none !important;
 }
 
 .brand-sub {
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--text-muted);
-  margin-top: 1px;
+  margin-top: 0;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border-subtle);
 }
 
 .new-chat-btn {

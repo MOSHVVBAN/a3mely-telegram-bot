@@ -101,6 +101,13 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
             <span>المواصلة باستخدام Google</span>
           </button>
         </div>
+        <button type="button" id="am-tg-opt" class="telegram-auth-btn">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="12" fill="#229ED9"/>
+            <path fill="#fff" d="M17.47 7.18c.15-.64-.24-.92-.66-.76L5.56 10.76c-.76.3-.75.73-.13.92l2.88.9 6.68-4.21c.32-.2.6-.09.37.12l-5.41 4.88-.21 3.01c.3 0 .44-.14.61-.3l1.46-1.42 3.04 2.24c.56.31.96.15 1.1-.52l1.48-9.2z"/>
+          </svg>
+          <span>المواصلة باستخدام Telegram</span>
+        </button>
         <div class="auth-or-divider">
           <span></span><span>أو بالبريد الإلكتروني</span><span></span>
         </div>
@@ -123,12 +130,9 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
         </button>
       </form>
 
-      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:8px;align-items:center;">
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:8px;align-items:center;${mode === 'register' ? 'display:none;' : ''}" id="am-footer-links">
         <button type="button" id="am-forgot-btn" style="background:none;border:none;color:var(--text-muted);font-family:inherit;font-size:12px;cursor:pointer;text-decoration:underline;${mode === 'register' ? 'display:none;' : ''}">
           نسيت كلمة المرور؟
-        </button>
-        <button type="button" id="am-tg-opt" style="background:none;border:none;color:var(--text-muted);font-family:inherit;font-size:12px;cursor:pointer;text-decoration:underline;">
-          أو المتابعة عبر تيليجرام (اختياري)
         </button>
       </div>
     </div>

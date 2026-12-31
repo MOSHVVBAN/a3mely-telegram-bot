@@ -820,8 +820,10 @@
 .settings-header-login-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px !important; border-radius: 10px !important; font-size: 12.5px !important; font-weight: 700 !important; white-space: nowrap; }
 .settings-forgot-link { background: none; border: none; color: var(--text-muted); font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline; padding: 4px 6px; }
 .settings-forgot-link:hover { color: var(--text-primary); }
-.google-fallback-btn { width: 100%; max-width: 340px; height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 10px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface-subtle); color: var(--text-primary); font-size: 13.5px; font-weight: 700; cursor: pointer; transition: background var(--ease-smooth), border-color var(--ease-smooth); }
-.google-fallback-btn:hover { background: var(--surface-hover); border-color: var(--accent); }
+.google-fallback-btn,
+.telegram-auth-btn { width: 100%; max-width: 360px; height: 40px; margin: 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 10px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-primary); font-family: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; transition: background var(--ease-smooth), border-color var(--ease-smooth); }
+.google-fallback-btn:hover,
+.telegram-auth-btn:hover { background: var(--surface-hover); border-color: var(--accent); }
 input[type="password"].field-input { direction: rtl; text-align: right; }
 input[type="email"].field-input { direction: ltr; text-align: right; }
 input[type="email"].field-input:placeholder-shown { direction: rtl; text-align: right; }
