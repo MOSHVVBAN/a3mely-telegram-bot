@@ -32,8 +32,9 @@ _DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 _BOT_USERNAME = "A3mely_bot"
 
 
-def _link_db() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(_DB_PATH), timeout=5.0)
+def _link_db() -> Any:
+    from core.db_pg_sync import get_sync_db
+    conn = get_sync_db(_DB_PATH, timeout=5.0)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(
         """

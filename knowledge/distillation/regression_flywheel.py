@@ -633,11 +633,13 @@ def load_dynamic_eval_cases(
     limit: int = 100,
 ) -> list[dict[str, Any]]:
     """Synchronously load real-world regression eval cases from `dynamic_eval_cases`."""
+    from core.db_pg import is_postgres_enabled
+    from core.db_pg_sync import get_sync_db
     resolved = _resolve_db_path(db_path)
-    if resolved is None or not resolved.exists():
+    if not is_postgres_enabled() and (resolved is None or not resolved.exists()):
         return []
     try:
-        conn = sqlite3.connect(str(resolved), timeout=3.0)
+        conn = get_sync_db(resolved, timeout=3.0)
         try:
             tbl = conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='dynamic_eval_cases'"

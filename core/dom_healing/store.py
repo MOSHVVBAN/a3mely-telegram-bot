@@ -70,8 +70,9 @@ def normalize_domain(url_or_domain: str) -> str:
     return host.split(":", 1)[0].removeprefix("www.")[:120]
 
 
-def _sync_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(_db_mod.DB_PATH), timeout=15)
+def _sync_conn() -> Any:
+    from core.db_pg_sync import get_sync_db
+    conn = get_sync_db(_db_mod.DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 15000")
     conn.execute(_CREATE_TABLE_SQL)

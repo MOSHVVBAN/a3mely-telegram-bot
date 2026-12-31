@@ -109,7 +109,8 @@ def record_groq_trace_sync(
     if not clean_prompt or not clean_reply:
         return False
     try:
-        conn = sqlite3.connect(str(_DB_PATH), timeout=3.0)
+        from core.db_pg_sync import get_sync_db
+        conn = get_sync_db(_DB_PATH, timeout=3.0)
         try:
             conn.execute(
                 """

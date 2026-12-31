@@ -14,11 +14,13 @@ _DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 
 
 def _query_dossier_rows(user_id: int) -> dict[str, Any]:
+    from core.db_pg import is_postgres_enabled
+    from core.db_pg_sync import get_sync_db
     out: dict[str, Any] = {"profile": {}, "hosts": [], "monitors": [], "facts": []}
-    if not _DEFAULT_DB_PATH.is_file():
+    if not is_postgres_enabled() and not _DEFAULT_DB_PATH.is_file():
         return out
     try:
-        with sqlite3.connect(str(_DEFAULT_DB_PATH), timeout=3.0) as conn:
+        with get_sync_db(_DEFAULT_DB_PATH, timeout=3.0) as conn:
             conn.row_factory = sqlite3.Row
             # Saved encrypted login hosts (e.g. elaser-iota.vercel.app) — hostnames ONLY, zero secrets!
             try:

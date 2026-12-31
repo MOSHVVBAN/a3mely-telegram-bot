@@ -91,8 +91,9 @@ async def generate_smart_thread_title(user_msg: str, reply: str = "", attached_l
         return _fallback_thread_title(user_msg, attached_label)
 
 
-def _threads_db() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(_DB_PATH), timeout=5.0)
+def _threads_db() -> Any:
+    from core.db_pg_sync import get_sync_db
+    conn = get_sync_db(_DB_PATH, timeout=5.0)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(
         """
@@ -117,7 +118,7 @@ def _threads_db() -> sqlite3.Connection:
     ):
         try:
             conn.execute(col_def)
-        except sqlite3.OperationalError:
+        except Exception:
             pass
     return conn
 

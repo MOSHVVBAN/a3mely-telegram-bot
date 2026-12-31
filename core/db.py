@@ -47,6 +47,11 @@ async def close_db() -> None:
     if _db_conn is not None:
         await _db_conn.close()
         _db_conn = None
+    try:
+        from core.db_pg_sync import close_sync_db
+        close_sync_db()
+    except Exception:
+        pass
 
 
 async def init_db() -> None:

@@ -59,11 +59,13 @@ def _format_record(row: tuple) -> tuple[dict, bool, dict] | None:
 
 def _load_clean_records(db_path: str | Path, min_quality: int = 1) -> tuple[list[dict], list[dict], int]:
     """Return `(tagged_tool_items, tagged_chat_items, rejected_count)` with deduplication."""
+    from core.db_pg import is_postgres_enabled
+    from core.db_pg_sync import get_sync_db
     db_file = Path(db_path)
-    if not db_file.exists():
+    if not is_postgres_enabled() and not db_file.exists():
         raise FileNotFoundError(f"Database not found: {db_file}")
 
-    conn = sqlite3.connect(str(db_file))
+    conn = get_sync_db(db_file)
     tool_recs: list[dict] = []
     chat_recs: list[dict] = []
     rejected = 0

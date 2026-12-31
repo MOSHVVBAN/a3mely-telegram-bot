@@ -10,14 +10,14 @@ from typing import Any
 # Primary keys for the 5 repo tables that still issue `INSERT OR REPLACE INTO ...`.
 _REPLACE_CONFLICT_KEYS: dict[str, tuple[str, ...]] = {
     "web_session_links": ("user_id", "url"),
-    "web_session_read_pages": ("user_id", "url"),
+    "web_session_read_pages": ("user_id", "canonical_key"),
     "islamic_quran": ("surah_num",),
     "islamic_prayer_cache": ("cache_key",),
     "pending_secure_logins": ("sid",),
 }
 
 _BIGINT_COL_RE = re.compile(
-    r"\b(user_id|chat_id|owner_id|telegram_id|tg_id|account_id|[a-zA-Z_][a-zA-Z0-9_]*_epoch)\s+INTEGER\b",
+    r"\b(user_id|chat_id|owner_id|telegram_id|tg_id|account_id|[a-zA-Z_][a-zA-Z0-9_]*_user_id|[a-zA-Z_][a-zA-Z0-9_]*_epoch|created_at|updated_at)\s+INTEGER\b",
     re.IGNORECASE,
 )
 _PRAGMA_TABLE_INFO_RE = re.compile(
@@ -59,14 +59,15 @@ def is_postgres_enabled() -> bool:
     return is_postgres_url(get_database_url())
 
 
-def _replace_qmark_placeholders(sql: str) -> str:
-    """Convert SQLite `?` placeholders to PostgreSQL `$1, $2, ...` outside quoted strings."""
+def _replace_qmark_placeholders(sql: str, style: str = "dollar") -> str:
+    """Convert SQLite `?` placeholders to PostgreSQL `$1..$n` (asyncpg) or `%s` (psycopg)."""
     out: list[str] = []
     idx = 0
     param_num = 0
     n = len(sql)
     in_single = False
     in_double = False
+    escape_pct = style == "pyformat"
     while idx < n:
         ch = sql[idx]
         if ch == "'" and not in_double:
@@ -81,7 +82,9 @@ def _replace_qmark_placeholders(sql: str) -> str:
             in_double = not in_double
         elif ch == "?" and not in_single and not in_double:
             param_num += 1
-            out.append(f"${param_num}")
+            out.append("%s" if style == "pyformat" else f"${param_num}")
+        elif ch == "%" and escape_pct:
+            out.append("%%")
         else:
             out.append(ch)
         idx += 1
@@ -107,7 +110,7 @@ def _rewrite_insert_or_replace(sql: str) -> str:
     return f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({vals}) ON CONFLICT ({conflict_clause}) DO NOTHING"
 
 
-def translate_sqlite_to_pg(sql: str) -> tuple[str, bool]:
+def translate_sqlite_to_pg(sql: str, *, placeholder_style: str = "dollar") -> tuple[str, bool]:
     """Translate SQLite SQL syntax to PostgreSQL. Returns (pg_sql, is_noop)."""
     stripped = sql.strip()
     if not stripped:
@@ -152,9 +155,11 @@ def translate_sqlite_to_pg(sql: str) -> tuple[str, bool]:
         out = re.sub(r"\bAUTOINCREMENT\b", "", out, flags=re.IGNORECASE)
         out = _BIGINT_COL_RE.sub(r"\1 BIGINT", out)
         out = re.sub(r"\bREAL\b", "DOUBLE PRECISION", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bDATETIME\b", "TIMESTAMPTZ", out, flags=re.IGNORECASE)
     elif re.match(r"^\s*ALTER\s+TABLE\b", out, re.IGNORECASE):
         out = _ALTER_ADD_COL_RE.sub(r"ALTER TABLE \1 ADD COLUMN IF NOT EXISTS ", out)
         out = _BIGINT_COL_RE.sub(r"\1 BIGINT", out)
+        out = re.sub(r"\bDATETIME\b", "TIMESTAMPTZ", out, flags=re.IGNORECASE)
 
     # 5. DML translations (INSERT OR REPLACE / IGNORE, datetime, IFNULL)
     if re.match(r"^\s*INSERT\s+OR\s+REPLACE\s+INTO\b", out, re.IGNORECASE):
@@ -169,33 +174,50 @@ def translate_sqlite_to_pg(sql: str) -> tuple[str, bool]:
     out = re.sub(r"\bIFNULL\s*\(", "COALESCE(", out, flags=re.IGNORECASE)
 
     # 6. Placeholder conversion
-    out = _replace_qmark_placeholders(out)
+    out = _replace_qmark_placeholders(out, style=placeholder_style)
     return out, False
 
 
-class PGRow(Mapping[str, Any]):
-    """Row wrapper matching aiosqlite.Row (supports row['col'], row[0], dict(row), len(row))."""
+class PGRow:
+    """Row wrapper matching sqlite3.Row / aiosqlite.Row.
+
+    - `iter(row)` and tuple unpacking yield column VALUES (identical to sqlite3.Row).
+    - `dict(row)` uses `.keys()` + `row[k]` to produce `{col: val}`.
+    - Supports `row['col']`, `row[0]`, `row.get('col')`, `'col' in row`, and `len(row)`.
+    """
 
     __slots__ = ("_keys", "_values", "_data")
 
-    def __init__(self, record: Mapping[str, Any]) -> None:
-        self._keys: tuple[str, ...] = tuple(record.keys())
-        self._values: tuple[Any, ...] = tuple(record[k] for k in self._keys)
-        self._data: dict[str, Any] = dict(zip(self._keys, self._values))
+    def __init__(self, record: Any) -> None:
+        if isinstance(record, list):
+            # Sequence of (col_name, value) pairs (preserves duplicate unnamed cols like coalesce)
+            self._keys = tuple(k for k, _ in record)
+            self._values = tuple(v for _, v in record)
+            self._data = dict(record)
+        else:
+            self._keys = tuple(record.keys())
+            self._values = tuple(record[i] for i in range(len(self._keys))) if not isinstance(record, dict) else tuple(record.values())
+            self._data = dict(zip(self._keys, self._values))
 
     def keys(self) -> tuple[str, ...]:
         return self._keys
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._data.get(key, default)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._data
 
     def __getitem__(self, key: str | int | slice) -> Any:
         if isinstance(key, (int, slice)):
             return self._values[key]
         return self._data[key]
 
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._keys)
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._values)
 
     def __len__(self) -> int:
-        return len(self._keys)
+        return len(self._values)
 
     def __repr__(self) -> str:
         return f"PGRow({self._data!r})"

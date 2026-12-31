@@ -15,9 +15,10 @@ _DB_PATH = Path(os.getenv("A3MELY_DB_PATH", str(Path(__file__).resolve().parent.
 _INITIALIZED_DBS: set[str] = set()
 
 
-def _conn() -> sqlite3.Connection:
+def _conn() -> Any:
+    from core.db_pg_sync import get_sync_db
     db_str = str(_DB_PATH)
-    con = sqlite3.connect(db_str, timeout=10.0)
+    con = get_sync_db(_DB_PATH, timeout=10.0)
     con.row_factory = sqlite3.Row
     if db_str not in _INITIALIZED_DBS:
         con.execute(

@@ -21,9 +21,10 @@ _INITIALIZED_DBS: set[str] = set()
 _TG_ERR_DEDUP: dict[str, float] = {}
 
 
-def _db() -> sqlite3.Connection:
+def _db() -> Any:
+    from core.db_pg_sync import get_sync_db
     db_str = str(_DB_PATH)
-    conn = sqlite3.connect(db_str, timeout=5.0)
+    conn = get_sync_db(_DB_PATH, timeout=5.0)
     conn.row_factory = sqlite3.Row
     if db_str not in _INITIALIZED_DBS:
         conn.execute("PRAGMA journal_mode=WAL")

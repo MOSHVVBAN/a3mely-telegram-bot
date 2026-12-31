@@ -16,8 +16,9 @@ from typing import Any
 _DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 
 
-def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(_DEFAULT_DB_PATH), timeout=5.0)
+def _connect() -> Any:
+    from core.db_pg_sync import get_sync_db
+    conn = get_sync_db(_DEFAULT_DB_PATH, timeout=5.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")

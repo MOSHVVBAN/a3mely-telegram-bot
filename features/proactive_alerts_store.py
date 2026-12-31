@@ -16,8 +16,9 @@ from zoneinfo import ZoneInfo
 _DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 
 
-def _db() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(_DB_PATH), timeout=5.0)
+def _db() -> Any:
+    from core.db_pg_sync import get_sync_db
+    conn = get_sync_db(_DB_PATH, timeout=5.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(

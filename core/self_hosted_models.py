@@ -167,7 +167,8 @@ def record_self_improvement_trace(user_prompt: str, assistant_reply: str, *, sou
     if len(u) < 12 or len(a) < 20:
         return False
     try:
-        with sqlite3.connect(str(_DB_PATH), timeout=3.0) as conn:
+        from core.db_pg_sync import get_sync_db
+        with get_sync_db(_DB_PATH, timeout=3.0) as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS training_traces (

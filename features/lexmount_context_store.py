@@ -34,8 +34,9 @@ def root_host_for_url(url: str) -> str:
     return ".".join(parts[-2:]) if len(parts) >= 2 else host
 
 
-def _connect_db() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(_DEFAULT_DB_PATH), timeout=5.0)
+def _connect_db() -> Any:
+    from core.db_pg_sync import get_sync_db
+    conn = get_sync_db(_DEFAULT_DB_PATH, timeout=5.0)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute(

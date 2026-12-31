@@ -73,17 +73,19 @@ def _get_db_path() -> Path | None:
         return None
 
 
-def _open_sync_db() -> sqlite3.Connection | None:
+def _open_sync_db() -> Any:
+    from core.db_pg import is_postgres_enabled
+    from core.db_pg_sync import get_sync_db
     db_path = _get_db_path()
-    if db_path is None:
+    if db_path is None and not is_postgres_enabled():
         return None
     try:
-        conn = sqlite3.connect(str(db_path), timeout=3.0)
+        conn = get_sync_db(db_path, timeout=3.0)
         for ddl in _SESSION_TABLES_SQL:
             conn.execute(ddl)
         return conn
     except Exception:
-        logging.debug("Web session SQLite unavailable", exc_info=True)
+        logging.debug("Web session DB unavailable", exc_info=True)
         return None
 
 

@@ -153,10 +153,42 @@ class TestAsyncPGAdapter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["title"], "hello")
         self.assertEqual(row[0], 7)
         self.assertEqual(dict(row), {"id": 7, "title": "hello"})
+        a, b = row
+        self.assertEqual((a, b), (7, "hello"))
+
+        dup = PGRow([("tid", "t1"), ("coalesce", 1), ("coalesce", 0)])
+        tid, pinned, archived = dup
+        self.assertEqual((tid, pinned, archived), ("t1", 1, 0))
+        self.assertEqual(len(dup), 3)
 
     async def test_sqlite_fallback_when_database_url_unset(self):
         with patch.dict(os.environ, {"DATABASE_URL": ""}, clear=False):
             self.assertFalse(db_mod.is_postgres())
+
+
+class TestSyncPGAdapter(unittest.TestCase):
+    def test_pyformat_placeholder_and_percent_escaping(self):
+        pg, noop = translate_sqlite_to_pg(
+            "SELECT * FROM web_user_threads WHERE title LIKE '%foo%' AND user_id = ?",
+            placeholder_style="pyformat",
+        )
+        self.assertFalse(noop)
+        self.assertEqual(
+            pg,
+            "SELECT * FROM web_user_threads WHERE title LIKE '%%foo%%' AND user_id = %s",
+        )
+
+    def test_sync_adapter_custom_temp_sqlite_override_honored(self):
+        import sqlite3
+        import tempfile
+        from core.db_pg_sync import get_sync_db
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp_db = os.path.join(td, "isolated_test.db")
+            with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example/db"}, clear=False):
+                conn = get_sync_db(tmp_db)
+                self.assertIsInstance(conn, sqlite3.Connection)
+                conn.close()
 
 
 if __name__ == "__main__":

@@ -32,8 +32,9 @@ async def init_user_sessions_table() -> None:
     await db.commit()
 
 
-def _sync_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(_core_db.DB_PATH), timeout=5.0)
+def _sync_conn() -> Any:
+    from core.db_pg_sync import get_sync_db
+    conn = get_sync_db(_core_db.DB_PATH, timeout=5.0)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS user_sessions (
