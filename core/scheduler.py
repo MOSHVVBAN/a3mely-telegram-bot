@@ -100,11 +100,15 @@ async def _send_reminder(
         await save_message(uid, "model", f"🔔 {kind_tag} (#{reminder_id}): «{text}»")
         from features.proactive_alerts_store import enqueue_proactive_alert
 
+        clean_body = text.strip().lstrip("📚🔔⏰📌 ").strip()
+        for _pfx in ("تذكير:", "تذكير :", "تذكير "):
+            if clean_body.startswith(_pfx):
+                clean_body = clean_body[len(_pfx):].strip()
         enqueue_proactive_alert(
             uid,
             kind="reminder",
-            title=f"تذكير: {kind_tag}",
-            body=text[:320],
+            title="تذكير يومي" if is_recurring else "",
+            body=(clean_body or text.strip())[:320],
             dedup_key=f"rem:{reminder_id}:{now_iso[:16]}",
             dedup_hours=1.0,
         )

@@ -568,7 +568,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: min(920px, calc(100% - 32px));
+  width: min(680px, calc(100% - 24px));
+  max-width: 680px;
   margin: 10px auto 0;
   z-index: 5;
 }
@@ -580,38 +581,105 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--card-shadow);
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: none;
 }
 
 .proactive-card-info {
   flex: 1;
-  min-width: 180px;
+  min-width: 0;
 }
 .proactive-card-info strong {
   display: block;
-  font-size: 13.5px;
-  font-weight: 800;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-primary);
   margin-bottom: 2px;
 }
 .proactive-card-info p {
   font-size: 12.5px;
   color: var(--text-secondary);
-  line-height: 1.55;
+  line-height: 1.5;
   margin: 0;
+}
+
+.proactive-notice-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
+}
+.proactive-notice-main:hover .proactive-notice-text {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.proactive-bell-icon {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+.proactive-notice-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .proactive-card-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
+}
+
+.proactive-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.proactive-ghost-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.proactive-ghost-primary {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+@media (max-width: 520px) {
+  .proactive-notice-text {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
 }
 
 .digest-controls {

@@ -4,6 +4,44 @@ from zoneinfo import ZoneInfo
 
 from core.db import add_reminder, get_db
 
+_ARABIC_MONTHS = {
+    1: "يناير",
+    2: "فبراير",
+    3: "مارس",
+    4: "أبريل",
+    5: "مايو",
+    6: "يونيو",
+    7: "يوليو",
+    8: "أغسطس",
+    9: "سبتمبر",
+    10: "أكتوبر",
+    11: "نوفمبر",
+    12: "ديسمبر",
+}
+
+
+def format_arabic_days(days: int) -> str:
+    """Format an integer day count using proper Arabic pluralization."""
+    n = int(days)
+    if n <= 0:
+        return "اليوم"
+    if n == 1:
+        return "يوم"
+    if n == 2:
+        return "يومين"
+    if 3 <= n <= 10:
+        return f"{n} أيام"
+    return f"{n} يوماً"
+
+
+def format_arabic_date(iso_date: str) -> str:
+    """Convert YYYY-MM-DD to a human-friendly Arabic date like '5 يناير'."""
+    try:
+        d = datetime.strptime((iso_date or "").strip()[:10], "%Y-%m-%d").date()
+        return f"{d.day} {_ARABIC_MONTHS[d.month]}"
+    except Exception:
+        return (iso_date or "").strip()
+
 
 async def init_exam_prefs_table() -> None:
     db = await get_db()
@@ -94,8 +132,10 @@ async def set_exam_lead_reminders(
             skipped_past.append({"subject": subj, "exam_date": edate_str, "target_date": rem_dt.strftime("%Y-%m-%d")})
             continue
 
-        note_part = f" — {note}" if note else ""
-        rem_text = f"📚 تذكير مذاكرة قبل «{subj}» ({edate_str}) بـ {lead_days} يوم{note_part}"
+        note_part = f" · {note}" if note else ""
+        days_ar = format_arabic_days(lead_days)
+        date_ar = format_arabic_date(edate_str)
+        rem_text = f"مذاكرة {subj} · بعد {days_ar} ({date_ar}){note_part}"
         rem_id = await add_reminder(user_id, chat_id, rem_text, rem_dt.isoformat())
         if bot is not None:
             try:
@@ -150,10 +190,12 @@ async def process_custom_lead_exam_alerts(bot, now: datetime) -> int:
         lead_days = int(r["lead_days"] or 1)
         remind_hour = int(r["remind_hour"] or 18)
         if diff == lead_days and now.hour >= remind_hour:
-            extra = f"\n📝 {r['custom_note']}" if (r["custom_note"] or "").strip() else ""
+            extra = f"\n{r['custom_note']}" if (r["custom_note"] or "").strip() else ""
+            days_ar = format_arabic_days(lead_days)
+            date_ar = format_arabic_date(r["exam_date"])
             msg = (
-                f"📚 تذكير مذاكرة! باقي {lead_days} يوم على «{r['subject']}» ({r['exam_date']}).\n"
-                f"ابدأ راجعله من دلوقتي بهدوء عشان تدخل مقفلها بإذن الله 💪{extra}"
+                f"مذاكرة {r['subject']} · بعد {days_ar} ({date_ar}).\n"
+                f"ابدأ راجعله من دلوقتي بهدوء عشان تدخل مقفلها بإذن الله{extra}"
             )
             try:
                 await bot.send_message(chat_id=r["chat_id"], text=msg)

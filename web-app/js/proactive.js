@@ -4,6 +4,7 @@ import { getApiBase, getSessionToken } from './config.js';
 import { triggerSend } from './chat.js';
 import { detectUserTimeZone } from './timefmt.js';
 import { showToast, switchView } from './ui.js';
+import { createBellIcon, createCheckIcon, formatProactiveNotice } from './proactive-format.js';
 
 let swReg = null;
 let pollTimer = null;
@@ -158,17 +159,28 @@ function renderProactiveBanner(alert) {
   const host = document.getElementById('proactive-banner-host');
   if (!host || host.querySelector(`[data-alert-id="${alert.id}"]`)) return;
 
+  const cleanText = formatProactiveNotice(alert);
   const card = document.createElement('div');
-  card.className = 'proactive-card';
+  card.className = 'proactive-card proactive-notice-bar';
   card.dataset.alertId = String(alert.id);
 
-  const info = document.createElement('div');
-  info.className = 'proactive-card-info';
-  const title = document.createElement('strong');
-  title.textContent = alert.title || 'تنبيه استباقي';
-  const body = document.createElement('p');
-  body.textContent = alert.body || '';
-  info.append(title, body);
+  const lead = document.createElement('button');
+  lead.type = 'button';
+  lead.className = 'proactive-notice-main';
+  lead.title = 'اضغط للمساعدة السريعة';
+  const textSpan = document.createElement('span');
+  textSpan.className = 'proactive-notice-text';
+  textSpan.textContent = cleanText;
+  lead.append(createBellIcon(), textSpan);
+  lead.onclick = () => {
+    switchView('chat');
+    const input = document.getElementById('chat-input');
+    if (input) {
+      input.value = alert.action_prompt || `ساعدني بخصوص: ${cleanText}`;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    }
+  };
 
   const actions = document.createElement('div');
   actions.className = 'proactive-card-actions';
@@ -176,9 +188,7 @@ function renderProactiveBanner(alert) {
   if (alert.action_prompt) {
     const actBtn = document.createElement('button');
     actBtn.type = 'button';
-    actBtn.className = 'primary-btn';
-    actBtn.style.padding = '6px 12px';
-    actBtn.style.fontSize = '12px';
+    actBtn.className = 'proactive-ghost-btn proactive-ghost-primary';
     actBtn.textContent = alert.action_label || 'تنفيذ';
     actBtn.onclick = async () => {
       card.remove();
@@ -191,15 +201,19 @@ function renderProactiveBanner(alert) {
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
-  closeBtn.className = 'small-btn';
-  closeBtn.textContent = 'تم';
+  closeBtn.className = 'proactive-ghost-btn';
+  closeBtn.title = 'تم';
+  closeBtn.setAttribute('aria-label', 'تم');
+  const label = document.createElement('span');
+  label.textContent = 'تم';
+  closeBtn.append(createCheckIcon(), label);
   closeBtn.onclick = () => {
     card.remove();
     ackProactiveAlert(alert.id).catch(() => {});
   };
   actions.appendChild(closeBtn);
 
-  card.append(info, actions);
+  card.append(lead, actions);
   host.appendChild(card);
 }
 
