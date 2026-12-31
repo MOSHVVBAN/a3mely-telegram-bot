@@ -84,6 +84,16 @@ class TestSecurityHardening(unittest.TestCase):
             # No-op when not configured
             anti_bot.verify_turnstile_token("", "1.2.3.4")
 
+    def test_web_auth_google_and_reset_routes_resolve_json_body_models(self):
+        from core.web_auth import build_web_auth_router
+
+        router = build_web_auth_router()
+        routes = {r.path: r for r in router.routes}
+        for path in ("/api/web/auth/google", "/api/web/auth/forgot-password", "/api/web/auth/reset-password"):
+            r = routes[path]
+            self.assertTrue(len(r.dependant.body_params) == 1, f"{path} must accept JSON body, not query param")
+            self.assertEqual(len(r.dependant.query_params), 0, f"{path} must not require query params")
+
 
 if __name__ == "__main__":
     unittest.main()

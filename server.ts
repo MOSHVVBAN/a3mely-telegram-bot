@@ -19,9 +19,10 @@ app.use((_req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline' https://accounts.google.com; frame-src 'self' https://accounts.google.com; connect-src 'self' https://accounts.google.com https://zatona-503dc49d-default-rtdb.firebaseio.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none';"
+    "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com https://cdn.jsdelivr.net; font-src https://fonts.gstatic.com https://cdn.jsdelivr.net data:; script-src 'self' 'unsafe-inline' https://accounts.google.com https://cdn.jsdelivr.net; frame-src 'self' https://accounts.google.com; connect-src 'self' https://accounts.google.com https://zatona-503dc49d-default-rtdb.firebaseio.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none';"
   );
   next();
 });

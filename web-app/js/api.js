@@ -431,9 +431,10 @@ export async function fetchGoogleAuthConfig() {
 }
 
 export async function loginWithGoogle(credential) {
+  const tok = String(credential || '').trim();
   return requestJson(
     '/api/web/auth/google',
-    { method: 'POST', body: JSON.stringify({ credential }) },
+    { method: 'POST', body: JSON.stringify({ credential: tok, id_token: tok }) },
     { requireAuth: false },
   );
 }

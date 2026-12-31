@@ -132,6 +132,23 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = ""
 
 
+class GoogleAuthRequest(BaseModel):
+    credential: str = ""
+    id_token: str = ""
+    code: str = ""
+    redirect_uri: str = ""
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = ""
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str = ""
+    code: str = ""
+    new_password: str = ""
+
+
 def build_web_auth_router() -> APIRouter:
     router = APIRouter(prefix="/api/web/auth", tags=["web-auth"])
 
@@ -304,19 +321,6 @@ def build_web_auth_router() -> APIRouter:
             conn.commit()
         return {"ok": True}
 
-    class GoogleAuthRequest(BaseModel):
-        credential: str = ""
-        code: str = ""
-        redirect_uri: str = ""
-
-    class ForgotPasswordRequest(BaseModel):
-        email: str = ""
-
-    class ResetPasswordRequest(BaseModel):
-        email: str = ""
-        code: str = ""
-        new_password: str = ""
-
     @router.get("/google/config")
     async def web_auth_google_config() -> dict[str, Any]:
         cid = os.getenv("GOOGLE_CLIENT_ID", "").strip()
@@ -340,7 +344,7 @@ def build_web_auth_router() -> APIRouter:
         if not client_id:
             raise HTTPException(status_code=503, detail="تسجيل الدخول عبر Google غير مفعّل حالياً")
 
-        id_token = (req.credential or "").strip()
+        id_token = (req.credential or req.id_token or "").strip()
         if not id_token and (req.code or "").strip():
             if not client_secret:
                 raise HTTPException(status_code=503, detail="إعدادات Google OAuth غير مكتملة")

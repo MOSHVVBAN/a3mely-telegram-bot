@@ -13,6 +13,8 @@ import { showToast } from './ui.js';
 
 let _gsiScriptPromise = null;
 let _googleCfgPromise = null;
+let _gsiInitialized = false;
+let _gsiActiveCallback = null;
 
 export function preloadGoogleAuthConfig() {
   if (!_googleCfgPromise) {
@@ -174,33 +176,40 @@ export function openAuthModal(initialMode = 'login', { onSuccess, onTelegram } =
       if (!cfg?.client_id || !googleHost) return;
       await loadGoogleGsiScript();
       if (!document.body.contains(backdrop) || !window.google?.accounts?.id) return;
-      window.google.accounts.id.initialize({
-        client_id: cfg.client_id,
-        callback: async (response) => {
-          if (!response?.credential) return;
+      _gsiActiveCallback = async (response) => {
+        if (!response?.credential) return;
+        if (msgEl) {
+          msgEl.style.color = 'var(--text-secondary)';
+          msgEl.textContent = 'جاري تسجيل الدخول عبر Google...';
+        }
+        try {
+          const res = await loginWithGoogle(response.credential);
+          await completeAuth(res, res?.user_name, res?.email, 'تم تسجيل الدخول عبر Google بنجاح');
+        } catch (err) {
           if (msgEl) {
-            msgEl.style.color = 'var(--text-secondary)';
-            msgEl.textContent = 'جاري تسجيل الدخول عبر Google...';
+            msgEl.style.color = 'var(--danger)';
+            msgEl.textContent = err?.message || 'تعذر تسجيل الدخول عبر Google';
           }
-          try {
-            const res = await loginWithGoogle(response.credential);
-            await completeAuth(res, res?.user_name, res?.email, 'تم تسجيل الدخول عبر Google بنجاح');
-          } catch (err) {
-            if (msgEl) {
-              msgEl.style.color = 'var(--danger)';
-              msgEl.textContent = err?.message || 'تعذر تسجيل الدخول عبر Google';
-            }
-          }
-        },
-      });
+        }
+      };
+      if (!_gsiInitialized) {
+        _gsiInitialized = true;
+        window.google.accounts.id.initialize({
+          client_id: cfg.client_id,
+          callback: (response) => {
+            if (typeof _gsiActiveCallback === 'function') _gsiActiveCallback(response);
+          },
+        });
+      }
       const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      const btnWidth = Math.max(220, Math.min(Math.floor(googleHost.clientWidth || 300), 360));
       googleHost.innerHTML = '';
       window.google.accounts.id.renderButton(googleHost, {
         theme: isDark ? 'filled_black' : 'outline',
         size: 'large',
         shape: 'pill',
         text: 'continue_with',
-        width: 340,
+        width: btnWidth,
         locale: 'ar',
       });
       if (promptOnFallback) {
