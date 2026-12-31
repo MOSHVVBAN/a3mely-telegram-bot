@@ -207,6 +207,18 @@ export function bindUserQuotaCard() {
     });
   });
 
+  const fileInputEl = document.getElementById('upg-receipt-file');
+  const fileLabelEl = document.getElementById('upg-file-label');
+  const dropzoneEl = document.getElementById('upg-dropzone');
+  if (fileInputEl && !fileInputEl.dataset.bound) {
+    fileInputEl.dataset.bound = '1';
+    fileInputEl.addEventListener('change', () => {
+      const f = fileInputEl.files?.[0];
+      if (fileLabelEl) fileLabelEl.textContent = f ? f.name : 'اضغط لاختيار صورة الإيصال (PNG / JPG)';
+      if (dropzoneEl) dropzoneEl.classList.toggle('has-file', Boolean(f));
+    });
+  }
+
   if (form && !form.dataset.bound) {
     form.dataset.bound = '1';
     form.addEventListener('submit', async (ev) => {
@@ -245,6 +257,8 @@ export function bindUserQuotaCard() {
         }
         if (feedback) feedback.textContent = data.message || 'تم استلام الإيصال بنجاح وهو قيد المراجعة.';
         form.reset();
+        if (fileLabelEl) fileLabelEl.textContent = 'اضغط لاختيار صورة الإيصال (PNG / JPG)';
+        if (dropzoneEl) dropzoneEl.classList.remove('has-file');
         showToast('تم إرسال إيصال الترقية للمراجعة');
         await loadUserQuotaCard();
       } catch (_) {

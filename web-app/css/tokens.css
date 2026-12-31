@@ -1,70 +1,66 @@
-/* A3MELY | VORA — Signature Navy + Electric Blue + Mint Teal Brand System (Light & Midnight Navy Dark) */
+/* A3MELY | VORA — Warm Neutral Design System (Light & Dark, Zero Gradients / Zero Neon Glow) */
 :root {
-  --bg-canvas: #F8FAFC;
-  --bg-sidebar: #F1F5F9;
+  --bg-canvas: #F9F8F6;
+  --bg-sidebar: #FFFFFF;
   --bg-surface: #FFFFFF;
-  --bg-subtle: #EFF4FA;
-  --bg-hover: #E6EEF8;
-  --bg-active: rgba(0, 112, 243, 0.10);
+  --bg-subtle: #F3F2EF;
+  --bg-hover: #ECEAE5;
+  --bg-active: rgba(15, 118, 110, 0.10);
 
-  --border: #E2E8F0;
-  --border-strong: #CBD5E1;
+  --border: #E7E5E4;
+  --border-strong: #D6D3D1;
 
-  --brand-navy: #0F172A;
-  --brand-blue: #0070F3;
-  --brand-blue-hover: #0058CC;
+  --brand-navy: #1C1917;
+  --brand-blue: #0F766E;
+  --brand-blue-hover: #115E59;
   --brand-on-primary: #FFFFFF;
-  --brand-teal: #14B8A6;
-  --brand-teal-deep: #0D9488;
-  --brand-gradient: linear-gradient(135deg, #0070F3 0%, #14B8A6 100%);
-  --brand-gradient-soft: linear-gradient(135deg, rgba(0, 112, 243, 0.12) 0%, rgba(20, 184, 166, 0.12) 100%);
-  --brand-danger: #EF4444;
+  --brand-teal: #0F766E;
+  --brand-teal-deep: #115E59;
+  --brand-gradient: #0F766E;
+  --brand-gradient-soft: rgba(15, 118, 110, 0.10);
+  --brand-danger: #DC2626;
 
-  --text-primary: #0F172A;
-  --text-secondary: #334155;
-  --text-muted: #64748B;
+  --text-primary: #1C1917;
+  --text-secondary: #57534E;
+  --text-muted: #78716C;
 
-  --ambient-glow:
-    radial-gradient(640px circle at 82% 10%, rgba(0, 112, 243, 0.085), transparent 62%),
-    radial-gradient(560px circle at 16% 24%, rgba(20, 184, 166, 0.08), transparent 60%);
-  --composer-shadow: 0 12px 34px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(0, 112, 243, 0.06);
-  --composer-focus-ring: 0 0 0 3px rgba(0, 112, 243, 0.14), 0 14px 36px rgba(0, 112, 243, 0.12);
-  --card-shadow: 0 2px 10px rgba(15, 23, 42, 0.045);
+  --ambient-glow: none;
+  --composer-shadow: 0 2px 10px rgba(28, 25, 23, 0.05);
+  --composer-focus-ring: 0 0 0 2px rgba(15, 118, 110, 0.18);
+  --card-shadow: 0 1px 3px rgba(28, 25, 23, 0.04);
 
   --sidebar-w: 272px;
   --font-main: 'Cairo', system-ui, -apple-system, sans-serif;
 }
 
 [data-theme="dark"] {
-  --bg-canvas: #0B1120;
-  --bg-sidebar: #0F172A;
-  --bg-surface: #131D33;
-  --bg-subtle: #1A2640;
-  --bg-hover: #213050;
-  --bg-active: rgba(56, 189, 248, 0.14);
+  --bg-canvas: #141413;
+  --bg-sidebar: #1A1A18;
+  --bg-surface: #1E1E1C;
+  --bg-subtle: #262624;
+  --bg-hover: #2E2E2B;
+  --bg-active: rgba(15, 118, 110, 0.22);
 
-  --border: rgba(148, 163, 184, 0.16);
-  --border-strong: rgba(148, 163, 184, 0.28);
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.15);
 
-  --brand-navy: #E2E8F0;
-  --brand-blue: #38BDF8;
-  --brand-blue-hover: #0EA5E9;
-  --brand-on-primary: #061325;
-  --brand-teal: #2DD4BF;
-  --brand-teal-deep: #14B8A6;
-  --brand-gradient: linear-gradient(135deg, #0A84FF 0%, #2DD4BF 100%);
-  --brand-gradient-soft: linear-gradient(135deg, rgba(10, 132, 255, 0.18) 0%, rgba(45, 212, 191, 0.16) 100%);
+  --brand-navy: #F5F5F4;
+  --brand-blue: #0F766E;
+  --brand-blue-hover: #0D9488;
+  --brand-on-primary: #FFFFFF;
+  --brand-teal: #14B8A6;
+  --brand-teal-deep: #0F766E;
+  --brand-gradient: #0F766E;
+  --brand-gradient-soft: rgba(15, 118, 110, 0.20);
 
-  --text-primary: #F1F5F9;
-  --text-secondary: #CBD5E1;
-  --text-muted: #94A3B8;
+  --text-primary: #F5F5F4;
+  --text-secondary: #D6D3D1;
+  --text-muted: #A8A29E;
 
-  --ambient-glow:
-    radial-gradient(680px circle at 80% 10%, rgba(10, 132, 255, 0.14), transparent 62%),
-    radial-gradient(600px circle at 18% 28%, rgba(20, 184, 166, 0.11), transparent 60%);
-  --composer-shadow: 0 14px 40px rgba(2, 6, 23, 0.55), 0 1px 0 rgba(148, 163, 184, 0.08) inset;
-  --composer-focus-ring: 0 0 0 3px rgba(56, 189, 248, 0.18), 0 16px 42px rgba(2, 6, 23, 0.65);
-  --card-shadow: 0 4px 18px rgba(2, 6, 23, 0.35);
+  --ambient-glow: none;
+  --composer-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  --composer-focus-ring: 0 0 0 2px rgba(20, 184, 166, 0.24);
+  --card-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }

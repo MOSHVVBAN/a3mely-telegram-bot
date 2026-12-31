@@ -562,10 +562,14 @@
             <span>رقم المرجع أو رقم المحول (اختياري)</span>
             <input type="text" id="upg-sender-ref" class="billing-input" maxlength="80" placeholder="مثال: 010xxxxxxxx أو رقم العملية" />
           </label>
-          <label class="billing-field">
+          <div class="billing-field">
             <span>صورة إيصال التحويل</span>
-            <input type="file" id="upg-receipt-file" class="billing-input" accept="image/*" required />
-          </label>
+            <label class="billing-dropzone" id="upg-dropzone" for="upg-receipt-file">
+              <input type="file" id="upg-receipt-file" class="billing-file-hidden" accept="image/*" required />
+              <svg class="ico billing-drop-ico" viewBox="0 0 24 24" width="20" height="20"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span class="billing-drop-text" id="upg-file-label">اضغط لاختيار صورة الإيصال (PNG / JPG)</span>
+            </label>
+          </div>
           <div class="billing-feedback" id="upg-feedback" aria-live="polite"></div>
           <button type="submit" class="primary billing-submit-btn" id="upg-submit-btn">
             <svg class="ico" viewBox="0 0 24 24" width="16" height="16"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>

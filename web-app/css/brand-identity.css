@@ -1,10 +1,9 @@
 /* A3MELY | اعملي — Signature Brand Identity Layer (Navy + Electric Blue + Mint Teal) */
 
-/* 1. Ambient Brand Canvas (safe for desktop-pill-mode which hides .app-shell) */
+/* 1. Clean Solid Brand Canvas (no radial glows) */
 .main-area {
   background: var(--bg-canvas);
-  background-image: var(--ambient-glow);
-  background-attachment: fixed;
+  background-image: none;
 }
 
 /* 2. Sidebar Brand Presence & Active Thread Accent */
@@ -21,8 +20,7 @@
   width: 32px;
   height: 32px;
   border-radius: 10px;
-  box-shadow: 0 4px 12px rgba(0, 112, 243, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--border);
 }
 
 .brand-title-col {
@@ -34,11 +32,8 @@
 .brand-name {
   font-size: 15.5px;
   font-weight: 800;
-  letter-spacing: 0.3px;
-  background: var(--brand-gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  letter-spacing: 0.2px;
+  color: var(--text-primary);
 }
 
 .brand-sub {
@@ -69,10 +64,8 @@
 }
 
 .new-chat-btn:hover {
-  border-color: rgba(0, 112, 243, 0.38);
-  background: var(--bg-surface);
-  box-shadow: 0 6px 18px rgba(0, 112, 243, 0.12);
-  transform: translateY(-1px);
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 
 .threads-head-row {
@@ -152,22 +145,21 @@
 }
 
 .user-avatar {
-  background: var(--brand-gradient) !important;
+  background: var(--brand-blue) !important;
   color: #ffffff !important;
   font-weight: 800;
-  box-shadow: 0 3px 10px rgba(0, 112, 243, 0.25);
 }
 
-/* 3. Frosted Topbar & Signature Action Pills */
+/* 3. Clean Topbar & Solid Action Pills */
 .topbar {
-  background: rgba(248, 250, 252, 0.78);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(249, 248, 246, 0.90);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
 }
 
 [data-theme="dark"] .topbar {
-  background: rgba(11, 17, 32, 0.78);
+  background: rgba(20, 20, 19, 0.90);
 }
 
 .topbar-title {
@@ -226,49 +218,44 @@
 }
 
 .vc-header-btn {
-  background: var(--brand-gradient) !important;
+  background: var(--brand-blue) !important;
   color: #ffffff !important;
   border: 1px solid transparent !important;
-  box-shadow: 0 3px 10px rgba(0, 112, 243, 0.22);
 }
 
 .vc-header-btn:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 5px 14px rgba(0, 112, 243, 0.30);
-  filter: brightness(1.05);
+  background: var(--brand-blue-hover) !important;
 }
 
 .study-header-btn {
   background: var(--bg-surface) !important;
   color: var(--text-primary) !important;
   border: 1px solid var(--border-strong) !important;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
 }
 
 .study-header-btn .sr-call-ico {
-  color: var(--brand-teal-deep);
+  color: var(--brand-teal);
 }
 
 .study-header-btn:hover {
-  background: rgba(20, 184, 166, 0.1) !important;
-  border-color: var(--brand-teal) !important;
-  color: var(--brand-teal-deep) !important;
-  transform: translateY(-1px);
+  background: var(--bg-hover) !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text-primary) !important;
 }
 
 [data-theme="dark"] .study-header-btn {
-  background: rgba(20, 184, 166, 0.12) !important;
-  color: #5eead4 !important;
-  border-color: rgba(45, 212, 191, 0.32) !important;
+  background: var(--bg-subtle) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border) !important;
 }
 
 [data-theme="dark"] .study-header-btn .sr-call-ico {
-  color: #2dd4bf;
+  color: var(--brand-teal);
 }
 
 [data-theme="dark"] .study-header-btn:hover {
-  background: rgba(20, 184, 166, 0.22) !important;
-  color: #ffffff !important;
+  background: var(--bg-hover) !important;
+  color: var(--text-primary) !important;
 }
 
 /* 4. Wide Horizontal Hero Greeting & Compact Composer */
@@ -302,12 +289,9 @@
 .hero-greeting h2 {
   font-size: clamp(27px, 3.8vw, 38px) !important;
   font-weight: 800 !important;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.4px;
   line-height: 1.25;
-  background: linear-gradient(135deg, var(--text-primary) 30%, var(--brand-blue) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--text-primary);
 }
 
 .hero-greeting p {
@@ -357,22 +341,19 @@
 }
 
 .persona-chip-btn {
-  background: var(--brand-gradient-soft) !important;
-  border: 1px solid rgba(0, 112, 243, 0.24) !important;
-  color: var(--brand-blue) !important;
+  background: var(--bg-subtle) !important;
+  border: 1px solid var(--border) !important;
+  color: var(--text-primary) !important;
   font-weight: 700 !important;
 }
 
 .send-circle-btn {
-  background: var(--brand-gradient) !important;
+  background: var(--brand-blue) !important;
   color: #ffffff !important;
-  box-shadow: 0 4px 14px rgba(0, 112, 243, 0.30);
 }
 
 .send-circle-btn:hover:not(:disabled) {
-  filter: brightness(1.07);
-  transform: translateY(-1px) scale(1.02);
-  box-shadow: 0 6px 18px rgba(0, 112, 243, 0.38);
+  background: var(--brand-blue-hover) !important;
 }
 
 /* 5B. Ultra-Compact Attach Pill Strip (opens cleanly above '+' — NEVER covers persona chip or voice button!) */
@@ -498,11 +479,9 @@
 }
 
 .suggest-pill:hover {
-  transform: translateY(-2px);
-  border-color: rgba(0, 112, 243, 0.45);
-  color: var(--brand-blue);
-  background: var(--bg-surface);
-  box-shadow: 0 8px 20px rgba(0, 112, 243, 0.12);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  background: var(--bg-hover);
 }
 
 @media (max-width: 960px) {
@@ -513,60 +492,54 @@
 
 /* 6. Chat Bubbles, AI Header, Inline Code & Code Blocks */
 .msg-row.user .msg-bubble {
-  background: linear-gradient(135deg, rgba(0, 112, 243, 0.09) 0%, rgba(20, 184, 166, 0.07) 100%);
-  border: 1px solid rgba(0, 112, 243, 0.16);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
 }
 
 [data-theme="dark"] .msg-row.user .msg-bubble {
-  background: linear-gradient(135deg, rgba(10, 132, 255, 0.18) 0%, rgba(20, 184, 166, 0.12) 100%);
-  border-color: rgba(56, 189, 248, 0.24);
+  background: var(--bg-subtle);
+  border-color: var(--border);
 }
 
 .model-avatar {
   border-radius: 10px;
-  border: 1px solid rgba(0, 112, 243, 0.25);
-  box-shadow: 0 3px 10px rgba(0, 112, 243, 0.18);
+  border: 1px solid var(--border);
 }
 
 .msg-model-name {
-  background: var(--brand-gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent !important;
+  color: var(--text-primary) !important;
   font-weight: 800;
 }
 
 .msg-inline-code {
-  background: rgba(0, 112, 243, 0.08);
-  border-color: rgba(0, 112, 243, 0.2);
-  color: #075985;
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  color: var(--brand-blue);
 }
 
 [data-theme="dark"] .msg-inline-code {
-  background: rgba(56, 189, 248, 0.14);
-  border-color: rgba(56, 189, 248, 0.28);
-  color: #7dd3fc;
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  color: var(--brand-teal);
 }
 
 .msg-code-wrap {
-  background: #0b1120 !important;
-  border-color: rgba(56, 189, 248, 0.22) !important;
-  box-shadow: 0 6px 20px rgba(2, 6, 23, 0.18);
+  background: #1A1A18 !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
 }
 
 .msg-code-wrap .msg-code {
-  background: #0b1120 !important;
-  color: #e2e8f0 !important;
+  background: #1A1A18 !important;
+  color: #F5F5F4 !important;
 }
 
 .msg-code-bar {
-  background: #111b30 !important;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.16) !important;
+  background: #232320 !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
 }
 
 .msg-code-lang {
-  color: #38bdf8 !important;
+  color: #A8A29E !important;
 }
 
 /* 7. Settings & Unified Accent Surfaces (Clean Minimalist 2-Column Layout) */
@@ -647,31 +620,33 @@
 }
 
 .primary-btn {
-  background: var(--brand-gradient) !important;
+  background: var(--brand-blue) !important;
   border-color: transparent !important;
   color: #ffffff !important;
 }
 
+.primary-btn:hover {
+  background: var(--brand-blue-hover) !important;
+}
+
 .settings-header-card {
-  background: linear-gradient(135deg, rgba(15, 23, 42, 0.03) 0%, rgba(0, 112, 243, 0.07) 60%, rgba(20, 184, 166, 0.08) 100%) !important;
-  border: 1px solid rgba(0, 112, 243, 0.2) !important;
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border) !important;
 }
 
 [data-theme="dark"] .settings-header-card {
-  background: linear-gradient(135deg, rgba(15, 23, 42, 0.9) 0%, rgba(0, 112, 243, 0.16) 65%, rgba(20, 184, 166, 0.14) 100%) !important;
-  border-color: rgba(56, 189, 248, 0.24) !important;
+  background: var(--bg-surface) !important;
+  border-color: var(--border) !important;
 }
 
 .settings-avatar {
-  background: var(--brand-gradient) !important;
+  background: var(--brand-blue) !important;
   color: #ffffff !important;
-  box-shadow: 0 6px 18px rgba(0, 112, 243, 0.28);
 }
 
 .prio-segmented button.active {
-  background: var(--brand-gradient) !important;
+  background: var(--brand-blue) !important;
   color: #ffffff !important;
-  box-shadow: 0 3px 10px rgba(0, 112, 243, 0.25);
 }
 
 .sr-recap-box {
@@ -679,7 +654,7 @@
 }
 
 .sr-recap-btn.primary {
-  background: var(--brand-gradient) !important;
+  background: var(--brand-blue) !important;
   border-color: transparent !important;
   color: #ffffff !important;
 }
@@ -693,16 +668,14 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: rgba(255, 255, 255, 0.92) !important;
+  background: var(--bg-surface) !important;
   color: var(--text-primary) !important;
-  border: 1px solid rgba(0, 112, 243, 0.22);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-strong);
   padding: 8px 15px !important;
   border-radius: 12px !important;
   font-size: 12.5px !important;
   font-weight: 700 !important;
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(0, 112, 243, 0.08);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
   z-index: 1200 !important;
   transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
@@ -712,8 +685,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--brand-gradient);
-  box-shadow: 0 0 0 3px rgba(0, 112, 243, 0.14);
+  background: var(--brand-blue);
   flex-shrink: 0;
 }
 
@@ -723,10 +695,10 @@
 }
 
 [data-theme="dark"] .toast {
-  background: rgba(19, 29, 51, 0.92) !important;
-  color: #f1f5f9 !important;
-  border-color: rgba(56, 189, 248, 0.28);
-  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.55);
+  background: var(--bg-surface) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-strong);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
 }
 
 .dev-quick-popover,
@@ -769,9 +741,9 @@
   padding: 9px 14px !important;
   border-radius: 13px !important;
   background: var(--bg-surface) !important;
-  border: 1px solid rgba(0, 112, 243, 0.22) !important;
+  border: 1px solid var(--border) !important;
   border-inline-start: 3px solid var(--brand-blue) !important;
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06) !important;
+  box-shadow: var(--card-shadow) !important;
   gap: 10px !important;
 }
 
@@ -1214,8 +1186,8 @@
   padding: 14px 16px;
   margin-bottom: 6px;
   border-radius: 16px;
-  background: linear-gradient(135deg, rgba(0, 112, 243, 0.08) 0%, rgba(20, 184, 166, 0.08) 100%);
-  border: 1px solid rgba(0, 112, 243, 0.24);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
   box-shadow: var(--card-shadow);
 }
 
