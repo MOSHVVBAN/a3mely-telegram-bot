@@ -11,7 +11,7 @@
 | **Product** | `A3MELY \| اعملي` (`@A3mely_bot` on Telegram) — by **VORA** |
 | **Backend Runtime** | Private HF Space `moshvvban/a3mely-bot` (FastAPI + Gradio 6.33, Python 3.12, ZeroGPU) |
 | **Git & CI/CD** | Private GitHub `MOSHVVBAN/a3mely-telegram-bot` — push: `env -u GITHUB_TOKEN git push origin main` |
-| **Database & Backup** | Async SQLite (`a3mely.db`, WAL) via `core/db.py` → Private HF Dataset `moshvvban/a3mely-brain-db` |
+| **Database & Backup** | Dual backend via `core/db.py` + `core/db_pg.py`: Supabase PostgreSQL (`lbaepplqbffazckblkct`, Transaction Pooler `6543` via `asyncpg` w/ `statement_cache_size=0` when `DATABASE_URL` is set) + automatic Async SQLite (`a3mely.db`, WAL) fallback → HF Dataset backup (`core/brain_backup.py`, kept active until Phase 2 migrates remaining 22 direct-SQLite modules) |
 | **Web PWA** | `web-app/` (`version.json: 2026-12-30.21`), Vercel (`https://a3mely-ai.vercel.app/`) |
 | **Android APK** | **`v94.0`** (`versionCode=94`), Pure Java SDK 34 (`minSdk=26`, ZERO `androidx.*`), CI: `build_apk.yml` |
 | **Windows Desktop** | **`v5.19`** (`version_code=52`, Tauri v2 Rust `desktop-tauri/`), CI: `build_desktop_tauri.yml` |
@@ -29,7 +29,7 @@
 |---|---|
 | `app.py` | HF Spaces FastAPI + Gradio + Telegram bootstrap (DB init #1, `sys.unraisablehook` GC filter, clean `scheduler.shutdown`) |
 | `core/bot.py` | Telegram dispatcher, `/start`, `/phone`, `/pc`, scheduler startup (DB init #2) |
-| `core/db.py`, `core/brain_backup.py` | Async SQLite WAL connection + periodic backup/restore to HF Dataset |
+| `core/db.py`, `core/db_pg.py`, `core/brain_backup.py` | Dual PostgreSQL (`asyncpg` Transaction Pooler, `statement_cache_size=0`) + SQLite WAL fallback, SQLite→PG translator (`BIGINT`/`BIGSERIAL`/`RETURNING *`), HF Dataset backup; migrations in `supabase/migrations/` |
 | `core/api_key_pool.py` | Thread-safe Gemini/Groq key rotation (`GEMINI_API_KEYS`, `GEMINI_API_KEY_1..15`, `GROQ_API_KEYS`) + 120s/6h/24h cooldowns |
 | `core/limiter.py` | Anti-spam burst limiter + 5-hour rolling & weekly token/autonomous quotas (`authorize_ai_request`, `get_user_quota_status`) |
 | `core/groq_client.py` | Groq failover (`openai/gpt-oss-20b`, `120b` w/ `reasoning_effort="low"`, `max_tokens >= 1024`, 404 dead-model cache) |
@@ -144,9 +144,9 @@
 ## 6. Verification & Deploy Commands
 
 ```bash
-# 1. Core + Voice + Autonomous + Integrity suite (41 tests, ~4s)
+# 1. Core + DB + Voice + Autonomous + Integrity suite (53 tests, ~6s)
 python3 -m compileall -q app.py core features phone pc voice && \
-python3 -m unittest tests/test_voice_call.py tests/test_control_overhaul.py tests/test_freefall_control.py tests/test_study_live_resilience.py tests/test_study_voice_fallback.py tests/test_repo_integrity.py -v
+python3 -m unittest tests/test_db_pg.py tests/test_voice_call.py tests/test_control_overhaul.py tests/test_freefall_control.py tests/test_study_live_resilience.py tests/test_study_voice_fallback.py tests/test_repo_integrity.py -v
 
 # 2. JS syntax check
 node --check web-app/js/app.js web-app/js/chat.js web-app/js/ui.js web-app/js/devices.js web-app/js/quota-card.js web-app/js/call/voice-call.js

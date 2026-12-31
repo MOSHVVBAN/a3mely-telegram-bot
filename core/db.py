@@ -1,28 +1,48 @@
 import aiosqlite
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
+
+from core.db_pg import (
+    AsyncPGConnectionAdapter,
+    create_pg_adapter,
+    get_database_url,
+    is_postgres_enabled,
+    is_postgres_url,
+)
 
 DB_PATH = Path(__file__).resolve().parent.parent / "a3mely.db"
 
-_db_conn: aiosqlite.Connection | None = None
+_db_conn: aiosqlite.Connection | AsyncPGConnectionAdapter | None = None
 
 
-async def get_db() -> aiosqlite.Connection:
-    """Return a shared, WAL-optimized SQLite connection for high concurrency."""
+def is_postgres() -> bool:
+    """Return True when the active backend is PostgreSQL (DATABASE_URL configured)."""
+    if isinstance(_db_conn, AsyncPGConnectionAdapter):
+        return True
+    return is_postgres_enabled()
+
+
+async def get_db() -> Any:
+    """Return a shared asyncpg pool adapter (when DATABASE_URL is set) or WAL SQLite connection."""
     global _db_conn
     if _db_conn is None:
-        _db_conn = await aiosqlite.connect(DB_PATH, timeout=15.0)
-        _db_conn.row_factory = aiosqlite.Row
-        await _db_conn.execute("PRAGMA journal_mode=WAL")
-        await _db_conn.execute("PRAGMA synchronous=NORMAL")
-        await _db_conn.execute("PRAGMA busy_timeout=10000")
-        await _db_conn.execute("PRAGMA temp_store=MEMORY")
-        await _db_conn.execute("PRAGMA cache_size=-64000")
+        dsn = get_database_url()
+        if is_postgres_url(dsn):
+            _db_conn = await create_pg_adapter(dsn)
+        else:
+            _db_conn = await aiosqlite.connect(DB_PATH, timeout=15.0)
+            _db_conn.row_factory = aiosqlite.Row
+            await _db_conn.execute("PRAGMA journal_mode=WAL")
+            await _db_conn.execute("PRAGMA synchronous=NORMAL")
+            await _db_conn.execute("PRAGMA busy_timeout=10000")
+            await _db_conn.execute("PRAGMA temp_store=MEMORY")
+            await _db_conn.execute("PRAGMA cache_size=-64000")
     return _db_conn
 
 
 async def close_db() -> None:
-    """Close the shared SQLite connection cleanly on shutdown."""
+    """Close the shared database connection/pool cleanly on shutdown."""
     global _db_conn
     if _db_conn is not None:
         await _db_conn.close()
@@ -149,7 +169,7 @@ async def init_db() -> None:
     for sql in migrations:
         try:
             await db.execute(sql)
-        except aiosqlite.OperationalError:
+        except Exception:
             pass
 
     indexes = [
@@ -208,7 +228,7 @@ async def check_and_record_ai_call(today_str: str, global_daily_cap: int) -> tup
     await db.execute(
         """
         INSERT INTO global_usage (day, ai_calls, local_hits) VALUES (?, 1, 0)
-        ON CONFLICT(day) DO UPDATE SET ai_calls = ai_calls + 1
+        ON CONFLICT(day) DO UPDATE SET ai_calls = global_usage.ai_calls + 1
         """,
         (today_str,),
     )
@@ -222,7 +242,7 @@ async def record_local_brain_hit(today_str: str) -> None:
     await db.execute(
         """
         INSERT INTO global_usage (day, ai_calls, local_hits) VALUES (?, 0, 1)
-        ON CONFLICT(day) DO UPDATE SET local_hits = local_hits + 1
+        ON CONFLICT(day) DO UPDATE SET local_hits = global_usage.local_hits + 1
         """,
         (today_str,),
     )
